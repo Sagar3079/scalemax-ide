@@ -320,6 +320,19 @@ const MCP_CHANGED = 'scalemax:mcp-changed';
 // CLI sign-in in progress ({ id, code }; code is set once the device page is open).
 let cliSupport = {};
 let cliPending = null;
+// Gmail, Drive and Calendar: their tools are offered in Cowork chats once connected
+// (lib/google-tools.cjs). `hosted`: ScaleMax's own Google app is set up, so Connect goes straight
+// to Google's consent page (lib/hosted-oauth.cjs).
+let googleStatus = { hosted: false, toolCounts: {} };
+
+function googleToolCount(connectorId) {
+  const counts = googleStatus.toolCounts;
+  return counts && Object.hasOwn(counts, connectorId) && Number.isInteger(counts[connectorId]) ? counts[connectorId] : 0;
+}
+
+function hostedSignIn(connectorId) {
+  return googleStatus.hosted && googleToolCount(connectorId) > 0 && Boolean(connectorBridge()?.startOAuth);
+}
 
 function mcpBridge() {
   return window.scalemaxAPI?.mcp || null;
@@ -414,7 +427,9 @@ function copyText(app, value, label) {
     .catch(() => app.showToast('Could not copy'));
 }
 
-function connectedLabel(record) {
+function connectedLabel(record, entry) {
+  const tools = entry ? googleToolCount(entry.id) : 0;
+  if (tools > 0 && record.lastStatus !== 'error') return `Connected · ${toolCountText(tools)} in chat`;
   if (record.identity) return record.oauth ? `Signed in as ${record.identity}` : record.identity;
   return record.oauth ? `OAuth ${record.hint || 'token stored'}` : (record.hint || 'token stored');
 }
@@ -475,6 +490,28 @@ function decorateConnectors(app) {
       slot.append(connect, more);
       continue;
     }
+    if (!record?.connected && hostedSignIn(entry.id)) {
+      // One click to Google's consent page with ScaleMax's own app; the card waits for it.
+      if (oauthPendingId === entry.id) {
+        const waiting = element('span', 'connector-chip');
+        waiting.append(element('span', 'status-dot pending'), element('span', 'connector-chip-text', 'Waiting for browser…'));
+        const cancel = element('button', 'button secondary', 'Cancel');
+        cancel.setAttribute('aria-label', `Cancel the ${entry.name} sign-in`);
+        cancel.addEventListener('click', () => void connectorBridge()?.disconnectOAuth?.({ id: entry.id, pendingOnly: true }));
+        slot.append(waiting, cancel);
+        continue;
+      }
+      const connect = element('button', 'button secondary', 'Connect in browser');
+      connect.title = `Opens Google in your browser to sign in to ${entry.name}`;
+      connect.setAttribute('aria-label', `Connect ${entry.name}: opens Google in your browser to sign in`);
+      connect.disabled = Boolean(oauthPendingId);
+      connect.addEventListener('click', () => void startHostedSignIn(app, entry));
+      const more = element('button', 'connector-more', 'More options');
+      more.setAttribute('aria-label', `More ways to connect ${entry.name}`);
+      more.addEventListener('click', () => void openConnectorDialog(app, entry));
+      slot.append(connect, more);
+      continue;
+    }
     const oneClick = Boolean(mcpListing(entry.id) && mcpBridge()?.signIn);
     if (!record?.connected && oneClick && mcpPendingId === entry.id) {
       // The consent page is open in the browser; the card waits for it. Its link can be copied
@@ -517,13 +554,15 @@ function decorateConnectors(app) {
       continue;
     }
     const chip = element('span', 'connector-chip');
-    chip.title = record.lastStatus === 'ok' ? 'Credential verified'
+    chip.title = googleToolCount(entry.id) > 0 && record.lastStatus !== 'error'
+      ? `${record.identity ? `Signed in as ${record.identity}. ` : ''}Its tools are offered in Cowork chats.`
+      : record.lastStatus === 'ok' ? 'Credential verified'
       : record.lastStatus === 'error' ? (record.lastError || 'Credential stored, provider check failed')
         : record.lastStatus === 'unsupported' ? 'Token stored, no validation endpoint yet'
           : 'Credential stored';
     chip.append(
       element('span', `status-dot ${connectorDotClass(record.lastStatus)}`),
-      element('span', 'connector-chip-text', connectedLabel(record)),
+      element('span', 'connector-chip-text', connectedLabel(record, entry)),
     );
     connectorActions(app, entry, slot, chip);
   }
@@ -543,6 +582,15 @@ async function refreshConnectors(app) {
   if (bridge?.cliAvailable) {
     const result = await bridge.cliAvailable();
     cliSupport = result?.ok && result.data ? result.data : {};
+  }
+  const google = window.scalemaxAPI?.google;
+  if (google?.status) {
+    const result = await google.status();
+    const data = result?.ok && result.data ? result.data : null;
+    googleStatus = {
+      hosted: data?.hosted === true,
+      toolCounts: data?.toolCounts && typeof data.toolCounts === 'object' ? data.toolCounts : {},
+    };
   }
   decorateConnectors(app);
   renderConnectorCurrent();
@@ -773,7 +821,7 @@ function renderOAuthSection(entry, config) {
   if (!activeOAuthConfig || activeOAuthConfig.loopback === 'no') return;
   const current = activeOAuthConfig;
   // Beside a one-click sign-in this one is named by its method, so the two never read the same.
-  const ownApp = Boolean(mcpListing(entry.id) && mcpBridge()?.signIn);
+  const ownApp = Boolean(mcpListing(entry.id) && mcpBridge()?.signIn) || hostedSignIn(entry.id);
   setText('connector-oauth-title', ownApp ? 'Use my own OAuth app' : `Sign in with ${entry.name}`);
   setText('connector-oauth-badge', LOOPBACK_LABELS[current.loopback] || 'Loopback redirect');
   setText('connector-register-url', current.registerUrl || 'See the provider documentation');
@@ -889,6 +937,25 @@ async function startConnectorOAuth(app, event) {
     if (activeConnector === entry) setOAuthPending(false);
     await refreshConnectors(app);
     if (activeConnector === entry) renderOAuthSection(entry, activeOAuthConfig);
+  }
+}
+
+// One-click Google sign-in with ScaleMax's own app (no client ID): Google's consent page opens in
+// the browser and the card shows "Waiting for browser…" until it comes back.
+async function startHostedSignIn(app, entry) {
+  const bridge = connectorBridge();
+  if (!bridge?.startOAuth || oauthPendingId) return;
+  oauthPendingId = entry.id;
+  decorateConnectors(app);
+  try {
+    const result = await bridge.startOAuth({ id: entry.id, hosted: true });
+    if (result?.ok) app.showToast(`${entry.name} connected`);
+    else if (result?.error?.code !== 'CANCELLED') app.showToast(`${entry.name}: ${result?.error?.message || 'sign-in failed'}`);
+  } catch (error) {
+    app.showToast(`${entry.name}: ${error?.message || 'sign-in failed'}`);
+  } finally {
+    if (oauthPendingId === entry.id) oauthPendingId = null;
+    await refreshConnectors(app);
   }
 }
 

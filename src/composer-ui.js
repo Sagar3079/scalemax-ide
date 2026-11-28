@@ -831,6 +831,64 @@ function argumentReader(request) {
   };
 }
 
+// Gmail, Drive and Calendar (lib/google-tools.cjs): main puts recipients, subject and times
+// first, so they survive the 4 KB cut. A list of addresses, or one string separated by commas.
+function googlePeople(args, key) {
+  let list = [];
+  if (args.value) {
+    const value = args.value[key];
+    list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[,;]/) : [];
+  } else {
+    const single = looseString(args.raw, key);
+    if (single !== null) list = single.split(/[,;]/);
+    else {
+      const match = new RegExp(`"${key}"\\s*:\\s*\\[([^\\]]*)`).exec(args.raw);
+      list = match ? [...match[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((item) => item[1]) : [];
+    }
+  }
+  return list.filter((item) => typeof item === 'string').map((item) => item.trim()).filter(Boolean);
+}
+
+function googleTitle(request, args) {
+  const text = (key) => cutText(args.string(key) || '');
+  const people = cutText(googlePeople(args, 'to').join(', '));
+  const path = cutPath(args.string('path') || '');
+  switch (request.toolName) {
+    case 'gmail_send': return people ? `Send an email to ${people}?` : 'Send an email?';
+    case 'gmail_draft': return 'Save an email draft in Gmail?';
+    case 'gmail_search': return text('query') ? `Search your Gmail for "${text('query')}"?` : 'Search your Gmail?';
+    case 'gmail_read': return 'Read an email?';
+    case 'drive_search': return text('query') ? `Search your Google Drive for "${text('query')}"?` : 'Search your Google Drive?';
+    case 'drive_read': return 'Read a Google Drive file?';
+    case 'drive_upload': return path ? `Upload ${path} to Google Drive?` : 'Upload a file to Google Drive?';
+    case 'calendar_list': return 'Look at your calendar?';
+    case 'calendar_create': return text('summary') ? `Create the event "${text('summary')}"?` : 'Create a calendar event?';
+    case 'calendar_update': return 'Change a calendar event?';
+    default: return `Use ${cutText(request.toolName)} on Google?`;
+  }
+}
+
+function googleSummary(request) {
+  const args = argumentReader(request);
+  const subject = args.string('subject');
+  switch (request.toolName) {
+    case 'gmail_send': {
+      const to = ['to', 'cc', 'bcc'].flatMap((key) => googlePeople(args, key));
+      return `The model wants to send an email from your Gmail${to.length ? ` to ${cutText(to.join(', '), 300)}` : ''}${subject ? ` with the subject "${cutText(subject, 200)}"` : ''}. A sent email cannot be taken back, so ScaleMax asks about every one, whatever the permission mode. Check the recipients and the text below.`;
+    }
+    case 'gmail_draft': return 'The model wants to save an email as a draft in your Gmail. Nothing is sent; you can review and send the draft from Gmail yourself.';
+    case 'drive_upload': return 'The model wants to upload a file of the task folder to your Google Drive.';
+    case 'calendar_create':
+    case 'calendar_update': {
+      const guests = googlePeople(args, 'attendees');
+      const action = request.toolName === 'calendar_create' ? 'create an event on' : 'change an event on';
+      if (!request.reason) return `The model wants to ${action} your Google Calendar.`;
+      return `The model wants to ${action} your Google Calendar${guests.length ? ` with the guests ${cutText(guests.join(', '), 300)}` : ''}. Google emails the guests about it, so ScaleMax asks about this every time, whatever the permission mode.`;
+    }
+    default: return 'The model wants to read your Gmail, Google Drive or Google Calendar. What it reads goes to the model marked as untrusted data.';
+  }
+}
+
 /** The question the prompt asks, in words: "Edit src/app.js?", "Use echo on fake-tools?". */
 export function approvalTitle(request) {
   if (request.reason === 'unsandboxed-input') return 'Type into this command outside the sandbox?';
@@ -856,6 +914,7 @@ export function approvalTitle(request) {
       default: return `Use ${cutText(tool)}?`;
     }
   }
+  if (request.kind === 'google') return googleTitle(request, args);
   // The two resource tools of every MCP server: the server is named in the arguments.
   if (request.serverId === 'MCP' && (tool === 'read_resource' || tool === 'list_resources')) {
     const server = text('server') || 'an MCP server';
@@ -1114,6 +1173,7 @@ export function approvalSummary(request) {
     return COMPUTER_SUMMARIES[request.toolName] || 'The model wants to use your clipboard or open something on your computer.';
   }
   if (request.kind === 'web') return 'The model wants to search the web or read a page.';
+  if (request.kind === 'google') return googleSummary(request);
   // A resource address the model filled in from a server's URI template (lib/mcp.cjs
   // readResourceReason): only a read, but the address itself reaches the server.
   if (request.serverId === 'MCP' && request.toolName === 'read_resource') {
@@ -1315,7 +1375,7 @@ export function bindApprovals(app) {
       // 'MCP' for the resource tools of all servers; the summary and title depend on it.
       serverId: typeof request.serverId === 'string' ? request.serverId.slice(0, 120) : '',
       serverName: String(request.serverName || request.serverId || 'MCP server'),
-      kind: ['workspace', 'web', 'computer', 'agents'].includes(request.kind) ? request.kind : 'mcp',
+      kind: ['workspace', 'web', 'computer', 'agents', 'google'].includes(request.kind) ? request.kind : 'mcp',
       // The subagent making this call (its description), when one does.
       subagent: typeof request.subagent === 'string' ? request.subagent.slice(0, 120) : '',
       // The automation whose run makes this call, when one does.
