@@ -530,3 +530,22 @@ test('binary files in the workspace: revision checks, no text decoding, deletion
   await workspace.remove({ path: 'blob.bin', revision: current.revision, binary: true });
   assert.equal(fs.existsSync(path.join(root, 'blob.bin')), false);
 });
+
+test('the four built-in document skills load, and every tool they name exists', async () => {
+  const { skillRoots, loadSkills, skillContent } = require('../lib/skills.cjs');
+  const { TOOLS } = require('../lib/document-tools.cjs');
+  const { skills, errors } = await loadSkills(skillRoots({ builtinDir: path.join(__dirname, '..', 'assets', 'skills') }));
+  assert.deepEqual(errors, []);
+  const byName = new Map(skills.map((item) => [item.name, item]));
+  const names = new Set(TOOLS.map((tool) => tool.name));
+  for (const [name, writer] of [['docx', 'document_write_docx'], ['xlsx', 'document_write_xlsx'], ['pptx', 'document_write_pptx'], ['pdf', 'document_write_pdf']]) {
+    const skill = byName.get(name);
+    assert.ok(skill, name);
+    assert.equal(skill.scope, 'builtin');
+    assert.ok(skill.description.length > 40 && skill.description.length <= 300, name);
+    const { body } = await skillContent(skill);
+    assert.match(body, new RegExp(writer), name);
+    assert.match(body, /document_read/, name);
+    for (const [tool] of body.matchAll(/\bdocument_[a-z_]+/g)) assert.ok(names.has(tool), `${name} names ${tool}`);
+  }
+});
