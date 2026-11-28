@@ -322,8 +322,8 @@ test('drive_read exports Docs as text and Sheets as CSV, reads text files, and r
     ],
   });
   const doc = await tools.call('drive_read', { id: 'doc1' });
-  assert.match(doc.text, /^Plan — Google Doc, changed 2026-11-01T00:00:00Z\.\n/);
-  assert.match(doc.text, /source="Google Drive">>>\nThe plan\.\n<<<end-untrusted-data>>>$/);
+  assert.match(doc.text, /^Drive file doc1 — Google Doc, changed 2026-11-01T00:00:00Z\.\n/);
+  assert.match(doc.text, /source="Google Drive">>>\nName: Plan\n\nThe plan\.\n<<<end-untrusted-data>>>$/);
   const sheet = await tools.call('drive_read', { id: 'sheet1' });
   assert.match(sheet.text, /a,b\n1,2/);
   const first = await tools.call('drive_read', { id: 'txt1' });
@@ -440,6 +440,9 @@ test('calendar_update patches only the named fields and needs the guest list for
   });
   const solo = await tools.call('calendar_update', { event_id: 'solo', summary: 'Gym (legs)' });
   assert.equal(solo.text, 'Updated "Gym (legs)" (summary).');
+  const moved = await tools.call('calendar_update', { event_id: 'solo', location: 'Gym 2' });
+  assert.equal(moved.text, 'Updated event solo (location).');
+  calls.splice(2, 2);
   assert.equal(calls[1].method, 'PATCH');
   assert.equal(new URL(calls[1].url).searchParams.get('sendUpdates'), 'none');
   assert.deepEqual(JSON.parse(calls[1].body), { summary: 'Gym (legs)' });
