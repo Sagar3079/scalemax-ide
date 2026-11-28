@@ -79,6 +79,11 @@ test('round 3 / 3: the Preferences description is per platform, and true there',
   assert.match(wsl, /localhost forwarding/);
   assert.match(wsl, /other WSL distributions/);
   assert.match(wsl, /Windows' own localhost is not/);
+  // Round 4 / C: the network setting does not cover VM sockets to Windows, and it says so.
+  assert.match(wsl, /applies there too, except for VM sockets/);
+  assert.match(wsl, /VM sockets \(AF_VSOCK\) from the machine to Windows are not blocked, also with network off/);
+  assert.match(unknown, /applies there too \(on Windows, except for the machine's VM sockets to Windows\)/);
+  assert.doesNotMatch(lima, /VSOCK|VM sockets/);
   assert.doesNotMatch(unknown, /cannot reach this computer's own services/, 'before main says which, only what holds everywhere');
   assert.equal(vmStatus({ driver: 'wsl' }).driver, 'wsl');
   assert.equal(vmStatus({ driver: 'evil' }).driver, '');

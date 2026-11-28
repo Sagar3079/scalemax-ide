@@ -85,9 +85,9 @@ test('B: a .git file is bound read-only over itself, then the folder its gitdir 
   assert.match(file, /stat -c %h -- "\$g"/, 'no other names for the file');
   assert.match(file, /'gitdir: '\?\*\) t=\$\{LINE#gitdir: \}/);
   assert.match(file, /inside_dir "\$t" "\$rel"/);
-  assert.match(RUNNER, /R=\$\(realpath -e -- "\$1" 2>\/dev\/null\) \|\| refuse "\$2 names a Git folder that is not in this task's folder"/);
-  assert.match(RUNNER, /\[ "\$R" = "\$\(realpath -m -s -- "\$1" 2>\/dev\/null\)" \] \|\| refuse "\$2 names its Git folder through a link"/);
-  assert.match(RUNNER, /case "\$R" in "\$share"\/\*\) ;; \*\) refuse "\$2 names a Git folder outside this task's folder" ;; esac/);
+  assert.match(RUNNER, /R=\$\(realpath -e -- "\$1" 2>\/dev\/null\) \|\| refuse "\$2 names a Git folder that is not in this task's folder \(remove \$2 to run commands here\)"/);
+  assert.match(RUNNER, /\[ "\$R" = "\$\(realpath -m -s -- "\$1" 2>\/dev\/null\)" \] \|\| refuse "\$2 names its Git folder through a link \(remove \$2 to run commands here\)"/);
+  assert.match(RUNNER, /case "\$R" in "\$share"\/\*\) ;; \*\) refuse "\$2 names a Git folder outside this task's folder \(remove \$2 to run commands here\)" ;; esac/);
   const targets = RUNNER.slice(RUNNER.indexOf('# The Git folders .git files name'), RUNNER.indexOf('settings_guard() {'));
   assert.match(targets, /ro_onto self "\$g" \|\| refuse/);
   assert.match(targets, /git_common "\$g"/);
@@ -112,9 +112,9 @@ test('B: binds go onto what was opened (a descriptor), read-only from the start,
 
 test('B: placeholders where the top .git or the settings do not exist: empty read-only ones from memory, removed when still empty', () => {
   assert.match(RUNNER, /if \[ -e "\$share\/\.git" \] \|\| \[ -L "\$share\/\.git" \]; then git_entry "\$share\/\.git"; else place "\$share\/\.git" d; fi/);
-  const place = RUNNER.slice(RUNNER.indexOf('place() {'), RUNNER.indexOf('git_guard() {'));
-  assert.match(place, /mkdir -m 0755 -- "\$1"/);
-  assert.match(place, /\( set -C; : >"\$1" \)/, 'never over an existing file');
+  const place = RUNNER.slice(RUNNER.indexOf('make_in() {'), RUNNER.indexOf('git_guard() {'));
+  assert.match(place, /mkdir -m 0755 -- "\$n"/);
+  assert.match(place, /\( set -C; : >"\$n" \)/, 'never over an existing file');
   assert.match(place, /ro_onto "\$work\/empty\.d" "\$1"/);
   assert.match(place, /ro_onto "\$work\/empty\.f" "\$1"/);
   assert.match(RUNNER, /work=\$\(mktemp -d \/run\/scalemax\/cmd\.XXXXXXXX\)/, 'the empty ones live in memory (/run is a tmpfs)');
@@ -281,6 +281,49 @@ test('round 3 / 1 (run): an uninitialised submodule gets a read-only .git, a mis
   assert.ok(linked.out.includes('REFUSE the submodule path link/sub goes through a link'), linked.out.join('\n'));
 });
 
+// ---- round 4 --------------------------------------------------------------------------------------
+
+test('round 4 / B (run): a nested .git file naming a folder outside refuses the command, naming the path to remove', { skip: runnable }, (t) => {
+  const result = guard(t, ({ write }) => write('x/.git', 'gitdir: /etc\n'));
+  assert.equal(result.code, 125, result.out.join('\n'));
+  const line = result.out.find((item) => item.startsWith('REFUSE')) || '';
+  assert.match(line, /^REFUSE x\/\.git names (a Git folder outside this task's folder|its Git folder through a link) \(remove x\/\.git to run commands here\)$/);
+});
+
+test('round 4 / C (run): a placeholder is made inside its parent entered without links; a link on the way refuses, nothing is made elsewhere', { skip: runnable }, (t) => {
+  const share = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-place-')));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-place-work-'));
+  const elsewhere = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-place-out-')));
+  t.after(() => { for (const dir of [share, work, elsewhere]) fs.rmSync(dir, { recursive: true, force: true }); });
+  fs.mkdirSync(path.join(share, 'real'));
+  fs.symlinkSync(elsewhere, path.join(share, 'swapped'));
+  const run = (body) => spawnSync('/bin/bash', ['-c', `set -u
+share=${JSON.stringify(share)} work=${JSON.stringify(work)} madefile="$work/made"
+: >"$work/hits"
+refuse() { echo "REFUSE $1"; exit 125; }
+ro_onto() { echo "EMPTY \${1##*/} \${2#"$share"/}"; }
+${shims}${guest.GIT_GUARD}
+${body}
+echo DONE`], { encoding: 'utf8' });
+  const made = run('place "$share/real/x" d');
+  assert.equal(made.status, 0, made.stdout + made.stderr);
+  assert.ok(fs.statSync(path.join(share, 'real', 'x')).isDirectory());
+  assert.match(made.stdout, /EMPTY empty\.d real\/x/);
+  // The parent is a link when the placeholder is made (a background command swapped it).
+  const refused = run('place "$share/swapped/x" d');
+  assert.equal(refused.status, 125);
+  assert.match(refused.stdout, /REFUSE a folder on the way to swapped\/x is a link/);
+  assert.deepEqual(fs.readdirSync(elsewhere), [], 'nothing made where the link points');
+  const file = run('place "$share/swapped/f" f');
+  assert.equal(file.status, 125);
+  assert.deepEqual(fs.readdirSync(elsewhere), []);
+  // make_in alone: 0 made, 1 there already, 2 a link on the way.
+  const codes = run('make_in "$share/real/y" d; a=$?; make_in "$share/real/y" d; b=$?; make_in "$share/swapped/z" d; c=$?; echo "CODES $a $b $c"');
+  assert.match(codes.stdout, /CODES 0 1 2/);
+  const source = guest.GIT_GUARD.slice(guest.GIT_GUARD.indexOf('make_in() {'), guest.GIT_GUARD.indexOf('# An empty read-only placeholder'));
+  assert.match(source, /cd -P -- "\$\{1%\/\*\}" 2>\/dev\/null && \[ "\$\(\/bin\/pwd -P 2>\/dev\/null\)" = "\$\{1%\/\*\}" \] \|\| exit 2/, 'the kernel\'s view of the folder entered, not the shell\'s');
+});
+
 // ---- round 3, items 4 and 5: the tasks' folders --------------------------------------------------
 
 test('round 3 / 5: two tasks on one folder have their own home and /tmp', () => {
@@ -442,7 +485,9 @@ test('the guest argv: the command is one argument, the folder is checked, nothin
   const hostile = `echo "$(id)"; rm -rf / ' \` ; exit`;
   assert.deepEqual(runArgs({ share: '/mnt/scalemax/p-1', command: hostile, mode: 'pipe', network: false }), [RUN_PATH, '/mnt/scalemax/p-1', hostile, 'pipe', 'off', 'none']);
   assert.deepEqual(runArgs({ share: '/mnt/scalemax/p-1', command: 'ls', protect: ['../x'] }), [RUN_PATH, '/mnt/scalemax/p-1', 'ls', 'closed', 'on', 'none'], 'no Git paths from the host');
-  assert.deepEqual(runArgs({ share: '/mnt/scalemax/p-1', command: 'ls', task: '0123456789ab', submodules: ['vendor/lib', '../x', '/etc', 'a/./b', 'a/.git', 'b', 'b', 'c\\d'] }), [RUN_PATH, '/mnt/scalemax/p-1', 'ls', 'closed', 'on', '0123456789ab', 'vendor/lib', 'b'], 'submodule paths, checked');
+  assert.deepEqual(runArgs({ share: '/mnt/scalemax/p-1', command: 'ls', task: '0123456789ab', submodules: ['vendor/lib', 'b', 'b'] }), [RUN_PATH, '/mnt/scalemax/p-1', 'ls', 'closed', 'on', '0123456789ab', 'vendor/lib', 'b'], 'submodule paths, checked');
+  // Round 4: a path that cannot be handed on refuses the command; it is never left out.
+  for (const bad of ['../x', '/etc', 'a/./b', 'a/.git', 'c\\d']) assert.throws(() => runArgs({ share: '/mnt/scalemax/p-1', command: 'ls', submodules: ['vendor/lib', bad] }), { code: 'VM_SUBMODULES' }, bad);
   assert.throws(() => runArgs({ share: '/mnt/scalemax/p-1', command: 'ls', task: 'my task' }), { code: 'VM_BAD_FOLDER' });
   assert.throws(() => runArgs({ share: '/mnt/scalemax/p-1', command: 'ls', submodules: Array.from({ length: 65 }, (_, i) => `m${i}`) }), { code: 'VM_TOO_MANY_SUBMODULES' });
   for (const share of ['/home/me', '/mnt/scalemax/../etc', '/mnt/scalemax/a/b', '/mnt/scalemax/A B']) assert.throws(() => runArgs({ share, command: 'ls' }), { code: 'VM_BAD_FOLDER' }, share);

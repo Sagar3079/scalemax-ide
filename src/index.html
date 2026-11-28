@@ -743,7 +743,7 @@
               <div class="preference-row">
                 <div class="form-group preference-text">
                   <label id="vm-enabled-label" for="vm-enabled-toggle">Run commands in a virtual machine</label>
-                  <p id="vm-enabled-desc" class="status-text">Cowork's commands run as a user without admin rights, and each sees only its own task's folder: not your home folder, your keys, other tasks' folders or the rest of this computer. Git folders and files and hook settings stay read-only there. A task that is a Git worktree runs its commands on this computer instead (in the sandbox where there is one). "Network in the sandbox" applies there too. ScaleMax Code keeps using the sandbox.</p>
+                  <p id="vm-enabled-desc" class="status-text">Cowork's commands run as a user without admin rights, and each sees only its own task's folder: not your home folder, your keys, other tasks' folders or the rest of this computer. Git folders and files and hook settings stay read-only there. A task that is a Git worktree runs its commands on this computer instead (in the sandbox where there is one). "Network in the sandbox" applies there too (on Windows, except for the machine's VM sockets to Windows). ScaleMax Code keeps using the sandbox.</p>
                 </div>
                 <button id="vm-enabled-toggle" class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="vm-enabled-label" aria-describedby="vm-enabled-desc" disabled><span class="switch-thumb"></span></button>
               </div>

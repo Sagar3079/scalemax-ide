@@ -142,19 +142,24 @@ test('round 3 / 1: submodule paths come from .gitmodules on the host (nested too
   modules(path.join(root, 'b'), 'deep/c');
   modules(path.join(root, 'b', 'deep', 'c'), 'd');
   modules(path.join(root, 'b', 'deep', 'c', 'd'), 'too-deep');
-  assert.deepEqual(common.submoduleList(root), ['vendor/lib', 'b', 'b/deep/c', 'b/deep/c/d'], `nested, ${common.SUBMODULE_DEPTH} deep at most; nothing outside`);
+  assert.deepEqual(common.submoduleList(root).paths, ['vendor/lib', 'b', 'b/deep/c', 'b/deep/c/d'], `nested, ${common.SUBMODULE_DEPTH} deep at most; nothing outside`);
+  assert.equal(common.submoduleList(root).error, null);
   const many = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-subs-many-'));
   t.after(() => fs.rmSync(many, { recursive: true, force: true }));
   modules(many, ...Array.from({ length: 150 }, (_, i) => `m${i}`));
-  assert.equal(common.submoduleList(many).length, common.MAX_SUBMODULES);
-  assert.deepEqual(common.submoduleList(path.join(root, 'nothing-here')), []);
+  // Round 4: more than the cap is refused (an error), never cut to the cap.
+  const over = common.submoduleList(many);
+  assert.equal(over.paths.length, 150);
+  assert.match(over.error.reason, /more than 64 submodules/);
+  assert.equal(over.error.trusted, false, 'only .gitmodules listed them: the command is refused, the folder stays in the machine');
+  assert.deepEqual(common.submoduleList(path.join(root, 'nothing-here')).paths, []);
   // Their placeholders, for the host guard: a .git in a folder that has none, else the top missing folder.
   fs.mkdirSync(path.join(root, 'vendor', 'lib'), { recursive: true });
   const places = common.placeholderPaths(root, { lstat: fs.lstatSync, submodules: ['vendor/lib', 'b', 'gone/deep/x'] }).map((p) => path.relative(root, p));
   assert.deepEqual(places, ['.git', '.scalemax', path.join('vendor', 'lib', '.git'), path.join('b', '.git'), 'gone']);
 });
 
-test('round 3 / 2: a Git worktree folder is told apart: absolute or outside gitdir, also nested', (t) => {
+test('round 3 / 2, round 4 / B: a Git worktree folder is told apart by its top-level .git only', (t) => {
   const fs = require('node:fs');
   const os = require('node:os');
   const path = require('node:path');
@@ -177,7 +182,8 @@ test('round 3 / 2: a Git worktree folder is told apart: absolute or outside gitd
   assert.equal(common.worktreeFolder(make({}), io), false);
   const nested = make({ '.git': null, 'wt/.git': 'gitdir: /elsewhere/.git/worktrees/wt\n' });
   assert.equal(common.worktreeFolder(nested, io), false, 'the top alone');
-  assert.equal(common.worktreeFolder(nested, { ...io, scan: { entries: [{ path: path.join(nested, '.git'), type: 'dir' }, { path: path.join(nested, 'wt', '.git'), type: 'file' }] } }), true, 'with the folder\'s search');
+  // Round 4: a nested .git file never decides it, whatever a search found.
+  assert.equal(common.worktreeFolder(nested, { ...io, scan: { entries: [{ path: path.join(nested, '.git'), type: 'dir' }, { path: path.join(nested, 'wt', '.git'), type: 'file' }] } }), false, 'not with the folder\'s search either');
   assert.notEqual(common.taskTag('task-a'), common.taskTag('task-b'));
   assert.match(common.taskTag('task-a'), /^[0-9a-f]{12}$/);
   assert.equal(common.taskTag(''), 'none');

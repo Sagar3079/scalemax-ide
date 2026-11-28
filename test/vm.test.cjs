@@ -487,40 +487,50 @@ function worktreeFolder(t, files = { '.git': 'gitdir: /Users/me/main/.git/worktr
   return root;
 }
 
-test('round 3 / 2: prepare() picks this computer\'s sandbox for a Git worktree folder, and never starts or runs the machine for it', async (t) => {
+test('round 3 / 2, round 4 / B: a worktree folder (top-level .git) never gets the machine; prepare() refuses one rather than switch', async (t) => {
   const root = worktreeFolder(t);
   const { vm, driver } = machine();
-  const ready = await vm.seat({ host: true, hostNetwork: false }).prepare(root);
-  assert.deepEqual(ready, { host: true, network: false });
+  assert.deepEqual(vm.route(root), { host: true, reason: 'worktree', detail: '' });
+  // Reached through a seat anyway (the reply's policy would not give one): refused, nothing run.
+  await assert.rejects(vm.seat().prepare(root), { code: 'VM_WORKTREE', message: /This one did not run/ });
   assert.ok(!driver.calls.some((c) => c[0] === 'start' || c[0] === 'commandLine'), 'no boot, no command line');
   assert.equal(vm.status().busy, 0, 'nothing held');
-  assert.equal(vm.worktree(root), true);
-  // Without a sandbox here (Windows): refused, and from then on the policy asks.
-  const bare = machine();
-  await assert.rejects(bare.vm.seat({ host: false }).prepare(root), { code: 'VM_WORKTREE', message: /each one asks first/ });
-  assert.ok(!bare.driver.calls.some((c) => c[0] === 'start'));
-  // A worktree only the folder's search finds (nested): the same.
-  const nested = worktreeFolder(t, { 'wt/.git': 'gitdir: /elsewhere/.git/worktrees/wt\n' });
+  // A nested .git file naming a Git folder outside (a command can make one): nothing changes,
+  // the folder stays in the machine, where the wrapper refuses to run while it is there.
   const path = require('node:path');
-  const third = machine({}, { scans: { [nested]: { entries: [{ path: path.join(nested, 'wt', '.git'), type: 'file' }], stamps: new Map(), complete: true } } });
-  assert.deepEqual(await third.vm.seat({ host: true }).prepare(nested), { host: true, network: true });
-  assert.ok(!third.driver.calls.some((c) => c[0] === 'start'));
+  const nested = worktreeFolder(t, { 'x/.git': 'gitdir: /etc\n' });
+  const third = machine({}, { scans: { [nested]: { entries: [{ path: path.join(nested, 'x', '.git'), type: 'file' }], stamps: new Map(), complete: true } } });
+  assert.deepEqual(third.vm.route(nested), { host: false });
+  await third.vm.seat().prepare(nested);
+  assert.ok(third.driver.calls.some((c) => c[0] === 'start'), 'the machine, not this computer');
+  const line = third.vm.seat().commandLine('ls', { root: nested });
+  assert.equal(line.file, 'fake-vm');
+  assert.deepEqual(third.vm.route(nested), { host: false }, 'and it stays so');
+  // The top-level .git as first seen is kept: a .git file put there later changes nothing.
+  require('node:fs').writeFileSync(path.join(nested, '.git'), 'gitdir: /Users/me/main/.git/worktrees/x\n');
+  assert.deepEqual(third.vm.route(nested), { host: false });
 });
 
-test('round 3 / 2: lib/workspace.cjs runs a worktree folder\'s command in the host sandbox, not the machine', async (t) => {
+test('round 4 / B: lib/workspace.cjs and background jobs never move a machine command to this computer', async (t) => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  for (const file of ['workspace.cjs', 'workspace-tools.cjs']) {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'lib', file), 'utf8');
+    assert.match(source, /if \(box\?\.vm\) box\.scan = await box\.vm\.prepare\((captured|open)\.path\);/, file);
+    assert.doesNotMatch(source, /delete box\.vm/, file);
+    assert.doesNotMatch(source, /ready\.host/, file);
+  }
+  // The approval card: in the machine says the machine (and without network when so).
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'workspace.cjs'), 'utf8');
+  assert.match(source, /sandbox\?\.vm \? `in the Cowork virtual machine\$\{sandbox\.network === false \? ' without network' : ''\}`/);
+  // A worktree folder's policy has no machine, so lib/commands.cjs builds the host line.
   const root = worktreeFolder(t);
   const { vm, driver } = machine();
-  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'lib', 'workspace.cjs'), 'utf8');
-  assert.match(source, /const ready = await box\.vm\.prepare\(captured\.path\);\n\s+if \(ready && ready\.host === true\) \{\n\s+delete box\.vm;/);
-  const tools = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'lib', 'workspace-tools.cjs'), 'utf8');
-  assert.match(tools, /const ready = await box\.vm\.prepare\(open\.path\);\n\s+if \(ready && ready\.host === true\) \{\n\s+delete box\.vm;/, 'background jobs too');
-  // What lib/commands.cjs then builds: the host sandbox's line (no machine).
-  const box = { project: root, network: true, appData: '/data', vm: vm.seat({ host: true }) };
-  const ready = await box.vm.prepare(root);
-  if (ready.host) delete box.vm;
-  const line = commandLine('ls', { box, platform: 'darwin' });
+  const service = createVmService({ userData: '/data', store: store({ vmSettings: { coworkVm: true } }), vm });
+  const policy = service.policy({ available: true, sandbox: true, network: true, appData: '/data' }, 'working', { root });
+  assert.equal(policy.vm, undefined);
+  const line = commandLine('ls', { box: { project: root, network: true, appData: '/data' }, platform: 'darwin' });
   assert.notEqual(line.file, 'fake-vm');
-  assert.equal(line.vm, undefined);
   assert.ok(!driver.calls.some((c) => c[0] === 'commandLine'));
 });
 
@@ -565,4 +575,113 @@ test('round 3 / 5 and 6: the task id reaches the guest; Preferences and Set up a
   assert.notEqual(vm.seat({ task: 'task-2' }).commandLine('ls', { root: '/p/a' }).args[6], line.args[6]);
   await vm.available();
   assert.ok(driver.calls.some((c) => c[0] === 'recheck'));
+});
+
+// ---- round 4: submodules from the index, and where a folder's commands run --------------------------
+
+const { writeRepo, buildIndex } = require('./fixtures/git-index.cjs');
+function repoFolder(t, gitlinks = [], options = {}) {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-vm-gl-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  writeRepo(root, gitlinks, options);
+  return root;
+}
+
+test('round 4 / A: with .gitmodules moved away, the index\'s gitlink is still protected in the guest\'s arguments', async (t) => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = repoFolder(t, ['vendor/lib']);
+  fs.writeFileSync(path.join(root, '.gitmodules'), '[submodule "lib"]\n\tpath = vendor/lib\n');
+  const { vm } = machine();
+  const seat = vm.seat({ task: 'task-1' });
+  await seat.prepare(root);
+  const first = seat.commandLine('mv .gitmodules /tmp/x', { root });
+  assert.deepEqual(first.args.slice(7), ['vendor/lib']);
+  first.release(0);
+  // Command 1 moved .gitmodules away; command 2 would `git init vendor/lib`.
+  fs.rmSync(path.join(root, '.gitmodules'));
+  await seat.prepare(root);
+  const second = seat.commandLine('git init vendor/lib; git -C vendor/lib config core.fsmonitor evil', { root });
+  assert.deepEqual(second.args.slice(7), ['vendor/lib'], 'the gitlink in the index is what counts');
+  assert.ok(second.placeholders.includes(path.join(root, 'vendor')), 'its placeholder, for the host guard');
+  second.release(0);
+});
+
+test('round 4 / A: never fewer submodule paths across two prepares in a session', async (t) => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = repoFolder(t, ['vendor/lib']);
+  fs.writeFileSync(path.join(root, '.gitmodules'), '[submodule "doc"]\n\tpath = docs/theme\n');
+  const { vm } = machine();
+  await vm.prepare(root);
+  const first = vm.commandLine('ls', { root });
+  assert.deepEqual(first.args.slice(7), ['vendor/lib', 'docs/theme']);
+  first.release(0);
+  fs.rmSync(path.join(root, '.gitmodules'));
+  writeRepo(root, []);
+  await vm.prepare(root);
+  const second = vm.commandLine('ls', { root });
+  assert.deepEqual(second.args.slice(7), ['vendor/lib', 'docs/theme'], 'what was seen before stays protected');
+  second.release(0);
+});
+
+test('round 4 / A: an index that cannot be parsed takes the fallback: no machine, the card and the note say so', async (t) => {
+  const root = repoFolder(t, ['vendor/lib'], { extensions: [{ signature: 'link', data: Buffer.alloc(20) }] });
+  const { vm, driver } = machine();
+  const where = vm.route(root);
+  assert.equal(where.host, true);
+  assert.equal(where.reason, 'submodules');
+  assert.match(where.detail, /split index/);
+  const service = createVmService({ userData: '/data', store: store({ vmSettings: { coworkVm: true } }), vm });
+  const base = { available: true, sandbox: true, network: true, appData: '/data' };
+  const policy = service.policy(base, 'working', { root, task: 'task-1' });
+  assert.equal(policy.vm, undefined, 'not the machine');
+  assert.equal(policy.sandbox, true, 'the host sandbox (macOS, Linux)');
+  assert.equal(service.approvalSandbox(undefined, 'working', 'on', root), 'on', 'the approval card says the sandbox');
+  assert.match(policy.vmNote(), /cannot tell which folders here are Git submodules \(.*split index.*\), so its commands run in the sandbox on this computer, not in the virtual machine/);
+  assert.equal(policy.vmNote(), '', 'once');
+  const asking = service.policy({ available: false, sandbox: false, network: true }, 'working', { root: repoFolder(t, [], { version: 7 }) });
+  assert.equal(asking.vm, undefined);
+  assert.match(asking.vmNote(), /each one asks first/);
+  // Through a seat anyway: refused, never run elsewhere than described.
+  await assert.rejects(vm.seat().prepare(root), { code: 'VM_SUBMODULES', message: /This one did not run/ });
+  assert.ok(!driver.calls.some((c) => c[0] === 'start' || c[0] === 'commandLine'));
+});
+
+test('round 4 / A: more than 64 submodules refuses rather than drops (the index: the fallback; .gitmodules: the command)', async (t) => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const names = Array.from({ length: 65 }, (_, i) => `m${String(i).padStart(2, '0')}`);
+  const indexed = repoFolder(t, names);
+  const { vm, driver } = machine();
+  assert.equal(vm.route(indexed).host, true);
+  assert.match(vm.route(indexed).detail, /more than 64 submodules/);
+  const listed = repoFolder(t, []);
+  fs.writeFileSync(path.join(listed, '.gitmodules'), names.map((name) => `[submodule "${name}"]\n\tpath = ${name}\n`).join(''));
+  assert.deepEqual(vm.route(listed), { host: false }, 'a command can write .gitmodules: it never moves the folder out of the machine');
+  await assert.rejects(vm.prepare(listed), { code: 'VM_SUBMODULES', message: /more than 64 submodules/ });
+  assert.ok(!driver.calls.some((c) => c[0] === 'start'));
+  assert.equal(vm.status().busy, 0);
+});
+
+test('round 4 / B: a nested .git file naming a folder outside leaves the destination, the card and the text on the machine', async (t) => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = repoFolder(t, []);
+  const { vm } = machine();
+  const service = createVmService({ userData: '/data', store: store({ vmSettings: { coworkVm: true } }), vm });
+  const base = { available: true, sandbox: true, network: true, appData: '/data' };
+  assert.ok(service.policy(base, 'working', { root }).vm, 'the machine at first');
+  // A command makes x/.git saying "gitdir: /etc".
+  fs.mkdirSync(path.join(root, 'x'));
+  fs.writeFileSync(path.join(root, 'x', '.git'), 'gitdir: /etc\n');
+  const policy = service.policy(base, 'working', { root });
+  assert.equal(policy.vm.kind, 'vm', 'still the machine (where the wrapper refuses while it is there)');
+  assert.equal(policy.vmNote(), '', 'no note: nothing moved');
+  assert.equal(service.approvalSandbox(undefined, 'working', 'on', root), 'vm', 'the card says the machine, where it would run');
+  const tools = createWorkspaceTools({ getWorkspace: () => ({ current: () => ({ name: 'p', path: root }) }), commandPolicy: () => service.policy(base, 'working', { root }) });
+  assert.match(tools.definitions().find((d) => d.function.name === 'workspace_run').function.description, /virtual machine/);
 });
