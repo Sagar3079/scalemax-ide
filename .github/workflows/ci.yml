@@ -69,6 +69,24 @@ jobs:
       - run: npm ci
       - name: Build
         run: node build/build.cjs ${{ matrix.target }}
+        # Signing (docs/signing.md). Secrets reach this step only, only on the system that uses
+        # them and never on pull requests; empty ones mean today's ad-hoc / unsigned build.
+        # GitHub masks the values in the log, and build/build.cjs prints variable names only.
+        env:
+          CSC_LINK: ${{ matrix.target == '--mac' && github.event_name != 'pull_request' && secrets.MAC_CERTIFICATE_P12 || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.target == '--mac' && github.event_name != 'pull_request' && secrets.MAC_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_KEY: ${{ matrix.target == '--mac' && github.event_name != 'pull_request' && secrets.APPLE_API_KEY_P8 || '' }}
+          APPLE_API_KEY_ID: ${{ matrix.target == '--mac' && github.event_name != 'pull_request' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ matrix.target == '--mac' && github.event_name != 'pull_request' && secrets.APPLE_API_ISSUER || '' }}
+          AZURE_TENANT_ID: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.AZURE_CLIENT_SECRET || '' }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.AZURE_TRUSTED_SIGNING_ENDPOINT || '' }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.AZURE_TRUSTED_SIGNING_ACCOUNT || '' }}
+          AZURE_TRUSTED_SIGNING_PROFILE: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.AZURE_TRUSTED_SIGNING_PROFILE || '' }}
+          AZURE_TRUSTED_SIGNING_PUBLISHER: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.AZURE_TRUSTED_SIGNING_PUBLISHER || '' }}
+          WIN_CSC_LINK: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.WIN_CERTIFICATE_PFX || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.WIN_CERTIFICATE_PASSWORD || '' }}
       - name: Install and start the Windows app
         if: runner.os == 'Windows'
         shell: pwsh
