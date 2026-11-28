@@ -89,3 +89,24 @@ test('SubagentStop: main\'s hooks run once a subagent finished, and their steps 
   assert.deepEqual({ ...stops[0], text: stops[0].text.trim() }, { requestId: 'chat-t-1', description: 'Find it', kind: 'explore', status: 'done', text: 'Found it in a.js.' });
   assert.ok(result.agent.steps.some((step) => step.tool === 'SubagentStop'));
 });
+
+test('fix 8: a plugin hook gets its folder in SCALEMAX_PLUGIN_ROOT and CLAUDE_PLUGIN_ROOT', async () => {
+  const envs = [];
+  const spawnImpl = (command, args, options) => {
+    envs.push(options.env);
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdin = { on() {}, end() {} };
+    setImmediate(() => child.emit('close', 0, null));
+    return child;
+  };
+  const hooks = createHookSet({ hooks: [
+    { event: 'Stop', matcher: '', command: 'a', timeout: 5, pluginRoot: '/plugins/acme' },
+    { event: 'Stop', matcher: '', command: 'b', timeout: 5 },
+  ], cwd: '/', env: { PATH: '/bin' }, spawnImpl, platform: 'linux' });
+  await hooks.run('Stop', { text: '' });
+  assert.equal(envs[0].SCALEMAX_PLUGIN_ROOT, '/plugins/acme');
+  assert.equal(envs[0].CLAUDE_PLUGIN_ROOT, '/plugins/acme');
+  assert.equal(envs[1].SCALEMAX_PLUGIN_ROOT, undefined);
+});

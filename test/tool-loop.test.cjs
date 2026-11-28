@@ -1403,20 +1403,26 @@ test('hooks: a PostToolUse note joins the tool result, and its step follows the 
   assert.equal(result.toolCalls[0].preview, 'ok:echo', 'the summary shows the tool\'s own result');
 });
 
-test('hooks: a failed call runs PostToolUse, then PostToolUseFailure, and both notes join the error', async () => {
+test('hooks: a failed call runs PostToolUseFailure, not PostToolUse; a call that throws counts as failed', async () => {
   const provider = fakeProvider([toolReply([toolCall('c1', 'mcp_fake_echo', '{}')]), textReply('done')]);
   const mcp = fakeMcp({ results: { echo: () => ({ isError: true, text: 'disk full', contentTypes: ['text'] }) } });
-  const hooks = fakeHooks({ PostToolUse: () => ({ note: 'seen' }), PostToolUseFailure: () => ({ note: 'Try a smaller file.' }) });
+  const hooks = fakeHooks({ PostToolUse: () => ({ note: 'never' }), PostToolUseFailure: () => ({ note: 'Try a smaller file.' }) });
   const result = await createToolLoop({ provider, mcp }).send({ ...INPUT }, { ...BYPASS, hooks });
-  assert.deepEqual(hooks.runs.map((run) => run.event), ['PostToolUse', 'PostToolUseFailure']);
-  assert.deepEqual(hooks.runs[1].details, { name: 'mcp_fake_echo', serverId: 'fake', toolName: 'echo', input: {}, ok: false, output: 'disk full' });
-  assert.equal(toolMessages(provider.calls.complete[1])[0].content,
-    'Error: disk full\n\n[Note from a PostToolUse hook the user set up: seen]\n\n[Note from a PostToolUseFailure hook the user set up: Try a smaller file.]');
-  assert.deepEqual(result.steps.map((step) => step.server), ['fake', 'Hooks', 'Hooks']);
-  // A call that worked runs no PostToolUseFailure hook.
-  const ok = fakeHooks({ PostToolUseFailure: () => ({ note: 'never' }) });
+  assert.deepEqual(hooks.runs.map((run) => run.event), ['PostToolUseFailure']);
+  assert.deepEqual(hooks.runs[0].details, { name: 'mcp_fake_echo', serverId: 'fake', toolName: 'echo', input: {}, ok: false, output: 'disk full' });
+  assert.equal(toolMessages(provider.calls.complete[1])[0].content, 'Error: disk full\n\n[Note from a PostToolUseFailure hook the user set up: Try a smaller file.]');
+  assert.deepEqual(result.steps.map((step) => step.server), ['fake', 'Hooks']);
+  // A tool that throws (as most built-in tools fail) reaches the hook with the same error text.
+  const thrower = fakeMcp({ results: { echo: () => { throw new Error('No such file: a.txt'); } } });
+  const thrown = fakeHooks({ PostToolUse: () => ({ note: 'never' }), PostToolUseFailure: () => ({ note: 'Look first.' }) });
+  const throwing = fakeProvider([toolReply([toolCall('c1', 'mcp_fake_echo', '{}')]), textReply('done')]);
+  await createToolLoop({ provider: throwing, mcp: thrower }).send({ ...INPUT }, { ...BYPASS, hooks: thrown });
+  assert.deepEqual(thrown.runs.map((run) => [run.event, run.details.ok, run.details.output]), [['PostToolUseFailure', false, 'No such file: a.txt']]);
+  assert.equal(toolMessages(throwing.calls.complete[1])[0].content, 'Error: No such file: a.txt\n\n[Note from a PostToolUseFailure hook the user set up: Look first.]');
+  // A call that worked runs PostToolUse only.
+  const ok = fakeHooks({ PostToolUse: () => ({}), PostToolUseFailure: () => ({ note: 'never' }) });
   await createToolLoop({ provider: fakeProvider([toolReply([toolCall('c1', 'mcp_fake_echo', '{}')]), textReply('done')]), mcp: fakeMcp() }).send({ ...INPUT }, { ...BYPASS, hooks: ok });
-  assert.equal(ok.runs.length, 0);
+  assert.deepEqual(ok.runs.map((run) => run.event), ['PostToolUse']);
 });
 
 test('hooks: Stop runs once the reply finished, with its answer; Stop pressed then ends the hooks', async () => {
