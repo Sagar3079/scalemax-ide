@@ -34,7 +34,7 @@ globalThis.document = {
 const { default: app } = await import('../src/app.js');
 const { renderLimitNote, CONTINUE_PROMPT } = await import('../src/reply-ui.js');
 const { normalizeLimit, limitText, normalizeSettings } = await import('../src/domain.mjs');
-const { adoptReply, finishAdopted, detachReplies, detachableReplies, bindBackgroundReplies } = await import('../src/background-ui.js');
+const { adoptReply, finishAdopted, detachReplies, detachableReplies, bindBackgroundReplies, agreeToDetach, takeRepliesBack } = await import('../src/background-ui.js');
 const { bindLongTaskSettings, renderLongTaskSettings, longTaskHours } = await import('../src/long-tasks-ui.js');
 const { mergeRun } = await import('../src/scheduler.js');
 
@@ -232,6 +232,88 @@ test('a scheduled task\'s first run streams into a task made for it, removed aga
   finishAdopted(app, 'automation-a1-7');
   mergeRun(app.tasks, { runId: 'automation-a1-7', task: { id: 'task-new', title: 'Scheduled task · Digest', automationId: 'a1', createdAt: 1, updatedAt: 2 }, messages: [{ role: 'user', text: 'Go', time: 1, run: 'automation-a1-7' }] });
   assert.equal(made.placeholder, undefined, 'it holds the run now');
+});
+
+// ---- Fix round 3: the close sequence, seen from the window -----------------------------------
+function deferred() {
+  let resolve;
+  const promise = new Promise((ok) => { resolve = ok; });
+  return { promise, resolve };
+}
+const assistantCopies = (task) => task.messages.filter((message) => message.role === 'assistant').length;
+// main saves a reply it kept working: its message arrives through the run merge.
+const mainSaves = (task, requestId) => mergeRun(app.tasks, {
+  runId: requestId, chat: true, task: { id: task.id, title: task.title, createdAt: 0, updatedAt: 9 },
+  messages: [{ role: 'assistant', text: 'Finished in the background.', time: 9, run: requestId }],
+});
+
+test('closing: the window agrees, and its close prompt and unload save run before main\'s answer arrives', async () => {
+  const sent = deferred();
+  const { task } = setup({ send: () => sent.promise });
+  input.value = 'A long job';
+  const sending = app.handleSend();
+  await new Promise((resolve) => setImmediate(resolve));
+  const reply = app.currentReply();
+  assert.ok(reply?.sent);
+  assert.equal(app.holdsUnload(), true, 'a reply of this window holds a reload back');
+  // Main asks; the window agrees, and main's answer has not arrived yet.
+  const answer = deferred();
+  const agreeing = agreeToDetach(app, { detached: () => answer.promise }, { token: 't', requestIds: [reply.requestId] });
+  assert.equal(app.holdsUnload(), false, 'no "reply is still running" prompt for a kept reply');
+  app.persistNow = () => {};
+  app.keepRunningReplies();
+  assert.equal(assistantCopies(task), 0, 'the window saves nothing for it on unload');
+  answer.resolve({ ok: true, data: { detached: [reply.requestId] } });
+  await agreeing;
+  mainSaves(task, reply.requestId);
+  sent.resolve({ ok: true, data: { text: 'Finished in the background.', savedByMain: true } });
+  await sending;
+  assert.equal(assistantCopies(task), 1, 'exactly one copy');
+});
+
+test('closing: main\'s answer never arrives or keeps nothing, and the window saves the reply once', async () => {
+  const sent = deferred();
+  const { task } = setup({ send: () => sent.promise });
+  input.value = 'A long job';
+  const sending = app.handleSend();
+  await new Promise((resolve) => setImmediate(resolve));
+  const reply = app.currentReply();
+  await agreeToDetach(app, { detached: async () => { throw new Error('no answer'); } }, { token: 't', requestIds: [reply.requestId] });
+  assert.equal(reply.detached, undefined, 'taken back: main did not keep it');
+  assert.equal(app.holdsUnload(), true);
+  // Main never detached it, so its answer is not marked: the window saves it.
+  sent.resolve({ ok: true, data: { text: 'Done here.' } });
+  await sending;
+  assert.equal(assistantCopies(task), 1);
+});
+
+test('closing is cancelled after the window let go: the reply comes back once and is saved once', async () => {
+  const sent = deferred();
+  const { task } = setup({ send: () => sent.promise });
+  input.value = 'A long job';
+  const sending = app.handleSend();
+  await new Promise((resolve) => setImmediate(resolve));
+  const reply = app.currentReply();
+  await agreeToDetach(app, { detached: async () => ({ ok: true, data: { detached: [reply.requestId] } }) }, { token: 't', requestIds: [reply.requestId] });
+  assert.equal(app.holdsUnload(), false);
+  // The unsaved-tabs prompt was cancelled: main hands the replies back (background:undetach).
+  assert.equal(takeRepliesBack(app), 1);
+  assert.equal(takeRepliesBack(app), 0, 'exactly once');
+  assert.equal(app.holdsUnload(), true);
+  sent.resolve({ ok: true, data: { text: 'Done here.' } });
+  await sending;
+  assert.equal(assistantCopies(task), 1);
+});
+
+test('if both sides ever save a reply, its run id makes them one copy', () => {
+  const { task } = setup();
+  const reply = app.beginReply(task.id, 'chat-task-1-77');
+  reply.sent = true;
+  app.persistNow = () => {};
+  app.keepRunningReplies();
+  assert.equal(task.messages.at(-1).run, 'chat-task-1-77', 'the unload copy has main\'s run id');
+  mainSaves(task, 'chat-task-1-77');
+  assert.equal(assistantCopies(task), 1);
 });
 
 // A live reply ticks once a second (app.beginReply); the tests end it so the process can exit.

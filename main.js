@@ -1566,11 +1566,16 @@ const backgroundChannels = {
   // The window let go of the replies it was asked about (background:detach).
   'background:detached': (event, input) => {
     const token = typeof input?.token === 'string' ? input.token : '';
+    const ids = Array.isArray(input?.requestIds) ? input.requestIds.filter((id) => typeof id === 'string').slice(0, 64) : [];
     const ask = detachAsks.get(token);
-    if (!ask || ask.contentsId !== event.sender.id) return { accepted: false, detached: [] };
-    // Detached here, in the same turn as the answer: from now on main saves them, and the window
-    // marks exactly these (its answer's `detached`).
-    const detached = backgroundReplies.finishDetach(Array.isArray(input.requestIds) ? input.requestIds.filter((id) => typeof id === 'string').slice(0, 64) : [], event.sender.id);
+    // The window let go of these before it answered (src/background-ui.js agreeToDetach): from
+    // now on main saves them. Detached here, in the same turn as the answer, and the window keeps
+    // exactly these let go of. An answer after main stopped waiting still counts for the replies
+    // still running and still shown there, so a reply the window let go of is never nobody's.
+    if (!ask || ask.contentsId !== event.sender.id) {
+      return { accepted: true, detached: backgroundReplies.detach(ids, event.sender.id) };
+    }
+    const detached = backgroundReplies.finishDetach(ids, event.sender.id);
     ask.resolve(detached);
     return { accepted: true, detached };
   },

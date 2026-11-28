@@ -99,6 +99,39 @@ export function detachReplies(app, requestIds) {
   return ids;
 }
 
+/**
+ * Main asks to keep these replies working when the window closes. They are let go of at once,
+ * before the answer goes out: from this moment the window's own close prompt and its save on
+ * unload leave them to main (main closes the window only once it has this answer). Main answers
+ * which it detached; one it did not (it ended meanwhile, or the answer came too late) comes back.
+ */
+export async function agreeToDetach(app, api, ask) {
+  const ids = detachReplies(app, detachableReplies(app, ask?.requestIds));
+  let answer = null;
+  try {
+    answer = await api.detached?.({ token: ask?.token, requestIds: ids });
+  } catch {
+    answer = null;
+  }
+  const kept = answer?.ok && Array.isArray(answer.data?.detached) ? new Set(answer.data.detached) : new Set();
+  for (const id of ids) {
+    const reply = app.replyFor(id);
+    if (reply && !kept.has(id)) delete reply.detached;
+  }
+  return [...kept];
+}
+
+/** The close was cancelled (unsaved editor tabs): every reply let go of is the window's again. */
+export function takeRepliesBack(app) {
+  let count = 0;
+  for (const reply of app.replies.values()) {
+    if (!reply.detached) continue;
+    delete reply.detached;
+    count += 1;
+  }
+  return count;
+}
+
 export function bindBackgroundReplies(app) {
   const api = bridge();
   if (!api?.attach) return Promise.resolve();
@@ -110,15 +143,8 @@ export function bindBackgroundReplies(app) {
     if (!attaching || !event || typeof event.requestId !== 'string' || app.replyFor(event.requestId)) return;
     if (buffered.length < MAX_BUFFERED) buffered.push(event);
   });
-  api.onDetach?.((ask) => {
-    const ids = detachableReplies(app, ask?.requestIds);
-    void Promise.resolve(api.detached?.({ token: ask?.token, requestIds: ids }))
-      .then((answer) => { if (answer?.ok && Array.isArray(answer.data?.detached)) detachReplies(app, answer.data.detached); })
-      .catch(() => {});
-  });
-  api.onUndetach?.(() => {
-    for (const reply of app.replies.values()) delete reply.detached;
-  });
+  api.onDetach?.((ask) => agreeToDetach(app, api, ask));
+  api.onUndetach?.(() => takeRepliesBack(app));
   api.onFinished?.((event) => finishAdopted(app, event?.requestId));
   api.onStarted?.((event) => adoptReply(app, { ...event, kind: 'automation', events: [], seq: 0 }));
   api.onFocus?.((event) => {

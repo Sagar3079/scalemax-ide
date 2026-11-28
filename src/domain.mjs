@@ -1611,3 +1611,9 @@ export function limitText(limit) {
   const hours = value.hours >= 1 ? `${value.hours} hour${value.hours === 1 ? '' : 's'}` : `${Math.max(1, Math.round(value.hours * 60))} minutes`;
   return `This reply stopped at its time limit (${hours}).`;
 }
+
+/** The note under a reply that left pictures out to stay within the limits ('' when none; the same words as lib/background.cjs). */
+export function picturesNotice(count) {
+  if (!Number.isSafeInteger(count) || count < 1) return '';
+  return `${count === 1 ? '1 picture' : `${count} pictures`} from this conversation ${count === 1 ? 'was' : 'were'} not sent again in this reply, to keep the request within the model's limits.`;
+}

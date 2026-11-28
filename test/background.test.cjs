@@ -374,3 +374,14 @@ test('"Quit anyway?" only on the first quit attempt, with no window, never once 
   registry.clear();
   assert.equal(registry.releasedCount(), 0);
 });
+
+test('a reply that left pictures out says so under it, in main\'s copy and the window\'s', async () => {
+  const registry = createBackgroundReplies();
+  const entry = registry.begin('chat-t-9', {});
+  assert.equal(registry.message(entry, { result: { text: 'x', picturesLeftOut: 2 } }).notice,
+    '2 pictures from this conversation were not sent again in this reply, to keep the request within the model\'s limits.');
+  const { picturesNotice } = await import('../src/domain.mjs');
+  const { picturesNotice: mainNotice } = require('../lib/background.cjs');
+  assert.equal(picturesNotice(1), mainNotice(1));
+  assert.equal(picturesNotice(0), '');
+});

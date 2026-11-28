@@ -429,6 +429,7 @@ test('pictures the request cannot carry are left out, oldest first, before any s
   assert.equal(last.content[1].type, 'text', 'the oldest picture went first');
   assert.match(last.content[1].text, /picture the user attached here is not sent again/);
   assert.equal(last.content[2].type, 'image_url', 'the newer one still fits');
+  assert.equal(result.picturesLeftOut, 1, 'the user is told too (a notice under the reply)');
   assert.ok(model.requests.every((sent) => Buffer.byteLength(JSON.stringify(sent.messages)) < 3.6 * 1024 * 1024));
   assert.deepEqual(input.messages[0], original, 'the caller\'s message is not changed');
 });

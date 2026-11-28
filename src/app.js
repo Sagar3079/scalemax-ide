@@ -7,7 +7,7 @@ import {
   normalizeTodos, normalizeMessageImages, openTodos,
   automaticCompactionPlan, compactionBoundary, compactionMessages, compactionInput, taskMetrics, taskMetricsLabel, metricsLabel, formatUsd, COMPACTION_TAIL_MESSAGES,
   INTERRUPTIONS, normalizeChanges, DEFAULT_SETTINGS, normalizeElapsed, durationText, contextShareLabel, taskContextShare,
-  retryableReply, plainPreview, taskTitleParts, metricCalls, normalizeLimit,
+  retryableReply, plainPreview, taskTitleParts, metricCalls, normalizeLimit, picturesNotice,
 } from './domain.mjs';
 import {
   createReply, applyProgress, patchReply, renderLiveReply, tickReply, partialReply, renderMessageSteps, renderTodoList,
@@ -345,10 +345,7 @@ const app = {
     // before one) is still working, is held back; main then asks whether to discard them
     // (will-prevent-unload in main.js).
     window.addEventListener('beforeunload', (event) => {
-      const dirty = this.workspace?.dirty || (Array.isArray(this.workspace?.tabs) && this.workspace.tabs.some((tab) => tab.dirty));
-      // Replies that work on in the background (src/background-ui.js) do not hold the close back.
-      const working = [...this.replies.values()].some((reply) => !reply.detached && !reply.mainOwned);
-      if (!dirty && !working && !this.compactingTasks.size) return;
+      if (!this.holdsUnload()) return;
       event.preventDefault();
       event.returnValue = '';
     });
@@ -2852,6 +2849,8 @@ const app = {
     if (media.length) message.media = media;
     if (typeof extra.mediaRequest === 'string' && extra.mediaRequest) message.mediaRequest = extra.mediaRequest.slice(0, 300);
     if (typeof extra.notice === 'string' && extra.notice.trim()) message.notice = extra.notice.trim().slice(0, 300);
+    // The request id of a reply main may save too (lib/background.cjs): one copy is kept.
+    if (role === 'assistant' && typeof extra.run === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(extra.run)) message.run = extra.run;
     task.messages.push(message);
     this.updateTask(task, message.time);
     if (this.currentTaskId === taskId) {
@@ -3083,6 +3082,17 @@ const app = {
     return sent;
   },
 
+  /**
+   * Whether leaving the page is held back (main then asks "Leave anyway?"): unsaved editor tabs,
+   * a compaction, or a reply still running here. A reply kept working in the background (the
+   * window let go of it, src/background-ui.js) or one main runs never holds it back.
+   */
+  holdsUnload() {
+    const dirty = this.workspace?.dirty || (Array.isArray(this.workspace?.tabs) && this.workspace.tabs.some((tab) => tab.dirty));
+    const working = [...this.replies.values()].some((reply) => !reply.detached && !reply.mainOwned);
+    return Boolean(dirty || working || this.compactingTasks.size);
+  },
+
   /** Whether a model is connected, so a message gets a real reply. */
   canReply() {
     return Boolean(this.getProviderBridge()?.send && this.provider?.configured);
@@ -3299,7 +3309,7 @@ const app = {
       ...(thinking ? { thinkingMs } : {}),
       ...(notes ? {
         notice: `Created ${notesPath}: project notes ScaleMax reads in every chat in this folder. Edit them any time, or type /init to have ScaleMax rewrite them.`,
-      } : {}),
+      } : picturesNotice(result.data.picturesLeftOut) ? { notice: picturesNotice(result.data.picturesLeftOut) } : {}),
     });
     // The model changed files or ran a command in the folder that is open (or main created the
     // notes): reload the tree, Git status and the open tabs of what changed.
@@ -3378,6 +3388,8 @@ const app = {
       this.appendMessage('assistant', partial.text, taskId, {
         steps: partial.steps, reasoning: partial.reasoning, changes: partial.changes, todos: partial.todos,
         interrupted: 'closed',
+        // The id main would save it under: if main ever saves it too, the run merge keeps one.
+        run: reply.requestId,
         notice: partial.text ? 'The window was closed or reloaded before the reply was finished.'
           : 'The window was closed or reloaded before an answer was written.',
       });
