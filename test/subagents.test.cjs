@@ -605,3 +605,20 @@ test('the provider gives a subagent its kind\'s model on the reply\'s snapshot, 
   await provider.clear();
   await assert.rejects(provider.complete({ requestId: 'agent-2', messages: [{ role: 'user', content: 'hi' }] }, { snapshot: other }), { code: 'PROVIDER_CHANGED' });
 });
+
+test('a subagent ends within the reply\'s own time limit, and answers instead of being cut off', { timeout: 5000 }, async () => {
+  const slow = (reply) => () => new Promise((resolve) => setTimeout(() => resolve(structuredClone(reply)), 40));
+  const provider = fakeProvider({
+    parent: [toolReply([agentCall('a1', 'Keep going', 'Keep going.')]), textReply('done')],
+    agents: {
+      'Keep going.': [(request) => (request.tools.length ? slow(toolReply([toolCall(`c${request.messages.length}`, 'workspace_read')]))() : textReply('Here is what I found so far.'))],
+    },
+  });
+  // Many rounds allowed: only the time limit can end it within the test's 5 seconds.
+  const { loop } = setup({ provider, options: { maxRounds: 1000 } });
+  // The reply has 100 ms left: its subagent (otherwise 2 hours) gets that, and ends gracefully.
+  const result = await loop.send({ ...INPUT }, { permission: 'bypass', maxDurationMs: 100 });
+  const [answer] = toolMessages(provider.calls.complete.find((request) => request.requestId === PARENT && toolMessages(request).length)).map((message) => message.content);
+  assert.match(answer, /^Here is what I found so far\./);
+  assert.ok(result.text);
+});
