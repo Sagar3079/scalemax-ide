@@ -467,3 +467,41 @@ test('main\'s complete copy replaces the window\'s cut-off copy of the same repl
   assert.deepEqual(automations.state().runs, []);
   assert.equal(automations.keepReply('task-1', whole), null, 'saved once');
 });
+
+// ---- Fix round 4: a cancelled close always hands the reply back ------------------------------
+test('a hand-back confirmation counts only from its window, for replies being handed back, once', () => {
+  const registry = createBackgroundReplies();
+  const owner = contents(1);
+  const a = registry.begin('chat-a-1', { owner });
+  const b = registry.begin('chat-b-2', { owner });
+  const never = registry.begin('chat-c-3', { owner });
+  registry.beginDetach(['chat-a-1', 'chat-b-2'], 1);
+  // The window did not answer in time: main keeps both.
+  registry.finishDetach([], 1, { timedOut: true });
+  assert.deepEqual(registry.handBack(1), ['chat-a-1', 'chat-b-2'], 'a reply never asked about is not handed back');
+  assert.deepEqual(registry.retaken(['chat-a-1', 'chat-b-2'], 2), [], 'another window cannot take them');
+  assert.deepEqual(registry.retaken(['chat-c-3'], 1), [], 'not being handed back');
+  assert.equal(never.detached, false);
+  assert.deepEqual(registry.retaken(['chat-a-1'], 1), ['chat-a-1']);
+  assert.deepEqual(registry.retaken(['chat-a-1'], 1), [], 'once');
+  // The window's again: a close now stops it, a reload too; b stays main's.
+  assert.equal(registry.claimSave(a), false);
+  assert.deepEqual(registry.windowGone(1).map((entry) => entry.requestId), ['chat-b-2']);
+  assert.equal(registry.stopsWith('chat-a-1', 1), true);
+  assert.equal(registry.stopsWith('chat-b-2', 1), false);
+  assert.equal(registry.claimSave(b), true);
+});
+
+test('a second close supersedes a hand-back still in flight: its late confirmation is ignored', () => {
+  const registry = createBackgroundReplies();
+  const entry = registry.begin('chat-a-1', { owner: contents(1) });
+  registry.beginDetach(['chat-a-1'], 1);
+  registry.finishDetach(['chat-a-1'], 1);
+  registry.handBack(1);
+  // Close again before the window's confirmation of the cancelled close reaches main.
+  registry.beginDetach(['chat-a-1'], 1);
+  assert.deepEqual(registry.retaken(['chat-a-1'], 1), []);
+  registry.finishDetach(['chat-a-1'], 1);
+  assert.equal(entry.detached, true);
+  assert.equal(registry.release(1).length, 1, 'main keeps it as the window closes');
+});

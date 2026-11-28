@@ -104,9 +104,15 @@ export function detachReplies(app, requestIds) {
  * before the answer goes out: from this moment the window's own close prompt and its save on
  * unload leave them to main (main closes the window only once it has this answer). Main answers
  * which it detached; one it did not (it ended meanwhile, or the answer came too late) comes back.
+ * Each agreement is numbered (`detachEpoch`), so an older hand-back answer arriving after it
+ * (Close, Cancel, Close again within one round trip) does not take the reply back again.
  */
 export async function agreeToDetach(app, api, ask) {
   const ids = detachReplies(app, detachableReplies(app, ask?.requestIds));
+  for (const id of ids) {
+    const reply = app.replyFor(id);
+    if (reply) reply.detachEpoch = (reply.detachEpoch || 0) + 1;
+  }
   let answer = null;
   try {
     answer = await api.detached?.({ token: ask?.token, requestIds: ids });
@@ -123,22 +129,28 @@ export async function agreeToDetach(app, api, ask) {
 
 /**
  * The close was cancelled (unsaved editor tabs): the replies main hands back are the window's
- * again, once it has told main so (main saves them until then). Returns the ids taken back.
+ * again, once it has told main so (main saves them until then). Every handed-back reply this
+ * window holds is confirmed, also one it never let go of (main stopped waiting for its answer and
+ * kept it anyway): otherwise main would keep it for good, and "Stop and close" or a reload would
+ * leave it running. Returns the ids main gave back.
  */
 export async function takeRepliesBack(app, api, requestIds = null) {
   const wanted = Array.isArray(requestIds) ? new Set(requestIds) : null;
-  const ids = [...app.replies.values()].filter((reply) => reply.detached && (!wanted || wanted.has(reply.requestId))).map((reply) => reply.requestId);
-  if (!ids.length) return [];
+  const held = [...app.replies.values()].filter((reply) => reply.kind === 'chat' && !reply.mainOwned
+    && (wanted ? wanted.has(reply.requestId) : reply.detached));
+  if (!held.length) return [];
+  // The agreement each was under when it was handed back: a newer one (a second close) wins.
+  const epochs = new Map(held.map((reply) => [reply.requestId, reply.detachEpoch || 0]));
   let answer = null;
   try {
-    answer = await api?.retaken?.({ requestIds: ids });
+    answer = await api?.retaken?.({ requestIds: [...epochs.keys()] });
   } catch {
     answer = null;
   }
-  const back = answer?.ok && Array.isArray(answer.data?.retaken) ? answer.data.retaken : [];
+  const back = answer?.ok && Array.isArray(answer.data?.retaken) ? answer.data.retaken.filter((id) => epochs.has(id)) : [];
   for (const id of back) {
     const reply = app.replyFor(id);
-    if (reply) delete reply.detached;
+    if (reply && (reply.detachEpoch || 0) === epochs.get(id)) delete reply.detached;
   }
   return back;
 }

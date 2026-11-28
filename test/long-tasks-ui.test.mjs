@@ -298,7 +298,9 @@ test('closing is cancelled after the window let go: the reply comes back once an
   assert.equal(app.holdsUnload(), false);
   // The unsaved-tabs prompt was cancelled: main hands the replies back (background:undetach),
   // and they are the window's once main has heard it took them.
-  const retaken = { retaken: async ({ requestIds }) => ({ ok: true, data: { retaken: requestIds } }) };
+  // Main gives a reply back once (lib/background.cjs retaken: only while it is being handed back).
+  const handedBack = new Set([reply.requestId]);
+  const retaken = { retaken: async ({ requestIds }) => ({ ok: true, data: { retaken: requestIds.filter((id) => handedBack.delete(id)) } }) };
   assert.deepEqual(await takeRepliesBack(app, retaken, [reply.requestId]), [reply.requestId]);
   assert.deepEqual(await takeRepliesBack(app, retaken, [reply.requestId]), [], 'exactly once');
   assert.equal(app.holdsUnload(), true);
@@ -349,6 +351,196 @@ test('if both sides ever save a reply, its run id makes them one copy', () => {
   assert.equal(task.messages.at(-1).run, 'chat-task-1-77', 'the unload copy has main\'s run id');
   mainSaves(task, 'chat-task-1-77');
   assert.equal(assistantCopies(task), 1);
+});
+
+// ---- Fix round 4: a cancelled close always hands the reply back ------------------------------
+// Main (lib/background.cjs, the registry and runner main.js uses) and this window, joined the way
+// main.js and preload.js join them. The window's provider.send resolves with what main's runner
+// gives back; main's own save arrives through the run merge.
+import { createRequire } from 'node:module';
+const { createBackgroundReplies, createReplyRunner } = createRequire(import.meta.url)('../lib/background.cjs');
+
+// IPC answers that arrive later than main handled the call (released one by one, in order).
+function inFlight() {
+  const queue = [];
+  return {
+    hold: (value) => new Promise((resolve) => queue.push(() => resolve(value))),
+    release: async () => { queue.shift()?.(); await new Promise((resolve) => setImmediate(resolve)); },
+  };
+}
+
+async function mainAndWindow() {
+  const sent = deferred();
+  const { task } = setup({ send: () => sent.promise });
+  input.value = 'A long job';
+  const sending = app.handleSend();
+  await new Promise((resolve) => setImmediate(resolve));
+  const reply = app.currentReply();
+  const id = reply.requestId;
+  const registry = createBackgroundReplies();
+  const owner = { id: 1, send() {}, isDestroyed: () => false };
+  const mainSaved = [];
+  const runner = createReplyRunner({
+    registry,
+    save: (entry, outcome) => {
+      const message = registry.message(entry, { ...outcome, time: 9 });
+      mainSaved.push(message);
+      mergeRun(app.tasks, { runId: id, chat: true, task: { id: task.id, title: task.title, createdAt: 0, updatedAt: 9 }, messages: [message] });
+    },
+  });
+  let finish;
+  let fail;
+  const model = new Promise((ok, no) => { finish = ok; fail = no; });
+  const running = runner.run(id, { owner }, () => model);
+  // `gone`: that window's page no longer exists, so nothing comes back to it.
+  let gone = false;
+  void running.then((data) => ({ ok: true, data }), (error) => ({
+    ok: false, error: { code: error.code, message: error.message, ...(error.savedByMain ? { savedByMain: true } : {}) },
+  })).then((answer) => { if (!gone) sent.resolve(answer); });
+  const answers = inFlight();
+  const main = {
+    // background:detached and background:retaken from window 1 (main.js backgroundChannels).
+    detached: ({ requestIds }) => ({ ok: true, data: { detached: registry.finishDetach(requestIds, 1) } }),
+    retaken: ({ requestIds }) => ({ ok: true, data: { retaken: registry.retaken(requestIds, 1) } }),
+  };
+  // Each call is handled by main at once; its answer reaches the window when released.
+  const delayed = { detached: (input) => answers.hold(main.detached(input)), retaken: (input) => answers.hold(main.retaken(input)) };
+  const immediate = { detached: async (input) => main.detached(input), retaken: async (input) => main.retaken(input) };
+  // main.js stopWindowWork: what a close or a reload of window 1 stops (toolLoop.cancel).
+  const stopWith = () => {
+    if (registry.get(id) && registry.stopsWith(id, 1)) fail(Object.assign(new Error('Provider request was cancelled.'), { code: 'CANCELLED' }));
+  };
+  return {
+    task, id, reply, registry, sending, mainSaved, answers, delayed, immediate,
+    finish: (text) => finish({ text }),
+    windowClosed: () => { registry.release(1); stopWith(); },
+    pageGone: () => { gone = true; },
+    windowReloaded: () => { registry.windowGone(1); stopWith(); },
+  };
+}
+
+// main.js keepWindowReplies (the "Leave anyway?" prompt was cancelled) and the window's answer.
+const cancelClose = (h, api) => takeRepliesBack(app, api, h.registry.handBack(1));
+
+test('round 4: the window never answered, the close is cancelled, then "Stop and close" stops the reply', async () => {
+  for (const ending of ['close', 'reload']) {
+    const h = await mainAndWindow();
+    h.registry.beginDetach([h.id], 1);
+    // Too busy to answer within 3 seconds: main keeps it (the saver of last resort).
+    h.registry.finishDetach([], 1, { timedOut: true });
+    assert.equal(h.registry.detached(h.id), true);
+    // The window never let go, so it holds the close back; the user picks Cancel.
+    assert.equal(app.holdsUnload(), true);
+    assert.deepEqual(await cancelClose(h, h.immediate), [h.id], 'the window confirms it, though it never let go');
+    assert.equal(h.registry.detached(h.id), false, 'the window owns the reply again');
+    // "Stop and close" (or a reload, then "Leave anyway"): the window keeps what it got so far,
+    // and the reply stops as the prompt says.
+    app.persistNow = () => {};
+    app.keepRunningReplies();
+    if (ending === 'close') h.windowClosed();
+    else h.windowReloaded();
+    await h.sending;
+    assert.equal(h.mainSaved.length, 0, `${ending}: main does not keep it running and save it`);
+    assert.equal(assistantCopies(h.task), 1, `${ending}: exactly one copy`);
+    assert.equal(h.task.messages.at(-1).interrupted, 'closed', `${ending}: marked as stopped by the close`);
+  }
+});
+
+test('round 4: a reply that finishes between the cancel and the hand-back confirmation is saved once, complete', async () => {
+  // a. It finishes before main has the window's confirmation: main saves it.
+  let h = await mainAndWindow();
+  h.registry.beginDetach([h.id], 1);
+  h.registry.finishDetach([], 1, { timedOut: true });
+  let main = null;
+  const late = { retaken: (input) => h.answers.hold(null).then(() => { main = h.immediate.retaken(input); return main; }) };
+  const takingBack = cancelClose(h, late);
+  h.finish('All of it.');
+  await h.sending;
+  await h.answers.release();
+  assert.deepEqual(await takingBack, [], 'nothing left to take back');
+  assert.equal(h.mainSaved.length, 1);
+  assert.equal(assistantCopies(h.task), 1);
+  assert.equal(h.task.messages.at(-1).text, 'All of it.');
+  // b. Main has the confirmation, the window not yet its answer: the window saves it.
+  h = await mainAndWindow();
+  h.registry.beginDetach([h.id], 1);
+  h.registry.finishDetach([], 1, { timedOut: true });
+  const confirming = cancelClose(h, h.delayed);
+  h.finish('All of it.');
+  await h.sending;
+  await h.answers.release();
+  assert.deepEqual(await confirming, [h.id]);
+  assert.equal(h.mainSaved.length, 0);
+  assert.equal(assistantCopies(h.task), 1);
+  assert.equal(h.task.messages.at(-1).text, 'All of it.');
+  assert.equal(h.task.messages.at(-1).interrupted, undefined);
+});
+
+test('round 4: Close, Cancel, Close again within one round trip: the second close sees one state', async () => {
+  for (const order of ['retaken first', 'second close first']) {
+    const h = await mainAndWindow();
+    h.registry.beginDetach([h.id], 1);
+    await agreeToDetach(app, h.immediate, { token: 't1', requestIds: [h.id] });
+    assert.equal(h.reply.detached, true);
+    // Cancel: main hands it back; the window's confirmation is on its way.
+    const ids = h.registry.handBack(1);
+    let takingBack;
+    if (order === 'retaken first') {
+      takingBack = takeRepliesBack(app, h.delayed, ids);
+      h.registry.beginDetach([h.id], 1);
+    } else {
+      // Main starts the second close before the confirmation reaches it.
+      h.registry.beginDetach([h.id], 1);
+      takingBack = takeRepliesBack(app, h.delayed, ids);
+    }
+    // The second ask: the window lets go again; both answers arrive afterwards, in order.
+    const agreeing = agreeToDetach(app, h.delayed, { token: 't2', requestIds: [h.id] });
+    await h.answers.release();
+    await h.answers.release();
+    await takingBack;
+    assert.deepEqual(await agreeing, [h.id]);
+    assert.equal(h.registry.detached(h.id), true, `${order}: main keeps it`);
+    assert.equal(h.reply.detached, true, `${order}: the window has let go of it`);
+    assert.equal(app.holdsUnload(), false, `${order}: no "reply is still running" prompt for a kept reply`);
+    app.persistNow = () => {};
+    app.keepRunningReplies();
+    h.windowClosed();
+    h.finish('All of it.');
+    await h.sending;
+    assert.equal(h.mainSaved.length, 1);
+    assert.equal(assistantCopies(h.task), 1, `${order}: exactly one copy`);
+    assert.equal(h.task.messages.at(-1).text, 'All of it.');
+  }
+});
+
+test('round 4: a window reopened while main still holds a reply shows it, and the one copy is main\'s', async () => {
+  const h = await mainAndWindow();
+  h.registry.beginDetach([h.id], 1);
+  h.registry.finishDetach([], 1, { timedOut: true });
+  // The user leaves anyway: the window keeps a cut-off copy, main keeps the reply working.
+  app.persistNow = () => {};
+  app.keepRunningReplies();
+  h.windowClosed();
+  h.pageGone();
+  // A new window opens on the same tasks and attaches.
+  Object.assign(app, { replies: new Map(), leaving: false });
+  const next = { id: 2, send() {}, isDestroyed: () => false };
+  const infos = h.registry.attach(next);
+  assert.deepEqual(infos.map((info) => info.requestId), [h.id]);
+  const shown = adoptReply(app, infos[0]);
+  assert.equal(shown?.mainOwned, true);
+  assert.equal(app.holdsUnload(), false);
+  // A stray hand-back confirmation (another window, a reply not handed back) changes nothing.
+  assert.deepEqual(h.registry.retaken([h.id], 2), []);
+  assert.deepEqual(await takeRepliesBack(app, { retaken: async ({ requestIds }) => ({ ok: true, data: { retaken: h.registry.retaken(requestIds, 2) } }) }, [h.id]), []);
+  assert.equal(h.registry.mainOwned(h.id), true);
+  h.finish('All of it.');
+  await new Promise((resolve) => setImmediate(resolve));
+  finishAdopted(app, h.id);
+  assert.equal(h.mainSaved.length, 1);
+  assert.equal(assistantCopies(h.task), 1, 'one copy');
+  assert.equal(h.task.messages.at(-1).text, 'All of it.');
+  assert.equal(h.task.messages.at(-1).main, true, 'main\'s');
 });
 
 // A live reply ticks once a second (app.beginReply); the tests end it so the process can exit.
