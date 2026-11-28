@@ -633,6 +633,38 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     resolve: (input) => ipcRenderer.invoke('mention:resolve', input)
   },
 
+  /**
+   * Long tasks (lib/background.cjs): replies that keep working while the window is closed. On
+   * close, main asks the window to let go of its running replies (onDetach, answered with
+   * detached); a window that opens attaches to the ones still running and follows them; main
+   * says when one it saved has finished (onFinished), when a scheduled run starts streaming into
+   * a task (onStarted), and which task a clicked notification is about (onFocus).
+   */
+  background: {
+    /** @returns {Promise<{ok: boolean, data?: {replies: Array<{requestId: string, taskId: string, startedAt: number, seq: number, kind: string, events: Array<object>}>, approvals: Array<object>, focus?: string}>}> */
+    attach: () => ipcRenderer.invoke('background:attach'),
+    /** @param {{token: string, requestIds: string[]}} input */
+    detached: (input) => ipcRenderer.invoke('background:detached', input),
+    /** @param {(ask: {token: string, requestIds: string[]}) => void} callback @returns {() => void} */
+    onDetach: (callback) => listen('background:detach', callback),
+    /** @param {() => void} callback @returns {() => void} */
+    onUndetach: (callback) => listen('background:undetach', callback),
+    /** @param {(event: {requestId: string, taskId: string}) => void} callback @returns {() => void} */
+    onFinished: (callback) => listen('background:finished', callback),
+    /** @param {(event: {requestId: string, taskId: string, startedAt: number, kind: string}) => void} callback @returns {() => void} */
+    onStarted: (callback) => listen('background:started', callback),
+    /** @param {(event: {taskId: string}) => void} callback @returns {() => void} */
+    onFocus: (callback) => listen('background:focus', callback)
+  },
+
   /** @returns {string} e.g. 'darwin' | 'win32' | 'linux' */
   getPlatform: () => process.platform
 });
+
+// One main-process message, for a callback; returns the unsubscribe.
+function listen(channel, callback) {
+  if (typeof callback !== 'function') return () => {};
+  const listener = (_event, value) => callback(value);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}

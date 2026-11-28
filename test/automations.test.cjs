@@ -123,7 +123,7 @@ test('run now goes through the chat path once, records history and appends to th
   assert.equal(record().lastStatus, 'success');
   assert.equal(record().nextRun, before, 'a manual run leaves the schedule alone');
   const [task] = saved().tasks;
-  assert.equal(task.title, 'Automation · Digest');
+  assert.equal(task.title, 'Scheduled task · Digest');
   assert.equal(task.automationId, 'a1');
   assert.equal(task.folder, undefined, 'made without a folder: not tied to the open one');
   assert.deepEqual(task.messages.map((message) => [message.role, message.text, message.run]), [

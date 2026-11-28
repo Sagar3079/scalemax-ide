@@ -60,8 +60,8 @@ test('titles say what the call does in words', () => {
 test('the context line names the other task, the automation and the subagent', () => {
   assert.equal(approvalContext({ requestId: 'r' }), 'Tool call');
   assert.equal(approvalContext({ requestId: 'r' }, 'Add a Card component'), 'Tool call · Add a Card component');
-  assert.equal(approvalContext({ requestId: 'automation-x-1', automation: 'Stamp changelog' }, 'ignored'), 'Tool call · Automation: Stamp changelog');
-  assert.equal(approvalContext({ requestId: 'automation-x-1' }), 'Tool call · Automation');
+  assert.equal(approvalContext({ requestId: 'automation-x-1', automation: 'Stamp changelog' }, 'ignored'), 'Tool call · Scheduled task: Stamp changelog');
+  assert.equal(approvalContext({ requestId: 'automation-x-1' }), 'Tool call · Scheduled task');
   assert.equal(approvalContext({ requestId: 'r', subagent: 'Find the tests' }), 'Tool call · Subagent: Find the tests');
 });
 
@@ -353,7 +353,7 @@ test('an automation waits in the notice by its name; Escape denies', async () =>
   assert.equal(dialog.open, false);
   assert.equal(nodes['approval-notice-text'].textContent, 'Automation "Stamp changelog" is waiting for your approval');
   nodes['approval-notice-review'].click();
-  assert.equal(nodes['approval-eyebrow'].textContent, 'Tool call · Automation: Stamp changelog');
+  assert.equal(nodes['approval-eyebrow'].textContent, 'Tool call · Scheduled task: Stamp changelog');
   assert.equal(nodes['approval-title'].textContent, 'Run a command?');
   const preview = nodes['approval-preview'].children;
   assert.equal(shownText(preview.find((child) => child.className.includes('approval-command'))), 'npm version patch');

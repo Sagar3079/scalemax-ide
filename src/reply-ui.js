@@ -17,7 +17,7 @@
 import { renderMarkdown } from './markdown.js';
 import {
   toolActivity, normalizeSteps, stepSummary, normalizeChanges, normalizeTodos, normalizeMetrics, metricsLabel, durationText, AGENT_KINDS,
-  STEP_OUTCOMES, stepOutcomeLabel, stepTitleForm,
+  STEP_OUTCOMES, stepOutcomeLabel, stepTitleForm, limitText,
 } from './domain.mjs';
 import { renderMascot, mascotSpec, setMascotState, companionStateFor, mascotCaption } from './mascot.js';
 
@@ -757,27 +757,6 @@ export function renderMessageSteps(value) {
 // ---- A reply that reached a limit (lib/tool-loop.cjs `limit`) ------------------------------
 // The follow-up Continue sends: written by the app, the same every time.
 export const CONTINUE_PROMPT = 'Continue the task from where you stopped. Pick up exactly where your last reply left off, without repeating work that is already done.';
-
-/** A reply's limit as kept with its message: { reason: 'rounds', rounds } | { reason: 'time', hours }, or null. */
-export function normalizeLimit(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  if (value.reason === 'rounds' && Number.isSafeInteger(value.rounds) && value.rounds > 0 && value.rounds <= 100_000) {
-    return { reason: 'rounds', rounds: value.rounds };
-  }
-  if (value.reason === 'time' && typeof value.hours === 'number' && Number.isFinite(value.hours) && value.hours > 0 && value.hours <= 24) {
-    return { reason: 'time', hours: Math.round(value.hours * 100) / 100 };
-  }
-  return null;
-}
-
-/** "This reply stopped at its limit of 400 tool rounds." / "…at its time limit (8 hours)." */
-export function limitText(limit) {
-  const value = normalizeLimit(limit);
-  if (!value) return '';
-  if (value.reason === 'rounds') return `This reply stopped at its limit of ${value.rounds.toLocaleString('en-US')} tool rounds.`;
-  const hours = value.hours >= 1 ? `${value.hours} hour${value.hours === 1 ? '' : 's'}` : `${Math.max(1, Math.round(value.hours * 60))} minutes`;
-  return `This reply stopped at its time limit (${hours}).`;
-}
 
 /**
  * The note under a reply that reached a limit, with Continue under it (only under the task's

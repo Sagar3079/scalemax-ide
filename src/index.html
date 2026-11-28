@@ -71,7 +71,7 @@
             </button>
             <button class="sidebar-item sm-sidebar-nav__item" data-view="automation" type="button" aria-controls="view-automation">
               <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
-              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Automation</span></span>
+              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Scheduled tasks</span></span>
             </button>
             <button class="sidebar-item sm-sidebar-nav__item" data-view="more" type="button" aria-controls="view-more">
               <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="19" cy="12" r="1.5" /></svg></span>
@@ -178,6 +178,8 @@
               <button class="mode-btn sm-scene-tabs__pill" data-mode="coding" type="button" aria-pressed="false" aria-describedby="mode-note">Coding</button>
             </div>
             <p id="mode-note" class="mode-note">Researches on the web, works with your files and hands results back.</p>
+            <!-- Cowork's empty task: put a prompt on a schedule (src/long-tasks-ui.js; hidden in Code mode and once the task has messages, long-tasks.css). -->
+            <div class="home-schedule"><button id="home-schedule-task" class="button secondary compact" type="button">Schedule a task</button></div>
 
             <div class="sm-home-composer">
               <div id="chat-messages" class="chat-transcript" role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions text" tabindex="0"></div>
@@ -599,7 +601,7 @@
         <section id="view-automation" class="view" aria-labelledby="automation-title">
           <div class="page">
             <header class="page-header"><div><h1 id="automation-title" class="page-title">Put your prompts on a schedule.</h1><p class="page-sub">Create recurring AI tasks with clear, explicit consent.</p></div></header>
-            <div class="notice warning-notice" id="automation-consent"><strong>Runs in the background.</strong> Schedules fire on time while ScaleMax is running, also with its window closed (Preferences → Automations). They send prompts to your configured provider and may incur charges. A tool call that needs your approval while no window is open is denied, and the run says so. Creating a schedule consents to these recurring requests. Existing schedules from earlier versions remain paused until you explicitly enable them.</div>
+            <div class="notice warning-notice" id="automation-consent"><strong>Runs in the background.</strong> Schedules fire on time while ScaleMax is running, also with its window closed (Preferences → Scheduled tasks). They send prompts to your configured provider and may incur charges. A tool call that needs your approval while no window is open is denied, and the run says so. Creating a schedule consents to these recurring requests. Existing schedules from earlier versions remain paused until you explicitly enable them.</div>
             <p id="scheduler-status" class="status-text" role="status" aria-live="polite" aria-atomic="true">Schedules run while ScaleMax is running, also with this window closed.</p>
             <form id="automation-form" class="settings-card" aria-labelledby="automation-form-title" aria-describedby="automation-consent">
               <div class="card-heading"><div><h2 id="automation-form-title">New schedule</h2></div></div>
@@ -664,12 +666,44 @@
                 <button id="auto-compact-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="auto-compact-label" aria-describedby="auto-compact-desc"><span class="switch-thumb"></span></button>
               </div>
             </section>
-            <!-- When automations fire (src/scheduler.js renderBackgroundToggle; main reads the setting before each check). -->
-            <section class="settings-card" aria-labelledby="automations-pref-title">
-              <h2 id="automations-pref-title">Automations</h2>
+            <!-- How long a reply may work, and what happens while it works away from the window (src/long-tasks-ui.js; main reads the settings). -->
+            <section class="settings-card" aria-labelledby="long-tasks-title">
+              <h2 id="long-tasks-title">Long tasks</h2>
               <div class="preference-row">
                 <div class="form-group preference-text">
-                  <label id="automations-background-label" for="automations-background-toggle">Run automations when the window is closed</label>
+                  <label id="long-task-hours-label" for="long-task-hours">Longest a reply may work</label>
+                  <p id="long-task-hours-desc" class="status-text">A reply also stops after 400 tool rounds. At either limit it says where it stopped, and Continue lets it carry on.</p>
+                </div>
+                <select id="long-task-hours" class="long-task-hours" aria-labelledby="long-task-hours-label" aria-describedby="long-task-hours-desc"></select>
+              </div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="replies-background-label" for="replies-background-toggle">Keep replies working when the window is closed</label>
+                  <p id="replies-background-desc" class="status-text">Closing the window lets running replies finish and saves them in their tasks; open ScaleMax again to follow them. On Windows and Linux, ScaleMax asks first and stays running without a window until they are done. Reloading the window still stops them.</p>
+                </div>
+                <button id="replies-background-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="replies-background-label" aria-describedby="replies-background-desc"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="reply-notifications-label" for="reply-notifications-toggle">Notify me about long replies</label>
+                  <p id="reply-notifications-desc" class="status-text">A system notification when a reply that ran over a minute finishes, fails or needs your approval while ScaleMax is closed or in the background.</p>
+                </div>
+                <button id="reply-notifications-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="reply-notifications-label" aria-describedby="reply-notifications-desc"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="prevent-sleep-label" for="prevent-sleep-toggle">Keep the computer awake while replies work</label>
+                  <p id="prevent-sleep-desc" class="status-text">The system does not put ScaleMax to sleep while a reply or a scheduled task runs. The screen can still turn off.</p>
+                </div>
+                <button id="prevent-sleep-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="prevent-sleep-label" aria-describedby="prevent-sleep-desc"><span class="switch-thumb"></span></button>
+              </div>
+            </section>
+            <!-- When automations fire (src/scheduler.js renderBackgroundToggle; main reads the setting before each check). -->
+            <section class="settings-card" aria-labelledby="automations-pref-title">
+              <h2 id="automations-pref-title">Scheduled tasks</h2>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="automations-background-label" for="automations-background-toggle">Run scheduled tasks when the window is closed</label>
                   <p id="automations-background-desc" class="status-text">ScaleMax keeps running in the Dock after you close its window and runs your schedules on time. Off: a schedule that comes due while no window is open waits, and runs once when you open ScaleMax again.</p>
                 </div>
                 <button id="automations-background-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="automations-background-label" aria-describedby="automations-background-desc"><span class="switch-thumb"></span></button>

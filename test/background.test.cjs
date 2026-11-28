@@ -1,0 +1,197 @@
+'use strict';
+
+// Replies that keep working with the window closed (lib/background.cjs) and the message main
+// saves for them through the run-id merge automations use (lib/automations.cjs keepReply).
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createBackgroundReplies, shouldNotify, createSleepGuard, taskIdOf, LONG_REPLY_MS } = require('../lib/background.cjs');
+const { createAutomations } = require('../lib/automations.cjs');
+
+function contents(id) {
+  const sent = [];
+  let destroyed = false;
+  return { id, sent, send: (channel, value) => sent.push([channel, value]), isDestroyed: () => destroyed, destroy: () => { destroyed = true; } };
+}
+
+test('a reply\'s progress goes to its window, numbered, and is kept compactly for a later window', () => {
+  const registry = createBackgroundReplies();
+  const owner = contents(1);
+  registry.begin('chat-task-1-100', { owner });
+  assert.equal(registry.get('chat-task-1-100').taskId, 'task-1');
+  registry.progress('chat-task-1-100', { phase: 'thinking', round: 0 });
+  registry.progress('chat-task-1-100', { phase: 'delta', kind: 'text', text: 'Hel' });
+  registry.progress('chat-task-1-100', { phase: 'delta', kind: 'text', text: 'lo' });
+  registry.progress('chat-task-1-100', { phase: 'tool', callId: 'step-1', title: 'Ran npm test', serverId: 'Workspace', toolName: 'run_command' });
+  registry.progress('chat-task-1-100', { phase: 'tool-output', callId: 'step-1', text: 'a'.repeat(50_000) });
+  registry.progress('chat-task-1-100', { phase: 'tool-output', callId: 'step-1', text: 'b'.repeat(50_000) });
+  assert.deepEqual(owner.sent.map(([channel, event]) => [channel, event.seq]), [1, 2, 3, 4, 5, 6].map((seq) => ['provider:progress', seq]));
+  const { log } = registry.get('chat-task-1-100');
+  assert.deepEqual(log.map((event) => event.phase), ['thinking', 'delta', 'tool', 'tool-output']);
+  assert.equal(log[1].text, 'Hello');
+  assert.equal(log[1].seq, 3);
+  assert.equal(Buffer.byteLength(log[3].text), 64 * 1024, 'a command keeps the end of its output');
+  assert.ok(log[3].text.endsWith('b'));
+});
+
+test('closing the window: detached replies are released to main, re-attached by the next window with their log', () => {
+  const registry = createBackgroundReplies();
+  const first = contents(1);
+  registry.begin('chat-a-1', { owner: first });
+  registry.begin('chat-b-2', { owner: first });
+  registry.begin('automation-x-3', { kind: 'automation' });
+  registry.progress('chat-a-1', { phase: 'delta', kind: 'text', text: 'Working' });
+  assert.deepEqual(registry.detachable(1), ['chat-a-1', 'chat-b-2']);
+  // The window agreed for one of them only (the other had not been sent yet, say).
+  assert.deepEqual(registry.detach(['chat-a-1', 'automation-x-3', 'chat-z-9'], 1), ['chat-a-1']);
+  assert.equal(registry.detached('chat-a-1'), true);
+  // The close is cancelled: nothing changes hands.
+  registry.undetach(1);
+  assert.equal(registry.detached('chat-a-1'), false);
+  registry.detach(['chat-a-1'], 1);
+  first.destroy();
+  const released = registry.release(1);
+  assert.deepEqual(released.map((entry) => entry.requestId), ['chat-a-1']);
+  assert.equal(registry.mainOwned('chat-a-1'), true);
+  assert.equal(registry.mainOwned('chat-b-2'), false);
+  assert.equal(registry.releasedCount(), 1);
+  // Nobody shows it now: progress is only kept.
+  registry.progress('chat-a-1', { phase: 'delta', kind: 'text', text: ' on it' });
+  assert.equal(first.sent.length, 1);
+  // A new window: what it produced so far, then its progress live.
+  const second = contents(2);
+  const attached = registry.attach(second);
+  assert.deepEqual(attached.map((reply) => [reply.requestId, reply.taskId, reply.seq]), [['chat-a-1', 'a', 2]]);
+  assert.deepEqual(attached[0].events.map((event) => event.text), ['Working on it']);
+  registry.progress('chat-a-1', { phase: 'delta', kind: 'text', text: '!' });
+  assert.deepEqual(second.sent.map(([, event]) => event.seq), [3]);
+  // Still main's: main saves it, never the window.
+  assert.equal(registry.mainOwned('chat-a-1'), true);
+  // A reload of that window: nobody shows it again.
+  registry.forget(2);
+  assert.equal(registry.get('chat-a-1').owner, null);
+  registry.end('chat-a-1');
+  assert.equal(registry.releasedCount(), 0);
+});
+
+test('scheduled runs stream to whichever window is open, and attach when they have a task', () => {
+  let open = null;
+  const registry = createBackgroundReplies({ windowContents: () => open });
+  registry.begin('automation-a1-5', { kind: 'automation', taskId: 'task-9' });
+  registry.progress('automation-a1-5', { phase: 'delta', kind: 'text', text: 'x' });
+  open = contents(7);
+  registry.progress('automation-a1-5', { phase: 'delta', kind: 'text', text: 'y' });
+  assert.deepEqual(open.sent.map(([, event]) => event.text), ['y']);
+  assert.deepEqual(registry.attach(open).map((reply) => [reply.requestId, reply.kind, reply.events[0].text]), [['automation-a1-5', 'automation', 'xy']]);
+  assert.equal(registry.detachable(7).length, 0, 'never asked about on close');
+});
+
+test('the message main saves: a finished reply as the window would keep it, an interrupted one from its progress', () => {
+  const registry = createBackgroundReplies({ now: () => 1000 });
+  const entry = registry.begin('chat-t-1', {});
+  const done = registry.message(entry, {
+    time: 61_000,
+    result: {
+      text: 'All green.', toolCalls: [{ server: 'Workspace', tool: 'run_command', ok: true, preview: 'x' }], steps: [{ type: 'tool', title: 'Ran npm test', ok: true }],
+      metrics: { costStatus: 'priced', costNanoUsd: 5 }, limit: { reason: 'rounds', rounds: 400 }, todos: [{ content: 'a', status: 'completed' }], thinkingMs: 5,
+      projectNotes: { created: true, path: '.scalemax/SCALEMAX.md' },
+    },
+  });
+  assert.equal(done.run, 'chat-t-1');
+  assert.equal(done.elapsedMs, 60_000);
+  assert.equal(done.text, 'All green.');
+  assert.deepEqual(done.tools, [{ server: 'Workspace', tool: 'run_command', ok: true }]);
+  assert.deepEqual(done.limit, { reason: 'rounds', rounds: 400 });
+  assert.match(done.notice, /Created \.scalemax\/SCALEMAX\.md/);
+  assert.equal(done.interrupted, undefined);
+
+  registry.progress('chat-t-1', { phase: 'delta', kind: 'text', text: 'First I read the tests.' });
+  registry.progress('chat-t-1', { phase: 'tool', callId: 'step-1', title: 'Read test.js', serverId: 'Workspace', toolName: 'read_file' });
+  registry.progress('chat-t-1', { phase: 'tool-done', callId: 'step-1', ok: true });
+  registry.progress('chat-t-1', { phase: 'thinking', round: 1 });
+  registry.progress('chat-t-1', { phase: 'delta', kind: 'text', text: 'The fix is' });
+  registry.progress('chat-t-1', { phase: 'changes', changes: { id: 'chat-t-1', files: [] } });
+  const failed = registry.message(entry, { error: { code: 'PROVIDER_ERROR', message: 'Rate limited', publicMetrics: { costStatus: 'incomplete' } } });
+  assert.equal(failed.text, 'The fix is');
+  assert.deepEqual(failed.steps, [{ type: 'note', text: 'First I read the tests.' }, { type: 'tool', title: 'Read test.js', ok: true, server: 'Workspace', tool: 'read_file' }]);
+  assert.equal(failed.interrupted, 'failed');
+  assert.equal(failed.notice, 'The reply ended early: Rate limited');
+  assert.deepEqual(failed.metrics, { costStatus: 'incomplete' });
+  assert.deepEqual(failed.changes, { id: 'chat-t-1', files: [] });
+  assert.equal(registry.message(entry, { error: { code: 'CANCELLED' } }).interrupted, 'stopped');
+  const reloaded = registry.message(entry, { error: { code: 'CANCELLED' }, closed: 'reload' });
+  assert.deepEqual([reloaded.interrupted, reloaded.notice], ['closed', 'The window was reloaded before the reply was finished.']);
+  assert.match(registry.message(entry, { error: { code: 'CANCELLED' }, closed: 'quit' }).notice, /ScaleMax quit/);
+});
+
+test('notifications: long replies seen by nobody, and approvals with no window at all', () => {
+  const start = 0;
+  assert.equal(shouldNotify({ startedAt: start, time: LONG_REPLY_MS - 1, windowOpen: false }), false, 'short replies stay quiet');
+  assert.equal(shouldNotify({ startedAt: start, time: LONG_REPLY_MS, windowOpen: false }), true);
+  assert.equal(shouldNotify({ startedAt: start, time: LONG_REPLY_MS, windowOpen: true, focused: false }), true);
+  assert.equal(shouldNotify({ startedAt: start, time: LONG_REPLY_MS * 10, windowOpen: true, focused: true }), false);
+  assert.equal(shouldNotify({ startedAt: start, time: 5, approval: true, windowOpen: false }), true, 'an approval with no window always says so');
+  assert.equal(shouldNotify({ startedAt: start, time: 5, approval: true, windowOpen: true, focused: false }), false);
+  assert.equal(shouldNotify({ enabled: false, startedAt: start, time: LONG_REPLY_MS, approval: true }), false);
+});
+
+test('the computer stays awake while replies run, when the setting allows it', () => {
+  const calls = [];
+  let next = 1;
+  const started = new Set();
+  const blocker = {
+    start: (type) => { calls.push(['start', type]); started.add(next); return next++; },
+    stop: (id) => { calls.push(['stop', id]); started.delete(id); },
+    isStarted: (id) => started.has(id),
+  };
+  let enabled = true;
+  const guard = createSleepGuard({ blocker, enabled: () => enabled });
+  assert.equal(guard.update(1), true);
+  assert.equal(guard.update(3), true);
+  assert.equal(guard.update(0), false);
+  enabled = false;
+  assert.equal(guard.update(2), false);
+  assert.deepEqual(calls, [['start', 'prevent-app-suspension'], ['stop', 1]]);
+});
+
+test('taskIdOf reads the task of a chat request id', () => {
+  assert.equal(taskIdOf('chat-task-1732-ab12-1732000000000'), 'task-1732-ab12');
+  assert.equal(taskIdOf('automation-a-1'), '');
+});
+
+function memoryStore(initial = {}) {
+  let data = structuredClone(initial);
+  return {
+    readAll: () => structuredClone(data),
+    update(mutator) {
+      const draft = structuredClone(data);
+      mutator(draft);
+      data = draft;
+      return structuredClone(data);
+    },
+    get data() { return data; },
+  };
+}
+
+test('main saves a background reply into its task, and a window save that misses it never drops it', () => {
+  const store = memoryStore({ tasks: [{ id: 'task-1', title: 'Fix the build', messages: [{ role: 'user', text: 'Fix it', time: 1 }], createdAt: 1, updatedAt: 1 }] });
+  const changes = [];
+  const automations = createAutomations({ store, send: async () => ({}), configured: () => true, windowOpen: () => false, notify: (change) => changes.push(change) });
+  const message = { role: 'assistant', text: 'Fixed.', time: 50, run: 'chat-task-1-10' };
+  const entry = automations.keepReply('task-1', message);
+  assert.equal(entry.runId, 'chat-task-1-10');
+  assert.deepEqual(store.data.tasks[0].messages.map((item) => item.text), ['Fix it', 'Fixed.']);
+  assert.equal(store.data.tasks[0].updatedAt, 50);
+  assert.deepEqual(changes.at(-1).run.messages, [message]);
+  // Saved once only.
+  assert.equal(automations.keepReply('task-1', message), null);
+  // The window writes its older copy: the reply is added back until a write shows it.
+  automations.fromWindow('tasks', [{ id: 'task-1', title: 'Fix the build', messages: [{ role: 'user', text: 'Fix it', time: 1 }], createdAt: 1, updatedAt: 1 }]);
+  assert.deepEqual(store.data.tasks[0].messages.map((item) => item.text), ['Fix it', 'Fixed.']);
+  // A reopened window hears about it on open.
+  assert.deepEqual(automations.state().runs.map((run) => run.runId), ['chat-task-1-10']);
+  automations.fromWindow('tasks', store.data.tasks);
+  assert.deepEqual(automations.state().runs, []);
+  // A task that is gone gets nothing.
+  assert.equal(automations.keepReply('task-gone', { ...message, run: 'chat-task-gone-11' }), null);
+});

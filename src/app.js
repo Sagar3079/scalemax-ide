@@ -7,16 +7,18 @@ import {
   normalizeTodos, normalizeMessageImages, openTodos,
   automaticCompactionPlan, compactionBoundary, compactionMessages, compactionInput, taskMetrics, taskMetricsLabel, metricsLabel, formatUsd, COMPACTION_TAIL_MESSAGES,
   INTERRUPTIONS, normalizeChanges, DEFAULT_SETTINGS, normalizeElapsed, durationText, contextShareLabel, taskContextShare,
-  retryableReply, plainPreview, taskTitleParts, metricCalls,
+  retryableReply, plainPreview, taskTitleParts, metricCalls, normalizeLimit,
 } from './domain.mjs';
 import {
   createReply, applyProgress, patchReply, renderLiveReply, tickReply, partialReply, renderMessageSteps, renderTodoList,
-  renderReplyCompanion, timedSteps, normalizeLimit, renderLimitNote, CONTINUE_PROMPT,
+  renderReplyCompanion, timedSteps, renderLimitNote, CONTINUE_PROMPT,
 } from './reply-ui.js';
 import { renderMascot, mascotSpec, setMascotState, companionStateFor, taskMascotState, taskStateTag } from './mascot.js';
 import { bindComposerContext, takeComposerContext, renderMessageImages, mentionBlocks, composerBusy, picturesAllowed } from './context-ui.js';
 import { bindSlashUi, runSlashCommand } from './slash-ui.js';
 import { bindHooksUi, reviewProjectHooks } from './hooks-ui.js';
+import { bindBackgroundReplies } from './background-ui.js';
+import { bindLongTaskSettings, renderLongTaskSettings } from './long-tasks-ui.js';
 import { renderChangesCard, bindChangesUi } from './changes-ui.js';
 import { bindJobsUi, renderJobsBar, renderCommandSettings } from './jobs-ui.js';
 import { bindUpdatesUi } from './updates-ui.js';
@@ -69,7 +71,7 @@ const EXPERT_STARTERS = {
 const GITHUB_REPO_PATTERN = /github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/;
 const VIEW_NAMES = {
   chat: 'Chat', workspace: 'Workspace', assistant: 'Assistant', experts: 'Experts',
-  automation: 'Automation', more: 'More',
+  automation: 'Scheduled tasks', more: 'More',
 };
 const MAX_ATTACHMENT_BYTES = 1024 * 1024;
 // A task works in one folder: chat waits until there is one, and a task's folder never changes
@@ -338,12 +340,15 @@ const app = {
     bindComposerContext(this);
     bindSlashUi(this);
     bindHooksUi(this);
+    bindLongTaskSettings(this);
     // Quitting, closing or reloading with unsaved editor tabs, or while a reply (or the compaction
     // before one) is still working, is held back; main then asks whether to discard them
     // (will-prevent-unload in main.js).
     window.addEventListener('beforeunload', (event) => {
       const dirty = this.workspace?.dirty || (Array.isArray(this.workspace?.tabs) && this.workspace.tabs.some((tab) => tab.dirty));
-      if (!dirty && !this.replies.size && !this.compactingTasks.size) return;
+      // Replies that work on in the background (src/background-ui.js) do not hold the close back.
+      const working = [...this.replies.values()].some((reply) => !reply.detached && !reply.mainOwned);
+      if (!dirty && !working && !this.compactingTasks.size) return;
       event.preventDefault();
       event.returnValue = '';
     });
@@ -355,6 +360,8 @@ const app = {
     await this.restoreWorkspace();
     await this.settleStartFolder();
     window.scalemaxScheduler = startScheduler(this);
+    // Replies main runs in the background (the window was closed while they worked) show again.
+    void bindBackgroundReplies(this);
     this.updateSendEnabled();
     await this.loadVersion();
     document.body.dataset.appReady = 'true';
@@ -2741,17 +2748,24 @@ const app = {
     return false;
   },
   bindReplyProgress() {
-    this.getProviderBridge()?.onProgress?.((event) => {
-      const reply = this.replyFor(event?.requestId);
-      if (!reply || reply.kind !== 'chat') return;
-      const change = applyProgress(reply, event);
-      // The task's row in the sidebar follows too, also for a task in the background.
-      if (change) this.updateTaskMood(reply);
-      if (!change || reply.taskId !== this.currentTaskId) return;
-      // The bubble was replaced (the chat was drawn again): patch the new one next time.
-      if (!patchReply(reply, change, $('#chat-messages'))) this.renderChat();
-    });
+    this.getProviderBridge()?.onProgress?.((event) => this.onReplyProgress(event));
     this.keepThreadEnd();
+  },
+  /** One progress event of a reply in this window (main.js provider:progress). */
+  onReplyProgress(event) {
+    const reply = this.replyFor(event?.requestId);
+    if (!reply || reply.kind !== 'chat') return;
+    // A reply this window attached to (src/background-ui.js) was handed its events up to `seen`.
+    if (Number.isSafeInteger(event.seq) && Number.isSafeInteger(reply.seen)) {
+      if (event.seq <= reply.seen) return;
+      reply.seen = event.seq;
+    }
+    const change = applyProgress(reply, event);
+    // The task's row in the sidebar follows too, also for a task in the background.
+    if (change) this.updateTaskMood(reply);
+    if (!change || reply.taskId !== this.currentTaskId) return;
+    // The bubble was replaced (the chat was drawn again): patch the new one next time.
+    if (!patchReply(reply, change, $('#chat-messages'))) this.renderChat();
   },
 
   // The transcript keeps its end in view when its own box changes height (the worktree bar
@@ -3350,6 +3364,8 @@ const app = {
       const { taskId } = reply;
       this.endReply(taskId, reply.requestId, { quiet: true });
       if (!this.tasks.some((item) => item.id === taskId)) continue;
+      // Working on in the background, or already main's: main saves it (lib/background.cjs).
+      if (reply.detached || reply.mainOwned) continue;
       if (reply.kind === 'media') {
         this.appendMessage('assistant', 'Generation stopped: the window was closed or reloaded before it finished.', taskId);
         continue;
@@ -3482,6 +3498,7 @@ const app = {
     this.renderProjectNotesToggle();
     this.renderAutoCompactToggle();
     this.renderCompanionToggle();
+    renderLongTaskSettings(this);
     renderCommandSettings(this);
     renderPermission(this);
     renderModelButton(this);

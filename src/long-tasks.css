@@ -27,3 +27,15 @@
 .long-task-hours {
   min-width: 96px;
 }
+
+/* Cowork's empty task offers to put a prompt on a schedule. Not in Code mode, not once the task
+   has messages. */
+.home-schedule {
+  display: flex;
+  justify-content: center;
+  margin: -12px 0 24px;
+}
+.sm-home-page.has-transcript .home-schedule,
+.sm-home-page:has(#mode-switch .mode-btn[data-mode="coding"][aria-pressed="true"]) .home-schedule {
+  display: none;
+}

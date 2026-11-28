@@ -1587,3 +1587,25 @@ export function searchItems(query, tasks, { experts = [], skills = [], actions =
   }
   return result;
 }
+
+// ---- A reply that reached its round or time limit (lib/tool-loop.cjs `limit`) ---------------
+/** A reply's limit as kept with its message: { reason: 'rounds', rounds } | { reason: 'time', hours }, or null. */
+export function normalizeLimit(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (value.reason === 'rounds' && Number.isSafeInteger(value.rounds) && value.rounds > 0 && value.rounds <= 100_000) {
+    return { reason: 'rounds', rounds: value.rounds };
+  }
+  if (value.reason === 'time' && typeof value.hours === 'number' && Number.isFinite(value.hours) && value.hours > 0 && value.hours <= 24) {
+    return { reason: 'time', hours: Math.round(value.hours * 100) / 100 };
+  }
+  return null;
+}
+
+/** "This reply stopped at its limit of 400 tool rounds." / "…at its time limit (8 hours)." */
+export function limitText(limit) {
+  const value = normalizeLimit(limit);
+  if (!value) return '';
+  if (value.reason === 'rounds') return `This reply stopped at its limit of ${value.rounds.toLocaleString('en-US')} tool rounds.`;
+  const hours = value.hours >= 1 ? `${value.hours} hour${value.hours === 1 ? '' : 's'}` : `${Math.max(1, Math.round(value.hours * 60))} minutes`;
+  return `This reply stopped at its time limit (${hours}).`;
+}
