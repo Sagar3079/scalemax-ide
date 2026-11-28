@@ -1705,7 +1705,7 @@ async function run(win) {
     // The sandbox is macOS's and Linux's (bubblewrap says "Permission denied"): elsewhere
     // (Windows) there is none to refuse or to leave.
     ...(SANDBOXED ? {
-      sandboxRefusal: Boolean(e2e && /operation not permitted|permission denied/i.test(e2e.refusalText) && /sandbox: false/.test(e2e.refusalText)),
+      sandboxRefusal: Boolean(e2e && (process.platform === 'linux' ? /operation not permitted|permission denied/i : /operation not permitted/i).test(e2e.refusalText) && /sandbox: false/.test(e2e.refusalText)),
       // Leaving the sandbox asks even in Bypass, one call at a time, and then works.
       unsandboxedAsks: Boolean(e2e && e2e.outsideAsked && e2e.outsideTitle === 'Run this command outside the sandbox?'
         && /outside the sandbox/.test(e2e.outsideSummary) && e2e.outsideAllHidden && /outside-ok/.test(e2e.outsideText)),

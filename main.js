@@ -366,7 +366,9 @@ function commandPolicy() {
     // every command asks first.
     available: sandbox.available(),
     sandbox: sandbox.available() && settings.sandbox !== false,
-    network: settings.sandboxNetwork !== false,
+    // Off where sandboxed commands cannot have it safely (a Linux desktop whose abstract sockets
+    // would come along, without pasta): there a command that needs it leaves the sandbox and asks.
+    network: settings.sandboxNetwork !== false && sandbox.status().network.available,
     appData: app.getPath('userData'),
   };
 }
@@ -1420,7 +1422,10 @@ function jobId(input) {
   return id;
 }
 const jobChannels = {
-  'jobs:info': () => ({ sandboxAvailable: sandbox.available(), sandboxReason: sandbox.status().reason, policy: { ...commandPolicy(), appData: undefined } }),
+  'jobs:info': () => {
+    const found = sandbox.status();
+    return { sandboxAvailable: found.available, sandboxReason: found.reason, networkReason: found.network.available ? '' : found.network.reason, policy: { ...commandPolicy(), appData: undefined } };
+  },
   'jobs:list': () => jobs.list(),
   'jobs:output': (_event, input) => {
     const from = Number.isSafeInteger(input?.from) && input.from >= 0 ? input.from : 0;
