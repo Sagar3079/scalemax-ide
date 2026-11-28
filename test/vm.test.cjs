@@ -49,17 +49,16 @@ test('set up: downloading with progress, then stopped and ready; a failure is sh
   assert.match(broken.vm.status().error, /checksum/);
 });
 
-test('a command boots the machine with its folder mounted and its Git folders read-only', async () => {
+test('a command boots the machine with its folder shared; the command keeps its Git folders read-only', async () => {
   const root = '/Users/me/proj';
-  const { vm, driver } = machine({}, { scans: { [root]: { entries: [{ path: `${root}/.git`, type: 'dir' }, { path: `${root}/sub/.git`, type: 'file' }], stamps: new Map(), complete: true } } });
+  const { vm, driver } = machine({}, { scans: { [root]: { entries: [{ path: `${root}/.git`, type: 'dir' }, { path: `${root}/vendor/x/.git`, type: 'dir' }, { path: `${root}/sub/.git`, type: 'file' }], stamps: new Map(), complete: true } } });
   const found = await vm.prepare(root);
   assert.ok(found.entries.length, 'the search is handed on (lib/sandbox-guard.cjs)');
-  assert.deepEqual(driver.calls.find((c) => c[0] === 'start')[1], [`rw:${root}`, `ro:${root}/.git`]);
+  assert.deepEqual(driver.calls.find((c) => c[0] === 'start')[1], [`rw:${root}`]);
   assert.equal(vm.status().state, 'running');
   assert.deepEqual(vm.status().folders, ['proj']);
   const line = vm.commandLine('npm test', { root, stdin: 'pipe' });
-  assert.equal(line.args[1], guestMount(root));
-  assert.ok(line.args.includes('pipe'));
+  assert.deepEqual(line.args.slice(2), [guestMount(root), 'npm test', 'pipe', 'on', '.git', 'vendor/x/.git']);
   assert.equal(vm.status().busy, 1);
   line.release();
   line.release();
@@ -141,7 +140,7 @@ test('quit tells the machine to stop without waiting; remove deletes it', async 
   await vm.prepare('/p/a');
   vm.quit();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(driver.calls.find((c) => c[0] === 'stop'), ['stop', true]);
+  assert.deepEqual(driver.calls.find((c) => c[0] === 'stop'), ['stop', true, false]);
   await vm.remove();
   assert.equal(vm.status().state, 'not-set-up');
   assert.equal(vm.ready(), false);
@@ -162,7 +161,7 @@ test('exec runs one command in a folder and collects its output', async () => {
   const { vm } = machine({}, { spawnImpl });
   const result = await vm.exec({ cwd: '/p/a', command: 'echo hello', env: { NAME: "it's", 'BAD-KEY': 'x' } });
   assert.deepEqual(result, { stdout: 'hello\n', stderr: '', exitCode: 0 });
-  const command = spawned[0].args.at(-2);
+  const command = spawned[0].args[3];
   assert.equal(command, "export NAME='it'\\''s'; echo hello");
   assert.equal(spawned[0].options.shell, false);
   assert.equal(vm.status().busy, 0);
@@ -264,4 +263,157 @@ test('only Cowork replies use the machine, and only when it is on and set up', a
   await service.channels['vm:set-enabled'](null, false);
   assert.equal(service.policy(base, 'working'), base);
   assert.equal(service.inUse(), false);
+});
+
+// ---- fix round 1 ---------------------------------------------------------------------------
+
+test('item 2: a WSL machine keeps at most MAX_FOLDERS shared and unmounts idle folders', async () => {
+  let clockNow = 1_000_000;
+  const { vm, driver } = machine({ liveMounts: true }, { now: () => clockNow });
+  for (let i = 0; i < 8; i += 1) {
+    await vm.prepare(`C:\\p\\f${i}`);
+    vm.commandLine('ls', { root: `C:\\p\\f${i}` }).release(0);
+    clockNow += 1000;
+  }
+  assert.equal(vm.status().folders.length, 8);
+  await vm.prepare('C:\\p\\new');
+  assert.deepEqual(driver.calls.filter((c) => c[0] === 'removeMounts').map((c) => c[1]), [['C:\\p\\f0']], 'the least recently used goes');
+  assert.equal(vm.status().folders.length, 8);
+  vm.commandLine('ls', { root: 'C:\\p\\new' }).release(0);
+  clockNow += 16 * 60 * 1000;
+  const held = await vm.prepare('C:\\p\\f7').then(() => vm.commandLine('sleep', { root: 'C:\\p\\f7' }));
+  await vm.prepare('C:\\p\\later');
+  const removed = driver.calls.filter((c) => c[0] === 'removeMounts').at(-1)[1];
+  assert.ok(removed.length >= 7 && !removed.includes('C:\\p\\f7'), 'idle folders go, the busy one stays');
+  held.release(0);
+});
+
+test('item 3: a machine found running at boot is force-stopped before its configuration changes', async () => {
+  const { vm, driver } = machine({ real: 'running' });
+  await vm.prepare('/p/a');
+  const order = driver.calls.filter((c) => ['status', 'stop', 'start'].includes(c[0])).map((c) => (c[0] === 'stop' ? `stop:${c[2] ? 'force' : 'soft'}` : c[0]));
+  assert.deepEqual(order.slice(0, 3), ['status', 'stop:force', 'start']);
+  const clean = machine({});
+  await clean.vm.prepare('/p/a');
+  assert.ok(!clean.driver.calls.some((c) => c[0] === 'stop'), 'nothing to stop when the tool says stopped');
+});
+
+test('item 3: a dropped connection with the machine gone is a crash, said so', async () => {
+  const { vm, driver } = machine();
+  await vm.prepare('/p/a');
+  const line = vm.commandLine('make', { root: '/p/a' });
+  driver.state.real = 'stopped';
+  const note = await line.release(255);
+  assert.match(note, /stopped unexpectedly/);
+  assert.equal(vm.status().state, 'stopped');
+  assert.deepEqual(vm.status().folders, []);
+  assert.match(vm.status().error, /stopped unexpectedly/);
+  // An ordinary failure is not looked into.
+  driver.state.real = null;
+  await vm.prepare('/p/a');
+  const calls = driver.calls.filter((c) => c[0] === 'status').length;
+  assert.equal(await vm.commandLine('false', { root: '/p/a' }).release(1), '');
+  assert.equal(driver.calls.filter((c) => c[0] === 'status').length, calls);
+  // A dropped connection with the machine still there is the command's own failure.
+  assert.equal(await vm.commandLine('x', { root: '/p/a' }).release(255), '');
+  assert.equal(vm.status().state, 'running');
+});
+
+test('item 3: quitting during a start stops the start and the machine', async () => {
+  const { vm, driver } = machine();
+  let startSignal = null;
+  driver.start = ({ signal }) => new Promise((resolve, reject) => {
+    startSignal = signal;
+    signal.addEventListener('abort', () => reject(Object.assign(new Error('killed'), { code: 'CANCELLED' })));
+  });
+  const preparing = vm.prepare('/p/a');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(vm.status().state, 'starting');
+  vm.quit();
+  await assert.rejects(preparing, { code: 'CANCELLED' });
+  assert.equal(startSignal.aborted, true);
+  assert.ok(driver.calls.some((c) => c[0] === 'stop' && c[1] === true && c[2] === true), 'a forced stop that outlives ScaleMax');
+  assert.equal(vm.status().state, 'stopped');
+  await assert.rejects(vm.prepare('/p/a'), { code: 'CANCELLED' }, 'nothing starts again while quitting');
+});
+
+test('item 9: a raw set-up error reaches the window only in plain words', async () => {
+  const { vm } = machine({ installed: false });
+  vm.driver.install = async () => { throw Object.assign(new Error("ENOSPC: no space left on device, write '/Users/me/Library/Application Support/ScaleMax/vm/images/x.img'"), { code: 'ENOSPC' }); };
+  const failure = await vm.setup().catch((error) => error);
+  assert.match(failure.message, /not enough free disk space/);
+  assert.doesNotMatch(failure.message, /Users\/me|Application Support/);
+  assert.doesNotMatch(vm.status().error, /Users\/me/);
+});
+
+test('item 6: "Network in the sandbox" off runs Cowork commands in the machine without network', async () => {
+  const { vm, driver } = machine();
+  const settings = { settings: { sandboxNetwork: false }, vmSettings: { coworkVm: true } };
+  const service = createVmService({ userData: '/data', store: store(settings), vm });
+  const base = { available: true, sandbox: true, network: false, appData: '/data' };
+  const policy = service.policy(base, 'working');
+  assert.equal(policy.network, false);
+  await policy.vm.prepare('/p/a');
+  const line = policy.vm.commandLine('curl x', { root: '/p/a' });
+  assert.equal(line.args[5], 'off');
+  assert.deepEqual(driver.calls.find((c) => c[0] === 'commandLine').slice(3, 4), [false]);
+  line.release(0);
+  const online = createVmService({ userData: '/data', store: store({ vmSettings: { coworkVm: true } }), vm }).policy(base, 'working');
+  assert.equal(online.network, true);
+  assert.equal(online.vm.commandLine('ls', { root: '/p/a' }).args[5], 'on');
+});
+
+test('item 10: the approval card says "virtual machine" for a Cowork command that runs there', async () => {
+  const { vm } = machine();
+  const data = { vmSettings: { coworkVm: true } };
+  const service = createVmService({ userData: '/data', store: store(data), vm });
+  assert.equal(service.approvalSandbox(undefined, 'working', 'off'), 'vm');
+  assert.equal(service.approvalSandbox('no-sandbox', 'working', 'off'), 'vm');
+  assert.equal(service.approvalSandbox('unsandboxed', 'working', 'off'), 'off', 'leaving the machine');
+  assert.equal(service.approvalSandbox(undefined, 'coding', 'on'), 'on');
+  const offline = createVmService({ userData: '/data', store: store({ ...data, settings: { sandboxNetwork: false } }), vm });
+  assert.equal(offline.approvalSandbox(undefined, 'working', 'off'), 'vm-offline');
+});
+
+test('item 5: the guard applies only to folders where a VM command ran, not to every Code project', async (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { createGuard } = require('../lib/sandbox-guard.cjs');
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-vmguard-'));
+  t.after(() => fs.rmSync(data, { recursive: true, force: true }));
+  const code = path.join(data, 'code-project');
+  const cowork = path.join(data, 'cowork-task');
+  for (const dir of [code, cowork]) fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+  const searched = [];
+  // A Git search that never finishes in time (a very large folder).
+  const guard = createGuard({ enabled: false, inUse: () => false, stateDir: path.join(data, 'state'), setTimer: () => null, scan: async (root) => { searched.push(root); return { entries: [], stamps: new Map(), complete: false }; } });
+  const { vm } = machine();
+  const service = createVmService({ userData: '/data', store: store({ vmSettings: { coworkVm: true } }), vm, guard });
+  service.policy({ available: true, sandbox: true, network: true, appData: '/data' }, 'working');
+  assert.equal(guard.enabled(), true, 'switched on for VM commands');
+  await guard.open(code);
+  await guard.check(code);
+  assert.deepEqual(searched, [], 'a folder no VM command ran in is left alone');
+  // A VM command runs in the Cowork task: from then on that folder is guarded.
+  await guard.end(guard.begin(cowork, { placeholders: [], scan: null, label: 'vm' }));
+  await assert.rejects(guard.check(cowork), { code: 'GIT_UNSAFE' });
+  await guard.check(code);
+  assert.ok(!searched.includes(code));
+  // Also after a restart of ScaleMax (the stored list), with nothing left unresolved there.
+  const state2 = path.join(data, 'state2');
+  const first = createGuard({ enabled: false, inUse: () => false, stateDir: state2, setTimer: () => null, scan: async () => ({ entries: [], stamps: new Map(), complete: true }) });
+  first.enable();
+  await first.end(first.begin(cowork, { placeholders: [], scan: { entries: [], stamps: new Map(), complete: true }, label: 'vm' }));
+  await first.check(cowork);
+  const later = [];
+  const again = createGuard({ enabled: false, inUse: () => false, stateDir: state2, setTimer: () => null, scan: async (root) => { later.push(root); return { entries: [], stamps: new Map(), complete: true }; } });
+  again.enable();
+  await again.open(cowork);
+  await again.open(code);
+  assert.deepEqual(later, [cowork], 'the stored list keeps the VM folder guarded, and only it');
+  // main.js no longer switches the guard on for every folder while the VM is in use.
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const line = main.split('\n').find((text) => text.startsWith('sandboxGuard.setInUse('));
+  assert.equal(line, "sandboxGuard.setInUse(() => process.platform === 'linux' && commandPolicy().sandbox);");
 });

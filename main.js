@@ -373,7 +373,7 @@ function requestToolApproval(request, { signal } = {}) {
       ...(typeof request.host === 'string' && request.host ? { host: request.host.slice(0, 255) } : {}),
       // How a command would run: 'on' (in the sandbox), 'offline' (in it, without network), 'off'.
       ...(request.serverId === workspaceTools.SERVER_ID && request.toolName === 'run_command'
-        ? { sandbox: commandSandbox(request.reason) } : {}),
+        ? { sandbox: coworkVm.approvalSandbox(request.reason, chatRequests.get(request.requestId)?.mode, commandSandbox(request.reason)) } : {}),
       // Several tasks can work at once, each in its own folder: the prompt says which.
       folderName: chatRequests.get(request.requestId)?.folderName || '',
     };
@@ -1348,6 +1348,7 @@ const providerChannels = {
       // how many tool rounds a reply may take.
       const mode = normalizeMode(extras.mode || input?.mode);
       chat.mode = mode;
+      tracked.mode = mode;
       // Read once: the whole reply runs under the permission it started with, and Plan adds a
       // working agreement of its own (investigate, then propose) on top of the mode's.
       // An automation run works under its own permission (main re-checks its Bypass consent,
@@ -2005,8 +2006,8 @@ for (const [channel, run] of Object.entries(jobChannels)) {
 sandboxGuard.setStore(path.join(app.getPath('userData'), 'sandbox-placeholders.json'));
 sandboxGuard.setAppData(app.getPath('userData'));
 // Active only while the bubblewrap sandbox is in use (available and switched on).
-// Also while Cowork's virtual machine is in use (lib/vm/service.cjs), on every system.
-sandboxGuard.setInUse(() => (process.platform === 'linux' && commandPolicy().sandbox) || coworkVm.inUse());
+// Cowork's virtual machine scopes it to the folders VM commands ran in (lib/vm/service.cjs).
+sandboxGuard.setInUse(() => process.platform === 'linux' && commandPolicy().sandbox);
 sandboxGuard.onChange((list) => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('sandboxGuard:changed', list);
 });
