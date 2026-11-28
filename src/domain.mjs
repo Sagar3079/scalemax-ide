@@ -1172,6 +1172,8 @@ export function normalizeChanges(value) {
       status: CHANGE_STATUSES.includes(file.status) ? file.status : 'changed',
     };
     if (file.untracked === true) entry.untracked = true;
+    // A binary file (a document): no line counts, no diff.
+    if (file.binary === true) entry.binary = true;
     // Also changed by someone else while the reply ran (not undone here).
     if (file.mixed === true) entry.mixed = true;
     // Counted as replaced whole (too different to compare line by line).
