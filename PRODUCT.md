@@ -31,7 +31,7 @@ ScaleMax IDE is a desktop workspace (macOS first, Windows since 1.0.0-beta.6, Li
 - Design tokens live in `src/sm-tokens.css` (light and dark); component styles in `src/*.css`.
 - Builds: macOS dmg/zip (arm64; ad hoc, or Developer ID and notarized once the certificates exist) and a Windows NSIS installer (x64; unsigned until a certificate exists), both from CI, and in the unreleased work Linux AppImage and .deb (x64, arm64); the version in package.json is per release and must match the release tag, which Update now compares against.
 - Existing animated expert avatars are inline SVG built with createElementNS (`src/avatars.js`), CSS-only motion (`src/experts.css`).
-- Must keep every existing element id the app and `build/smoke-check.cjs` rely on (134 smoke checks on every system plus up to 3 per platform, and 1305 unit tests, in the unreleased work).
+- Must keep every existing element id the app and `build/smoke-check.cjs` rely on (135 smoke checks on every system plus up to 3 per platform, and 1305 unit tests, in the unreleased work).
 - Respect `prefers-reduced-motion` everywhere.
 
 ## Brand Commitments
