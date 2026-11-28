@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="gitflow.css" />
   <link rel="stylesheet" href="slash.css" />
   <link rel="stylesheet" href="mascot.css" />
+  <link rel="stylesheet" href="browser.css" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -32,6 +33,12 @@
         <span>Search workspace</span>
       </button>
       <span id="app-status" class="status-label" role="status" aria-live="polite" aria-atomic="true">Provider not configured</span>
+      <!-- The ScaleMax Browser, where the assistant opens web pages (src/browser-ui.js); shown once main answers. -->
+      <button id="browser-btn" class="titlebar-browser" type="button" aria-label="Show the ScaleMax Browser" title="Show the ScaleMax Browser, where the assistant opens web pages" hidden>
+        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M3 12h18" /><path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.3-6.4 3.8-9Z" /></svg>
+        <span>Browser</span>
+        <span id="browser-btn-count" class="titlebar-browser-count" aria-hidden="true" hidden></span>
+      </button>
     </header>
 
     <div id="app-body">
@@ -693,6 +700,20 @@
               </div>
               <p id="sandbox-unavailable" class="status-text" hidden>The sandbox needs macOS. Here the model's commands run without one, so ScaleMax asks before every command, whatever the permission mode.</p>
             </section>
+            <!-- The ScaleMax Browser (src/browser-ui.js; main keeps the setting and the pages, lib/browser.cjs). -->
+            <section id="browser-card" class="settings-card" aria-labelledby="browser-pref-title">
+              <h2 id="browser-pref-title">Browser</h2>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="browser-enabled-label" for="browser-enabled-toggle">Let the assistant use the browser</label>
+                  <p id="browser-enabled-desc" class="status-text">The assistant can open public web pages, and your own dev servers on localhost, in the ScaleMax Browser: a window of its own that you can watch and use. Clicking and typing there ask first in Basic permission. It never types passwords or card details (you type those in the window), and a download asks before it is saved in the task's folder.</p>
+                </div>
+                <button id="browser-enabled-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="browser-enabled-label" aria-describedby="browser-enabled-desc" disabled><span class="switch-thumb"></span></button>
+              </div>
+              <p id="browser-clear-desc" class="status-text">Clearing signs you out of every site in the ScaleMax Browser and removes its cookies, site data and cache. ScaleMax's own data is not touched.</p>
+              <div class="button-row"><button id="browser-clear-btn" class="button secondary" type="button" aria-describedby="browser-clear-desc" disabled>Clear browser data</button></div>
+              <p id="browser-status" class="status-text" role="status" aria-live="polite"></p>
+            </section>
             <!-- Hooks of the folder on screen and the user's own (src/hooks-ui.js; main runs them, lib/hooks.cjs). -->
             <section id="hooks-card" class="settings-card" aria-labelledby="hooks-title">
               <h2 id="hooks-title">Hooks</h2>
@@ -1198,5 +1219,6 @@
 
   <script src="web-shim.js"></script>
   <script type="module" src="app.js"></script>
+  <script type="module" src="browser-ui.js"></script>
 </body>
 </html>
