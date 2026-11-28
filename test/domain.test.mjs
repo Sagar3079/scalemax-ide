@@ -4,7 +4,7 @@ import {
   buildSystemPrompt, searchItems, normalizeAutomations, nextRunAt,
   normalizeSettings, toTemperature, requestTemperature, requestReasoning, effectivePermission, normalizeTasks, PERMISSION_MODES,
   folderName, normalizeTaskFolder, isTaskLocked, taskFolderStatus, taskGroups, taskTime, toolCallGroups, toolActivity,
-  MODE_IDS, MODE_TOOLS, modeInfo, modeSummary, normalizeMode,
+  MODE_IDS, MODE_ALIASES, MODE_TOOLS, modeInfo, modeSummary, normalizeMode, isModeWord, storedTaskMode, taskMode, isTaskModeFixed,
   normalizeMetrics, normalizeCompaction, taskHistoryMessages, compactionMessages, compactionBoundary, compactionInput,
   automaticCompactionPlan, estimateTokens, metricsLabel, taskMetrics, taskMetricsLabel, formatUsd, COMPACTION_TAIL_MESSAGES,
   DEFAULT_SETTINGS, plainPreview, taskTitleParts,
@@ -14,15 +14,17 @@ import { EXPERTS, SKILLS, CONNECTORS, COMMUNITY_SKILLS } from '../src/data.js';
 test('system prompt carries the base contract and the basic-permission default', () => {
   const prompt = buildSystemPrompt({});
   assert.match(prompt, /You are ScaleMax, an assistant/);
-  assert.match(prompt, /Working mode/);
+  assert.match(prompt, /ScaleMax Cowork:/);
   assert.match(prompt, /Basic permission/);
   assert.match(prompt, /Never pretend tools executed/);
 });
 
 test('coding mode switches the mode paragraph', () => {
   const prompt = buildSystemPrompt({ mode: 'coding' });
-  assert.match(prompt, /Coding mode/);
-  assert.doesNotMatch(prompt, /Working mode/);
+  assert.match(prompt, /ScaleMax Code:/);
+  assert.doesNotMatch(prompt, /ScaleMax Cowork/);
+  // The task's product, not the window's, is what a request sends: the alias says the same.
+  assert.equal(buildSystemPrompt({ mode: 'code' }), prompt);
 });
 
 // ---- The mode shown in the composer (pills, chip, menu) ----
@@ -92,13 +94,72 @@ test('modeInfo gives each mode one short line for the pills and the menu', () =>
     }
     assert.deepEqual(info.tools, [...MODE_TOOLS[id]]);
   }
-  assert.equal(modeInfo('working').label, 'Working');
-  assert.equal(modeInfo('coding').label, 'Coding');
+  assert.equal(modeInfo('working').label, 'ScaleMax Cowork');
+  assert.equal(modeInfo('coding').label, 'ScaleMax Code');
+  assert.equal(modeInfo('working').short, 'Cowork');
+  assert.equal(modeInfo('coding').short, 'Code');
   assert.match(modeInfo('coding').note, /runs your tests/);
   // The returned lists are copies: a caller cannot edit the shared labels.
   const info = modeInfo('working');
   info.tools.push('Nope');
   assert.deepEqual([...MODE_TOOLS.working], ['Files', 'Web', 'Clipboard', 'Specs']);
+});
+
+test('the product names work as aliases of the mode ids', () => {
+  assert.deepEqual({ ...MODE_ALIASES }, { cowork: 'working', code: 'coding' });
+  assert.equal(normalizeMode('code'), 'coding');
+  assert.equal(normalizeMode('cowork'), 'working');
+  assert.equal(normalizeMode('Code'), 'working');
+  assert.equal(normalizeSettings({ mode: 'code' }).mode, 'coding');
+  assert.equal(normalizeSettings({ mode: 'cowork' }).mode, 'working');
+  for (const word of ['working', 'coding', 'cowork', 'code', ' Code ', 'CODING']) assert.equal(isModeWord(word), true, word);
+  for (const word of ['', 'plan', 'scalemax', 'constructor', '__proto__', null, 3]) assert.equal(isModeWord(word), false, String(word));
+});
+
+test('each product says what it is for and offers three example prompts', () => {
+  for (const id of MODE_IDS) {
+    const info = modeInfo(id);
+    assert.match(info.purpose, /^[A-Z].*\.$/, id);
+    assert.equal(info.purpose.split(/\.\s/).length, 1, `${id}: one sentence`);
+    assert.ok(info.purpose.startsWith(info.short), id);
+    assert.equal(info.examples.length, 3, id);
+    for (const example of info.examples) {
+      assert.ok(example.label.length > 0 && example.label.length <= 24, `${id}: ${example.label}`);
+      assert.ok(example.prompt.trim().length > 10, `${id}: ${example.label}`);
+    }
+  }
+  assert.notDeepEqual(modeInfo('working').examples, modeInfo('coding').examples);
+  // Copies: a caller cannot change the shared examples.
+  modeInfo('coding').examples[0].prompt = 'changed';
+  assert.notEqual(modeInfo('coding').examples[0].prompt, 'changed');
+});
+
+test('a task keeps the product it was started in; one saved before takes the window\'s', () => {
+  const empty = { id: 't1', title: 'New Task', messages: [] };
+  const started = { id: 't2', title: 'Fix', messages: [{ role: 'user', text: 'fix it' }], mode: 'coding' };
+  const legacy = { id: 't3', title: 'Old', messages: [{ role: 'user', text: 'hi' }] };
+  assert.equal(storedTaskMode(started), 'coding');
+  assert.equal(storedTaskMode(legacy), null);
+  assert.equal(storedTaskMode({ mode: 'code' }), null, 'only ids are stored');
+  assert.equal(storedTaskMode({ mode: '__proto__' }), null);
+  assert.equal(storedTaskMode(Object.create({ mode: 'coding' })), null, 'inherited fields do not count');
+  assert.equal(storedTaskMode(null), null);
+  assert.equal(taskMode(started, 'working'), 'coding');
+  assert.equal(taskMode(legacy, 'coding'), 'coding');
+  assert.equal(taskMode(legacy, 'code'), 'coding');
+  assert.equal(taskMode(empty, undefined), 'working');
+  assert.equal(isTaskModeFixed(empty), false);
+  assert.equal(isTaskModeFixed(started), true);
+  assert.equal(isTaskModeFixed(legacy), true);
+  assert.equal(isTaskModeFixed(null), false);
+  // The product survives normalization; a bad value is dropped, not guessed.
+  const [kept, dropped, none] = normalizeTasks([started, { ...legacy, mode: 'nonsense' }, { ...empty, id: 't4', title: 'x' }]);
+  assert.equal(kept.mode, 'coding');
+  assert.equal(Object.hasOwn(dropped, 'mode'), false);
+  assert.equal(Object.hasOwn(none, 'mode'), false);
+  // Search results carry the task's product for its mark.
+  assert.equal(searchItems('fix', [started])[0].mode, 'coding');
+  assert.equal(searchItems('hi', [legacy])[0].mode, null);
 });
 
 test('a selected expert contributes its prompt context', () => {

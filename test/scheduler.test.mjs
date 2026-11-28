@@ -66,8 +66,8 @@ function withBridge(t, bridge) {
 test('the instructions for runs are the chat\'s, for both modes, without a temperature unless it is on', () => {
   const app = fakeApp({ settings: { systemPrompt: 'Be brief.' } });
   const context = automationContext(app);
-  assert.match(context.systemPrompts.working, /Working mode/);
-  assert.match(context.systemPrompts.coding, /Coding mode/);
+  assert.match(context.systemPrompts.working, /ScaleMax Cowork:/);
+  assert.match(context.systemPrompts.coding, /ScaleMax Code:/);
   assert.match(context.systemPrompts.coding, /User system instructions:\nBe brief\./);
   assert.deepEqual(context.reasoning, { thinking: true, effort: 'medium' });
   assert.equal(Object.hasOwn(context, 'temperature'), false);
