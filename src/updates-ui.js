@@ -36,7 +36,7 @@ export function updateStatusText(updates) {
     case 'opened':
       return `Version ${release?.version} is open in a Finder window. Quit ScaleMax IDE, drag the new ScaleMax IDE onto Applications and choose Replace, then open it again.`;
     case 'saved':
-      return `Version ${release?.version} is saved in Downloads${updates.savedAs ? ` as ${updates.savedAs}` : ''}, ready to run, and shown in Files. Quit ScaleMax IDE and open the new file (or put it where the old one was). An installed .deb updates with your system's package tools instead.`;
+      return `Version ${release?.version} is saved in Downloads${updates.savedAs ? ` as ${updates.savedAs}` : ''} and shown in Files. Make it executable first: in Files open its Properties and allow it to run as a program, or run chmod +x on it in a terminal. Then quit ScaleMax IDE and open the new file (or put it where the old one was). An installed .deb updates with your system's package tools instead.`;
     case 'error':
       return updates.error || 'The update could not be checked.';
     default:

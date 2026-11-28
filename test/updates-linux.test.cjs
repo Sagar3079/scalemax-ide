@@ -1,6 +1,6 @@
 'use strict';
 // Update now on Linux (lib/updates.cjs): the AppImage for this processor, checked like every other
-// file, saved in Downloads ready to run, and shown in the file manager.
+// file, saved in Downloads (not made executable: the user does that) and shown in the file manager.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -59,14 +59,14 @@ test('the AppImage for this processor is picked (x64 is x86_64 in its name), nev
   assert.equal(pickRelease([release('1.0.0-beta.8', { digest: 'none' })], { current: '1.0.0-beta.7', platform: 'linux', arch: 'x64' }).asset, null, 'no published checksum, no download');
 });
 
-test('on Linux Update now saves the checked AppImage in Downloads, runnable, and shows it', async (t) => {
+test('on Linux Update now saves the checked AppImage in Downloads, not executable, and shows it', async (t) => {
   const { updater, calls, downloadsDir, updates } = makeUpdater(t);
   const done = await updater.install();
   assert.equal(done.status, 'saved');
   assert.equal(done.savedAs, 'ScaleMax-IDE-1.0.0-beta.8-x86_64.AppImage');
   const saved = path.join(downloadsDir, done.savedAs);
   assert.deepEqual(fs.readFileSync(saved), FILE);
-  if (process.platform !== 'win32') assert.equal(fs.statSync(saved).mode & 0o777, 0o755);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(saved).mode & 0o111, 0, 'nothing is made executable');
   assert.deepEqual(calls.shown, [saved]);
   assert.deepEqual(fs.readdirSync(downloadsDir), [done.savedAs], 'no partial file left');
   assert.deepEqual(fs.readdirSync(updates), [], 'moved, not copied');
