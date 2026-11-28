@@ -62,6 +62,14 @@ if (process.env.SCALEMAX_SMOKE === '1') {
 // too, gets its mock keychain instead.
 app.commandLine.appendSwitch('use-mock-keychain');
 
+// `--headless`: one conversation on stdout, no window (lib/headless.cjs). It hands over here,
+// before the state store below is opened, so it never writes the app's state file, fires no
+// automations and builds none of the window's services. (A top-level return ends this module.)
+if (require('./lib/headless-args.cjs').isHeadless(process.argv)) {
+  require('./lib/headless.cjs').startHeadless({ electron: require('electron'), argv: process.argv, shellPathReady });
+  return;
+}
+
 // ---------------------------------------------------------------------------
 // Persistent state (atomic, validated key/value store)
 // ---------------------------------------------------------------------------

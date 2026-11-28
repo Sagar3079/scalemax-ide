@@ -1,0 +1,414 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { PassThrough } = require('node:stream');
+const {
+  runHeadless, encodeMessage, createLineReader, parseInputMessage, createReadOnlyStore, readOnlySecrets, createApprover,
+} = require('../lib/headless.cjs');
+const { parseHeadlessArgs } = require('../lib/headless-args.cjs');
+
+function tempDir(t, name) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `sm-headless-${name}-`)));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+const toolCall = (id, name, args) => ({ id, name, arguments: JSON.stringify(args) });
+const toolReply = (calls, extra = {}) => ({ content: null, toolCalls: calls, model: 'm1', finishReason: 'tool_calls', ...extra });
+const textReply = (content, extra = {}) => ({ content, toolCalls: [], model: 'm1', finishReason: 'stop', ...extra });
+const USAGE = { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }, pricing: { currency: 'USD', inputPerMillion: 1, outputPerMillion: 2 } };
+
+function fakeProvider(replies, { configured = true, models = [{ id: 'm1', displayName: 'Model One', chat: true }, { id: 'm2', chat: true }] } = {}) {
+  const queue = [...replies];
+  const calls = { complete: [], cancel: [] };
+  return {
+    calls,
+    get: () => ({ configured, model: 'm1', models }),
+    async send() { throw new Error('not used'); },
+    async complete(request, options = {}) {
+      calls.complete.push({ request: structuredClone(request), model: options.snapshot?.model });
+      const next = queue.length > 1 ? queue.shift() : queue[0];
+      return typeof next === 'function' ? next(request, options) : structuredClone(next);
+    },
+    snapshot: () => ({ model: 'm1' }),
+    cancel(id) { calls.cancel.push(id); return false; },
+  };
+}
+
+function setup(t, { replies, args = [], provider = null, stdin = null, state = null } = {}) {
+  const userData = tempDir(t, 'data');
+  const project = tempDir(t, 'project');
+  const home = tempDir(t, 'home');
+  const stateFile = path.join(userData, 'scalemax-state.json');
+  if (state) fs.writeFileSync(stateFile, JSON.stringify(state));
+  const store = createReadOnlyStore(stateFile);
+  const options = parseHeadlessArgs(['--headless', ...(args.includes('--cwd') ? [] : ['--cwd', project]), ...args]);
+  const out = [];
+  const err = [];
+  let stop = null;
+  const services = {
+    provider: provider || fakeProvider(replies), mcp: null, store, userData, homeDir: home, version: '9.9.9', sessionId: 'headlesstest',
+  };
+  const io = {
+    write: (text) => out.push(text),
+    writeError: (text) => err.push(text),
+    stdin,
+    onStop: (handler) => { stop = handler; },
+  };
+  const messages = () => out.join('').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  return {
+    userData, project, home, stateFile, out, err, services, messages,
+    run: () => runHeadless({ options, services, io }),
+    stop: () => stop(),
+    async waitFor(predicate, what) {
+      const started = Date.now();
+      while (!predicate(messages())) {
+        if (Date.now() - started > 5000) throw new Error(`Timed out waiting for ${what}: ${out.join('')}`);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      return messages();
+    },
+  };
+}
+
+// ---- Line protocol ----
+
+test('a message is one line of JSON, line breaks in text escaped', () => {
+  const line = encodeMessage({ type: 'assistant_delta', text: 'a\nb c' });
+  assert.equal(line.split('\n').length, 2);
+  assert.ok(line.endsWith('\n'));
+  assert.deepEqual(JSON.parse(line), { type: 'assistant_delta', text: 'a\nb c' });
+});
+
+test('the line reader splits chunks into lines, across chunk and UTF-8 boundaries', () => {
+  const lines = [];
+  const reader = createLineReader({ onLine: (line) => lines.push(line) });
+  const bytes = Buffer.from('{"a":"é"}\r\n\n{"b":1}\n{"c"', 'utf8');
+  for (const byte of bytes) reader.push(Buffer.from([byte]));
+  reader.push(':2}');
+  reader.end();
+  assert.deepEqual(lines, ['{"a":"é"}', '{"b":1}', '{"c":2}']);
+});
+
+test('the line reader drops a line that is too long and goes on', () => {
+  const lines = [];
+  let overflows = 0;
+  const reader = createLineReader({ onLine: (line) => lines.push(line), onOverflow: () => { overflows += 1; }, maxLineBytes: 8 });
+  reader.push('123456789012\nok\n');
+  reader.end();
+  assert.deepEqual(lines, ['ok']);
+  assert.equal(overflows, 1);
+});
+
+test('input messages: user turns, approval responses and stop; anything else is refused', () => {
+  assert.deepEqual(parseInputMessage('{"type":"user","text":"hi"}'), { type: 'user', text: 'hi' });
+  assert.deepEqual(parseInputMessage('{"type":"user","content":"hi"}'), { type: 'user', text: 'hi' });
+  assert.deepEqual(parseInputMessage('{"type":"approval_response","id":"approval-1","decision":"request"}'), { type: 'approval_response', id: 'approval-1', decision: 'request' });
+  assert.deepEqual(parseInputMessage('{"type":"stop"}'), { type: 'stop' });
+  for (const bad of ['nope', '[]', '{}', '{"type":"user","text":"  "}', '{"type":"approval_response","id":"a","decision":"yes"}',
+    '{"type":"approval_response","decision":"once"}', '{"type":"result"}']) {
+    assert.throws(() => parseInputMessage(bad), (error) => error.code === 'INVALID_MESSAGE', bad);
+  }
+});
+
+// ---- Read-only state ----
+
+test('the read-only store never writes the state file and leaves out OAuth MCP servers', (t) => {
+  const dir = tempDir(t, 'store');
+  const file = path.join(dir, 'scalemax-state.json');
+  const original = JSON.stringify({ settings: { sandbox: true }, mcpServers: { plain: { name: 'Plain' }, signed: { name: 'Signed', auth: { issuer: 'https://x' } } } });
+  fs.writeFileSync(file, original);
+  const store = createReadOnlyStore(file);
+  assert.deepEqual(Object.keys(store.readAll().mcpServers), ['plain']);
+  const next = store.update((draft) => { draft.settings.sandbox = false; });
+  assert.equal(next.settings.sandbox, false);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+  assert.equal(store.get('settings').sandbox, true);
+  assert.deepEqual(fs.readdirSync(dir), ['scalemax-state.json']);
+});
+
+test('the read-only store reads a missing state file as empty and refuses a damaged one without renaming it', (t) => {
+  const dir = tempDir(t, 'store2');
+  assert.deepEqual(createReadOnlyStore(path.join(dir, 'missing.json')).readAll(), {});
+  const file = path.join(dir, 'scalemax-state.json');
+  fs.writeFileSync(file, '{broken');
+  assert.throws(() => createReadOnlyStore(file), /corrupt/);
+  assert.deepEqual(fs.readdirSync(dir), ['scalemax-state.json']);
+});
+
+test('read-only secrets never create a key file', (t) => {
+  const dir = tempDir(t, 'secrets');
+  const keyFile = path.join(dir, 'secrets.key');
+  let created = 0;
+  const inner = { isEncryptionAvailable: () => { created += 1; return true; }, decryptString: () => { created += 1; return 'x'; }, encryptString: () => Buffer.from('') };
+  const secrets = readOnlySecrets(inner, keyFile);
+  assert.equal(secrets.isEncryptionAvailable(), false);
+  assert.throws(() => secrets.decryptString(Buffer.from('x')), /No secrets key/);
+  assert.throws(() => secrets.encryptString('x'), /saves no secrets/);
+  assert.equal(created, 0);
+  fs.writeFileSync(keyFile, Buffer.alloc(32));
+  assert.equal(secrets.decryptString(Buffer.from('x')), 'x');
+});
+
+// ---- Approvals ----
+
+test('with nobody attending, every approval is unattended; a detach answers waiting ones so', async () => {
+  const sent = [];
+  const approver = createApprover({ emit: (message) => sent.push(message) });
+  assert.equal(await approver.approve({ serverId: 'Workspace', toolName: 'write_file' }), 'unattended');
+  approver.attend();
+  const waiting = approver.approve({ serverId: 'Workspace', toolName: 'write_file', readOnly: false, arguments: '{}', reason: 'egress', host: 'example.com' });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, 'approval_request');
+  assert.equal(sent[0].host, 'example.com');
+  approver.detach();
+  assert.equal(await waiting, 'unattended');
+});
+
+test('an approval answers once, ignores an unknown id, and is denied when the reply stops or time runs out', async () => {
+  const sent = [];
+  const approver = createApprover({ emit: (message) => sent.push(message), timeoutMs: 20 });
+  approver.attend();
+  const first = approver.approve({ serverId: 's', toolName: 't' });
+  assert.equal(approver.respond('approval-9', 'once'), false);
+  assert.equal(approver.respond(sent[0].id, 'request'), true);
+  assert.equal(approver.respond(sent[0].id, 'deny'), false);
+  assert.equal(await first, 'request');
+  const controller = new AbortController();
+  const second = approver.approve({ serverId: 's', toolName: 't' }, { signal: controller.signal });
+  controller.abort();
+  assert.equal(await second, 'deny');
+  assert.equal(await approver.approve({ serverId: 's', toolName: 't' }), 'deny');
+  assert.equal(approver.pending, 0);
+});
+
+// ---- The runner ----
+
+test('text output: prints the answer, exits 0, keeps its record under headless/ and never writes the state file', async (t) => {
+  const state = { settings: { projectNotes: true }, automationContext: { systemPrompts: { working: 'W prompt', coding: 'C prompt' }, temperature: 0.3 } };
+  const h = setup(t, { replies: [textReply('Hello there', USAGE)], args: ['-p', 'Say hello'], state });
+  const before = fs.readFileSync(h.stateFile, 'utf8');
+  assert.equal(await h.run(), 0);
+  assert.equal(h.out.join(''), 'Hello there\n');
+  assert.equal(fs.readFileSync(h.stateFile, 'utf8'), before);
+  assert.deepEqual(fs.readdirSync(h.userData).sort(), ['headless', 'scalemax-state.json']);
+  const saved = JSON.parse(fs.readFileSync(path.join(h.userData, 'headless', 'sessions', 'headlesstest.json'), 'utf8'));
+  assert.deepEqual(saved.messages, [{ role: 'user', content: 'Say hello' }, { role: 'assistant', content: 'Hello there' }]);
+  assert.equal(saved.turns[0].status, 'success');
+  // The window's instructions for the mode, the coding working agreement, no notes file created.
+  const request = h.services.provider.calls.complete[0].request;
+  assert.match(request.messages[0].content, /^C prompt/);
+  assert.match(request.messages[0].content, /Mode: Coding/);
+  assert.equal(request.temperature, 0.3);
+  assert.equal(fs.existsSync(path.join(h.project, '.scalemax')), false);
+});
+
+test('json output: one result object with usage, cost and the model', async (t) => {
+  const h = setup(t, { replies: [textReply('Done', USAGE)], args: ['-p', 'go', '--output-format', 'json'] });
+  assert.equal(await h.run(), 0);
+  const [result] = h.messages();
+  assert.equal(result.type, 'result');
+  assert.equal(result.subtype, 'success');
+  assert.equal(result.text, 'Done');
+  assert.equal(result.model, 'm1');
+  assert.deepEqual(result.usage, { inputTokens: 10, outputTokens: 5, totalTokens: 15 });
+  assert.equal(result.cost.status, 'priced');
+  assert.equal(result.cost.usd, 0.00002);
+  assert.deepEqual(result.changedFiles, []);
+  assert.equal(h.messages().length, 1);
+});
+
+test('stream-json: init, streamed text and the result, one per line', async (t) => {
+  const reply = (_request, options) => {
+    options.onDelta?.({ type: 'text', text: 'Hel' });
+    options.onDelta?.({ type: 'text', text: 'lo' });
+    return textReply('Hello', USAGE);
+  };
+  const h = setup(t, { replies: [reply], args: ['-p', 'hi', '--output-format', 'stream-json', '--product', 'cowork', '--permission', 'plan'] });
+  assert.equal(await h.run(), 0);
+  const messages = h.messages();
+  assert.deepEqual(messages[0], {
+    type: 'system', subtype: 'init', session: 'headlesstest', cwd: h.project, product: 'cowork', mode: 'working',
+    permission: 'plan', model: 'm1', mcp: false, version: '9.9.9',
+  });
+  const text = messages.filter((message) => message.type === 'assistant_delta').map((message) => message.text).join('');
+  assert.equal(text, 'Hello');
+  const result = messages.at(-1);
+  assert.equal(result.type, 'result');
+  assert.equal(result.plan, true);
+  assert.equal(result.turn, 1);
+  assert.match(h.services.provider.calls.complete[0].request.messages[0].content, /Mode: Working[\s\S]*Plan permission/);
+});
+
+test('no responder: a call that needs approval is denied as unattended and nothing is written', async (t) => {
+  const h = setup(t, {
+    replies: [toolReply([toolCall('c1', 'workspace_write', { path: 'a.txt', content: 'hi\n' })]), textReply('Could not write.')],
+    args: ['-p', 'write a file', '--output-format', 'stream-json'],
+  });
+  assert.equal(await h.run(), 0);
+  const messages = h.messages();
+  assert.ok(!messages.some((message) => message.type === 'approval_request'));
+  const done = messages.find((message) => message.type === 'step' && message.phase === 'done');
+  assert.equal(done.ok, false);
+  assert.equal(done.outcome, 'unattended');
+  assert.equal(fs.existsSync(path.join(h.project, 'a.txt')), false);
+  const toolMessage = h.services.provider.calls.complete[1].request.messages.find((message) => message.role === 'tool');
+  assert.match(toolMessage.content, /nobody to ask/);
+});
+
+test('stream-json input: an approval request is answered over stdin, and the change is reported', async (t) => {
+  const stdin = new PassThrough();
+  const h = setup(t, {
+    replies: [toolReply([toolCall('c1', 'workspace_write', { path: 'notes/a.txt', content: 'one\ntwo\n' })]), textReply('Wrote it.')],
+    args: ['-p', 'write a file', '--output-format', 'stream-json', '--input-format', 'stream-json'],
+    stdin,
+  });
+  const running = h.run();
+  const messages = await h.waitFor((list) => list.some((message) => message.type === 'approval_request'), 'the approval request');
+  const request = messages.find((message) => message.type === 'approval_request');
+  assert.equal(request.server, 'Workspace');
+  assert.equal(request.tool, 'write_file');
+  assert.equal(request.readOnly, false);
+  assert.equal(request.turn, 1);
+  assert.match(request.arguments, /notes\/a\.txt/);
+  stdin.write(`${JSON.stringify({ type: 'approval_response', id: 'approval-404', decision: 'once' })}\n`);
+  stdin.write(`${JSON.stringify({ type: 'approval_response', id: request.id, decision: 'once' })}\n`);
+  await h.waitFor((list) => list.some((message) => message.type === 'result'), 'the result');
+  stdin.end();
+  assert.equal(await running, 0);
+  const all = h.messages();
+  assert.ok(all.some((message) => message.type === 'error' && message.code === 'UNKNOWN_APPROVAL'));
+  const result = all.find((message) => message.type === 'result');
+  assert.equal(result.text, 'Wrote it.');
+  assert.deepEqual(result.changedFiles, [{ path: 'notes/a.txt', kind: 'created', added: 2, removed: 0 }]);
+  assert.equal(typeof result.checkpoint, 'string');
+  assert.equal(fs.readFileSync(path.join(h.project, 'notes', 'a.txt'), 'utf8'), 'one\ntwo\n');
+  // Recorded with the headless process's own checkpoints, not the window's.
+  assert.ok(fs.readdirSync(path.join(h.userData, 'headless', 'checkpoints')).length >= 1);
+  assert.equal(fs.existsSync(path.join(h.userData, 'checkpoints')), false);
+  const steps = all.filter((message) => message.type === 'step').map((message) => message.phase);
+  assert.deepEqual(steps, ['approval', 'started', 'done']);
+});
+
+test('stream-json input: later turns carry the conversation, and the run ends when stdin closes', async (t) => {
+  const stdin = new PassThrough();
+  const h = setup(t, {
+    replies: [textReply('First answer'), textReply('Second answer')],
+    args: ['--output-format', 'stream-json', '--input-format', 'stream-json'],
+    stdin,
+  });
+  const running = h.run();
+  stdin.write('not json\n');
+  stdin.write(`${JSON.stringify({ type: 'user', text: 'one' })}\n`);
+  stdin.write(`${JSON.stringify({ type: 'user', text: 'two' })}\n`);
+  stdin.end();
+  assert.equal(await running, 0);
+  const messages = h.messages();
+  assert.equal(messages.filter((message) => message.type === 'result').length, 2);
+  assert.ok(messages.some((message) => message.type === 'error' && message.code === 'INVALID_MESSAGE'));
+  const second = h.services.provider.calls.complete[1].request.messages.filter((message) => message.role !== 'system');
+  assert.deepEqual(second.map((message) => [message.role, message.content.split('\n')[0]]), [['user', 'one'], ['assistant', 'First answer'], ['user', 'two']]);
+});
+
+test('a stop message stops the reply in progress: a stopped result and exit 1', async (t) => {
+  const stdin = new PassThrough();
+  const hang = (_request, options) => {
+    options.onDelta?.({ type: 'text', text: 'Working on' });
+    return new Promise(() => {});
+  };
+  const h = setup(t, { replies: [hang], args: ['-p', 'long job', '--output-format', 'stream-json', '--input-format', 'stream-json'], stdin });
+  const running = h.run();
+  await h.waitFor((list) => list.some((message) => message.type === 'assistant_delta'), 'the first text');
+  stdin.write('{"type":"stop"}\n');
+  await h.waitFor((list) => list.some((message) => message.type === 'result'), 'the stopped result');
+  stdin.end();
+  assert.equal(await running, 1);
+  const result = h.messages().find((message) => message.type === 'result');
+  assert.equal(result.subtype, 'stopped');
+  const saved = JSON.parse(fs.readFileSync(path.join(h.userData, 'headless', 'sessions', 'headlesstest.json'), 'utf8'));
+  assert.equal(saved.turns[0].status, 'stopped');
+});
+
+test('SIGINT is Stop: the reply stops and the run ends even with stdin open', async (t) => {
+  const stdin = new PassThrough();
+  const hang = (_request, options) => {
+    options.onDelta?.({ type: 'text', text: 'x' });
+    return new Promise(() => {});
+  };
+  const h = setup(t, { replies: [hang], args: ['-p', 'go', '--output-format', 'stream-json', '--input-format', 'stream-json'], stdin });
+  const running = h.run();
+  await h.waitFor((list) => list.some((message) => message.type === 'assistant_delta'), 'the first text');
+  h.stop();
+  assert.equal(await running, 1);
+  assert.equal(h.messages().at(-1).subtype, 'stopped');
+});
+
+test('text input with no prompt reads stdin', async (t) => {
+  const stdin = new PassThrough();
+  const h = setup(t, { replies: [textReply('From stdin')], stdin });
+  stdin.end('the prompt from a pipe');
+  assert.equal(await h.run(), 0);
+  assert.equal(h.out.join(''), 'From stdin\n');
+  assert.equal(h.services.provider.calls.complete[0].request.messages.at(-1).content.split('\n')[0], 'the prompt from a pipe');
+});
+
+test('fails with exit 1 and a reason: no provider, an unknown model, a missing folder, no prompt, a provider error', async (t) => {
+  const noProvider = setup(t, { provider: fakeProvider([], { configured: false }), args: ['-p', 'x', '--output-format', 'json'] });
+  assert.equal(await noProvider.run(), 1);
+  assert.equal(noProvider.messages()[0].code, 'PROVIDER_NOT_CONFIGURED');
+
+  const unknownModel = setup(t, { replies: [textReply('x')], args: ['-p', 'x', '--model', 'nope', '--output-format', 'json'] });
+  assert.equal(await unknownModel.run(), 1);
+  assert.equal(unknownModel.messages()[0].code, 'UNKNOWN_MODEL');
+
+  const missing = setup(t, { replies: [textReply('x')], args: ['-p', 'x', '--cwd', path.join(os.tmpdir(), 'sm-headless-does-not-exist-42')] });
+  assert.equal(await missing.run(), 1);
+  assert.match(missing.err.join(''), /does not exist/);
+
+  const noPrompt = setup(t, { replies: [textReply('x')] });
+  assert.equal(await noPrompt.run(), 1);
+  assert.match(noPrompt.err.join(''), /Give the prompt/);
+
+  const failing = setup(t, {
+    replies: [() => { throw Object.assign(new Error('Rate limited (key sk-…)'), { code: 'RATE_LIMITED' }); }],
+    args: ['-p', 'x', '--output-format', 'stream-json'],
+  });
+  assert.equal(await failing.run(), 1);
+  const error = failing.messages().at(-1);
+  assert.equal(error.type, 'error');
+  assert.equal(error.code, 'RATE_LIMITED');
+  assert.equal(error.turn, 1);
+});
+
+test('--model picks a model of the provider (by id or display name) for every round', async (t) => {
+  const h = setup(t, { replies: [textReply('ok')], args: ['-p', 'x', '--model', 'model one', '--output-format', 'json'] });
+  assert.equal(await h.run(), 0);
+  assert.equal(h.services.provider.calls.complete[0].model, 'm1');
+  const other = setup(t, { replies: [textReply('ok')], args: ['-p', 'x', '--model', 'm2', '--output-format', 'json'] });
+  assert.equal(await other.run(), 0);
+  assert.equal(other.services.provider.calls.complete[0].model, 'm2');
+});
+
+test('--max-rounds limits the tool rounds of a reply', async (t) => {
+  const h = setup(t, {
+    replies: [toolReply([toolCall('c1', 'workspace_list', { path: '' })]), textReply('final')],
+    args: ['-p', 'x', '--max-rounds', '1', '--output-format', 'json'],
+  });
+  assert.equal(await h.run(), 0);
+  const calls = h.services.provider.calls.complete;
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].request.tools, []);
+});
+
+test('bypass runs a changing call without asking', async (t) => {
+  const h = setup(t, {
+    replies: [toolReply([toolCall('c1', 'workspace_write', { path: 'b.txt', content: 'b' })]), textReply('ok')],
+    args: ['-p', 'x', '--permission', 'bypass', '--allow-bypass', '--output-format', 'json'],
+  });
+  assert.equal(await h.run(), 0);
+  assert.equal(fs.readFileSync(path.join(h.project, 'b.txt'), 'utf8'), 'b');
+  assert.deepEqual(h.messages()[0].changedFiles.map((file) => file.path), ['b.txt']);
+});
