@@ -37,6 +37,7 @@ const { createUtilityRunner } = require('./lib/documents/isolate.cjs');
 const { createFileFinder } = require('./lib/file-find.cjs');
 const { collectNames, restoreNames, modelNames } = require('./lib/reply-names.cjs');
 const { createProjectNotes, prepareChatRequest } = require('./lib/project-notes.cjs');
+const { guardAppData } = require('./lib/app-data-guard.cjs');
 const { createCliConnect } = require('./lib/cli-auth.cjs');
 const { createMediaStudio } = require('./lib/media.cjs');
 const { applyBranding, ICON_PATH } = require('./lib/app-branding.cjs');
@@ -439,16 +440,16 @@ function commandSandbox(reason) {
 }
 // Workspace tools on the Workspace tab's service (getWorkspace below): the folder open in the
 // window. Chat replies get tools of their own, bound to their task's folder (openChatSession).
-const workspaceTools = createWorkspaceTools({ getWorkspace: () => getWorkspace(), jobs, commandPolicy });
+const workspaceTools = createWorkspaceTools({ getWorkspace: () => modelWorkspace(), jobs, commandPolicy });
 // Web and computer tools belong to the mode the user picked above the message box: Working gets all
 // three families, Coding the project and the web (lib/modes.cjs).
 const webTools = createWebTools();
-const computerTools = createComputerTools({ getWorkspace: () => getWorkspace(), clipboard, shell });
+const computerTools = createComputerTools({ getWorkspace: () => modelWorkspace(), clipboard, shell });
 // Skills (lib/skills.cjs): the window's own tool source offers none; a chat reply gets the skills
 // of its folder (openChatSession, chatExtras).
 const skillsLib = require('./lib/skills.cjs');
 // Gmail, Drive and Calendar (Working mode): tokens stay in the connector store (lib/google-tools.cjs).
-const googleTools = createGoogleTools({ connectors, getWorkspace: () => getWorkspace() });
+const googleTools = createGoogleTools({ connectors, getWorkspace: () => modelWorkspace() });
 // The ScaleMax Browser (lib/browser.cjs, lib/browser-tools.cjs): a window of its own that the
 // assistant drives in both modes and the user can watch and use. Each reply works on its own task's
 // tabs (openChatSession). Preferences > "Let the assistant use the browser" is the main-only state
@@ -519,7 +520,7 @@ const runParse = createUtilityRunner({
   // Electron's process list, else the operating system by pid; unknown stops the parse.
   processMemory: require('./lib/documents/process-memory.cjs').createProcessMemory({ getAppMetrics: () => app.getAppMetrics() }),
 });
-const documentTools = createDocumentTools({ getWorkspace: () => getWorkspace(), renderPdf, runParse });
+const documentTools = createDocumentTools({ getWorkspace: () => modelWorkspace(), renderPdf, runParse });
 const BUILTIN_TOOLS = {
   workspace: workspaceTools, web: webTools, computer: computerTools,
   skills: skillsLib.createSkillTools(), google: googleTools,
@@ -789,7 +790,9 @@ async function openChatSession(input) {
     }
   }
   chatSessions.add(session);
-  const getSession = () => session;
+  // The reply's tools (and its subagents') never reach the app's own data (modelSession).
+  const guarded = modelSession(session);
+  const getSession = () => guarded;
   // What a task's reply changes is recorded as it happens (lib/checkpoints.cjs), so the window
   // can show it for review and undo, also when the reply is stopped part way. Requests without
   // a task folder (automations) have no window to show it in and are not recorded.
@@ -1023,6 +1026,22 @@ function getWorkspace() {
     });
   }
   return workspace;
+}
+
+/**
+ * A workspace session as the model's tools see it: nothing in the app's own data folder (its
+ * state file, secrets key, checkpoints), also when the folder contains it (~); a task worktree
+ * there keeps its own folder (lib/app-data-guard.cjs).
+ */
+function modelSession(session) {
+  return guardAppData(session, app.getPath('userData'), { allowRoot: isManagedWorktree });
+}
+// The window's tool families work on the Workspace tab's service through this; the user's own
+// editor uses getWorkspace() itself.
+let modelWindowWorkspace = null;
+function modelWorkspace() {
+  modelWindowWorkspace = modelWindowWorkspace || modelSession(getWorkspace());
+  return modelWindowWorkspace;
 }
 
 /** Returns the workspace service, or fails clearly when no folder is open. */
