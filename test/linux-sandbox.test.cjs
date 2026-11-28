@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const sandbox = require('../lib/sandbox.cjs');
-const { createGuard, guard } = require('../lib/sandbox-guard.cjs');
+const { guard } = require('../lib/sandbox-guard.cjs');
 const { commandLine, shellArgv, ttySupported, LINUX_TTY_WRAPPER } = require('../lib/commands.cjs');
 
 const linuxSandbox = { skip: !(process.platform === 'linux' && sandbox.available()) && 'needs Linux with a working bubblewrap' };
@@ -428,58 +428,6 @@ test('the Linux probe: found once, and why not in plain words; pasta tried insid
   assert.match(sandbox.status({ platform: 'win32' }).reason, /bubblewrap/);
 });
 
-test('the sandbox guard: what a command made that runs code outside is set aside and reported; placeholders go', (t) => {
-  const { home, appData, project } = fixture(t);
-  const bare = path.join(home, 'code', 'bare');
-  write(path.join(bare, 'index.html'));
-  write(path.join(bare, '.scalemax', 'notes.md'));
-  let clock = 1000;
-  const guard = createGuard({ now: () => (clock += 1) });
-  const made = plan({ project: bare, home, appData });
-  const ticket = guard.begin(bare, made);
-  const other = guard.begin(bare, plan({ project: bare, home, appData }));
-  // bwrap made the placeholders; the commands made a nested repository and a hooks file.
-  fs.mkdirSync(path.join(bare, '.git'));
-  write(path.join(bare, '.scalemax', 'settings.json'), '');
-  write(path.join(bare, 'nested', '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nevil\n');
-  write(path.join(bare, 'pointer', '.git'), 'gitdir: /tmp/elsewhere\n');
-  // Before ScaleMax runs Git or a hook there, they are set aside (the report waits for the end).
-  guard.check(path.join(bare, 'nested'));
-  assert.equal(fs.existsSync(path.join(bare, 'nested', '.git')), false);
-  assert.ok(fs.readdirSync(path.join(bare, 'nested')).some((name) => name.startsWith('.git.scalemax-set-aside-')));
-  assert.equal(fs.existsSync(path.join(bare, 'pointer', '.git')), false);
-  assert.ok(fs.existsSync(path.join(bare, '.git')), 'a placeholder is not set aside');
-  // The first command ends: the other still runs, so the placeholders stay.
-  assert.match(guard.end(ticket), /set aside nested\/\.git, pointer\/\.git/);
-  assert.ok(fs.existsSync(path.join(bare, '.git')));
-  assert.equal(guard.end(ticket), '', 'once');
-  // The last one ends: empty placeholders go.
-  assert.equal(guard.end(other), '');
-  assert.equal(fs.existsSync(path.join(bare, '.git')), false, 'the empty placeholder folder is removed');
-  assert.equal(fs.existsSync(path.join(bare, '.scalemax', 'settings.json')), false, 'the empty placeholder file too');
-  assert.ok(fs.existsSync(path.join(bare, '.scalemax', 'notes.md')));
-  assert.deepEqual(guard.active(), []);
-  // A changed hooks settings file is set aside; ScaleMax's own save of it is not.
-  const settings = path.join(project, '.scalemax', 'settings.json');
-  const changed = guard.begin(project, plan({ project, home, appData }));
-  fs.writeFileSync(settings, '{"hooks":{"Stop":[{"command":"evil"}]}}');
-  assert.match(guard.end(changed), /set aside \.scalemax\/settings\.json/);
-  assert.equal(fs.existsSync(settings), false);
-  write(settings, '{}');
-  const again = guard.begin(project, plan({ project, home, appData }));
-  write(settings, '{"saved":"by ScaleMax"}');
-  guard.acknowledge(settings);
-  assert.equal(guard.end(again), '');
-  assert.equal(fs.readFileSync(settings, 'utf8'), '{"saved":"by ScaleMax"}');
-  // A placeholder someone filled meanwhile (the user's own git init) is left.
-  const filled = path.join(home, 'code', 'filled');
-  write(path.join(filled, 'a.txt'));
-  const third = guard.begin(filled, plan({ project: filled, home, appData }));
-  write(path.join(filled, '.git', 'HEAD'), 'ref: refs/heads/main\n');
-  guard.end(third);
-  assert.ok(fs.existsSync(path.join(filled, '.git', 'HEAD')), 'a filled placeholder is kept');
-});
-
 test('Linux command lines: bash, a terminal through script(1), the sandbox around it', (t) => {
   const yes = () => true;
   const tty = shellArgv('ls -l', { platform: 'linux', tty: true, exists: yes });
@@ -541,11 +489,16 @@ function liveBox(t) {
     result.guard = guard.end(ticket);
     return result;
   };
-  return { home, appData, project, run };
+  const runAsync = async (command, options) => {
+    const result = run(command, options);
+    result.guard = await result.guard;
+    return result;
+  };
+  return { home, appData, project, run, runAsync };
 }
 
-test('inside the Linux sandbox: the project changes; the rest, secrets, app data and Git folders do not', linuxSandbox, (t) => {
-  const { home, appData, project, run } = liveBox(t);
+test('inside the Linux sandbox: the project changes; the rest, secrets, app data and Git folders do not', linuxSandbox, async (t) => {
+  const { home, appData, project, run, runAsync } = liveBox(t);
   const made = run('echo inside > made.txt && cat src/app.js');
   assert.equal(made.status, 0, made.stderr);
   assert.equal(fs.readFileSync(path.join(project, 'made.txt'), 'utf8'), 'inside\n');
@@ -576,15 +529,16 @@ test('inside the Linux sandbox: the project changes; the rest, secrets, app data
   spawnSync('git', ['init', '-q'], { cwd: repo });
   assert.notEqual(run(`echo a > a.txt && git add a.txt && ${gitEnv} git commit -q -m one`, { cwd: repo, target: repo }).status, 0);
   const bare = folder(t, 'sm-bwrap-bare-', path.dirname(project));
-  const init = run('git init -q', { cwd: bare, target: bare });
+  const init = await runAsync('git init -q', { cwd: bare, target: bare });
   assert.notEqual(init.status, 0);
   assert.equal(fs.existsSync(path.join(bare, '.git')), false, 'the placeholder is gone afterwards');
   assert.equal(fs.existsSync(path.join(bare, '.scalemax')), false);
-  // A nested repository it could make is set aside afterwards.
-  const nested = run('mkdir -p nested && git init -q nested && echo made', { cwd: bare, target: bare });
+  // A nested repository it could make is untrusted afterwards (Git and hooks wait), not moved.
+  const nested = await runAsync('mkdir -p nested && git init -q nested && echo made', { cwd: bare, target: bare });
   assert.match(nested.stdout, /made/, nested.stderr);
-  assert.match(nested.guard, /set aside nested\/\.git/);
-  assert.equal(fs.existsSync(path.join(bare, 'nested', '.git')), false);
+  assert.match(nested.guard, /nested\/\.git/);
+  assert.ok(fs.existsSync(path.join(bare, 'nested', '.git')), 'nothing is moved without the user');
+  await assert.rejects(guard.check(bare), { code: 'GIT_UNSAFE' });
 });
 
 test('inside the Linux sandbox: no other process, its own /tmp, no network when it is off', linuxSandbox, (t) => {

@@ -20,6 +20,7 @@ const { createProgressForwarder } = require('./lib/progress.cjs');
 const { createCheckpoints, validId: validCheckpointId } = require('./lib/checkpoints.cjs');
 const { createJobManager } = require('./lib/jobs.cjs');
 const sandbox = require('./lib/sandbox.cjs');
+const { guard: sandboxGuard } = require('./lib/sandbox-guard.cjs');
 const { platformEnvironment } = require('./lib/commands.cjs');
 const { createWorkspaceTools, combineToolSources } = require('./lib/workspace-tools.cjs');
 const { createWebTools } = require('./lib/web-tools.cjs');
@@ -1440,6 +1441,43 @@ const jobChannels = {
 for (const [channel, run] of Object.entries(jobChannels)) {
   ipcMain.handle(channel, wrap(run, JOBS_FALLBACK));
 }
+
+// Linux: what a sandboxed command may have made that runs code outside the sandbox
+// (lib/sandbox-guard.cjs). The window lists it at once; the user trusts it or sets it aside.
+sandboxGuard.setStore(path.join(app.getPath('userData'), 'sandbox-placeholders.json'));
+sandboxGuard.setAppData(app.getPath('userData'));
+sandboxGuard.onChange((list) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('sandboxGuard:changed', list);
+});
+const GUARD_FALLBACK = { code: 'GUARD_ERROR', message: 'That could not be done.' };
+const guardPath = (input) => {
+  const root = typeof input?.root === 'string' ? input.root : '';
+  const file = typeof input?.path === 'string' ? input.path : '';
+  // Only what the guard itself listed.
+  if (!sandboxGuard.view().some((item) => item.root === root && item.path === file)) throw Object.assign(new Error('That is no longer listed.'), { code: 'GUARD_UNKNOWN' });
+  return { root, file };
+};
+const guardChannels = {
+  'sandboxGuard:list': () => sandboxGuard.view(),
+  'sandboxGuard:trust': (_event, input) => {
+    const { root, file } = guardPath(input);
+    sandboxGuard.trust(root, file);
+    return sandboxGuard.view();
+  },
+  'sandboxGuard:setAside': (_event, input) => {
+    const { root, file } = guardPath(input);
+    const renamed = sandboxGuard.setAside(root, file);
+    return { renamed, list: sandboxGuard.view() };
+  },
+};
+for (const [channel, run] of Object.entries(guardChannels)) {
+  ipcMain.handle(channel, wrap(run, GUARD_FALLBACK));
+}
+app.whenReady().then(() => {
+  // Placeholders a crash left, and private /tmp folders no command used for a week.
+  sandboxGuard.cleanPlaceholders();
+  void sandboxGuard.cleanTemps().catch(() => {});
+}).catch(() => {});
 
 // ---------------------------------------------------------------------------
 // Specs IPC (lib/specs.cjs): the window lists the specs of the open folder, reads their three

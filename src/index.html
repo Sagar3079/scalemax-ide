@@ -193,6 +193,8 @@
                   <span id="connect-model-notice-text" class="task-folder-notice-text">Connect a model to start</span>
                   <button id="connect-model-notice-action" class="button secondary compact task-folder-notice-action" type="button" aria-describedby="connect-model-notice-text">Open Assistant</button>
                 </div>
+                <!-- Linux: what a sandboxed command may have made that runs code outside the sandbox (src/sandbox-guard-ui.js). -->
+                <section id="guard-notice" class="guard-notice" role="alert" aria-label="Sandbox check" hidden></section>
                 <!-- Background commands the model left running (src/jobs-ui.js renderJobsBar). -->
                 <div id="jobs-bar" class="jobs-bar" role="status" hidden>
                   <span class="jobs-bar-dot" aria-hidden="true"></span>

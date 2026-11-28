@@ -37,6 +37,7 @@ import { renderAvatar } from './avatars.js';
 import { validateCustomExpert, validateCustomSkill, normalizeCustomList } from './custom-catalog.js';
 import { bindCustomCatalogUi, openCustomDialog, deleteCustom } from './custom-ui.js';
 import { bindMcpUi } from './mcp-ui.js';
+import { bindSandboxGuardUi } from './sandbox-guard-ui.js';
 import {
   bindComposerUi, renderModelButton, renderPermission, setPermission, refreshProfiles, renderFolderMenu,
   renderMode, setMode, syncApprovalPrompt, askBypassConsent,
@@ -330,6 +331,7 @@ const app = {
     bindMediaUi(this);
     bindChangesUi(this);
     bindJobsUi(this);
+    bindSandboxGuardUi();
     bindUpdatesUi(this);
     bindReportUi(this);
     bindSpecsUi(this);
