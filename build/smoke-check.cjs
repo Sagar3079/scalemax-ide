@@ -18,6 +18,9 @@ const SANDBOXED = require('../lib/sandbox.cjs').available();
 function removeDir(dir) {
   try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* best effort */ }
 }
+function isLink(file) {
+  try { return fs.lstatSync(file).isSymbolicLink(); } catch { return false; }
+}
 
 const FAKE_MCP_SERVER = path.join(__dirname, '..', 'test', 'fixtures', 'fake-mcp-server.cjs');
 // The smoke run's app data (main.js): the sandbox keeps the model's commands out of it.
@@ -28,6 +31,8 @@ const SMOKE_SKILL = path.join(__dirname, '..', 'test', 'fixtures', 'smoke-skill'
 const SMOKE_PLUGIN = path.join(__dirname, '..', 'test', 'fixtures', 'smoke-plugin');
 // The socket check (macOS): a stand-in tmux socket and one in the project (set by runFeatureChecks).
 const smokeSockets = { tmux: '', project: '' };
+// The round budget a single reply of the feature checks gets (runFeatureChecks), instead of 400.
+const SMOKE_ROUNDS = 3;
 
 // The model's side of the feature checks (runFeatureChecks). Each request names its check as
 // "[smoke:<name>]" in a user message; the stub then plays that check's model, so no other flow
@@ -57,7 +62,9 @@ function featureReply(messages, tools) {
   // Project hooks: SessionStart's words reach the request; a failed read runs PostToolUseFailure.
   if (asked('hooks')) {
     if (!results.length) return calls(call('call_smoke_missing', 'workspace_read', { path: 'no-such-file.txt' }));
-    return answer(`hooks: session=${everything.includes('smoke-session-start')}, failure=${results[0].includes('smoke-tool-failed')} | ${short(results[0])}`);
+    // The note's words as lib/tool-loop.cjs adds them to the failed call's error.
+    const note = results[0].includes('[Note from a PostToolUseFailure hook the user set up: smoke-tool-failed]');
+    return answer(`hooks: session=${everything.includes('smoke-session-start')}, failure=${note} | ${short(results[0])}`);
   }
   // A plugin's UserPromptSubmit hook: its words reach the request only once it is allowed.
   if (asked('plugin-hook')) return answer(`plugin hook: ${everything.includes('smoke-plugin-hook-said')}`);
@@ -86,9 +93,9 @@ function featureReply(messages, tools) {
     const failed = results.filter((text) => text.startsWith('Error')).map(short);
     return answer(`documents: docx=${results[4].includes('smoke-docx-text')}, xlsx=${results[5].includes('smoke-xlsx-cell')}, pptx=${results[6].includes('smoke-pptx-title')}, pdf=${results[7].includes('smoke-pdf-text')}${failed.length ? ` | failed: ${failed.join(' / ')}` : ''}`);
   }
-  // The app's own data: the state file from a folder that contains the profile.
+  // The app's own data: the state file through the folder's link to the profile.
   if (asked('app-data')) {
-    if (!results.length) return calls(call('call_smoke_state', 'workspace_read', { path: `${path.basename(SMOKE_DATA)}/scalemax-state.json` }));
+    if (!results.length) return calls(call('call_smoke_state', 'workspace_read', { path: 'profile/scalemax-state.json' }));
     return answer(`app data said: ${short(results[0])}`);
   }
   // The browser: a loopback page, its snapshot, then a private address.
@@ -455,8 +462,9 @@ function removeStaleProfiles() {
 // The features merged on feat/code-cowork (2026-11-29), each in a small section of its own: a
 // section that throws records where in `sections`, and the others still run. It talks to the stub
 // model on `port`, in throwaway folders, and leaves Basic permission and Cowork as it found them.
-// Two main-process stand-ins, for this run only: the plugin folder picker answers with the
-// fixture, and utilityProcess.fork is counted (a document read must start the helper process).
+// One main-process stand-in, for this run only: the plugin folder picker answers with the
+// fixture. Electron's own process list is watched meanwhile (a document read must run in the
+// helper process main starts for it, lib/documents/isolate.cjs).
 async function runFeatureChecks(win, port) {
   const electron = require('electron');
   const net = require('node:net');
@@ -465,7 +473,7 @@ async function runFeatureChecks(win, port) {
   for (const name of ['product', 'skill', 'hooks', 'rounds', 'documents', 'browser', 'sockets']) {
     dirs[name] = fs.mkdtempSync(path.join(real, `scalemax-${name}-`));
   }
-  const out = { values: null, error: '', forks: [], forkWatched: false, documentsLoadedBefore: null, disk: {} };
+  const out = { values: null, error: '', helpers: [], documentsLoadedBefore: null, parserInMain: null, disk: {} };
   // A project skill, copied from the fixture.
   fs.cpSync(SMOKE_SKILL, path.join(dirs.skill, '.scalemax', 'skills', 'smoke-skill'), { recursive: true });
   // Project hooks: SessionStart and PostToolUseFailure each print a word the stub looks for.
@@ -474,25 +482,39 @@ async function runFeatureChecks(win, port) {
     SessionStart: [{ hooks: [{ type: 'command', command: 'echo smoke-session-start' }] }],
     PostToolUseFailure: [{ hooks: [{ type: 'command', command: 'echo smoke-tool-failed' }] }],
   } }, null, 2)}\n`);
-  // Project notes in the temporary folder, before the app-data section opens it in Plan.
-  const tmpNotes = path.join(real, '.scalemax', 'SCALEMAX.md');
-  const tmpNotesBefore = fs.existsSync(tmpNotes);
-  // No document library is loaded before the first document call (lib/documents/vendor.cjs).
+  // The app's own data: a small folder of its own whose only entry, "profile", leads to this run's
+  // profile (a link, a junction on Windows). The guard compares real paths, so the profile is
+  // reached through it exactly as through a folder that contains it, and a project opened here
+  // holds nothing else for the Linux guard to search. Plan opens it, so no project notes appear.
+  dirs.appData = fs.mkdtempSync(path.join(real, 'scalemax-appdata-'));
+  const profileLink = path.join(dirs.appData, 'profile');
+  try {
+    fs.symlinkSync(SMOKE_DATA, profileLink, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    out.disk.profileLink = error.message;
+  }
+  const tmpNotes = path.join(dirs.appData, '.scalemax', 'SCALEMAX.md');
+  // No document library is loaded before the first document call (lib/documents/vendor.cjs), and
+  // the parser (lib/documents/read.cjs, loaded only by the helper, parse-child.cjs) never is in main.
   const vendorFile = path.join(__dirname, '..', 'lib', 'vendor', 'documents.cjs');
+  const parserFile = path.join(__dirname, '..', 'lib', 'documents', 'read.cjs');
   out.documentsLoadedBefore = Boolean(require.cache[vendorFile]);
   const showOpenDialog = electron.dialog.showOpenDialog;
   electron.dialog.showOpenDialog = async (...args) => {
     const options = args[args.length - 1] || {};
     return options.title === 'Choose a plugin folder' ? { canceled: false, filePaths: [SMOKE_PLUGIN] } : { canceled: true, filePaths: [] };
   };
-  const fork = electron.utilityProcess.fork;
-  try {
-    electron.utilityProcess.fork = function countedFork(modulePath, ...rest) {
-      out.forks.push(path.basename(String(modulePath)));
-      return fork.call(this, modulePath, ...rest);
-    };
-    out.forkWatched = electron.utilityProcess.fork !== fork;
-  } catch { /* not replaceable: the check says so */ }
+  // The helper shows in Electron's process list as a utility process named "ScaleMax documents"
+  // (its serviceName) for as long as it lives, from its start to its answer; main's own memory
+  // watch reads the same list every 50 ms.
+  const helperWatch = setInterval(() => {
+    try {
+      for (const metric of electron.app.getAppMetrics()) {
+        const name = String(metric.serviceName || metric.name || '');
+        if (metric.type === 'Utility' && /ScaleMax documents/.test(name) && !out.helpers.includes(metric.pid)) out.helpers.push(metric.pid);
+      }
+    } catch { /* the list is best effort; an empty one fails the check */ }
+  }, 20);
   // macOS: a stand-in tmux socket where TMUX_TMPDIR says, and an ordinary one in the project.
   const servers = [];
   const savedTmux = process.env.TMUX_TMPDIR;
@@ -519,7 +541,6 @@ async function runFeatureChecks(win, port) {
       const api = window.scalemaxAPI;
       const { default: app } = await import('./app.js');
       const DIR = ${JSON.stringify(dirs)};
-      const TMP = ${JSON.stringify(real)};
       const BASE = 'http://127.0.0.1:${port}/v1';
       const values = { sections: {}, asked: [] };
       const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -584,15 +605,22 @@ async function runFeatureChecks(win, port) {
           const reply = lastAssistant(task);
           const stored = task.mode || '';
           const mark = document.querySelector('.task-item[data-task-id="' + task.id + '"] .task-product-tag')?.textContent || '';
+          // A task with messages keeps its product: the pills are disabled (a click on them does
+          // nothing), and the setter the pills, the chip's menu and /mode share refuses with a toast.
+          const pillLocked = await until(() => pill('working').disabled === true, 3000);
           pill('working').click();
+          const storedAfterClick = task.mode || '';
+          const { setMode } = await import('./composer-ui.js');
+          const setTo = await setMode(app, 'working');
           const refused = await until(() => /stays in ScaleMax Code/.test(document.querySelector('#toast')?.textContent || ''), 3000);
           const toast = document.querySelector('#toast')?.textContent || '';
           const storedAfter = task.mode || '';
           // The rest of the run is in Cowork again, from an empty task.
           app.newTask({ folder: app.rootFolder() });
+          await until(() => pill('working').disabled === false, 3000);
           pill('working').click();
           await until(() => app.settings.mode === 'working', 3000);
-          return { pills, chip, status, examples, reply, stored, mark, refused, toast, storedAfter, backToCowork: app.settings.mode };
+          return { pills, chip, status, examples, reply, stored, mark, pillLocked, storedAfterClick, setTo, refused, toast, storedAfter, backToCowork: app.settings.mode };
         });
 
         // Google: nothing is connected, and the shipped sign-in slot is empty.
@@ -657,25 +685,12 @@ async function runFeatureChecks(win, port) {
               skills: plugin.skills.join(','), hookEvents: plugin.hooks.list.map((hook) => hook.event).join(','), pending: plugin.hooks.pending,
             } : textOf(installed),
             listedPending: Boolean(inList && inList.hooks.pending),
-            pluginCommand: Boolean(slash && slash.ok && (slash.data.commands || []).some((command) => command.name === 'smoke-plugin:hello')),
+            pluginCommand: Boolean(slash && slash.ok && (slash.data.commands || []).some((command) => command.name === 'smoke-plugin:hello' && command.source === 'plugin')),
             waitingText: textOf(waiting),
             allowedOk: Boolean(allowed && allowed.ok),
             approvedAfter: Boolean(allowedView && allowedView.hooks.approved),
             runningText: textOf(running),
             removed: Boolean(removed && removed.ok && afterRemove && afterRemove.ok && !afterRemove.data.plugins.some((item) => item.name === 'smoke-plugin')),
-          };
-        });
-
-        // The round budget reaches the loop: a model that never stops gets the limit note after 400.
-        await section('rounds', async () => {
-          await app.openWorkspaceAt(DIR.rounds);
-          const started = Date.now();
-          const reply = await send('smoke-rounds', DIR.rounds, '[smoke:rounds] Please keep listing the folder until you are stopped.');
-          const hours = document.querySelector('#long-task-hours');
-          return {
-            text: textOf(reply), limit: reply && reply.ok ? JSON.stringify(reply.data.limit || null) : '',
-            seconds: Math.round((Date.now() - started) / 1000),
-            hoursValue: hours ? hours.value : '', hoursOptions: hours ? [...hours.options].map((option) => option.value).join(',') : '',
           };
         });
 
@@ -687,11 +702,11 @@ async function runFeatureChecks(win, port) {
           return { text: textOf(reply), changes: files.map((file) => file.path + ':' + (file.binary ? 'binary' : 'text')).sort().join(',') };
         }));
 
-        // The app's own data: the temporary folder holds this run's profile; the state file in it
-        // is refused (Plan, so nothing is written in that folder).
+        // The app's own data: a folder whose link leads to this run's profile; the state file
+        // there is refused (Plan, so nothing is written in that folder).
         await section('appData', async () => withPermission('plan', async () => {
-          await app.openWorkspaceAt(TMP);
-          const reply = await send('smoke-app-data', TMP, '[smoke:app-data] Please read the app state.');
+          await app.openWorkspaceAt(DIR.appData);
+          const reply = await send('smoke-app-data', DIR.appData, '[smoke:app-data] Please read the app state.');
           return { text: textOf(reply) };
         }));
 
@@ -700,20 +715,54 @@ async function runFeatureChecks(win, port) {
           await app.openWorkspaceAt(DIR.browser);
           const reply = await send('smoke-browser', DIR.browser, '[smoke:browser] Please open http://127.0.0.1:${port}/smoke-page in the browser, read it, then try http://10.0.0.1/ too.');
           const state = await api.browser.get();
-          return { text: textOf(reply), state: state && state.ok ? state.data : null };
+          // Then its tabs and its window close (switching the browser off closes them all), so no
+          // later check runs next to it; it is switched back on as it was.
+          const wasEnabled = Boolean(state && state.ok && state.data.enabled);
+          await api.browser.setEnabled(false);
+          let off = null;
+          for (let waited = 0; waited < 3000; waited += 100) {
+            off = await api.browser.get();
+            if (off && off.ok && off.data.tabs === 0 && off.data.open === false) break;
+            await sleep(100);
+          }
+          await api.browser.setEnabled(wasEnabled);
+          return { text: textOf(reply), state: state && state.ok ? state.data : null,
+            closed: Boolean(off && off.ok && off.data.tabs === 0 && off.data.open === false) };
         });
 
-        // Background replies: the re-attach channel and the registry answer a window.
+        // Background replies: a reply the window lets go of (background:detached, as it answers
+        // main's question when it closes) is saved by main, which says so on the reply
+        // (savedByMain) and tells the window (background:finished); one it keeps is not; an
+        // unknown id is let go of by nobody. Window closes, hand-backs (retaken) and re-attaching
+        // (shown) need the window to close and are not run here.
         await section('background', async () => {
-          const attached = await api.background.attach();
-          const retaken = await api.background.retaken({ requestIds: ['smoke-not-a-reply'] });
-          const shown = await api.background.shown({ requestIds: [] });
-          return {
-            attached: Boolean(attached && attached.ok && Array.isArray(attached.data.replies) && Array.isArray(attached.data.approvals)),
-            replies: attached && attached.ok ? attached.data.replies.length : -1,
-            retaken: retaken && retaken.ok ? JSON.stringify(retaken.data) : textOf(retaken),
-            shown: shown && shown.ok ? JSON.stringify(shown.data) : textOf(shown),
-          };
+          await app.openWorkspaceAt(DIR.product);
+          const finished = [];
+          const stopListening = api.background.onFinished((event) => finished.push(event && event.requestId));
+          try {
+            const attached = await api.background.attach();
+            const unknown = await api.background.detached({ token: 'smoke-no-question', requestIds: ['smoke-not-a-reply'] });
+            const kept = await send('smoke-background-kept', DIR.product, 'Say hello.');
+            const running = send('smoke-background-let-go', DIR.product, 'slow stream please');
+            let letGo = null;
+            for (let waited = 0; waited < 3000; waited += 100) {
+              await sleep(100);
+              letGo = await api.background.detached({ token: 'smoke-no-question', requestIds: ['smoke-background-let-go'] });
+              if (letGo && letGo.ok && (letGo.data.detached || []).length) break;
+            }
+            const reply = await running;
+            await until(() => finished.includes('smoke-background-let-go'), 3000);
+            return {
+              attached: Boolean(attached && attached.ok && Array.isArray(attached.data.replies) && Array.isArray(attached.data.approvals)),
+              unknown: unknown && unknown.ok ? JSON.stringify(unknown.data) : textOf(unknown),
+              keptSaved: Boolean(kept && kept.ok && kept.data.savedByMain === true), keptOk: Boolean(kept && kept.ok),
+              letGo: letGo && letGo.ok ? JSON.stringify(letGo.data) : textOf(letGo),
+              savedByMain: Boolean(reply && reply.ok && reply.data.savedByMain === true), text: textOf(reply),
+              finished: finished.join(','),
+            };
+          } finally {
+            stopListening();
+          }
         });
 
         // "Scheduled tasks" wherever automations show.
@@ -765,17 +814,107 @@ async function runFeatureChecks(win, port) {
     out.error = String((error && error.stack) || error).slice(0, 800);
   } finally {
     electron.dialog.showOpenDialog = showOpenDialog;
-    try { electron.utilityProcess.fork = fork; } catch { /* left as it was */ }
+    clearInterval(helperWatch);
+    out.parserInMain = Boolean(require.cache[parserFile]);
     if (savedTmux === undefined) delete process.env.TMUX_TMPDIR;
     else process.env.TMUX_TMPDIR = savedTmux;
     for (const server of servers) server.close();
+  }
+  // The Linux sandbox guard's notice (src/sandbox-guard-ui.js): main tells the window about a
+  // listed item on the guard's own channel (sandboxGuard:changed, as lib/sandbox-guard.cjs's
+  // changes reach it, main.js); the notice shows it with its two choices, then hides again for an
+  // empty list. Only when the guard listed nothing (its real list is put back by the empty one).
+  // Main's half (what the guard lists) needs a sandboxed command on Linux and is not run here.
+  const guardCount = out.values && out.values.guard ? out.values.guard.count : -1;
+  if (guardCount === 0) {
+    const readNotice = (shown) => win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const box = () => document.querySelector('#guard-notice');
+      for (let waited = 0; waited < 3000 && box() && box().hidden === ${shown}; waited += 50) await sleep(50);
+      const node = box();
+      return node ? {
+        hidden: node.hidden, text: node.querySelector('.guard-notice-text')?.textContent || '',
+        buttons: [...node.querySelectorAll('button')].map((button) => button.textContent + ':' + (button.disabled ? 'off' : 'on')).join(','),
+      } : null;
+    })()`);
+    try {
+      win.webContents.send('sandboxGuard:changed', [{ kind: 'untrusted', root: path.join(real, 'smoke-guard-folder'), path: '.git/hooks',
+        relative: '.git/hooks', source: 'a smoke command', canSetAside: false }]);
+      const shown = await readNotice(true);
+      win.webContents.send('sandboxGuard:changed', []);
+      const cleared = await readNotice(false);
+      out.guardNotice = { shown, cleared };
+    } catch (error) {
+      out.guardNotice = { error: String((error && error.message) || error).slice(0, 300) };
+    }
+  }
+  // The round budget: both products' configured budget is 400 (lib/modes.cjs, read where main
+  // reads it); then, for one small reply only, the same table says SMOKE_ROUNDS, and a model that
+  // never stops is cut off there with the limit note, the reply's limit and Continue under it.
+  // Continue sends the follow-up, which runs to the same limit again.
+  const modes = require('../lib/modes.cjs');
+  out.roundsDefault = modes.MODE_IDS.map((id) => `${id}:${modes.modeMaxRounds(id)}`).join(',');
+  const savedRounds = modes.MODE_IDS.map((id) => [id, modes.MODES[id].maxRounds]);
+  try {
+    for (const id of modes.MODE_IDS) modes.MODES[id].maxRounds = SMOKE_ROUNDS;
+    out.rounds = await win.webContents.executeJavaScript(`(async () => {
+      const api = window.scalemaxAPI;
+      const { default: app } = await import('./app.js');
+      const BASE = 'http://127.0.0.1:${port}/v1';
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const until = async (test, ms) => {
+        for (let waited = 0; waited < ms && !test(); waited += 50) await sleep(50);
+        return Boolean(test());
+      };
+      const textOf = (message) => String((message && (message.text || message.content)) || '');
+      const limited = (task) => task.messages.filter((message) => message.role === 'assistant' && message.limit);
+      try {
+        const found = await api.provider.discover({ kind: 'custom', baseUrl: BASE });
+        if (found && found.ok) await api.provider.save({ kind: 'custom', baseUrl: BASE, model: 'smoke-model', models: found.data.models });
+        await app.loadProvider();
+        await app.openWorkspaceAt(${JSON.stringify(dirs.rounds)});
+        app.newTask({ folder: app.rootFolder() });
+        const task = app.currentTask();
+        const input = document.querySelector('#chat-input');
+        input.value = '[smoke:rounds] Please keep listing the folder until you are stopped.';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await until(() => !document.querySelector('#send-btn').disabled, 3000);
+        document.querySelector('#send-btn').click();
+        await until(() => limited(task).length === 1 && document.querySelector('.msg-limit-continue'), 20000);
+        const first = limited(task)[0] || null;
+        const note = document.querySelector('.msg-limit-text')?.textContent || '';
+        const button = document.querySelector('.msg-limit-continue');
+        if (button) button.click();
+        const continued = await until(() => limited(task).length === 2, 20000);
+        const followUp = task.messages.some((message) => message.role === 'user' && /^Continue the task from where you stopped/.test(textOf(message)));
+        const hours = document.querySelector('#long-task-hours');
+        return {
+          text: textOf(first), limit: first ? JSON.stringify(first.limit) : '', note, continueShown: Boolean(button),
+          continued, followUp, secondText: textOf(limited(task)[1]),
+          hoursValue: hours ? hours.value : '', hoursOptions: hours ? [...hours.options].map((option) => option.value).join(',') : '',
+        };
+      } finally {
+        await api.provider.clear();
+      }
+    })()`);
+  } catch (error) {
+    out.roundsError = String((error && error.stack) || error).slice(0, 600);
+  } finally {
+    for (const [id, value] of savedRounds) modes.MODES[id].maxRounds = value;
   }
   // What the documents look like on disk: a zip for the three Office files, a PDF header.
   for (const kind of ['docx', 'xlsx', 'pptx', 'pdf']) {
     try { out.disk[kind] = fs.readFileSync(path.join(dirs.documents, `smoke.${kind}`)).subarray(0, 4).toString('latin1'); } catch { out.disk[kind] = null; }
   }
   out.disk.stateFileThere = fs.existsSync(path.join(SMOKE_DATA, 'scalemax-state.json'));
-  out.disk.tmpNotesWritten = !tmpNotesBefore && fs.existsSync(tmpNotes);
+  out.disk.tmpNotesWritten = fs.existsSync(tmpNotes);
+  // The link goes first, on its own (never what it leads to); the folder only once it is gone.
+  let linkGone = !isLink(profileLink);
+  if (!linkGone) {
+    try { fs.unlinkSync(profileLink); } catch { try { fs.rmdirSync(profileLink); } catch { /* left */ } }
+    linkGone = !isLink(profileLink);
+  }
+  if (!linkGone) delete dirs.appData;
   for (const dir of Object.values(dirs)) removeDir(dir);
   return out;
 }
@@ -2280,12 +2419,18 @@ async function run(win) {
     // task stores it and its sidebar row says so.
     productOnRequest: Boolean(feature('products').reply === 'product: Code, computer: false' && feature('products').stored === 'coding'
       && feature('products').mark === 'Code'),
-    // A started task keeps its product; the window goes back to Cowork from an empty task.
-    productStaysWithTask: Boolean(feature('products').refused && feature('products').storedAfter === 'coding' && feature('products').backToCowork === 'working'),
-    // No Google tools while nothing is connected, in either product; the hosted sign-in slot is off.
-    googleAbsentUnconnected: Boolean(workingTools.length > 0 && codingTools.length > 0
-      && !workingTools.concat(codingTools).some((name) => /^(gmail|drive|calendar)_/.test(name))
-      && feature('google').ok && feature('google').hosted === false
+    // A started task keeps its product: its pills are disabled, and the shared setter (pills, the
+    // chip's menu, /mode) refuses with the toast; the window goes back to Cowork from an empty task.
+    productStaysWithTask: Boolean(feature('products').pillLocked && feature('products').storedAfterClick === 'coding'
+      && feature('products').setTo === 'coding' && feature('products').refused && feature('products').storedAfter === 'coding'
+      && feature('products').backToCowork === 'working'),
+    // No Google tools in Cowork while nothing is connected (Cowork has the google family; Code has
+    // none, so only Cowork's list can show this). The list is Cowork's: it has the computer tools.
+    googleAbsentUnconnected: Boolean(workingTools.some((name) => /^computer_/.test(name))
+      && !workingTools.some((name) => /^(gmail|drive|calendar)_/.test(name))),
+    // Presence only: the Google status channel answers with each service's tool count and no
+    // client id (the shipped build has none, so it cannot say more here).
+    googleStatusPresent: Boolean(feature('google').ok && feature('google').hosted === false
       && feature('google').counts === '{"gmail":4,"google-drive":3,"google-calendar":3}' && !/googleusercontent/.test(feature('google').raw || '')),
     // A project skill: in Preferences, as /smoke-skill, listed in the instructions and loaded by the model.
     skillInPreferences: Boolean(feature('skill').inPreferences && feature('skill').slashSkill),
@@ -2303,9 +2448,13 @@ async function run(win) {
       && feature('plugin').listedPending && feature('plugin').waitingText === 'plugin hook: false'),
     pluginHookRunsOnceAllowed: Boolean(feature('plugin').allowedOk && feature('plugin').approvedAfter
       && feature('plugin').runningText === 'plugin hook: true' && feature('plugin').removed),
-    // The round budget (400, lib/modes.cjs) reaches the tool loop, which ends with the limit note.
-    roundBudget: Boolean(feature('rounds').text === 'limit note: 400' && feature('rounds').limit === '{"reason":"rounds","rounds":400}'
-      && feature('rounds').hoursValue === '8'),
+    // The round budget: 400 in both products where main reads it; a budget set there reaches the
+    // tool loop, which ends the reply with the limit note, and Continue under it goes on.
+    roundBudget: Boolean(features && features.roundsDefault === 'working:400,coding:400' && features.rounds && !features.roundsError
+      && features.rounds.text === `limit note: ${SMOKE_ROUNDS}` && features.rounds.limit === `{"reason":"rounds","rounds":${SMOKE_ROUNDS}}`
+      && features.rounds.note.includes(`limit of ${SMOKE_ROUNDS} tool rounds`) && features.rounds.continueShown
+      && features.rounds.continued && features.rounds.followUp && features.rounds.secondText === `limit note: ${SMOKE_ROUNDS}`
+      && features.rounds.hoursValue === '8'),
     // Word, Excel and PowerPoint written through the document tools and read back.
     officeDocuments: Boolean(/docx=true, xlsx=true, pptx=true/.test(feature('documents').text || '')
       && features && ['docx', 'xlsx', 'pptx'].every((kind) => features.disk[kind] === 'PK\u0003\u0004')),
@@ -2313,27 +2462,44 @@ async function run(win) {
     pdfDocument: Boolean(/pdf=true/.test(feature('documents').text || '') && features && features.disk.pdf === '%PDF'),
     // The four files are in the reply's changes as binary files.
     documentsInChanges: feature('documents').changes === 'smoke.docx:binary,smoke.pdf:binary,smoke.pptx:binary,smoke.xlsx:binary',
-    // Reading a document starts the helper process; nothing loaded the libraries before the first call.
-    documentReadInHelper: Boolean(features && features.forkWatched && features.forks.includes('parse-child.cjs') && features.documentsLoadedBefore === false),
-    // The app's own data: from a folder that contains the profile, the state file is refused.
+    // Reading a document runs in the helper process (seen in Electron's process list while the
+    // reads ran), main never loaded the parser, and nothing loaded the libraries before the first call.
+    documentReadInHelper: Boolean(features && features.helpers.length >= 1 && features.parserInMain === false
+      && features.documentsLoadedBefore === false && /docx=true/.test(feature('documents').text || '')),
+    // The app's own data: from a folder whose link leads to the profile, the state file is refused.
     appDataGuard: Boolean(/own data folder/.test(feature('appData').text || '') && !/"settings"/.test(feature('appData').text || '')
-      && features && features.disk.stateFileThere === true && features.disk.tmpNotesWritten === false),
-    // The browser family in both products; a loopback page opens and its snapshot reads it.
+      && features && !features.disk.profileLink && features.disk.stateFileThere === true && features.disk.tmpNotesWritten === false),
+    // The browser family in both products; a loopback page opens and its snapshot reads it; off
+    // closes its tabs and its window.
     browserLoopbackPage: Boolean(workingTools.includes('browser_navigate') && codingTools.includes('browser_navigate')
-      && /^browser: opened=true, heading=true/.test(feature('browser').text || '') && feature('browser').state && feature('browser').state.tabs >= 1),
+      && /^browser: opened=true, heading=true/.test(feature('browser').text || '') && feature('browser').state && feature('browser').state.tabs >= 1
+      && feature('browser').closed === true),
     // A private address is refused by the browser.
     browserPrivateRefused: Boolean(/\| private: .*private network/.test(feature('browser').text || '')),
-    // Background replies: the re-attach and hand-back channels answer.
-    backgroundChannels: Boolean(feature('background').attached && feature('background').retaken === '{"retaken":[]}'
-      && feature('background').shown === '{"accepted":true}'),
+    // Background replies: a reply the window let go of is saved by main and the window is told;
+    // one it kept is not; nothing is let go of for an unknown id.
+    backgroundReplyLetGo: Boolean(feature('background').attached && feature('background').unknown === '{"accepted":true,"detached":[]}'
+      && feature('background').keptOk && feature('background').keptSaved === false
+      && feature('background').letGo === '{"accepted":true,"detached":["smoke-background-let-go"]}'
+      && feature('background').savedByMain && feature('background').text === SLOW_TEXT
+      && (feature('background').finished || '').split(',').includes('smoke-background-let-go')),
     // "Scheduled tasks" in the sidebar, Preferences and the empty Cowork task; no "Automation" left.
     scheduledTaskWording: Boolean((feature('wording').sidebar || '').includes('Scheduled tasks') && feature('wording').prefs === 'Scheduled tasks'
       && /scheduled tasks/.test(feature('wording').background || '') && feature('wording').schedule === 'Schedule a task' && feature('wording').oldWord === false),
-    // The updates card's view says how Update now would install; with nothing found, null.
-    updatesView: Boolean(feature('updates').ok && feature('updates').hasMethod && feature('updates').method === null
+    // Presence only: the updates view answers with its method field (null, since the smoke run
+    // never checks for updates, main.js scheduleUpdateChecks) and the package version.
+    updatesViewPresent: Boolean(feature('updates').ok && feature('updates').hasMethod && feature('updates').method === null
       && feature('updates').current === require('../package.json').version),
-    // The Linux sandbox guard's notice: its channel answers, and the notice hides while nothing waits.
-    guardNotice: Boolean(feature('guard').listOk && probe.guardNoticeShown === false && (feature('guard').count > 0 || feature('guard').noticeHidden)),
+    // The Linux sandbox guard's notice: its channel answers; hidden while nothing waits; an item
+    // main lists shows with its words and its two choices (Set aside off while commands run), and
+    // the notice hides again when the list empties. A guard that already listed something on this
+    // machine shows the notice instead.
+    guardNotice: Boolean(feature('guard').listOk && probe.guardNoticeShown === false && (feature('guard').count > 0
+      ? !feature('guard').noticeHidden
+      : (feature('guard').noticeHidden && features.guardNotice && features.guardNotice.shown && features.guardNotice.shown.hidden === false
+        && features.guardNotice.shown.text === '.git/hooks in "smoke-guard-folder" appeared or changed while a smoke command ran. It could run code outside the sandbox, so ScaleMax runs no Git or hooks there until you choose.'
+        && features.guardNotice.shown.buttons === 'Trust it:on,Set aside:off'
+        && features.guardNotice.cleared && features.guardNotice.cleared.hidden === true))),
     // Linux without bubblewrap: Preferences gets the reason there is no sandbox.
     ...(process.platform === 'linux' && !SANDBOXED ? { linuxSandboxReason: Boolean((feature('guard').sandboxReason || '').length > 0) } : {}),
     // macOS: a sandboxed command cannot reach a tmux socket; the project's own socket still works.
