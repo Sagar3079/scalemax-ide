@@ -957,6 +957,9 @@ const updater = createUpdater({
   current: app.getVersion(),
   dir: path.join(app.getPath('userData'), 'updates'),
   openPath: (file) => shell.openPath(file),
+  // Linux: the AppImage is saved in Downloads and shown there.
+  downloadsDir: () => app.getPath('downloads'),
+  showItem: (file) => shell.showItemInFolder(file),
   spawnImpl: spawn,
   quit: () => app.quit(),
   onChange: (state) => {

@@ -1,6 +1,7 @@
 // Updates (lib/updates.cjs through the bridge's `updates`): the Updates card in Preferences &
 // about, and a notice in the status bar while a newer version is waiting. Update now installs it
-// on Windows (the app closes and opens again) and opens its .dmg on macOS.
+// on Windows (the app closes and opens again), opens its .dmg on macOS and saves the AppImage in
+// Downloads on Linux.
 import { askConfirm } from './confirm-dialog.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -34,6 +35,8 @@ export function updateStatusText(updates) {
       return `Installing version ${release?.version}. ScaleMax IDE closes and opens again by itself.`;
     case 'opened':
       return `Version ${release?.version} is open in a Finder window. Quit ScaleMax IDE, drag the new ScaleMax IDE onto Applications and choose Replace, then open it again.`;
+    case 'saved':
+      return `Version ${release?.version} is saved in Downloads${updates.savedAs ? ` as ${updates.savedAs}` : ''}, ready to run, and shown in Files. Quit ScaleMax IDE and open the new file (or put it where the old one was). An installed .deb updates with your system's package tools instead.`;
     case 'error':
       return updates.error || 'The update could not be checked.';
     default:
