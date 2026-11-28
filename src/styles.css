@@ -4880,6 +4880,25 @@ dialog::backdrop {
   color: var(--riso-ink-2);
 }
 
+/* Every recipient and the subject of a mail (or an event's guests), never cut: a long list
+   scrolls inside its own box instead. */
+.approval-details {
+  margin: 4px 0 0;
+  max-height: 160px;
+  overflow-y: auto;
+  /* Spaces shown exactly as they are sent, never collapsed. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--sm-font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--riso-ink);
+}
+
+.approval-details[hidden] {
+  display: none;
+}
+
 .approval-raw {
   margin-top: 8px;
 }

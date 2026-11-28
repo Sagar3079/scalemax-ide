@@ -49,7 +49,7 @@ test('the modes are the products ScaleMax Cowork and ScaleMax Code, and their na
 });
 
 test('Working works the computer, Coding stays in the project', () => {
-  assert.deepEqual(modeFamilies('working'), ['workspace', 'web', 'computer', 'specs', 'todos', 'agents', 'skills']);
+  assert.deepEqual(modeFamilies('working'), ['workspace', 'web', 'computer', 'specs', 'todos', 'agents', 'skills', 'google']);
   // Coding stays in the project, but writing a feature down before building it, keeping a to-do
   // list while doing it, and handing pieces to subagents belong to both.
   assert.deepEqual(modeFamilies('coding'), ['workspace', 'web', 'specs', 'todos', 'agents', 'skills']);

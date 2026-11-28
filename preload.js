@@ -313,6 +313,15 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     cliCancel: (input) => ipcRenderer.invoke('connector:cli-cancel', input)
   },
 
+  google: {
+    /**
+     * The Gmail, Drive and Calendar cards: whether one-click Connect (ScaleMax's own Google app) is
+     * on, and how many chat tools each card brings. No ids, secrets or tokens.
+     * @returns {Promise<{ok: boolean, data?: {hosted: boolean, toolCounts: {[id: string]: number}}, error?: object}>}
+     */
+    status: () => ipcRenderer.invoke('google:status')
+  },
+
   mcp: {
     /**
      * Lists configured MCP servers. Env and header values are never returned, only their names.
