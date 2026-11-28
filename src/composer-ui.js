@@ -1152,7 +1152,7 @@ export function lineDiff(before, after) {
   return [...shown.slice(0, DIFF_MAX_ROWS - 1), { type: 'gap', count: rest, more: true }];
 }
 
-const COMMAND_SANDBOX = { on: 'In the sandbox', offline: 'In the sandbox, without network', off: 'Without a sandbox' };
+const COMMAND_SANDBOX = { on: 'In the sandbox', offline: 'In the sandbox, without network', off: 'Without a sandbox', vm: 'In the virtual machine', 'vm-offline': 'In the virtual machine, without network' };
 
 /**
  * What the prompt shows of the call, readable: an edit as a line diff, a new file's first
@@ -1234,6 +1234,8 @@ const WORKSPACE_SUMMARIES = {
 const SANDBOX_NOTES = {
   on: ' It runs in the sandbox: it can change files only in this folder, temporary folders and package caches.',
   offline: ' It runs in the sandbox without network: it can change files only in this folder, temporary folders and package caches.',
+  vm: ' It runs in the Cowork virtual machine, which sees only this folder (its Git folders read-only).',
+  'vm-offline': ' It runs in the Cowork virtual machine without network, which sees only this folder (its Git folders read-only).',
 };
 // The arguments as the prompt shows them (JSON, cut at 4 KB), or {} when they do not parse.
 function approvalArguments(request) {
@@ -1530,7 +1532,7 @@ export function queueApproval(request) {
       ? (['unsandboxed', 'unsandboxed-input', 'no-sandbox', 'egress', 'private', 'hooks-config'].includes(request.reason) ? request.reason : 'required') : '',
     host: typeof request.host === 'string' ? request.host.slice(0, 255) : '',
     claimsReadOnly: request.claimsReadOnly === true,
-    sandbox: ['on', 'offline', 'off'].includes(request.sandbox) ? request.sandbox : '',
+    sandbox: ['on', 'offline', 'off', 'vm', 'vm-offline'].includes(request.sandbox) ? request.sandbox : '',
   });
   // One prompt on screen keeps it (only the waiting count changes); one for a task in the
   // background waits in the notice bar.

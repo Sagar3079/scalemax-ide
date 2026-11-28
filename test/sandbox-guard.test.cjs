@@ -454,7 +454,7 @@ test('submodules listed in .gitmodules without a .git get placeholders (5)', (t)
   write(path.join(project, '.gitmodules'), '[submodule "a"]\n\tpath = libs/a\n\turl = x\n[submodule "b"]\n\tpath = libs/b/c\n[submodule "c"]\n\tpath = done\n[submodule "evil"]\n\tpath = ../outside\n[submodule "abs"]\n\tpath = /etc\n');
   fs.mkdirSync(path.join(project, 'libs', 'a'), { recursive: true });
   write(path.join(project, 'done', '.git'), 'gitdir: ../.git/modules/done\n');
-  assert.deepEqual(sandbox.submodulePaths(project), ['libs/a', 'libs/b/c', 'done'].map((item) => item.split('/').join(path.sep)));
+  assert.deepEqual(require('../lib/gitlinks.cjs').submoduleSet(project, { memory: null }).paths, ['libs/a', 'libs/b/c', 'done']);
   const made = sandbox.linuxPlan(['true'], { project, home, appData: path.join(home, '.config', 'app'), env: {}, uid: 1, gid: 1 });
   assert.deepEqual(made.placeholders, [path.join(project, 'libs', 'a', '.git'), path.join(project, 'libs', 'b')]);
   for (const placeholder of made.placeholders) {

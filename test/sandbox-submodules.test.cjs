@@ -10,6 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const sandbox = require('../lib/sandbox.cjs');
 const { createGuard } = require('../lib/sandbox-guard.cjs');
+const gitlinks = require('../lib/gitlinks.cjs');
 
 function folder(t, prefix = 'sm-submod-') {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -185,8 +186,12 @@ test('nested .gitmodules are followed (bounded), and a .git file\'s folder is bo
   write(path.join(outside, '.gitmodules'), '[submodule "x"]\n\tpath = evil\n');
   write(path.join(project, '.gitmodules'), '[submodule "a"]\n\tpath = libs/a\n[submodule "o"]\n\tpath = linked\n');
   fs.symlinkSync(outside, path.join(project, 'linked'));
-  assert.deepEqual(sandbox.submodulePaths(project), [path.join('libs', 'a'), 'linked', path.join('libs', 'a', 'node_modules', 'b')]);
-  const plan = sandbox.linuxPlan(['true'], { project, home, appData: path.join(home, '.config', 'app'), env: {}, uid: 1, gid: 1 });
+  // The paths come from lib/gitlinks.cjs (the one source, shared with the Cowork machine), which
+  // reads a .gitmodules behind the link too; the sandbox binds and makes nothing out there.
+  write(path.join(outside, 'evil', 'keep'), 'x\n');
+  assert.deepEqual(gitlinks.submoduleSet(project, { memory: null }).paths, ['libs/a', 'linked', 'libs/a/node_modules/b', 'linked/evil']);
+  const plan = sandbox.linuxPlan(['true'], { project, home, appData: path.join(home, '.config', 'app'), env: {}, uid: 1, gid: 1, submoduleMemory: gitlinks.createMemory() });
+  assert.ok(!plan.args.some((value) => typeof value === 'string' && (value.startsWith(outside) || value.startsWith(path.join(project, 'linked')))), 'nothing behind the link');
   const boundReadOnly = (target) => plan.args.some((value, index) => value === '--ro-bind' && plan.args[index + 1] === target && plan.args[index + 2] === target);
   assert.ok(boundReadOnly(path.join(project, 'libs', 'a', 'node_modules', 'b', '.git')), 'the nested submodule\'s Git folder');
   assert.ok(boundReadOnly(path.join(project, 'vendor-git', 'a')), 'the folder a .git file points to');
@@ -197,7 +202,11 @@ test('nested .gitmodules are followed (bounded), and a .git file\'s folder is bo
     chain = path.join(chain, 'n');
     write(path.join(chain, '.gitmodules'), '[submodule "n"]\n\tpath = n\n');
   }
-  assert.equal(sandbox.submodulePaths(path.join(home, 'deep')).length, sandbox.SUBMODULE_LIMITS.depth);
+  // Bounded (lib/gitlinks.cjs): deeper than 3 levels is refused rather than some left out.
+  const deep = gitlinks.submoduleSet(path.join(home, 'deep'), { memory: null });
+  assert.equal(deep.paths.length, 3);
+  assert.match(deep.error.reason, /nested more than 3 levels/);
+  assert.throws(() => sandbox.linuxPlan(['true'], { project: path.join(home, 'deep'), home, appData: path.join(home, '.config', 'app'), env: {}, uid: 1, gid: 1, submoduleMemory: gitlinks.createMemory() }), { code: 'SANDBOX_SUBMODULES' });
 });
 
 test('the guard compares nested submodules too', async (t) => {
@@ -207,5 +216,5 @@ test('the guard compares nested submodules too', async (t) => {
   write(path.join(root, 'libs', 'a', 'node_modules', 'b', '.git', 'config'), '[core]\n');
   const found = await sandbox.scanGitAsync(root);
   assert.ok(found.stamps.has(path.join(root, 'libs', 'a', 'node_modules', 'b', '.git')));
-  assert.deepEqual(await sandbox.submodulePathsAsync(root), sandbox.submodulePaths(root));
+  assert.deepEqual(gitlinks.submoduleSet(root, { memory: null }).paths, ['libs/a', 'libs/a/node_modules/b']);
 });
