@@ -71,6 +71,13 @@ async function main() {
   fs.writeFileSync(path.join(task, 'bare.git', 'config'), '[core]\n\tbare = true\n');
   fs.mkdirSync(path.join(task, 'wt'), { recursive: true });
   fs.writeFileSync(path.join(task, 'wt', '.git'), 'gitdir: ../bare.git\n');
+  // A submodule listed in .gitmodules but not set up yet (its folder is there, with no .git).
+  fs.writeFileSync(path.join(task, '.gitmodules'), '[submodule "lib"]\n\tpath = vendor/lib\n\turl = https://example.invalid/lib.git\n');
+  fs.mkdirSync(path.join(task, 'vendor', 'lib'), { recursive: true });
+  // A Git worktree folder (its .git names a Git folder elsewhere, by an absolute path).
+  const worktree = path.join(base, 'worktree task');
+  fs.mkdirSync(worktree, { recursive: true });
+  fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${path.join(task, '.git', 'worktrees', 'w').replace(/\\/g, '/')}\n`);
   // A folder with no .git and no .scalemax, and one with .scalemax but no settings.json.
   const plain = path.join(base, 'plain task');
   fs.mkdirSync(plain, { recursive: true });
@@ -147,6 +154,15 @@ async function main() {
       const ok = !/(git|init|settings)=0/.test(made.stdout) && !/settings=0/.test(halfwayRun.stdout) && leftPlain.length === 0 && leftHalfway.length === 0;
       return { ok, detail: `${made.stdout} ${halfwayRun.stdout} left: [${leftPlain.join(', ')}] [${leftHalfway.join(', ')}]` };
     });
+    await check('a submodule listed in .gitmodules but not set up cannot be made a repository (git init vendor/lib)', async () => {
+      const result = await run('git init -q vendor/lib 2>&1; echo init=$?; git -C vendor/lib config core.fsmonitor x 2>&1; echo config=$?; ls -a vendor/lib');
+      const left = fs.readdirSync(path.join(task, 'vendor', 'lib'));
+      return { ok: !/(init|config)=0/.test(result.stdout) && left.length === 0, detail: `${result.stdout} left: [${left.join(', ')}]` };
+    });
+    await check('a Git worktree folder is not run in the machine (it would be refused there)', async () => {
+      const error = await vm.exec({ cwd: worktree, command: 'touch ran-in-the-vm', timeoutMs: 60_000 }).then(() => null, (failure) => failure);
+      return { ok: error?.code === 'VM_WORKTREE' && !fs.existsSync(path.join(worktree, 'ran-in-the-vm')), detail: error ? `${error.code} ${error.message}` : 'it ran' };
+    });
     await check('a task keeps its home and /tmp between its commands; another task does not see them', async () => {
       await run('echo secret-of-task-a > ~/a.txt; echo secret-of-task-a > /tmp/a.txt');
       const again = await run('cat ~/a.txt /tmp/a.txt');
@@ -195,6 +211,13 @@ async function main() {
         fs.copyFileSync(exe, path.join(task, 'whoami.exe'));
         const result = await run('chmod +x whoami.exe 2>/dev/null; ./whoami.exe 2>&1; echo status=$?; ls /run/WSL /mnt/wsl 2>&1 | head -3');
         return { ok: !/status=0/.test(result.stdout), detail: result.stdout };
+      });
+      // VSOCK is not covered by a network namespace. This only shows that these ports of Windows
+      // (CID 2) do not answer a command without network; see the report's check list.
+      await check('with the network off a command cannot connect to Windows over AF_VSOCK (CID 2)', async () => {
+        const script = 'import socket\nfor port in (1, 22, 5000, 50000):\n    s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)\n    s.settimeout(3)\n    try:\n        s.connect((2, port)); print("connected", port)\n    except Exception as e:\n        print("refused", port, type(e).__name__)\n';
+        const result = await run(`python3 -c ${quote(script)}`, { network: false });
+        return { ok: !/connected/.test(result.stdout) && /refused/.test(result.stdout), detail: result.stdout };
       });
     }
     await check('this computer\'s localhost services are not reachable from the machine', async () => {
