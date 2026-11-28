@@ -737,6 +737,25 @@
               </div>
               <p id="sandbox-unavailable" class="status-text" hidden>The sandbox needs macOS, or Linux with bubblewrap. Here the model's commands run without one, so ScaleMax asks before every command, whatever the permission mode.</p>
             </section>
+            <!-- Cowork's virtual machine (src/vm-ui.js; main keeps the setting and the machine, lib/vm). -->
+            <section id="vm-card" class="settings-card" aria-labelledby="vm-pref-title" hidden>
+              <h2 id="vm-pref-title">Cowork</h2>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="vm-enabled-label" for="vm-enabled-toggle">Run commands in a virtual machine</label>
+                  <p id="vm-enabled-desc" class="status-text">Cowork's commands run in a small Linux computer of their own that sees only the task's folder: not your home folder, your keys or the rest of this computer. Git folders stay read-only there. ScaleMax Code keeps using the sandbox.</p>
+                </div>
+                <button id="vm-enabled-toggle" class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="vm-enabled-label" aria-describedby="vm-enabled-desc" disabled><span class="switch-thumb"></span></button>
+              </div>
+              <p id="vm-state" class="status-text" role="status" aria-live="polite">Checking this computer…</p>
+              <progress id="vm-progress" class="updates-progress" max="1" value="0" aria-label="Virtual machine download" hidden></progress>
+              <div class="button-row">
+                <button id="vm-setup-btn" class="button secondary" type="button" disabled>Set up</button>
+                <button id="vm-cancel-btn" class="button secondary" type="button" hidden>Cancel</button>
+                <button id="vm-stop-btn" class="button secondary" type="button" disabled>Stop</button>
+                <button id="vm-remove-btn" class="button secondary" type="button" disabled>Remove</button>
+              </div>
+            </section>
             <!-- The ScaleMax Browser (src/browser-ui.js; main keeps the setting and the pages, lib/browser.cjs). -->
             <section id="browser-card" class="settings-card" aria-labelledby="browser-pref-title">
               <h2 id="browser-pref-title">Browser</h2>
@@ -1284,5 +1303,6 @@
   <script src="web-shim.js"></script>
   <script type="module" src="app.js"></script>
   <script type="module" src="browser-ui.js"></script>
+  <script type="module" src="vm-ui.js"></script>
 </body>
 </html>
