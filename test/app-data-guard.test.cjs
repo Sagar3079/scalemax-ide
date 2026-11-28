@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { guardAppData, comparablePath } = require('../lib/app-data-guard.cjs');
+const { guardAppData, comparablePath, withoutBlocked } = require('../lib/app-data-guard.cjs');
 const { createWorkspace } = require('../lib/workspace.cjs');
 const { createWorkspaceTools, combineToolSources } = require('../lib/workspace-tools.cjs');
 const { createDocumentTools } = require('../lib/document-tools.cjs');
@@ -159,6 +159,49 @@ test('paths compare by real path, case-insensitively on macOS and Windows', () =
   ]);
 });
 
+test('a path that does not exist yet is resolved through its existing folders (a Windows short name)', async () => {
+  const root = path.resolve('/Users/me');
+  const data = path.join(root, 'AppData', 'Roaming', 'ScaleMax IDE');
+  // What exists, by its real spelling; SCALEM~1 is the short name of the data folder.
+  const real = new Map([[root, root], [path.join(root, 'AppData'), path.join(root, 'AppData')], [path.join(root, 'AppData', 'Roaming'), path.join(root, 'AppData', 'Roaming')],
+    [data, data], [path.join(root, 'AppData', 'Roaming', 'SCALEM~1'), data], [path.join(data, 'plugins'), path.join(data, 'plugins')]]);
+  const io = { realpathSync: { native: (value) => { if (real.has(value)) return real.get(value); throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); } } };
+  assert.equal(comparablePath(path.join(root, 'AppData', 'Roaming', 'SCALEM~1', 'plugins', 'x', 'skills', 'SKILL.md'), { platform: 'win32', io }),
+    path.join(data, 'plugins', 'x', 'skills', 'SKILL.md').toLowerCase());
+  const calls = [];
+  const session = { current: () => ({ path: root }), create: async (request) => { calls.push(request.path); return {}; }, write: async (request) => { calls.push(request.path); return {}; } };
+  const guarded = guardAppData(session, data, { platform: 'win32', io });
+  await assert.rejects(guarded.create({ path: 'AppData/Roaming/SCALEM~1/plugins/x/skills/SKILL.md', type: 'file' }), (error) => error.code === 'SENSITIVE_PATH');
+  await assert.rejects(guarded.write({ path: 'AppData/Roaming/SCALEM~1/new.json', content: '{}' }), (error) => error.code === 'SENSITIVE_PATH');
+  await guarded.write({ path: 'AppData/Roaming/Other/new.json', content: '{}' });
+  assert.deepEqual(calls, ['AppData/Roaming/Other/new.json']);
+});
+
+test('a whole-folder diff leaves out the data folder\'s files (what /review shows)', async () => {
+  const root = path.resolve('/Users/me');
+  const data = path.join(root, 'Library', 'Application Support', 'ScaleMax IDE');
+  const diff = [
+    'diff --git a/notes.md b/notes.md\n--- a/notes.md\n+++ b/notes.md\n@@ -1 +1 @@\n-a\n+b\n',
+    'diff --git a/Library/Application Support/ScaleMax IDE/scalemax-state.json b/Library/Application Support/ScaleMax IDE/scalemax-state.json\n--- a\n+++ b\n@@ -1 +1 @@\n-{"hookSettings":1}\n+{}\n',
+    'diff --git "a/odd\\tname" "b/odd\\tname"\n+x\n',
+  ].join('');
+  const session = { current: () => ({ path: root }), gitDiff: async () => diff, gitStatus: async () => ({ isRepo: true, files: [{ status: ' M', path: 'notes.md' }] }) };
+  const guarded = guardAppData(session, data, { platform: 'linux' });
+  const shown = await guarded.gitDiff('');
+  assert.match(shown, /notes\.md/);
+  assert.doesNotMatch(shown, /hookSettings|scalemax-state/);
+  assert.doesNotMatch(shown, /odd/, 'a header that cannot be read is left out');
+  // A folder that does not contain the data folder gets its diff as it is.
+  const elsewhere = guardAppData({ ...session, current: () => ({ path: path.resolve('/srv/project') }) }, data, { platform: 'linux' });
+  assert.equal(await elsewhere.gitDiff(''), diff);
+  assert.equal(withoutBlocked('', () => true), '');
+  // /review reads through it.
+  const { reviewChanges } = require('../lib/slash-commands.cjs');
+  const reviewed = await reviewChanges(guarded);
+  assert.match(reviewed.diff, /notes\.md/);
+  assert.doesNotMatch(reviewed.diff, /hookSettings/);
+});
+
 test('main.js puts every reply session and the window\'s model tools behind the guard', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
   const chat = source.slice(source.indexOf('async function openChatSession'), source.indexOf('// Replies whose changes are still being recorded'));
@@ -169,4 +212,5 @@ test('main.js puts every reply session and the window\'s model tools behind the 
     assert.ok(line && line.includes('getWorkspace: () => modelWorkspace()'), `${family} for the window goes through modelWorkspace`);
   }
   assert.match(source, /guardAppData\(session, app\.getPath\('userData'\), \{ allowRoot: isManagedWorktree \}\)/);
+  assert.match(source, /slashCommands\.reviewChanges\(roots\.project && modelSession\(roots\.project\)\)/);
 });

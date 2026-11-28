@@ -2249,7 +2249,8 @@ async function chatExtras(input, chat, { requestId, tracked, progress }) {
   const loaded = await withCommandRoots(folderPath, async (roots) => ({
     scopes: await hooksLib.loadScopes(roots),
     command: name ? slashCommands.findCommand(await folderCommands(roots), name) : null,
-    changes: review ? await slashCommands.reviewChanges(roots.project) : null,
+    // What /review shows the model goes through the same guard as its tools (modelSession).
+    changes: review ? await slashCommands.reviewChanges(roots.project && modelSession(roots.project)) : null,
     skills: (await folderSkills(folderPath, roots)).skills,
   }));
   const command = loaded.command;
