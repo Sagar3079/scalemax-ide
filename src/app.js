@@ -17,6 +17,8 @@ import { renderMascot, mascotSpec, setMascotState, companionStateFor, taskMascot
 import { bindComposerContext, takeComposerContext, renderMessageImages, mentionBlocks, composerBusy, picturesAllowed } from './context-ui.js';
 import { bindSlashUi, runSlashCommand } from './slash-ui.js';
 import { bindHooksUi, reviewProjectHooks } from './hooks-ui.js';
+import { bindSkillsUi } from './skills-ui.js';
+import { bindPluginsUi } from './plugins-ui.js';
 import { renderChangesCard, bindChangesUi } from './changes-ui.js';
 import { bindJobsUi, renderJobsBar, renderCommandSettings } from './jobs-ui.js';
 import { bindUpdatesUi } from './updates-ui.js';
@@ -338,6 +340,8 @@ const app = {
     bindComposerContext(this);
     bindSlashUi(this);
     bindHooksUi(this);
+    bindSkillsUi(this);
+    bindPluginsUi(this);
     // Quitting, closing or reloading with unsaved editor tabs, or while a reply (or the compaction
     // before one) is still working, is held back; main then asks whether to discard them
     // (will-prevent-unload in main.js).
@@ -2853,7 +2857,9 @@ const app = {
     renderModelButton(this);
     this.showToast(automatic ? 'Compacting older context before sending…' : 'Compacting earlier context…');
     try {
-      const result = await bridge.compact({ requestId, messages });
+      // The folder and the trigger are for PreCompact hooks (main runs them; lib/hooks.cjs).
+      const folder = typeof task.folder?.path === 'string' && task.folder.path ? task.folder.path : undefined;
+      const result = await bridge.compact({ requestId, messages, folder, trigger: automatic ? 'auto' : 'manual' });
       if (!result?.ok || typeof result.data?.summary !== 'string') {
         return { ok: false, reason: result?.error?.message || 'The conversation could not be compacted.' };
       }
@@ -3553,7 +3559,7 @@ const app = {
     const heading = $('#skills-title');
     if (heading) {
       const custom = this.customSkills.length;
-      heading.textContent = `${skills.length} skills${custom ? ` · ${custom} custom` : ''}`;
+      heading.textContent = `Skill templates · ${skills.length}${custom ? ` · ${custom} custom` : ''}`;
     }
     this.renderCatalog('#skills-list', skills, this.skillStates, 'skill', 'installed', 'Install', 'Installed');
   },

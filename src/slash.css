@@ -174,3 +174,31 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Preferences > Skills and Plugins (src/skills-ui.js, src/plugins-ui.js): the same rows on rules. */
+.skills-description {
+  margin: 0;
+}
+.plugins-form {
+  margin: 12px 0 0;
+}
+.plugins-form-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.plugins-form-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.plugins-plugin .button-row {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.plugins-block {
+  margin-top: 8px;
+}
+#plugins-card[aria-busy="true"] button {
+  pointer-events: none;
+  opacity: 0.6;
+}

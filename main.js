@@ -324,6 +324,8 @@ function requestToolApproval(request, { signal } = {}) {
       // Several tasks can work at once, each in its own folder: the prompt says which.
       folderName: chatRequests.get(request.requestId)?.folderName || '',
     });
+    // Notification hooks (lib/hooks.cjs) of the reply: an approval is waiting.
+    notifyHooks(request.requestId, 'approval', `ScaleMax is waiting for your approval to run ${mcpServerName(request.serverId)} · ${request.toolName}.`);
   });
 }
 
@@ -381,7 +383,10 @@ const workspaceTools = createWorkspaceTools({ getWorkspace: () => getWorkspace()
 // three families, Coding the project and the web (lib/modes.cjs).
 const webTools = createWebTools();
 const computerTools = createComputerTools({ getWorkspace: () => getWorkspace(), clipboard, shell });
-const BUILTIN_TOOLS = { workspace: workspaceTools, web: webTools, computer: computerTools };
+// Skills (lib/skills.cjs): the window's own tool source offers none; a chat reply gets the skills
+// of its folder (openChatSession, chatExtras).
+const skillsLib = require('./lib/skills.cjs');
+const BUILTIN_TOOLS = { workspace: workspaceTools, web: webTools, computer: computerTools, skills: skillsLib.createSkillTools() };
 const builtinsFor = (mode) => modeFamilies(mode).map((family) => BUILTIN_TOOLS[family]).filter(Boolean);
 // The ScaleMax API replaces the word "kiro" in reply text with the model's name, which turned a
 // folder called "kiro-scalemax-ide" into "DeepSeek V4 Flash-scalemax-ide" (lib/reply-names.cjs).
@@ -432,6 +437,12 @@ const subagents = createSubagents({
   restoreStream: (sources, folderName) => {
     const names = collectNames(sources, folderName ? [folderName] : []);
     return names.length ? replyNameRepair(names) : null;
+  },
+  // SubagentStop hooks of the reply the subagent ran in (chatExtras keeps them on the request).
+  onStop: (details, { signal } = {}) => {
+    const hooks = chatRequests.get(details.requestId)?.hookSet;
+    if (!hooks?.has('SubagentStop')) return null;
+    return hooks.run('SubagentStop', details, { signal });
   },
   modelFor: (kind) => {
     try {
@@ -655,6 +666,8 @@ async function openChatSession(input) {
   // The to-do list the previous reply left (the window sends it with the request), so this one
   // picks up where that stopped.
   const todos = createTodoTools({ initial: input && typeof input === 'object' ? input.todos : [] });
+  // The skills this reply may load: given once the request knows its mode (provider:send).
+  const skills = skillsLib.createSkillTools();
   const families = {
     workspace: tools,
     web: webTools,
@@ -664,9 +677,11 @@ async function openChatSession(input) {
     todos,
     // Subagents work through this reply's tools (see "--- Subagents ---" above).
     agents: subagents,
+    skills,
   };
   return Object.assign(chat, {
     tools,
+    skills,
     previousTodos: todos.current(),
     // A task's separate worktree gets no notes file of its own (it would end up in the branch):
     // its chats read the main checkout's notes (lib/project-notes.cjs).
@@ -1161,6 +1176,9 @@ const providerChannels = {
       // An automation run works under its own permission (main re-checks its Bypass consent,
       // lib/automations.cjs runPermission); one made before automations had one uses the chat's.
       const permission = extras.readOnly ? 'plan' : (automations.info(requestId)?.permission || chatPermission());
+      // The skills of this folder for this mode, switched on (Preferences > Skills).
+      const offeredSkills = skillSettings.active(extras.skills, mode);
+      chat.skills.use(offeredSkills);
       const prepared = await prepareChatRequest(extras.input, {
         workspaceTools: chat.tools,
         projectNotes: chat.notes,
@@ -1170,6 +1188,7 @@ const providerChannels = {
         notesEnabled: projectNotesEnabled() && permission !== 'plan',
         canChange: permission !== 'plan',
         modeInstructions: [modeInstructions(mode), permission === 'plan' ? planInstructions() : '', todoNote(chat.previousTodos)].filter(Boolean).join('\n\n'),
+        skillsInstructions: skillsLib.skillsInstructions(offeredSkills),
       });
       prepared.input = extras.withContext(prepared.input);
       // Pictures the user attached (media ids) go to the model as image parts.
@@ -1210,6 +1229,7 @@ const providerChannels = {
       }
       const changes = chat.changes();
       const metrics = createMetrics(result);
+      notifyHooks(requestId, 'reply_finished', `The reply in "${tracked.folderName || 'ScaleMax'}" has finished.`);
       // A reply that did not touch the open to-do list (a side question) still carries it, so
       // the next reply picks it up again.
       const carried = !result.todos && todoNote(chat.previousTodos) ? { todos: chat.previousTodos } : {};
@@ -1247,6 +1267,8 @@ const providerChannels = {
     if (!provider.get().configured) throw bridgeError('PROVIDER_NOT_CONFIGURED', 'Configure a provider before compacting a conversation.');
     const { requestId, messages } = compactInput(input);
     await shellPathReady;
+    // PreCompact hooks (lib/hooks.cjs) of the task's folder: told before the summary is made.
+    await preCompactHooks(input, requestId);
     const result = await provider.send({ requestId, messages, systemPrompt: COMPACT_SYSTEM_PROMPT });
     // Billed whatever the summary is like: a failure carries what it cost too (wrap()).
     const metrics = createMetrics(result);
@@ -1490,6 +1512,83 @@ const hookApprovals = hooksLib.createHookApprovals({
   write: (value) => stateStore.update((draft) => { draft.hookSettings = value; }),
 });
 
+// Skills switched off (main-only state `skillSettings`, lib/skills.cjs) and installed plugins
+// (files in <userData>/plugins, records and approvals in main-only `pluginSettings`, lib/plugins.cjs).
+const BUILTIN_SKILLS_DIR = path.join(__dirname, 'assets', 'skills');
+const skillSettings = skillsLib.createSkillSettings({
+  read: () => stateStore.readAll().skillSettings,
+  write: (value) => stateStore.update((draft) => { draft.skillSettings = value; }),
+});
+const pluginsLib = require('./lib/plugins.cjs');
+const plugins = pluginsLib.createPlugins({
+  dir: path.join(app.getPath('userData'), 'plugins'),
+  read: () => stateStore.readAll().pluginSettings,
+  write: (value) => stateStore.update((draft) => { draft.pluginSettings = value; }),
+});
+
+/** The skills of a folder, of the user, built in and of the enabled plugins (lib/skills.cjs). */
+async function folderSkills(folderPath, roots) {
+  return skillsLib.loadSkills(skillsLib.skillRoots({
+    builtinDir: BUILTIN_SKILLS_DIR,
+    home: roots.user?.current?.()?.path || os.homedir(),
+    project: roots.project?.current?.()?.path || folderPath || '',
+    plugins: plugins.enabled(),
+  }));
+}
+
+/** The custom commands of a folder and of the user, then those of the enabled plugins (a name taken stays taken). */
+async function folderCommands(roots) {
+  const loaded = await slashCommands.loadCommands(roots);
+  const taken = new Set(loaded.commands.map((command) => command.name.toLowerCase()));
+  let extra = [];
+  try { extra = await plugins.commands(); } catch { extra = []; }
+  const fromPlugins = extra.filter((command) => !slashCommands.BUILTIN_NAMES.includes(command.name.toLowerCase()) && !taken.has(command.name.toLowerCase()));
+  return [...loaded.commands, ...fromPlugins];
+}
+
+/** The hooks that may run for a folder: its approved own, the user's, and approved plugin hooks. */
+async function activeHooksFor(scopes) {
+  let fromPlugins = [];
+  try { fromPlugins = await plugins.activeHooks(); } catch { fromPlugins = []; }
+  return [...hookApprovals.active(scopes), ...fromPlugins];
+}
+
+function hookSetFor(hooks, folderPath, requestId) {
+  const cwd = folderPath || os.homedir();
+  return hooksLib.createHookSet({
+    hooks,
+    cwd,
+    env: hooksLib.hookEnvironment({ folder: folderPath }),
+    base: { cwd, folder: folderPath, task_id: hooksLib.taskIdOf(requestId), request_id: requestId },
+  });
+}
+
+/**
+ * Notification hooks of a reply in progress ({ type: 'approval' | 'reply_finished', message }).
+ * They run on their own: nothing waits for them, and what they print goes nowhere.
+ */
+function notifyHooks(requestId, type, message) {
+  const hooks = typeof requestId === 'string' ? chatRequests.get(requestId)?.hookSet : null;
+  if (!hooks?.has('Notification')) return;
+  hooks.run('Notification', { type, message }).catch(() => {});
+}
+
+/** PreCompact hooks of the task folder named by a compaction request ({ folder, trigger }). */
+async function preCompactHooks(input, requestId) {
+  let folder = '';
+  try {
+    folder = await requestFolder(input, 'This task works in');
+  } catch {
+    return;
+  }
+  const scopes = await withCommandRoots(folder, (roots) => hooksLib.loadScopes(roots));
+  const hooks = hookSetFor(await activeHooksFor(scopes), folder, requestId);
+  if (!hooks.has('PreCompact')) return;
+  try {
+    await hooks.run('PreCompact', { trigger: input?.trigger === 'auto' ? 'auto' : 'manual' });
+  } catch { /* a hook never stops the compaction */ }
+}
+
 /**
  * Runs `task({ project, user })` with workspace sessions on a task folder and on the home folder
  * (each null when there is none or it cannot be opened; `home: false` skips the home folder), and
@@ -1546,20 +1645,37 @@ async function chatExtras(input, chat, { requestId, tracked, progress }) {
   const name = slashCommands.validName(input?.command) ? input.command : '';
   const loaded = await withCommandRoots(folderPath, async (roots) => ({
     scopes: await hooksLib.loadScopes(roots),
-    command: name ? slashCommands.findCommand((await slashCommands.loadCommands(roots)).commands, name) : null,
+    command: name ? slashCommands.findCommand(await folderCommands(roots), name) : null,
     changes: review ? await slashCommands.reviewChanges(roots.project) : null,
+    skills: (await folderSkills(folderPath, roots)).skills,
   }));
   const command = loaded.command;
+  // "/skill-name" (slash:expand made it the skill's prompt): its allowed-tools narrow the tools
+  // offered like a command's, and the skill tools stay.
+  const skill = name && !command ? skillsLib.findSkill(skillSettings.active(loaded.skills), name) : null;
+  const allowedTools = command?.allowedTools?.length ? command.allowedTools
+    : skill?.allowedTools?.length ? [...skill.allowedTools, 'skill', 'skill_read'] : [];
   const model = command?.model ? slashCommands.commandModel(command.model, provider.get()) : '';
-  const cwd = folderPath || os.homedir();
-  const hooks = hooksLib.createHookSet({
-    hooks: hookApprovals.active(loaded.scopes),
-    cwd,
-    env: hooksLib.hookEnvironment({ folder: folderPath }),
-    base: { cwd, folder: folderPath, task_id: hooksLib.taskIdOf(requestId), request_id: requestId },
-  });
+  const hooks = hookSetFor(await activeHooksFor(loaded.scopes), folderPath, requestId);
+  // Notification and SubagentStop hooks find the reply's hooks here.
+  tracked.hookSet = hooks.count ? hooks : null;
   const steps = [];
-  let context = '';
+  const contexts = [];
+  // SessionStart: the task's first message (no reply in the conversation yet).
+  if (hooks.has('SessionStart') && !messages.some((message) => message?.role === 'assistant')) {
+    const controller = new AbortController();
+    tracked.hooks = controller;
+    let calls = 0;
+    try {
+      const outcome = await hooks.run('SessionStart', { prompt: userText }, {
+        signal: controller.signal, report: progress, nextCallId: () => `session-${(calls += 1)}`,
+      });
+      steps.push(...outcome.steps);
+      if (outcome.context) contexts.push(outcome.context);
+    } finally {
+      tracked.hooks = null;
+    }
+  }
   if (hooks.has('UserPromptSubmit')) {
     // Stop ends these hooks too (provider:cancel).
     const controller = new AbortController();
@@ -1571,11 +1687,12 @@ async function chatExtras(input, chat, { requestId, tracked, progress }) {
       });
       steps.push(...outcome.steps);
       if (outcome.block) throw bridgeError('HOOK_BLOCKED', `A UserPromptSubmit hook you set up stopped this message: ${outcome.reason}`);
-      context = outcome.context;
+      if (outcome.context) contexts.push(outcome.context);
     } finally {
       tracked.hooks = null;
     }
   }
+  const context = contexts.join('\n\n');
   return {
     // /review reads, never changes: the reply runs in Plan permission, without the "Run this plan" card.
     readOnly: review,
@@ -1583,13 +1700,15 @@ async function chatExtras(input, chat, { requestId, tracked, progress }) {
     model,
     hooks: hooks.count ? hooks : null,
     steps,
+    // Every skill found; provider:send offers those of the reply's mode that are switched on.
+    skills: loaded.skills,
     // The request as it goes on: /review becomes its instruction (before the project context is
     // added, which looks for /init in the same place).
     input: review ? slashCommands.withReview(input, loaded.changes) : input,
     // What UserPromptSubmit hooks said follows the user's words, after the project context.
     withContext: (prepared) => hooksLib.withPromptContext(prepared, context),
     // allowed-tools only ever narrows the tools offered.
-    source: (source) => slashCommands.limitTools(source, command?.allowedTools),
+    source: (source) => slashCommands.limitTools(source, allowedTools),
   };
 }
 
@@ -1637,8 +1756,15 @@ const slashChannels = {
   // source } only. The app's own commands are the window's (src/slash-ui.js).
   'slash:list': async (_event, input) => {
     const folder = await requestFolder(input, 'These commands belong to');
-    const { commands } = await withCommandRoots(folder, (roots) => slashCommands.loadCommands(roots));
-    return { commands: commands.map(slashCommands.publicCommand) };
+    const { commands, skills } = await withCommandRoots(folder, async (roots) => ({
+      commands: await folderCommands(roots),
+      skills: skillSettings.active((await folderSkills(folder, roots)).skills),
+    }));
+    // Skills follow as "/skill-name", unless a command has that name.
+    const taken = new Set(commands.map((command) => command.name.toLowerCase()));
+    const asCommands = skills.filter((skill) => !taken.has(skill.name.toLowerCase()) && !slashCommands.BUILTIN_NAMES.includes(skill.name.toLowerCase()))
+      .map((skill) => ({ name: skill.name, description: skill.description, argumentHint: '', source: 'skill' }));
+    return { commands: [...commands.map(slashCommands.publicCommand), ...asCommands] };
   },
   // A custom command as the prompt to send ({ folder, name, arguments }). Its front matter is
   // applied by provider:send, which reads the command again (the window only names it).
@@ -1648,7 +1774,14 @@ const slashChannels = {
     if (!slashCommands.validName(name)) throw bridgeError('INVALID_COMMAND', 'Name a command like "fix" or "frontend:component".');
     const args = input.arguments === undefined ? '' : input.arguments;
     if (typeof args !== 'string' || args.length > MAX_COMMAND_ARGUMENTS) throw bridgeError('INVALID_COMMAND', 'Command arguments must be text of at most 64 KB.');
-    const command = await withCommandRoots(folder, async (roots) => slashCommands.findCommand((await slashCommands.loadCommands(roots)).commands, name));
+    const found = await withCommandRoots(folder, async (roots) => {
+      const command = slashCommands.findCommand(await folderCommands(roots), name);
+      if (command) return { command };
+      const skill = skillsLib.findSkill(skillSettings.active((await folderSkills(folder, roots)).skills), name);
+      return skill ? { skill, prompt: await skillsLib.skillPrompt(skill, args) } : {};
+    });
+    if (found.skill) return { name: found.skill.name, source: 'skill', prompt: found.prompt };
+    const command = found.command;
     if (!command) throw bridgeError('NO_COMMAND', `There is no /${name} command in this folder or in ~/.scalemax/commands.`);
     return { name: command.name, source: command.source, prompt: slashCommands.commandPrompt(command, args) };
   },
@@ -1682,6 +1815,76 @@ const hookChannels = {
 };
 for (const [channel, run] of Object.entries(slashChannels)) ipcMain.handle(channel, wrap(run, SLASH_FALLBACK));
 for (const [channel, run] of Object.entries(hookChannels)) ipcMain.handle(channel, wrap(run, HOOKS_FALLBACK));
+
+// --- Skills and plugins ---
+// Preferences > Skills lists the skills of the folder on screen per scope with a switch each
+// (src/skills-ui.js); Preferences > Plugins installs, updates and removes plugins and shows what
+// each holds (src/plugins-ui.js). A plugin's hooks run only once allowed by their hash, and its MCP
+// servers are added only after the window confirmed their commands; an update that changes either
+// asks again.
+const SKILLS_FALLBACK = { code: 'SKILLS_ERROR', message: 'The skills could not be read.' };
+const PLUGINS_FALLBACK = { code: 'PLUGINS_ERROR', message: 'The plugin request failed.' };
+const skillChannels = {
+  'skills:list': async (_event, input) => {
+    const folder = await requestFolder(input, 'These skills belong to');
+    const { skills, errors } = await withCommandRoots(folder, (roots) => folderSkills(folder, roots));
+    return { folder: folder ? { name: path.basename(folder) || folder, path: folder } : null, scopes: skillSettings.view(skills), errors };
+  },
+  'skills:set-enabled': (_event, input) => skillSettings.setEnabled(input?.id, input?.enabled === true),
+};
+/** Removes MCP servers a plugin had added (an update changed them, or the plugin went). */
+function removePluginServers(ids) {
+  for (const id of Array.isArray(ids) ? ids : []) {
+    try { mcp.remove({ id }); } catch { /* already gone */ }
+  }
+}
+const pluginChannels = {
+  'plugins:list': () => plugins.list(),
+  // { type: 'folder' } opens a folder picker here in main; { type: 'git', url } clones;
+  // { type: 'marketplace', marketplace, plugin } installs a marketplace's entry.
+  'plugins:install': async (_event, input) => {
+    let source = input;
+    if (input?.type === 'folder') {
+      const picked = await showOpenDialog({ title: 'Choose a plugin folder', properties: ['openDirectory'] });
+      if (picked.canceled || !picked.filePaths?.[0]) return { cancelled: true };
+      source = { type: 'folder', path: picked.filePaths[0] };
+    }
+    return { plugin: await plugins.install(source) };
+  },
+  'plugins:update': async (_event, input) => {
+    const result = await plugins.update(input?.name);
+    removePluginServers(result.removedMcpIds);
+    return { plugin: result.plugin, mcpRemoved: result.removedMcpIds.length };
+  },
+  'plugins:remove': async (_event, input) => {
+    const result = await plugins.remove(input?.name);
+    removePluginServers(result.removedMcpIds);
+    return { removed: true };
+  },
+  'plugins:set-enabled': (_event, input) => plugins.setEnabled(input?.name, input?.enabled === true),
+  // { name, hash } allows the plugin's hooks exactly as shown; { name, revoke: true } takes it back.
+  'plugins:approve-hooks': (_event, input) => plugins.approveHooks(input?.name, input?.revoke === true ? null : input?.hash),
+  // { name, hash }: the window showed the servers' commands and the user confirmed them.
+  'plugins:add-mcp': async (_event, input) => {
+    const servers = await plugins.mcpServersFor(input?.name, input?.hash);
+    // Added again (never twice): what an earlier confirmation added goes first.
+    removePluginServers(plugins.mcpIds(input.name));
+    const ids = [];
+    try {
+      for (const server of servers) ids.push(mcp.save(server).id);
+    } catch (error) {
+      removePluginServers(ids);
+      throw error;
+    }
+    plugins.recordMcp(input.name, input.hash, ids);
+    return { added: ids.length };
+  },
+  'plugins:marketplace-add': (_event, input) => plugins.addMarketplace(input),
+  'plugins:marketplace-remove': (_event, input) => plugins.removeMarketplace(input?.id),
+  'plugins:marketplace-browse': (_event, input) => plugins.browse({ refresh: input?.refresh === true }),
+};
+for (const [channel, run] of Object.entries(skillChannels)) ipcMain.handle(channel, wrap(run, SKILLS_FALLBACK));
+for (const [channel, run] of Object.entries(pluginChannels)) ipcMain.handle(channel, wrap(run, PLUGINS_FALLBACK));
 ipcMain.handle('mention:resolve', wrap((_event, input) => resolveMention(input), MENTION_FALLBACK));
 
 // ---------------------------------------------------------------------------
