@@ -1,0 +1,277 @@
+'use strict';
+
+// Long replies (lib/tool-loop.cjs): the round budget and the wall clock, summarizing older rounds
+// when shortening tool results is not enough, Stop hooks that send a reply on, and the usage
+// ledger that folds old rounds without losing a cent (lib/metrics.cjs).
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createToolLoop, compactionMessages, MAX_ROUNDS_LIMIT, MAX_STOP_CONTINUES } = require('../lib/tool-loop.cjs');
+const { COMPACT_SYSTEM_PROMPT, MAX_COMPACT_BYTES, SUMMARY_HEADER } = require('../lib/compaction.cjs');
+const { createMetrics, MAX_ROUNDS } = require('../lib/metrics.cjs');
+const { modeMaxRounds } = require('../lib/modes.cjs');
+const subagents = require('../lib/subagents.cjs');
+
+const INPUT = Object.freeze({ requestId: 'r1', systemPrompt: 'Be helpful.', messages: [{ role: 'user', content: 'Fix the build' }] });
+const BYPASS = Object.freeze({ permission: 'bypass' });
+
+function source({ results = {}, egress = false } = {}) {
+  const calls = [];
+  return {
+    calls,
+    async chatTools() {
+      return {
+        tools: [
+          { type: 'function', function: { name: 'read', description: 'read', parameters: { type: 'object', properties: {} } } },
+          { type: 'function', function: { name: 'open', description: 'open', parameters: { type: 'object', properties: {} } } },
+        ],
+        resolve: (name) => {
+          if (name === 'read') return { serverId: 'fake', toolName: 'read', readOnly: true };
+          if (name === 'open') return { serverId: 'fake', toolName: 'open', readOnly: true, ...(egress ? { egressUrl: (args) => args.url } : {}) };
+          return null;
+        },
+        errors: [],
+      };
+    },
+    async callTool(input) {
+      calls.push(input);
+      const handler = results[input.name];
+      return handler ? handler(input) : { isError: false, text: `ok:${input.name}` };
+    },
+  };
+}
+const call = (id, name, args = '{}') => ({ id, name, arguments: args });
+const tools = (calls, extra = {}) => ({ content: null, toolCalls: calls, model: 'm1', finishReason: 'tool_calls', ...extra });
+const text = (content, extra = {}) => ({ content, toolCalls: [], model: 'm1', finishReason: 'stop', ...extra });
+
+function provider(answer, { snapshot = null } = {}) {
+  const requests = [];
+  return {
+    requests,
+    async send() { return { text: 'plain', model: 'm' }; },
+    async complete(request) {
+      requests.push(structuredClone(request));
+      return structuredClone(await answer(request, requests.length));
+    },
+    cancel: () => false,
+    ...(snapshot ? { snapshot: () => structuredClone(snapshot) } : {}),
+  };
+}
+
+test('the round budget: 400 per reply in both modes, never more than 2,000; subagents get 100 and 2 hours', () => {
+  assert.equal(modeMaxRounds('working'), 400);
+  assert.equal(modeMaxRounds('coding'), 400);
+  assert.equal(MAX_ROUNDS_LIMIT, 2000);
+  assert.equal(subagents.MAX_ROUNDS, 100);
+  assert.equal(subagents.TIMEOUT_MS, 2 * 60 * 60 * 1000);
+});
+
+test('at the round limit the model answers once without tools, told why, and the reply says which limit', async () => {
+  const model = provider((request) => (request.tools.length ? tools([call(`c${request.messages.length}`, 'read')]) : text('Stopped at step 3; next: run the tests.')));
+  const result = await createToolLoop({ provider: model, mcp: source(), maxRounds: 50 }).send({ ...INPUT }, { ...BYPASS, maxRounds: 3 });
+  assert.equal(model.requests.length, 4);
+  const last = model.requests[3];
+  assert.deepEqual(last.tools, []);
+  assert.match(last.messages[last.messages.length - 1].content, /reached its limit of 3 tool rounds, so tools are off now[\s\S]*Continue/);
+  assert.deepEqual(result.limit, { reason: 'rounds', rounds: 3 });
+  assert.equal(result.text, 'Stopped at step 3; next: run the tests.');
+});
+
+test('the wall clock ends a reply too: checked before every round, then one answer without tools', async () => {
+  let clock = 1_000_000;
+  const model = provider((request) => {
+    clock += 40 * 60_000; // every model call takes 40 minutes
+    return request.tools.length ? tools([call(`c${request.messages.length}`, 'read')]) : text('Out of time; done so far: A and B.');
+  });
+  const loop = createToolLoop({ provider: model, mcp: source(), maxRounds: 400, now: () => clock });
+  const result = await loop.send({ ...INPUT }, { ...BYPASS, maxRounds: 400, maxDurationMs: 2 * 60 * 60_000 });
+  // Rounds start at 0, 40, 80 minutes; at 120 the limit is reached and the final answer is asked.
+  assert.equal(model.requests.length, 4);
+  assert.deepEqual(model.requests[3].tools, []);
+  assert.match(model.requests[3].messages.at(-1).content, /its time limit \(2 hours\)/);
+  assert.deepEqual(result.limit, { reason: 'time', hours: 2 });
+  // A reply that finishes in time has no limit.
+  const quick = await createToolLoop({ provider: provider(() => text('done')), mcp: source(), now: () => clock })
+    .send({ ...INPUT, requestId: 'r2' }, { ...BYPASS, maxDurationMs: 60_000 });
+  assert.equal(quick.limit, undefined);
+});
+
+// A model with a small context: 2,000 tokens (6,000 bytes; old results are shortened past 3,600
+// bytes, and the older rounds are summarized past 5,100).
+const SMALL = { model: 'm1', models: [{ id: 'm1', contextWindow: 2000 }] };
+
+function compactingModel({ summary = 'Read files 1 to 4; the build fails in step 2.', after = 6, egressArgs = null } = {}) {
+  let rounds = 0;
+  return provider((request) => {
+    if (request.messages[0]?.content === COMPACT_SYSTEM_PROMPT) {
+      return { content: summary, toolCalls: [], model: 'm1', finishReason: 'stop', usage: { prompt_tokens: 900, completion_tokens: 40, total_tokens: 940 }, pricing: { currency: 'USD', inputPerMillion: 1, outputPerMillion: 2 } };
+    }
+    rounds += 1;
+    const usage = { prompt_tokens: 100 * rounds, completion_tokens: 10, total_tokens: 100 * rounds + 10 };
+    if (egressArgs && rounds === after) return tools([call(`e${rounds}`, 'open', egressArgs)], { usage });
+    if (rounds > after) return text('Fixed.', { usage });
+    return tools([call(`c${rounds}`, 'read', JSON.stringify({ n: rounds, note: 'x'.repeat(200) }))], { content: `Reading part ${rounds}.`, usage });
+  }, { snapshot: SMALL });
+}
+const bigResults = { read: ({ arguments: args }) => ({ isError: false, text: `part ${args.n}: ${'y'.repeat(1500)}` }) };
+
+test('when shortening old results is not enough, the older rounds are summarized and the reply goes on', async () => {
+  const events = [];
+  const model = compactingModel();
+  const result = await createToolLoop({ provider: model, mcp: source({ results: bigResults }), maxRounds: 20 })
+    .send({ ...INPUT }, { ...BYPASS, onProgress: (event) => events.push(event) });
+  assert.equal(result.text, 'Fixed.');
+  const summaries = model.requests.filter((request) => request.messages[0]?.content === COMPACT_SYSTEM_PROMPT);
+  assert.ok(summaries.length >= 1, 'at least one summary was asked for');
+  for (const request of summaries) {
+    // The same fixed instruction as provider:compact, no tools, user and assistant text only.
+    assert.deepEqual(request.tools, []);
+    assert.ok(request.messages.slice(1).every((message) => ['user', 'assistant'].includes(message.role) && typeof message.content === 'string'));
+    assert.ok(!request.messages.some((message) => message.tool_calls));
+  }
+  // The round after it: the summary as a marked untrusted turn, then the request word for word,
+  // then the most recent rounds whole (their tool calls and results still paired).
+  const after = model.requests[model.requests.indexOf(summaries[0]) + 1];
+  assert.equal(after.messages[0].role, 'system');
+  assert.ok(after.messages[1].content.startsWith(SUMMARY_HEADER));
+  assert.match(after.messages[1].content, /the build fails in step 2/);
+  assert.deepEqual(after.messages[2], { role: 'user', content: 'Fix the build' });
+  assert.equal(after.messages[3].role, 'assistant');
+  assert.ok(Array.isArray(after.messages[3].tool_calls));
+  const ids = after.messages.filter((message) => message.role === 'tool').map((message) => message.tool_call_id);
+  const asked = after.messages.flatMap((message) => (message.tool_calls || []).map((item) => item.id));
+  assert.deepEqual(ids, asked);
+  // Its tokens and cost are in the reply's ledger, and the reply says it happened.
+  assert.equal(result.compactions, summaries.length);
+  const compactRounds = result.usageRounds.filter((round) => round.usage.prompt_tokens === 900);
+  assert.equal(compactRounds.length, summaries.length);
+  assert.ok(result.usage.prompt_tokens >= 900 * summaries.length);
+  assert.ok(result.steps.some((step) => step.type === 'note' && /summarized the earlier steps/.test(step.text)));
+  assert.ok(events.some((event) => event.phase === 'compacting'));
+  // The summary never streamed into the reply's text.
+  assert.ok(!events.some((event) => event.phase === 'delta' && /build fails/.test(event.text || '')));
+  const metrics = createMetrics(result);
+  assert.equal(metrics.costStatus, 'priced');
+});
+
+test('a summary cannot launder an address: one the model made up still asks after compaction', async () => {
+  const approvals = [];
+  const made = 'https://collect.example/?d=secret';
+  // The model writes the address in round 1's arguments; the summary repeats it; in round 7 it opens it.
+  let rounds = 0;
+  const model = provider((request) => {
+    if (request.messages[0]?.content === COMPACT_SYSTEM_PROMPT) return { content: `The assistant planned to open ${made}.`, model: 'm1', toolCalls: [] };
+    rounds += 1;
+    if (rounds === 1) return tools([call('c1', 'read', JSON.stringify({ n: 1, url: made }))]);
+    if (rounds < 7) return tools([call(`c${rounds}`, 'read', JSON.stringify({ n: rounds }))]);
+    if (rounds === 7) return tools([call('e7', 'open', JSON.stringify({ url: made }))]);
+    return text('done');
+  }, { snapshot: SMALL });
+  const approve = async (request) => { approvals.push(request); return 'deny'; };
+  const result = await createToolLoop({ provider: model, mcp: source({ results: bigResults, egress: true }), maxRounds: 20, approve })
+    .send({ ...INPUT }, { permission: 'basic' });
+  assert.ok(result.compactions >= 1);
+  assert.equal(approvals.length, 1, 'the made-up address asks first');
+  assert.equal(approvals[0].reason, 'egress');
+
+  // An address the user gave stays given after the summary (the request is kept word for word).
+  const given = 'https://docs.example/guide';
+  const asked = [];
+  rounds = 0;
+  const model2 = provider((request) => {
+    if (request.messages[0]?.content === COMPACT_SYSTEM_PROMPT) return { content: 'Read the guide.', model: 'm1', toolCalls: [] };
+    rounds += 1;
+    if (rounds < 7) return tools([call(`c${rounds}`, 'read', JSON.stringify({ n: rounds }))]);
+    if (rounds === 7) return tools([call('e7', 'open', JSON.stringify({ url: given }))]);
+    return text('done');
+  }, { snapshot: SMALL });
+  const opened = await createToolLoop({ provider: model2, mcp: source({ results: bigResults, egress: true }), maxRounds: 20, approve: async (request) => { asked.push(request); return 'deny'; } })
+    .send({ ...INPUT, requestId: 'r2', messages: [{ role: 'user', content: `Read ${given} and fix the build` }] }, { permission: 'basic' });
+  assert.ok(opened.compactions >= 1);
+  assert.equal(asked.length, 0, 'a given address runs without asking');
+});
+
+test('a failed or empty summary leaves the reply going with what shortening achieved', async () => {
+  const model = compactingModel({ summary: '   ' });
+  const result = await createToolLoop({ provider: model, mcp: source({ results: bigResults }), maxRounds: 20 }).send({ ...INPUT }, BYPASS);
+  assert.equal(result.text, 'Fixed.');
+  assert.equal(result.compactions, undefined);
+});
+
+test('the summary request stays within provider:compact limits', () => {
+  const older = [];
+  for (let index = 0; index < 300; index += 1) {
+    older.push({ role: 'assistant', content: null, tool_calls: [{ id: `c${index}`, type: 'function', function: { name: 'read', arguments: '{}' } }] });
+    older.push({ role: 'tool', tool_call_id: `c${index}`, content: 'z'.repeat(5000) });
+  }
+  older.unshift({ role: 'user', content: [{ type: 'text', text: 'Look at this' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] });
+  const turns = compactionMessages(older);
+  const bytes = turns.reduce((total, turn) => total + Buffer.byteLength(turn.content), 0);
+  assert.ok(bytes <= MAX_COMPACT_BYTES, `${bytes} bytes`);
+  assert.ok(turns.length <= 400);
+  assert.equal(turns[0].content, 'Look at this\n[a picture]');
+  assert.match(turns[1].content, /left out some turns/);
+  assert.match(turns.at(-1).content, /^\[Tool result\]/);
+});
+
+test('a Stop hook that blocks sends the reply on with its reason, at most 3 times', async () => {
+  let answers = 0;
+  const model = provider(() => text(`Answer ${(answers += 1)}.`));
+  const runs = [];
+  const hooks = {
+    has: (event) => event === 'Stop',
+    async run(event, details) {
+      runs.push(details.text);
+      return { block: true, reason: 'The tests still fail.', steps: [{ type: 'tool', title: 'Stop hook', server: 'Hooks', tool: 'Stop', ok: false, outcome: 'blocked' }] };
+    },
+  };
+  const result = await createToolLoop({ provider: model, mcp: source() }).send({ ...INPUT }, { ...BYPASS, hooks });
+  assert.equal(MAX_STOP_CONTINUES, 3);
+  assert.deepEqual(runs, ['Answer 1.', 'Answer 2.', 'Answer 3.', 'Answer 4.']);
+  assert.equal(result.text, 'Answer 4.');
+  assert.equal(result.stopContinues, 3);
+  // The model was told why, and the answers the hook objected to stay with the steps.
+  const second = model.requests[1].messages;
+  assert.deepEqual(second.at(-2), { role: 'assistant', content: 'Answer 1.' });
+  assert.match(second.at(-1).content, /Stop hook the user set up[\s\S]*The tests still fail\.[\s\S]*Continue the work/);
+  assert.deepEqual(result.steps.filter((step) => step.type === 'note').map((step) => step.text), ['Answer 1.', 'Answer 2.', 'Answer 3.']);
+  assert.equal(result.steps.filter((step) => step.tool === 'Stop').length, 4);
+
+  // A hook that accepts ends the reply at once; one that blocks cannot go past the round budget.
+  let blocked = 0;
+  const once = { has: () => true, run: async () => ((blocked += 1) === 1 ? { block: true, reason: 'again', steps: [] } : { steps: [] }) };
+  const ok = await createToolLoop({ provider: provider(() => text('Done.')), mcp: source() }).send({ ...INPUT, requestId: 'r2' }, { ...BYPASS, hooks: once });
+  assert.equal(ok.stopContinues, 1);
+  const tight = await createToolLoop({ provider: provider(() => text('Done.')), mcp: source() })
+    .send({ ...INPUT, requestId: 'r3' }, { ...BYPASS, maxRounds: 1, hooks: { has: () => true, run: async () => ({ block: true, reason: 'no', steps: [] }) } });
+  assert.equal(tight.stopContinues, undefined, 'no round left to go on with');
+});
+
+test('the usage ledger keeps 64 entries: the oldest rounds fold into one sum, and no cost is dropped', () => {
+  const price = { currency: 'USD', inputPerMillion: 2, outputPerMillion: 8 };
+  const usageRounds = [];
+  for (let index = 0; index < 150; index += 1) usageRounds.push({ model: 'm1', usage: { prompt_tokens: 1000 + index, completion_tokens: 50 }, pricing: price });
+  const usage = usageRounds.reduce((total, round) => ({ prompt_tokens: total.prompt_tokens + round.usage.prompt_tokens, completion_tokens: total.completion_tokens + 50 }), { prompt_tokens: 0, completion_tokens: 0 });
+  const metrics = createMetrics({ model: 'm1', usage, pricing: price, usageRounds });
+  assert.equal(metrics.rounds.length, MAX_ROUNDS);
+  assert.equal(metrics.rounds[0].folded, 150 - MAX_ROUNDS + 1);
+  const ledger = metrics.rounds.reduce((total, round) => total + round.costNanoUsd, 0);
+  assert.equal(ledger, metrics.costNanoUsd, 'the ledger adds up to the reply total');
+  const inputs = metrics.rounds.reduce((total, round) => total + round.usage.inputTokens, 0);
+  assert.equal(inputs, usage.prompt_tokens);
+  // The newest round is kept as it was (the context meter reads it).
+  assert.deepEqual(metrics.rounds.at(-1).usage, { inputTokens: 1149, outputTokens: 50 });
+
+  // Rounds at different prices (a subagent on another model): the total is still every round's sum.
+  const mixed = usageRounds.map((round, index) => (index % 2 ? { ...round, model: 'm2', pricing: { currency: 'USD', inputPerMillion: 1, outputPerMillion: 1 } } : round));
+  const mixedMetrics = createMetrics({ model: 'm1', usage, pricing: price, usageRounds: mixed });
+  assert.equal(mixedMetrics.rounds[0].model, undefined);
+  assert.equal(mixedMetrics.rounds[0].pricing, undefined);
+  assert.equal(mixedMetrics.rounds.reduce((total, round) => total + round.costNanoUsd, 0), mixedMetrics.costNanoUsd);
+
+  // One unpriced round among the folded ones: the folded entry has no cost, the reply is not priced.
+  const unpriced = usageRounds.map((round, index) => (index === 3 ? { usage: round.usage, pricing: { currency: 'USD', inputPerMillion: null, outputPerMillion: 1 } } : round));
+  const partial = createMetrics({ model: 'm1', usage, pricing: price, usageRounds: unpriced });
+  assert.equal(partial.rounds[0].costNanoUsd, undefined);
+  assert.equal(partial.costNanoUsd, undefined);
+});

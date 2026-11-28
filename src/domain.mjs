@@ -30,6 +30,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoCompact: true,
   // Automations fire while no window is open too (lib/automations.cjs; Preferences > Automations).
   automationsInBackground: true,
+  // Long tasks (Preferences > Long tasks; main reads them, src/long-tasks-ui.js): how many hours one
+  // reply may work, whether replies keep working with the window closed, a system notification when
+  // a long reply finishes or needs approval while the window is away, and keeping the computer
+  // from sleeping while replies run.
+  longTaskHours: 8,
+  repliesInBackground: true,
+  replyNotifications: true,
+  preventSleep: true,
   // The animated companion beside replies, teammates and sidebar marks (src/mascot.js;
   // Preferences > Appearance). Off hides every mascot.
   companion: true,
@@ -195,9 +203,10 @@ export function normalizeSettings(value) {
   if (result.permission === 'bypass' && !result.bypassConsent) result.permission = 'basic';
   if (typeof own(value, 'thinking') === 'boolean') result.thinking = value.thinking;
   if (typeof own(value, 'projectNotes') === 'boolean') result.projectNotes = value.projectNotes;
-  for (const key of ['sandbox', 'sandboxNetwork', 'autoCompact', 'automationsInBackground', 'companion']) {
+  for (const key of ['sandbox', 'sandboxNetwork', 'autoCompact', 'automationsInBackground', 'companion', 'repliesInBackground', 'replyNotifications', 'preventSleep']) {
     if (typeof own(value, key) === 'boolean') result[key] = value[key];
   }
+  if (integerIn(own(value, 'longTaskHours'), 1, 24)) result.longTaskHours = value.longTaskHours;
   // Where "Run this plan" puts the permission back; never Plan itself, never unconsented Bypass.
   const prePlan = own(value, 'prePlanPermission');
   if (prePlan === 'manual' || prePlan === 'basic') result.prePlanPermission = prePlan;
@@ -508,7 +517,7 @@ const MAX_AGENT_ROUNDS = 1000;
 export const AGENT_KINDS = Object.freeze(['explore', 'general']);
 const AGENT_STATUSES = ['done', 'failed', 'stopped'];
 const MAX_USAGE_ROUNDS = 64;
-const MAX_TOKEN_VALUE = 1_000_000_000;
+const MAX_TOKEN_VALUE = 100_000_000_000;
 const MAX_COST_MICRO_USD = Number.MAX_SAFE_INTEGER;
 const MAX_COST_NANO_USD = Number.MAX_SAFE_INTEGER;
 const MAX_COMPACTION_SUMMARY = 8_000;
@@ -605,7 +614,15 @@ function normalizeMetricRound(value) {
   if (Number.isSafeInteger(cost) && cost >= 0 && cost <= MAX_COST_MICRO_USD) entry.costMicroUsd = cost;
   const nano = own(value, 'costNanoUsd');
   if (Number.isSafeInteger(nano) && nano >= 0 && nano <= MAX_COST_NANO_USD) entry.costNanoUsd = nano;
+  // The oldest rounds of a long reply, summed into one entry (lib/metrics.cjs foldRounds).
+  const folded = own(value, 'folded');
+  if (Number.isSafeInteger(folded) && folded > 1 && folded <= 1_000_000) entry.folded = folded;
   return Object.keys(entry).length ? entry : null;
+}
+/** How many model calls a reply's ledger stands for (folded entries count every call in them). */
+export function metricCalls(metrics) {
+  const rounds = Array.isArray(metrics?.rounds) ? metrics.rounds : [];
+  return rounds.reduce((total, round) => total + (Number.isSafeInteger(round?.folded) && round.folded > 1 ? round.folded : 1), 0);
 }
 /** A reply/compaction metric kept in task state, or null when a provider reported nothing useful. */
 export function normalizeMetrics(value) {

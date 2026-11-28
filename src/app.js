@@ -7,11 +7,11 @@ import {
   normalizeTodos, normalizeMessageImages, openTodos,
   automaticCompactionPlan, compactionBoundary, compactionMessages, compactionInput, taskMetrics, taskMetricsLabel, metricsLabel, formatUsd, COMPACTION_TAIL_MESSAGES,
   INTERRUPTIONS, normalizeChanges, DEFAULT_SETTINGS, normalizeElapsed, durationText, contextShareLabel, taskContextShare,
-  retryableReply, plainPreview, taskTitleParts,
+  retryableReply, plainPreview, taskTitleParts, metricCalls,
 } from './domain.mjs';
 import {
   createReply, applyProgress, patchReply, renderLiveReply, tickReply, partialReply, renderMessageSteps, renderTodoList,
-  renderReplyCompanion, timedSteps,
+  renderReplyCompanion, timedSteps, normalizeLimit, renderLimitNote, CONTINUE_PROMPT,
 } from './reply-ui.js';
 import { renderMascot, mascotSpec, setMascotState, companionStateFor, taskMascotState, taskStateTag } from './mascot.js';
 import { bindComposerContext, takeComposerContext, renderMessageImages, mentionBlocks, composerBusy, picturesAllowed } from './context-ui.js';
@@ -474,6 +474,9 @@ const app = {
         if (message.role === 'assistant' && message.plan === true) normalized.plan = true;
         // …unless it was run already: the card then says so instead of offering it again.
         if (message.role === 'assistant' && message.plan === true && message.planRun === true) normalized.planRun = true;
+        // It stopped at its round or time limit: the note (and Continue) stay under it.
+        const limit = message.role === 'assistant' ? normalizeLimit(message.limit) : null;
+        if (limit) normalized.limit = limit;
         // The model's to-do list and the pictures the user attached stay with their messages.
         const todos = message.role === 'assistant' ? normalizeTodos(message.todos) : [];
         if (todos.length) normalized.todos = todos;
@@ -2491,6 +2494,11 @@ const app = {
         const card = renderPlanCard(this, message, task.id);
         if (card) bubble.append(card);
       }
+      // A reply that stopped at its round or time limit: Continue under the newest one.
+      if (message.role === 'assistant' && message.limit) {
+        const note = renderLimitNote(message, { last: index === messages.length - 1 && !reply, onContinue: () => this.continueReply(task.id) });
+        if (note) bubble.append(note);
+      }
       if (message.notice) {
         // A reply that failed says why in the failure's red; other notes stay quiet.
         const failed = message.role === 'assistant' && message.interrupted === 'failed';
@@ -2517,7 +2525,8 @@ const app = {
           const metric = element('span', 'msg-metrics', usage);
           // The title has the amounts in full ("<$0.01" is $0.003237 there).
           const exact = metricsLabel(message.metrics, { interrupted: message.interrupted, exact: true });
-          metric.title = message.metrics?.rounds?.length > 1 ? `${exact} across ${message.metrics.rounds.length} model calls` : exact;
+          const callCount = metricCalls(message.metrics);
+          metric.title = callCount > 1 ? `${exact} across ${callCount.toLocaleString('en-US')} model calls` : exact;
           // How much of the model's context window the reply filled, when the model publishes one.
           const share = contextShareLabel(message.metrics, this.contextWindowOf(message.metrics?.model));
           if (share) {
@@ -2815,6 +2824,9 @@ const app = {
     // The request ran in Plan permission: main refused every changing tool, so the reply is a
     // proposal (src/specs-ui.js puts "Run this plan" under it).
     if (role === 'assistant' && extra.plan === true) message.plan = true;
+    // It stopped at its round or time limit (lib/tool-loop.cjs): a note and Continue under it.
+    const limit = role === 'assistant' ? normalizeLimit(extra.limit) : null;
+    if (limit) message.limit = limit;
     const todos = role === 'assistant' ? normalizeTodos(extra.todos) : [];
     if (todos.length) message.todos = todos;
     const images = role === 'user' ? normalizeMessageImages(extra.images) : [];
@@ -3035,6 +3047,27 @@ const app = {
     return this.runReply(task, { text, attachment, command, folder });
   },
 
+  /**
+   * Continue under a reply that stopped at its limit: the fixed follow-up goes out as an
+   * app-written message, like "Run this plan" (the draft in the message box is put back if it is
+   * not sent).
+   */
+  async continueReply(taskId) {
+    if (this.currentTaskId !== taskId) this.selectTask?.(taskId);
+    if (this.currentTaskId !== taskId || this.retryBusy(taskId)) return false;
+    const input = $('#chat-input');
+    if (!input) return false;
+    const draft = input.value;
+    input.value = CONTINUE_PROMPT;
+    this.updateSendEnabled();
+    const sent = await this.handleSend({ internal: true });
+    if (!sent && input.value === CONTINUE_PROMPT) {
+      input.value = draft;
+      this.updateSendEnabled();
+    }
+    return sent;
+  },
+
   /** Whether a model is connected, so a message gets a real reply. */
   canReply() {
     return Boolean(this.getProviderBridge()?.send && this.provider?.configured);
@@ -3244,6 +3277,7 @@ const app = {
       metrics: result.data.metrics,
       plan: result.data.plan === true,
       todos: result.data.todos,
+      limit: result.data.limit,
       ...(thinking ? { thinkingMs } : {}),
       ...(notes ? {
         notice: `Created ${notesPath}: project notes ScaleMax reads in every chat in this folder. Edit them any time, or type /init to have ScaleMax rewrite them.`,

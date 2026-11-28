@@ -147,6 +147,11 @@ export function applyProgress(reply, event, now = Date.now()) {
       reply.phase = 'preparing';
       reply.activity = toolActivity(event.serverId, event.toolName);
       return { kind: 'status' };
+    case 'compacting':
+      // A long reply summarizes its older steps to stay within the model's context (lib/tool-loop.cjs).
+      reply.phase = 'compacting';
+      reply.activity = null;
+      return { kind: 'status' };
     case 'approval':
     case 'tool': {
       if (typeof event.callId !== 'string') return null;
@@ -273,6 +278,8 @@ export function statusText(reply) {
       return activity?.friendly ? `${activity.text}…` : 'Preparing a tool call…';
     case 'writing':
       return 'Writing…';
+    case 'compacting':
+      return 'Summarizing earlier steps to make room…';
     case 'working':
       return 'Working…';
     case 'retrying': {
@@ -745,4 +752,52 @@ export function renderMessageSteps(value) {
   }
   details.append(summary, list);
   return details;
+}
+
+// ---- A reply that reached a limit (lib/tool-loop.cjs `limit`) ------------------------------
+// The follow-up Continue sends: written by the app, the same every time.
+export const CONTINUE_PROMPT = 'Continue the task from where you stopped. Pick up exactly where your last reply left off, without repeating work that is already done.';
+
+/** A reply's limit as kept with its message: { reason: 'rounds', rounds } | { reason: 'time', hours }, or null. */
+export function normalizeLimit(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (value.reason === 'rounds' && Number.isSafeInteger(value.rounds) && value.rounds > 0 && value.rounds <= 100_000) {
+    return { reason: 'rounds', rounds: value.rounds };
+  }
+  if (value.reason === 'time' && typeof value.hours === 'number' && Number.isFinite(value.hours) && value.hours > 0 && value.hours <= 24) {
+    return { reason: 'time', hours: Math.round(value.hours * 100) / 100 };
+  }
+  return null;
+}
+
+/** "This reply stopped at its limit of 400 tool rounds." / "…at its time limit (8 hours)." */
+export function limitText(limit) {
+  const value = normalizeLimit(limit);
+  if (!value) return '';
+  if (value.reason === 'rounds') return `This reply stopped at its limit of ${value.rounds.toLocaleString('en-US')} tool rounds.`;
+  const hours = value.hours >= 1 ? `${value.hours} hour${value.hours === 1 ? '' : 's'}` : `${Math.max(1, Math.round(value.hours * 60))} minutes`;
+  return `This reply stopped at its time limit (${hours}).`;
+}
+
+/**
+ * The note under a reply that reached a limit, with Continue under it (only under the task's
+ * newest reply). `onContinue` sends the fixed follow-up; it resolves to true once it was sent.
+ */
+export function renderLimitNote(message, { last = false, onContinue = null } = {}) {
+  const text = limitText(message?.limit);
+  if (!text) return null;
+  const box = element('div', 'msg-limit');
+  box.setAttribute('role', 'note');
+  box.append(element('span', 'msg-limit-text', `${text} Continue to let it pick up where it stopped.`));
+  if (last && typeof onContinue === 'function') {
+    const button = element('button', 'button secondary compact msg-limit-continue', 'Continue');
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      void Promise.resolve(onContinue()).catch(() => false).then((sent) => { if (!sent && button.isConnected) button.disabled = false; });
+    });
+    box.append(button);
+  }
+  return box;
 }

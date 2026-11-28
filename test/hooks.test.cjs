@@ -213,7 +213,7 @@ test('Stop ends a running hook at once', async (t) => {
   assert.equal(fs.existsSync(path.join(root, 'never.txt')), false);
 });
 
-test('PostToolUse notes, UserPromptSubmit context and blocks, Stop never blocks', posixShell, async (t) => {
+test('PostToolUse notes, UserPromptSubmit context and blocks, a Stop hook blocks with its reason', posixShell, async (t) => {
   const root = folder(t);
   const post = await hookSet(root, [{ event: 'PostToolUse', matcher: 'write_file', command: 'cat > post.json; echo "lint: 2 warnings"', timeout: 10 }])
     .run('PostToolUse', { ...WRITE, ok: true, output: 'Created a.txt (1 bytes).' });
@@ -233,8 +233,12 @@ test('PostToolUse notes, UserPromptSubmit context and blocks, Stop never blocks'
   assert.equal(asked.block, false);
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'prompt.json'), 'utf8')).prompt, 'fix the bug');
 
-  const stop = await hookSet(root, [{ event: 'Stop', matcher: '', command: 'cat > stop.json; exit 2', timeout: 10 }]).run('Stop', { text: 'All done.' });
-  assert.equal(stop.block, false);
+  const stop = await hookSet(root, [{ event: 'Stop', matcher: '', command: 'cat > stop.json; echo "tests still fail" >&2; exit 2', timeout: 10 }]).run('Stop', { text: 'All done.' });
+  assert.deepEqual([stop.block, stop.reason], [true, 'tests still fail'], 'exit 2 sends the reply on with the reason');
+  const said = await hookSet(root, [{ event: 'Stop', matcher: '', command: 'echo \'{"decision":"block","reason":"run the linter"}\'', timeout: 10 }]).run('Stop', { text: 'x' });
+  assert.deepEqual([said.block, said.reason], [true, 'run the linter']);
+  const fine = await hookSet(root, [{ event: 'Stop', matcher: '', command: 'echo ok', timeout: 10 }]).run('Stop', { text: 'x' });
+  assert.equal(fine.block, false);
   assert.match(stop.steps[0].title, /^Stop hook: .*\(blocked, /);
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'stop.json'), 'utf8')).reply, 'All done.');
 
