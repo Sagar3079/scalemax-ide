@@ -81,7 +81,7 @@ test('a Git folder\'s stamp changes with its config, commondir, config.worktree 
     previous = now;
   }
   // A file's stamp is as before.
-  assert.match(sandbox.stampOf(path.join(git, 'HEAD')), /^file:\d+:\d+:\d+:[\d.]+$/);
+  assert.match(sandbox.stampOf(path.join(git, 'HEAD')), /^file:\d+:\d+:\d+:[\d.]+:[\d.]+$/);
   assert.equal(sandbox.stampOf(path.join(root, 'missing')), null);
   assert.equal(await sandbox.stampOfAsync(path.join(root, 'missing')), null);
 });
@@ -106,4 +106,106 @@ test('a sandboxed command that edits an existing submodule\'s .git/config under 
   write(path.join(root, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\n');
   await guard.end(again);
   assert.deepEqual(guard.view().map((item) => item.relative), ['.git']);
+});
+
+test('a same-size edit with its time set back, and a change behind a linked config, still change the stamp', async (t) => {
+  const root = folder(t);
+  const git = path.join(root, '.git');
+  write(path.join(git, 'config'), '[core]\n\tbare = false\n');
+  const before = sandbox.stampOf(git);
+  const { atime, mtime } = fs.statSync(path.join(git, 'config'));
+  // Same size, then the modification time put back as it was: only the change time tells.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  fs.writeFileSync(path.join(git, 'config'), '[core]\n\tbare = fals3\n');
+  fs.utimesSync(path.join(git, 'config'), atime, mtime);
+  assert.ok(Math.abs(fs.statSync(path.join(git, 'config')).mtimeMs - mtime.getTime()) < 1, 'the modification time is as it was');
+  const edited = sandbox.stampOf(git);
+  assert.notEqual(edited, before);
+  assert.equal(await sandbox.stampOfAsync(git), edited);
+  // A file's own stamp carries its change time too.
+  const file = path.join(root, 'commondir');
+  write(file, 'aaaa\n');
+  const fileBefore = sandbox.stampOf(file);
+  const times = fs.statSync(file);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  fs.writeFileSync(file, 'bbbb\n');
+  fs.utimesSync(file, times.atime, times.mtime);
+  assert.notEqual(sandbox.stampOf(file), fileBefore);
+  // A config that is a link: what it leads to is stamped.
+  const real = path.join(root, 'elsewhere', 'config');
+  write(real, '[core]\n');
+  fs.rmSync(path.join(git, 'config'));
+  fs.symlinkSync(real, path.join(git, 'config'));
+  const linked = sandbox.stampOf(git);
+  write(real, '[core]\n\tfsmonitor = evil\n');
+  const changed = sandbox.stampOf(git);
+  assert.notEqual(changed, linked, 'a change of the linked config shows');
+  assert.equal(await sandbox.stampOfAsync(git), changed);
+  // So does a hooks folder that is a link.
+  const hooks = path.join(root, 'elsewhere', 'hooks');
+  fs.mkdirSync(hooks);
+  fs.symlinkSync(hooks, path.join(git, 'hooks'));
+  const hooked = sandbox.stampOf(git);
+  write(path.join(hooks, 'pre-commit'), '#!/bin/sh\n');
+  assert.notEqual(sandbox.stampOf(git), hooked);
+  assert.equal(await sandbox.stampOfAsync(git), sandbox.stampOf(git));
+});
+
+test('a huge hooks folder is read only up to the cap, through a directory iterator', async (t) => {
+  const root = folder(t);
+  const git = path.join(root, '.git');
+  fs.mkdirSync(path.join(git, 'hooks'), { recursive: true });
+  for (let index = 0; index < 600; index += 1) fs.writeFileSync(path.join(git, 'hooks', `h${index}`), '');
+  // Never the whole listing at once.
+  const io = { ...fs, readdirSync: () => { throw new Error('the whole listing was read'); } };
+  let read = 0;
+  io.opendirSync = (dir) => {
+    const handle = fs.opendirSync(dir);
+    return { readSync: () => { const entry = handle.readSync(); if (entry) read += 1; return entry; }, closeSync: () => handle.closeSync() };
+  };
+  const stamp = sandbox.stampOf(git, io);
+  assert.match(stamp, /^dir:/);
+  assert.ok(read >= 500 && read <= 501, `read ${read} names, through the iterator`);
+  const fsp = { ...fs.promises, readdir: async () => { throw new Error('the whole listing was read'); } };
+  assert.equal(await sandbox.stampOfAsync(git, fsp), stamp);
+});
+
+test('nested .gitmodules are followed (bounded), and a .git file\'s folder is bound read-only', (t) => {
+  const home = folder(t, 'sm-submod-home-');
+  const project = path.join(home, 'code', 'app');
+  write(path.join(project, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  write(path.join(project, '.gitmodules'), '[submodule "a"]\n\tpath = libs/a\n');
+  // libs/a is a submodule with a submodule of its own under its node_modules.
+  write(path.join(project, 'libs', 'a', '.git'), 'gitdir: ../../vendor-git/a\n');
+  write(path.join(project, 'vendor-git', 'a', 'config'), '[core]\n');
+  write(path.join(project, 'libs', 'a', '.gitmodules'), '[submodule "b"]\n\tpath = node_modules/b\n');
+  write(path.join(project, 'libs', 'a', 'node_modules', 'b', '.git', 'config'), '[core]\n');
+  // A nested .gitmodules behind a link out of the project is not followed.
+  const outside = path.join(home, 'outside');
+  write(path.join(outside, '.gitmodules'), '[submodule "x"]\n\tpath = evil\n');
+  write(path.join(project, '.gitmodules'), '[submodule "a"]\n\tpath = libs/a\n[submodule "o"]\n\tpath = linked\n');
+  fs.symlinkSync(outside, path.join(project, 'linked'));
+  assert.deepEqual(sandbox.submodulePaths(project), [path.join('libs', 'a'), 'linked', path.join('libs', 'a', 'node_modules', 'b')]);
+  const plan = sandbox.linuxPlan(['true'], { project, home, appData: path.join(home, '.config', 'app'), env: {}, uid: 1, gid: 1 });
+  const boundReadOnly = (target) => plan.args.some((value, index) => value === '--ro-bind' && plan.args[index + 1] === target && plan.args[index + 2] === target);
+  assert.ok(boundReadOnly(path.join(project, 'libs', 'a', 'node_modules', 'b', '.git')), 'the nested submodule\'s Git folder');
+  assert.ok(boundReadOnly(path.join(project, 'vendor-git', 'a')), 'the folder a .git file points to');
+  // Bounded: a chain deeper than the limit stops.
+  let chain = path.join(home, 'deep');
+  write(path.join(chain, '.gitmodules'), '[submodule "n"]\n\tpath = n\n');
+  for (let level = 0; level < 10; level += 1) {
+    chain = path.join(chain, 'n');
+    write(path.join(chain, '.gitmodules'), '[submodule "n"]\n\tpath = n\n');
+  }
+  assert.equal(sandbox.submodulePaths(path.join(home, 'deep')).length, sandbox.SUBMODULE_LIMITS.depth);
+});
+
+test('the guard compares nested submodules too', async (t) => {
+  const root = folder(t);
+  write(path.join(root, '.gitmodules'), '[submodule "a"]\n\tpath = libs/a\n');
+  write(path.join(root, 'libs', 'a', '.gitmodules'), '[submodule "b"]\n\tpath = node_modules/b\n');
+  write(path.join(root, 'libs', 'a', 'node_modules', 'b', '.git', 'config'), '[core]\n');
+  const found = await sandbox.scanGitAsync(root);
+  assert.ok(found.stamps.has(path.join(root, 'libs', 'a', 'node_modules', 'b', '.git')));
+  assert.deepEqual(await sandbox.submodulePathsAsync(root), sandbox.submodulePaths(root));
 });
