@@ -220,6 +220,14 @@ test('workspace tools: a machine policy says so to the model, and leaving it ask
   const tools = createWorkspaceTools({ getWorkspace: () => workspace, commandPolicy: policy });
   const run = tools.definitions().find((d) => d.function.name === 'workspace_run');
   assert.match(run.function.description, /Linux virtual machine/);
+  // Item 7: only what is enforced.
+  assert.match(run.function.description, /unprivileged user without sudo/);
+  assert.match(run.function.description, /Only this task's folder is there/);
+  assert.match(run.function.description, /Git config changes need sandbox: false/);
+  assert.match(run.function.description, /not this computer's own services/);
+  assert.doesNotMatch(run.function.description, /sees only this folder/);
+  const offline = createWorkspaceTools({ getWorkspace: () => workspace, commandPolicy: () => ({ ...policy(), network: false }) });
+  assert.match(offline.definitions().find((d) => d.function.name === 'workspace_run').function.description, /no network at all/);
   assert.ok(run.function.parameters.properties.sandbox, 'sandbox: false stays possible');
   const target = tools.resolve('workspace_run');
   assert.equal(target.alwaysAsk({ command: 'ls' }), '');
