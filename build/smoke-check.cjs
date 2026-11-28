@@ -31,6 +31,8 @@ const SMOKE_SKILL = path.join(__dirname, '..', 'test', 'fixtures', 'smoke-skill'
 const SMOKE_PLUGIN = path.join(__dirname, '..', 'test', 'fixtures', 'smoke-plugin');
 // The socket check (macOS): a stand-in tmux socket and one in the project (set by runFeatureChecks).
 const smokeSockets = { tmux: '', project: '' };
+// The documents helper's serviceName, as lib/documents/isolate.cjs passes it to utilityProcess.fork.
+const HELPER_NAME = 'ScaleMax documents';
 // The round budget a single reply of the feature checks gets (runFeatureChecks), instead of 400.
 const SMOKE_ROUNDS = 3;
 
@@ -504,14 +506,14 @@ async function runFeatureChecks(win, port) {
     const options = args[args.length - 1] || {};
     return options.title === 'Choose a plugin folder' ? { canceled: false, filePaths: [SMOKE_PLUGIN] } : { canceled: true, filePaths: [] };
   };
-  // The helper shows in Electron's process list as a utility process named "ScaleMax documents"
-  // (its serviceName) for as long as it lives, from its start to its answer; main's own memory
-  // watch reads the same list every 50 ms.
+  // The helper shows in Electron's process list as a utility process for as long as it lives,
+  // from its start to its answer; main's own memory watch reads the same list every 50 ms. The
+  // serviceName given to utilityProcess.fork (lib/documents/isolate.cjs) is the metric's `name`;
+  // the metric's own `serviceName` is Chromium's internal service name.
   const helperWatch = setInterval(() => {
     try {
       for (const metric of electron.app.getAppMetrics()) {
-        const name = String(metric.serviceName || metric.name || '');
-        if (metric.type === 'Utility' && /ScaleMax documents/.test(name) && !out.helpers.includes(metric.pid)) out.helpers.push(metric.pid);
+        if (metric.type === 'Utility' && metric.name === HELPER_NAME && !out.helpers.includes(metric.pid)) out.helpers.push(metric.pid);
       }
     } catch { /* the list is best effort; an empty one fails the check */ }
   }, 20);
