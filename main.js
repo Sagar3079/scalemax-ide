@@ -24,6 +24,8 @@ const { platformEnvironment } = require('./lib/commands.cjs');
 const { createWorkspaceTools, combineToolSources } = require('./lib/workspace-tools.cjs');
 const { createWebTools } = require('./lib/web-tools.cjs');
 const { createComputerTools } = require('./lib/computer-tools.cjs');
+const { createGoogleTools, toolCounts: googleToolCounts } = require('./lib/google-tools.cjs');
+const { hostedClients } = require('./lib/hosted-oauth.cjs');
 const { normalizeMode, modeFamilies, modeInstructions, modeMaxRounds, planInstructions } = require('./lib/modes.cjs');
 const { createSpecStore, createSpecTools, DOCS: SPEC_DOCS } = require('./lib/specs.cjs');
 const { createTodoTools, todoLines } = require('./lib/todo-tools.cjs');
@@ -231,7 +233,9 @@ const connectors = createConnectorStore({
   store: stateAdapter,
   safeStorage: secrets,
   oauth: require('./lib/oauth.cjs'),
-  oauthConfigs: require('./lib/oauth-catalog.cjs').OAUTH_PROVIDERS
+  oauthConfigs: require('./lib/oauth-catalog.cjs').OAUTH_PROVIDERS,
+  // ScaleMax-owned OAuth apps (one-click Connect); empty slots are off (lib/hosted-oauth.cjs).
+  hostedClients: hostedClients()
 });
 
 // ---------------------------------------------------------------------------
@@ -260,6 +264,7 @@ function mcpServerName(serverId) {
   if (serverId === workspaceTools.SERVER_ID) return 'Workspace';
   if (serverId === webTools.SERVER_ID) return 'Web';
   if (serverId === computerTools.SERVER_ID) return 'Computer';
+  if (serverId === googleTools.SERVER_ID) return 'Google';
   try {
     return mcp.list().find((server) => server.id === serverId)?.name || serverId;
   } catch {
@@ -305,7 +310,8 @@ function requestToolApproval(request, { signal } = {}) {
       serverName: mcpServerName(request.serverId),
       kind: request.serverId === workspaceTools.SERVER_ID ? 'workspace'
         : request.serverId === webTools.SERVER_ID ? 'web'
-          : request.serverId === computerTools.SERVER_ID ? 'computer' : 'mcp',
+          : request.serverId === computerTools.SERVER_ID ? 'computer'
+            : request.serverId === googleTools.SERVER_ID ? 'google' : 'mcp',
       // Handing work to a subagent (asked about in Manual), and a call a subagent makes.
       ...(request.serverId === SUBAGENT_SERVER_ID ? { kind: 'agents' } : {}),
       ...(typeof request.subagent === 'string' && request.subagent ? { subagent: request.subagent.slice(0, 120) } : {}),
@@ -381,7 +387,9 @@ const workspaceTools = createWorkspaceTools({ getWorkspace: () => getWorkspace()
 // three families, Coding the project and the web (lib/modes.cjs).
 const webTools = createWebTools();
 const computerTools = createComputerTools({ getWorkspace: () => getWorkspace(), clipboard, shell });
-const BUILTIN_TOOLS = { workspace: workspaceTools, web: webTools, computer: computerTools };
+// Gmail, Drive and Calendar (Working mode): tokens stay in the connector store (lib/google-tools.cjs).
+const googleTools = createGoogleTools({ connectors, getWorkspace: () => getWorkspace() });
+const BUILTIN_TOOLS = { workspace: workspaceTools, web: webTools, computer: computerTools, google: googleTools };
 const builtinsFor = (mode) => modeFamilies(mode).map((family) => BUILTIN_TOOLS[family]).filter(Boolean);
 // The ScaleMax API replaces the word "kiro" in reply text with the model's name, which turned a
 // folder called "kiro-scalemax-ide" into "DeepSeek V4 Flash-scalemax-ide" (lib/reply-names.cjs).
@@ -659,6 +667,8 @@ async function openChatSession(input) {
     workspace: tools,
     web: webTools,
     computer: createComputerTools({ getWorkspace: getSession, clipboard, shell }),
+    // Uploads come from this reply's task folder.
+    google: createGoogleTools({ connectors, getWorkspace: getSession }),
     // Specs are project files, so they are recorded with the reply's changes like any other edit.
     specs: createSpecTools({ getWorkspace: getSession, onChange }),
     todos,
@@ -1288,6 +1298,13 @@ const connectorChannels = {
 for (const [channel, run] of Object.entries(connectorChannels)) {
   ipcMain.handle(channel, wrap(run, CONNECTOR_FALLBACK));
 }
+
+// The Google cards: whether ScaleMax's own Google app is set up (one-click Connect) and how many
+// chat tools each card brings. No ids, secrets or tokens.
+ipcMain.handle('google:status', wrap(() => {
+  const hosted = connectors.getOAuthConfig({ id: 'gmail' }).hosted === true;
+  return { hosted, toolCounts: googleToolCounts() };
+}, CONNECTOR_FALLBACK));
 
 // OAuth channels. The client secret is written here and never read back: the
 // renderer only ever sees whether one is stored. Access and refresh tokens never
