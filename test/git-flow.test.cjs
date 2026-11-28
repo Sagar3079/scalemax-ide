@@ -6,6 +6,7 @@ const test = process.platform === 'win32'
   : require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const {
@@ -15,11 +16,14 @@ const { createWorkspace } = require('../lib/workspace.cjs');
 const { commandLine } = require('../lib/commands.cjs');
 const sandbox = require('../lib/sandbox.cjs');
 
-const macSandbox = { skip: !sandbox.available() && 'needs macOS sandbox-exec' };
+const macSandbox = { skip: !(process.platform === 'darwin' && sandbox.available()) && 'needs macOS sandbox-exec' };
 
-// Throwaway folders under /private/tmp (the canonical path: /tmp is a link on macOS).
+// Throwaway folders under /private/tmp on macOS (the canonical path: /tmp is a link there; the
+// sandbox test needs a writable place outside the user's temporary folder), the temporary folder
+// elsewhere.
+const TMP = process.platform === 'darwin' ? '/private/tmp' : fs.realpathSync.native(os.tmpdir());
 function folder(t, prefix) {
-  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join('/private/tmp', prefix)));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(TMP, prefix)));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
