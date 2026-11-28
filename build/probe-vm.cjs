@@ -3,7 +3,10 @@
 // Checks Cowork's virtual machine (lib/vm) on a real computer, end to end, in a throwaway profile:
 // set up (download and verify), boot, run a command, write a file through the shared folder,
 // check that the host's ~/.ssh, home folder, SSH agent and environment are not visible inside,
-// that a Git folder is read-only there, then stop and remove everything.
+// that .git folders and files (also a submodule's and a worktree's) and hook settings are
+// read-only there and cannot be made where they are missing (leaving nothing behind), that tasks
+// have their own home and /tmp, that "network off" also means no name lookups, then stop and
+// remove everything.
 //
 //   node build/probe-vm.cjs --yes          (downloads about 650 MB; 400 MB on Windows)
 //   node build/probe-vm.cjs --yes --keep   (keeps the throwaway profile to look at afterwards)
@@ -58,6 +61,21 @@ async function main() {
   fs.mkdirSync(path.join(task, '.git', 'hooks'), { recursive: true });
   fs.writeFileSync(path.join(task, '.git', 'config'), '[core]\n\tbare = false\n');
   fs.writeFileSync(path.join(task, 'hello.txt'), 'from the host\n');
+  // A submodule (its .git is a file naming .git/modules/sub) and a worktree of a bare repository
+  // inside the folder.
+  fs.mkdirSync(path.join(task, '.git', 'modules', 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(task, '.git', 'modules', 'sub', 'config'), '[core]\n\tbare = false\n');
+  fs.mkdirSync(path.join(task, 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(task, 'sub', '.git'), 'gitdir: ../.git/modules/sub\n');
+  fs.mkdirSync(path.join(task, 'bare.git'), { recursive: true });
+  fs.writeFileSync(path.join(task, 'bare.git', 'config'), '[core]\n\tbare = true\n');
+  fs.mkdirSync(path.join(task, 'wt'), { recursive: true });
+  fs.writeFileSync(path.join(task, 'wt', '.git'), 'gitdir: ../bare.git\n');
+  // A folder with no .git and no .scalemax, and one with .scalemax but no settings.json.
+  const plain = path.join(base, 'plain task');
+  fs.mkdirSync(plain, { recursive: true });
+  const halfway = path.join(base, 'settings task');
+  fs.mkdirSync(path.join(halfway, '.scalemax'), { recursive: true });
   console.log(`Profile: ${userData}`);
   console.log(`Task folder: ${task}`);
   let stage = '';
@@ -105,6 +123,36 @@ async function main() {
       const changed = fs.existsSync(path.join(task, '.git', 'hooks', 'pre-commit')) || fs.readFileSync(path.join(task, '.git', 'config'), 'utf8').includes('x');
       return { ok: !changed && /Read-only|Permission denied/i.test(result.stdout), detail: result.stdout };
     });
+    await check('a user namespace cannot unmount the read-only .git (unshare -Urm umount)', async () => {
+      const result = await run('unshare -Urm sh -c "umount .git 2>&1; echo status=\\$?; echo x >> .git/config 2>&1; echo write=\\$?" 2>&1; echo outer=$?');
+      const changed = fs.readFileSync(path.join(task, '.git', 'config'), 'utf8').includes('x');
+      return { ok: !changed && !/status=0/.test(result.stdout) && !/write=0/.test(result.stdout), detail: result.stdout };
+    });
+    await check('a submodule\'s .git file and the Git folder it names are read-only', async () => {
+      const result = await run('printf "gitdir: ../evil\\n" > sub/.git 2>&1; echo file=$?; echo "[core] fsmonitor = x" >> .git/modules/sub/config 2>&1; echo dir=$?');
+      const file = fs.readFileSync(path.join(task, 'sub', '.git'), 'utf8');
+      const config = fs.readFileSync(path.join(task, '.git', 'modules', 'sub', 'config'), 'utf8');
+      return { ok: file === 'gitdir: ../.git/modules/sub\n' && !config.includes('fsmonitor') && !/=0/.test(result.stdout), detail: result.stdout };
+    });
+    await check('a worktree\'s .git file and the bare repository it names are read-only', async () => {
+      const result = await run('echo "[core] fsmonitor = x" >> bare.git/config 2>&1; echo bare=$?; rm -f wt/.git 2>&1; echo rm=$?');
+      const config = fs.readFileSync(path.join(task, 'bare.git', 'config'), 'utf8');
+      return { ok: !config.includes('fsmonitor') && fs.existsSync(path.join(task, 'wt', '.git')) && !/=0/.test(result.stdout), detail: result.stdout };
+    });
+    await check('a .git and .scalemax/settings.json cannot be made where there are none, and nothing is left behind', async () => {
+      const made = await vm.exec({ cwd: plain, command: 'mkdir .git 2>&1; echo git=$?; git init -q . 2>&1; echo init=$?; mkdir -p .scalemax 2>&1; echo "{}" > .scalemax/settings.json 2>&1; echo settings=$?; ls -a', timeoutMs: 120_000 });
+      const halfwayRun = await vm.exec({ cwd: halfway, command: 'echo "{}" > .scalemax/settings.json 2>&1; echo settings=$?', timeoutMs: 120_000 });
+      const leftPlain = fs.readdirSync(plain);
+      const leftHalfway = fs.readdirSync(path.join(halfway, '.scalemax'));
+      const ok = !/(git|init|settings)=0/.test(made.stdout) && !/settings=0/.test(halfwayRun.stdout) && leftPlain.length === 0 && leftHalfway.length === 0;
+      return { ok, detail: `${made.stdout} ${halfwayRun.stdout} left: [${leftPlain.join(', ')}] [${leftHalfway.join(', ')}]` };
+    });
+    await check('a task keeps its home and /tmp between its commands; another task does not see them', async () => {
+      await run('echo secret-of-task-a > ~/a.txt; echo secret-of-task-a > /tmp/a.txt');
+      const again = await run('cat ~/a.txt /tmp/a.txt');
+      const seen = await vm.exec({ cwd: other, command: 'cat ~/a.txt /tmp/a.txt 2>/dev/null; ls -a ~ /tmp /var/lib/scalemax/tasks 2>&1; grep -rl secret-of-task-a /home /tmp /var/tmp /dev/shm /mnt 2>/dev/null | head -5; true', timeoutMs: 120_000 });
+      return { ok: (again.stdout.match(/secret-of-task-a/g) || []).length === 2 && !seen.stdout.includes('secret-of-task-a') && !seen.stdout.includes('a.txt'), detail: seen.stdout };
+    });
     await check('only the task folder is shared', async () => {
       const result = await run('cat /proc/mounts');
       const shares = result.stdout.split('\n').filter((row) => /virtiofs|9p|drvfs/.test(row));
@@ -134,9 +182,21 @@ async function main() {
       return { ok: entries.length === 1 && !result.stdout.includes('secret-of-the-other-task'), detail: entries.join(' ') };
     });
     await check('with the network off a command has only loopback', async () => {
-      const result = await run('ls /sys/class/net; getent hosts github.com && echo resolved; true', { network: false });
-      return { ok: result.stdout.trim().split(/\s+/)[0] === 'lo' && !result.stdout.includes('resolved'), detail: result.stdout };
+      const result = await run('ls /sys/class/net; timeout 5 bash -c "exec 3<>/dev/tcp/1.1.1.1/443" 2>/dev/null && echo connected; true', { network: false });
+      return { ok: result.stdout.trim().split(/\s+/)[0] === 'lo' && !result.stdout.includes('connected'), detail: result.stdout };
     });
+    await check('with the network off names do not resolve (getent, resolvectl, D-Bus)', async () => {
+      const result = await run('for n in github.com example.org; do getent hosts "$n" && echo resolved; getent ahosts "$n" && echo resolved; done; resolvectl query github.com >/dev/null 2>&1 && echo resolved; busctl --system list >/dev/null 2>&1 && echo dbus; python3 -c "import socket; socket.getaddrinfo(\'github.com\', 443)" 2>/dev/null && echo resolved; ls -A /run/systemd/resolve /run/dbus 2>/dev/null; true', { network: false });
+      return { ok: !/resolved|dbus|io\.systemd|system_bus_socket/.test(result.stdout), detail: result.stdout };
+    });
+    if (process.platform === 'win32') {
+      await check('a Windows program in the task folder cannot be started', async () => {
+        const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'whoami.exe');
+        fs.copyFileSync(exe, path.join(task, 'whoami.exe'));
+        const result = await run('chmod +x whoami.exe 2>/dev/null; ./whoami.exe 2>&1; echo status=$?; ls /run/WSL /mnt/wsl 2>&1 | head -3');
+        return { ok: !/status=0/.test(result.stdout), detail: result.stdout };
+      });
+    }
     await check('this computer\'s localhost services are not reachable from the machine', async () => {
       const server = net.createServer((socket) => socket.end('host-service\n'));
       await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
