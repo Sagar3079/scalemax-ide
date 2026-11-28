@@ -127,3 +127,58 @@ test('errors are explained in plain words, never as raw output', () => {
   assert.doesNotMatch(explain('something odd with token=abc123'), /abc123/);
 });
 
+
+test('round 3 / 1: submodule paths come from .gitmodules on the host (nested too), bounded', (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-subs-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const modules = (dir, ...paths) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '.gitmodules'), paths.map((p, i) => `[submodule "m${i}"]\n\tpath = ${p}\n`).join(''));
+  };
+  modules(root, 'vendor/lib', 'b', '../escape', '/abs', 'x/.git');
+  modules(path.join(root, 'b'), 'deep/c');
+  modules(path.join(root, 'b', 'deep', 'c'), 'd');
+  modules(path.join(root, 'b', 'deep', 'c', 'd'), 'too-deep');
+  assert.deepEqual(common.submoduleList(root), ['vendor/lib', 'b', 'b/deep/c', 'b/deep/c/d'], `nested, ${common.SUBMODULE_DEPTH} deep at most; nothing outside`);
+  const many = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-subs-many-'));
+  t.after(() => fs.rmSync(many, { recursive: true, force: true }));
+  modules(many, ...Array.from({ length: 150 }, (_, i) => `m${i}`));
+  assert.equal(common.submoduleList(many).length, common.MAX_SUBMODULES);
+  assert.deepEqual(common.submoduleList(path.join(root, 'nothing-here')), []);
+  // Their placeholders, for the host guard: a .git in a folder that has none, else the top missing folder.
+  fs.mkdirSync(path.join(root, 'vendor', 'lib'), { recursive: true });
+  const places = common.placeholderPaths(root, { lstat: fs.lstatSync, submodules: ['vendor/lib', 'b', 'gone/deep/x'] }).map((p) => path.relative(root, p));
+  assert.deepEqual(places, ['.git', '.scalemax', path.join('vendor', 'lib', '.git'), path.join('b', '.git'), 'gone']);
+});
+
+test('round 3 / 2: a Git worktree folder is told apart: absolute or outside gitdir, also nested', (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const io = { lstat: fs.lstatSync, readFile: fs.readFileSync };
+  const make = (files) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-wt-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    for (const [name, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      if (text === null) fs.mkdirSync(path.join(root, name), { recursive: true });
+      else fs.writeFileSync(path.join(root, name), text);
+    }
+    return root;
+  };
+  assert.equal(common.worktreeFolder(make({ '.git': 'gitdir: /Users/me/main/.git/worktrees/task-1\n' }), io), true, 'ScaleMax\'s own task worktrees');
+  assert.equal(common.worktreeFolder(make({ '.git': 'gitdir: C:\\Users\\me\\main\\.git\\worktrees\\t\n' }), io), true);
+  assert.equal(common.worktreeFolder(make({ '.git': 'gitdir: ../main/.git/worktrees/t\n' }), io), true, 'relative but outside');
+  assert.equal(common.worktreeFolder(make({ '.git': null }), io), false, 'a plain repository');
+  assert.equal(common.worktreeFolder(make({ '.git': 'gitdir: .git-real\n', '.git-real': null }), io), false, 'its Git folder inside');
+  assert.equal(common.worktreeFolder(make({}), io), false);
+  const nested = make({ '.git': null, 'wt/.git': 'gitdir: /elsewhere/.git/worktrees/wt\n' });
+  assert.equal(common.worktreeFolder(nested, io), false, 'the top alone');
+  assert.equal(common.worktreeFolder(nested, { ...io, scan: { entries: [{ path: path.join(nested, '.git'), type: 'dir' }, { path: path.join(nested, 'wt', '.git'), type: 'file' }] } }), true, 'with the folder\'s search');
+  assert.notEqual(common.taskTag('task-a'), common.taskTag('task-b'));
+  assert.match(common.taskTag('task-a'), /^[0-9a-f]{12}$/);
+  assert.equal(common.taskTag(''), 'none');
+});

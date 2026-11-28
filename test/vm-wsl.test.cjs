@@ -102,7 +102,7 @@ test('mounts: task folders by drvfs (root), each once, and idle ones unmounted; 
   assert.deepEqual(calls.map((c) => c.argv.slice(-4)), [['/bin/umount', '--lazy', '--', guestMount(root)]]);
   const line = driver.commandLine({ share: guestMount(root), command: 'dir & del *', mode: 'pipe', network: true });
   assert.equal(line.file, 'C:\\Windows\\System32\\wsl.exe');
-  assert.deepEqual(line.args, ['-d', wsl.DISTRO, '-u', 'root', '--cd', '/', '--exec', guest.RUN_PATH, guestMount(root), 'dir & del *', 'pipe', 'on']);
+  assert.deepEqual(line.args, ['-d', wsl.DISTRO, '-u', 'root', '--cd', '/', '--exec', guest.RUN_PATH, guestMount(root), 'dir & del *', 'pipe', 'on', 'none']);
   assert.equal(line.env.WSLENV, '');
 });
 
@@ -163,4 +163,15 @@ test('D: WSL\'s own word (wslinfo) on mirrored networking stops the start; no fi
   const old = wsl.createWslDriver({ userData, env: profile, arch: 'x64', io: stubIo(verified()), run: fakeRun([], { '/usr/bin/wslinfo': { code: 1, stdout: '', stderr: 'not found' } }) });
   await old.start({ mounts: [] });
   assert.equal(old.blocked(), '');
+});
+
+test('round 3 / 6: a mirrored answer from wslinfo is asked again when Set up is pressed or Preferences reopens', async () => {
+  let mode = 'mirrored\n';
+  const driver = wsl.createWslDriver({ userData, env: profile, arch: 'x64', io: stubIo(verified()), run: fakeRun([], { '/usr/bin/wslinfo': () => ({ code: 0, stdout: mode, stderr: '' }) }) });
+  await assert.rejects(driver.start({ mounts: [] }), { code: 'VM_UNAVAILABLE' });
+  assert.match(driver.blocked(), /mirrored/);
+  mode = 'nat\n';
+  driver.recheck();
+  assert.equal(driver.blocked(), '', 'gone after a fresh check');
+  await driver.start({ mounts: [] });
 });

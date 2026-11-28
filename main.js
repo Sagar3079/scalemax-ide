@@ -373,7 +373,7 @@ function requestToolApproval(request, { signal } = {}) {
       ...(typeof request.host === 'string' && request.host ? { host: request.host.slice(0, 255) } : {}),
       // How a command would run: 'on' (in the sandbox), 'offline' (in it, without network), 'off'.
       ...(request.serverId === workspaceTools.SERVER_ID && request.toolName === 'run_command'
-        ? { sandbox: coworkVm.approvalSandbox(request.reason, chatRequests.get(request.requestId)?.mode, commandSandbox(request.reason)) } : {}),
+        ? { sandbox: coworkVm.approvalSandbox(request.reason, chatRequests.get(request.requestId)?.mode, commandSandbox(request.reason), chatRequests.get(request.requestId)?.folderPath || '') } : {}),
       // Several tasks can work at once, each in its own folder: the prompt says which.
       folderName: chatRequests.get(request.requestId)?.folderName || '',
     };
@@ -825,7 +825,8 @@ async function openChatSession(input) {
     if (typeof chat.onChanges === 'function') chat.onChanges(recorder.summary());
   } : null;
   // The reply's mode is known once the request was read (provider:send sets chat.mode).
-  const tools = createWorkspaceTools({ getWorkspace: getSession, onChange, jobs, commandPolicy: () => coworkVm.policy(commandPolicy(), chat.mode) });
+  // Cowork's machine policy knows the folder (a Git worktree runs on this computer) and the task.
+  const tools = createWorkspaceTools({ getWorkspace: getSession, onChange, jobs, commandPolicy: () => coworkVm.policy(commandPolicy(), chat.mode, { root: getSession()?.current?.()?.path || '', task: hooksLib.taskIdOf(input?.requestId) }) });
   // The to-do list the previous reply left (the window sends it with the request), so this one
   // picks up where that stopped.
   const todos = createTodoTools({ initial: input && typeof input === 'object' ? input.todos : [] });

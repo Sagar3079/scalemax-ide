@@ -63,7 +63,8 @@ test('item 2: each command has its own mount, PID and IPC namespace where only i
   }
   assert.match(RUNNER, /for d in \/home \/root \/run\/user \/run\/dbus; do/, 'other homes (the Lima user\'s start files) and buses are hidden');
   assert.match(RUNNER, /case "\$1" in \/mnt\/scalemax\/\*\/\*\|\*\.\.\*\) say/, 'only a top-level task folder');
-  assert.match(RUNNER, /\[ \$# -eq 4 \]/, 'no paths from the host any more: the guest finds them');
+  assert.match(RUNNER, /\[ \$# -ge 5 \] && \[ \$# -le 69 \]/, 'the folder, command, mode, network, task tag and at most 64 submodule paths');
+  assert.match(RUNNER, /\[\[ "\$5" =~ \^\(\[0-9a-f\]\{12\}\|none\)\$ \]\]/);
 });
 
 // ---- B: .git entries and hook settings ---------------------------------------------------------
@@ -133,7 +134,7 @@ test('B: placeholders where the top .git or the settings do not exist: empty rea
 
 test('B: the search, the binds, the placeholders and the check all happen before the privilege drop', () => {
   for (const text of [RUNNER, WSL_RUNNER]) {
-    const guard = text.indexOf('\ngit_guard\nsettings_guard\nverify_ro\n');
+    const guard = text.indexOf('\ngit_guard "$@"\nsettings_guard\nverify_ro\n');
     assert.ok(guard > text.indexOf('mount --move -- "$own" "$share"'), 'after the task folder is in place');
     assert.ok(guard > text.indexOf('mount --bind -- "$tmp" /tmp'), 'after the task\'s own folders');
     assert.ok(guard < text.indexOf('run=(setpriv'), 'before the identity is dropped');
@@ -146,13 +147,14 @@ test('B: the search, the binds, the placeholders and the check all happen before
 const gnu = spawnSync('realpath', ['-m', '-s', '/x/../y'], { encoding: 'utf8' }).status === 0;
 const python = spawnSync('python3', ['-c', 'print(1)'], { encoding: 'utf8' }).status === 0;
 const shims = gnu ? '' : `
-realpath() { local s=; while [ $# -gt 0 ]; do case "$1" in -e|-m) ;; -s) s=1 ;; --) shift; break ;; *) break ;; esac; shift; done
+realpath() { local s= m=; while [ $# -gt 0 ]; do case "$1" in -e) ;; -m) m=1 ;; -s) s=1 ;; --) shift; break ;; *) break ;; esac; shift; done
   if [ -n "$s" ]; then python3 -c 'import os, sys; print(os.path.normpath(os.path.abspath(sys.argv[1])))' "$1"; return; fi
+  if [ -n "$m" ]; then python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; return; fi
   /bin/realpath "$1"; }
 stat() { /usr/bin/stat -f %l "\${@: -1}"; }
 timeout() { shift 3; "$@"; }
 `;
-function guard(t, setup) {
+function guard(t, setup, submodules = []) {
   const share = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-git-')));
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-work-'));
   t.after(() => { fs.rmSync(share, { recursive: true, force: true }); fs.rmSync(work, { recursive: true, force: true }); });
@@ -164,7 +166,8 @@ refuse() { echo "REFUSE $1"; exit 125; }
 ro_onto() { case "$1" in self) echo "BIND \${2#"$share"/}" ;; *) echo "EMPTY \${1##*/} \${2#"$share"/}" ;; esac; }
 ro_mounted() { echo "CHECK $2 \${1#"$share"/}"; }
 ${shims}${guest.GIT_GUARD}
-git_guard
+set -- ${submodules.map((x) => JSON.stringify(x)).join(' ')}
+git_guard "$@"
 settings_guard
 verify_ro
 echo DONE`;
@@ -236,6 +239,82 @@ test('B (run): links, Git folders outside the task folder or reached through a l
   assert.match(refused(({ dir, share }) => { dir('.scalemax'); fs.symlinkSync('/etc/passwd', path.join(share, '.scalemax', 'settings.json')); }), /settings\.json is a link/);
 });
 
+// ---- round 3, item 1: submodules that have no .git yet ------------------------------------------
+
+test('round 3 / 1: the submodule paths the host passes get placeholders, after the .git search and before what .git files name', () => {
+  const body = RUNNER.slice(RUNNER.indexOf('git_guard() {'), RUNNER.indexOf('settings_guard() {'));
+  const top = body.indexOf('place "$share/.git" d');
+  const loop = body.indexOf('for rel in "$@"; do');
+  const targets = body.indexOf('# The Git folders .git files name');
+  assert.ok(top > 0 && loop > top && targets > loop, 'top .git, then the submodules, then the folders .git files name');
+  assert.match(body, /\*\/\.\.\|\*\/\.\/\*\|\*\/\.\.\/\*\|\*\/\/\*\|\.git\|\.git\/\*\|\*\/\.git\|\*\/\.git\/\*\) refuse "\$rel is not a submodule path"/);
+  const entry = RUNNER.slice(RUNNER.indexOf('submodule_entry() {'), RUNNER.indexOf('# An empty read-only placeholder'));
+  assert.match(entry, /refuse "the submodule path \$1 goes through a link"/);
+  assert.match(entry, /place "\$d\/\.git" d/);
+  assert.match(entry, /is_hit "\$top" \|\| place "\$top" d/);
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'vm', 'guest.cjs'), 'utf8');
+  assert.match(source, /The residual limit, as in\n\/\/\s+the Linux sandbox: renaming a parent folder of a submodule that is set up is not blocked/, 'the residual limit is stated');
+  // The wrapper hands its extra arguments (the paths) to the inner part, and on to git_guard.
+  assert.match(RUNNER, /--inner "\$1" "\$2" "\$3" on "\$\{@:5\}"/);
+  assert.match(RUNNER, /share=\$1 c=\$2 m=\$3 net=\$4 tag=\$5\n# What is left: the submodule paths, for git_guard\.\nshift 5/);
+});
+
+test('round 3 / 1 (run): an uninitialised submodule gets a read-only .git, a missing one a read-only folder; set-up ones are bound', { skip: runnable }, (t) => {
+  const { out, code, made } = guard(t, ({ dir, write }) => {
+    dir('.git');
+    dir('vendor/lib');
+    write('set-up/.git', 'gitdir: ../.git/modules/set-up\n');
+    dir('.git/modules/set-up');
+  }, ['vendor/lib', 'missing/deep/sub', 'missing/other', 'set-up']);
+  assert.equal(code, 0, out.join('\n'));
+  assert.ok(out.includes('EMPTY empty.d vendor/lib/.git'), out.join('\n'));
+  assert.ok(out.includes('CHECK M vendor/lib/.git'));
+  assert.equal(out.filter((line) => line === 'EMPTY empty.d missing').length, 1, 'the highest missing folder, once');
+  assert.ok(out.includes('CHECK M missing'));
+  assert.equal(out.filter((line) => line === 'BIND set-up/.git').length, 1, 'a set-up one is bound once, by the search');
+  assert.deepEqual(made.sort(), ['.scalemax', 'missing', 'vendor/lib/.git']);
+  const bad = guard(t, () => {}, ['../outside']);
+  assert.equal(bad.code, 125);
+  assert.ok(bad.out.includes('REFUSE ../outside is not a submodule path'));
+  const linked = guard(t, ({ dir, share }) => { dir('real'); fs.symlinkSync('real', path.join(share, 'link')); }, ['link/sub']);
+  assert.equal(linked.code, 125);
+  assert.ok(linked.out.includes('REFUSE the submodule path link/sub goes through a link'), linked.out.join('\n'));
+});
+
+// ---- round 3, items 4 and 5: the tasks' folders --------------------------------------------------
+
+test('round 3 / 5: two tasks on one folder have their own home and /tmp', () => {
+  const share = guestMount('/Users/me/proj');
+  const a = guest.taskDirs(share, '0123456789ab');
+  const b = guest.taskDirs(share, 'ba9876543210');
+  assert.notEqual(a.home, b.home);
+  assert.notEqual(a.tmp, b.tmp);
+  assert.equal(a.key, b.key, 'the folder\'s placeholders stay shared (one lock per folder)');
+  assert.throws(() => guest.taskDirs(share, '../x'), { code: 'VM_BAD_FOLDER' });
+});
+
+test('round 3 / 4 (run): at boot, task folders unused for 14 days go, then the oldest until the total fits', { skip: !fs.existsSync('/bin/bash') && 'needs bash' }, (t) => {
+  const text = provisionScript({ driver: 'lima' });
+  const block = text.slice(text.indexOf('# Tasks\' homes and /tmp'), text.indexOf('gw=$(ip -4 route'));
+  assert.match(block, /find \/var\/lib\/scalemax\/tasks -mindepth 1 -maxdepth 1 -type d -mtime \+14 -exec rm -rf -- \{\} \+/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-tasks-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const now = Date.now() / 1000;
+  const make = (name, ageDays, kb) => {
+    fs.mkdirSync(path.join(dir, name, 'home'), { recursive: true });
+    fs.writeFileSync(path.join(dir, name, 'home', 'f'), Buffer.alloc(kb * 1024, 1));
+    fs.utimesSync(path.join(dir, name), now - ageDays * 86400, now - ageDays * 86400);
+  };
+  make('stale.none', 20, 4);
+  make('old.none', 5, 600);
+  make('mid.none', 3, 600);
+  make('new.none', 0, 600);
+  const script = block.replaceAll(guest.TASKS_DIR, dir).replaceAll(String(guest.TASKS_CAP_KB), '1400');
+  const result = spawnSync('/bin/bash', ['-c', script], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['mid.none', 'new.none'], 'unused for 14 days, then the oldest, until under the cap');
+});
+
 // ---- A: network off ------------------------------------------------------------------------------
 
 test('A: without network a command gets a network namespace with only loopback, and the services\' sockets are hidden', () => {
@@ -265,7 +344,7 @@ test('C: each task has its own home and /tmp, named from the share the host made
   const a = guest.taskDirs(guestMount('/Users/me/task-a'));
   const b = guest.taskDirs(guestMount('/Users/me/task-b'));
   const sameName = guest.taskDirs(guestMount('/Users/other/task-a'));
-  assert.match(a.home, /^\/var\/lib\/scalemax\/tasks\/task-a-[0-9a-f]{12}\/home$/);
+  assert.match(a.home, /^\/var\/lib\/scalemax\/tasks\/task-a-[0-9a-f]{12}\.none\/home$/);
   assert.equal(a.tmp, a.home.replace(/home$/, 'tmp'));
   for (const other of [b, sameName]) {
     assert.notEqual(other.home, a.home);
@@ -275,8 +354,9 @@ test('C: each task has its own home and /tmp, named from the share the host made
   for (const bad of ['/mnt/scalemax/../x', '/mnt/scalemax/a/b', '/mnt/scalemax/.hidden', 'x', '/mnt/scalemax/A B']) assert.throws(() => guest.taskDirs(bad), { code: 'VM_BAD_FOLDER' }, bad);
   for (const text of [RUNNER, WSL_RUNNER]) {
     assert.match(text, /key=\$\{share##\*\/\}\ncase "\$key" in ''\|\.\*\|\*\[!a-z0-9\._-\]\*\) say 'that is not a task folder'; exit 125 ;; esac/);
-    assert.match(text, /home=\/var\/lib\/scalemax\/tasks\/\$key\/home tmp=\/var\/lib\/scalemax\/tasks\/\$key\/tmp/);
-    assert.match(text, /install -d -m 0700 -o root -g root \/var\/lib\/scalemax\/tasks "\/var\/lib\/scalemax\/tasks\/\$key"/, 'other tasks\' folders: root only');
+    assert.match(text, /tkey=\$key\.\$tag\nhome=\/var\/lib\/scalemax\/tasks\/\$tkey\/home tmp=\/var\/lib\/scalemax\/tasks\/\$tkey\/tmp/);
+    assert.match(text, /install -d -m 0700 -o root -g root \/var\/lib\/scalemax\/tasks "\/var\/lib\/scalemax\/tasks\/\$tkey"/, 'other tasks\' folders: root only');
+    assert.match(text, /touch -- "\/var\/lib\/scalemax\/tasks\/\$tkey"/, 'marked as used, for the clean-up at boot');
     assert.match(text, /install -d -m 0700 -o "\$uid" -g "\$gid" -- "\$d"/);
     assert.match(text, /mount --bind -- "\$home" \/home\/cowork \|\| exit 125/);
     assert.match(text, /mount --bind -- "\$tmp" \/tmp \|\| exit 125/);
@@ -360,8 +440,11 @@ test('item 11: what a command started ends with it, a terminal\'s session includ
 
 test('the guest argv: the command is one argument, the folder is checked, nothing else comes from the host', () => {
   const hostile = `echo "$(id)"; rm -rf / ' \` ; exit`;
-  assert.deepEqual(runArgs({ share: '/mnt/scalemax/p-1', command: hostile, mode: 'pipe', network: false }), [RUN_PATH, '/mnt/scalemax/p-1', hostile, 'pipe', 'off']);
-  assert.deepEqual(runArgs({ share: '/mnt/scalemax/p-1', command: 'ls', protect: ['../x'] }), [RUN_PATH, '/mnt/scalemax/p-1', 'ls', 'closed', 'on'], 'no paths from the host');
+  assert.deepEqual(runArgs({ share: '/mnt/scalemax/p-1', command: hostile, mode: 'pipe', network: false }), [RUN_PATH, '/mnt/scalemax/p-1', hostile, 'pipe', 'off', 'none']);
+  assert.deepEqual(runArgs({ share: '/mnt/scalemax/p-1', command: 'ls', protect: ['../x'] }), [RUN_PATH, '/mnt/scalemax/p-1', 'ls', 'closed', 'on', 'none'], 'no Git paths from the host');
+  assert.deepEqual(runArgs({ share: '/mnt/scalemax/p-1', command: 'ls', task: '0123456789ab', submodules: ['vendor/lib', '../x', '/etc', 'a/./b', 'a/.git', 'b', 'b', 'c\\d'] }), [RUN_PATH, '/mnt/scalemax/p-1', 'ls', 'closed', 'on', '0123456789ab', 'vendor/lib', 'b'], 'submodule paths, checked');
+  assert.throws(() => runArgs({ share: '/mnt/scalemax/p-1', command: 'ls', task: 'my task' }), { code: 'VM_BAD_FOLDER' });
+  assert.throws(() => runArgs({ share: '/mnt/scalemax/p-1', command: 'ls', submodules: Array.from({ length: 65 }, (_, i) => `m${i}`) }), { code: 'VM_TOO_MANY_SUBMODULES' });
   for (const share of ['/home/me', '/mnt/scalemax/../etc', '/mnt/scalemax/a/b', '/mnt/scalemax/A B']) assert.throws(() => runArgs({ share, command: 'ls' }), { code: 'VM_BAD_FOLDER' }, share);
   assert.throws(() => runArgs({ share: '/mnt/scalemax/p', command: 'ls', mode: 'x' }), { code: 'INVALID_COMMAND' });
   assert.throws(() => runArgs({ share: '/mnt/scalemax/p', command: ' ' }), { code: 'INVALID_COMMAND' });
@@ -376,5 +459,5 @@ test('the wrapper and the set-up parse as bash', { skip: !fs.existsSync('/bin/ba
     const result = spawnSync('/bin/bash', ['-n', file], { encoding: 'utf8' });
     assert.equal(result.status, 0, `${name}: ${result.stderr}`);
   }
-  assert.ok(lines(RUNNER).includes('git_guard'));
+  assert.ok(lines(RUNNER).includes('git_guard "$@"'));
 });

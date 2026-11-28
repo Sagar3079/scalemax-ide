@@ -58,7 +58,7 @@ test('a command boots the machine with its folder shared; the guest, not the hos
   assert.equal(vm.status().state, 'running');
   assert.deepEqual(vm.status().folders, ['proj']);
   const line = vm.commandLine('npm test', { root, stdin: 'pipe' });
-  assert.deepEqual(line.args.slice(2), [guestMount(root), 'npm test', 'pipe', 'on'], 'no list of Git folders from the host (it left out .git files)');
+  assert.deepEqual(line.args.slice(2), [guestMount(root), 'npm test', 'pipe', 'on', 'none'], 'no list of Git folders from the host (it left out .git files)');
   assert.deepEqual(line.placeholders, [`${root}/.git`, `${root}/.scalemax`], 'what the guest may make there, for the guard');
   assert.equal(vm.status().busy, 1);
   line.release();
@@ -470,4 +470,99 @@ test('D: a machine that cannot isolate here (WSL mirrored networking) is not use
   assert.ok(!driver.calls.some((c) => c[0] === 'start'), 'never started');
   driver.state.blocked = '';
   assert.ok(service.policy(base, 'working').vm, 'used again once WSL is back to NAT');
+});
+
+// ---- round 3, item 2: Git worktree folders run on this computer -------------------------------------
+
+function worktreeFolder(t, files = { '.git': 'gitdir: /Users/me/main/.git/worktrees/task-1\n' }) {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-vm-wt-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), text);
+  }
+  return root;
+}
+
+test('round 3 / 2: prepare() picks this computer\'s sandbox for a Git worktree folder, and never starts or runs the machine for it', async (t) => {
+  const root = worktreeFolder(t);
+  const { vm, driver } = machine();
+  const ready = await vm.seat({ host: true, hostNetwork: false }).prepare(root);
+  assert.deepEqual(ready, { host: true, network: false });
+  assert.ok(!driver.calls.some((c) => c[0] === 'start' || c[0] === 'commandLine'), 'no boot, no command line');
+  assert.equal(vm.status().busy, 0, 'nothing held');
+  assert.equal(vm.worktree(root), true);
+  // Without a sandbox here (Windows): refused, and from then on the policy asks.
+  const bare = machine();
+  await assert.rejects(bare.vm.seat({ host: false }).prepare(root), { code: 'VM_WORKTREE', message: /each one asks first/ });
+  assert.ok(!bare.driver.calls.some((c) => c[0] === 'start'));
+  // A worktree only the folder's search finds (nested): the same.
+  const nested = worktreeFolder(t, { 'wt/.git': 'gitdir: /elsewhere/.git/worktrees/wt\n' });
+  const path = require('node:path');
+  const third = machine({}, { scans: { [nested]: { entries: [{ path: path.join(nested, 'wt', '.git'), type: 'file' }], stamps: new Map(), complete: true } } });
+  assert.deepEqual(await third.vm.seat({ host: true }).prepare(nested), { host: true, network: true });
+  assert.ok(!third.driver.calls.some((c) => c[0] === 'start'));
+});
+
+test('round 3 / 2: lib/workspace.cjs runs a worktree folder\'s command in the host sandbox, not the machine', async (t) => {
+  const root = worktreeFolder(t);
+  const { vm, driver } = machine();
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'lib', 'workspace.cjs'), 'utf8');
+  assert.match(source, /const ready = await box\.vm\.prepare\(captured\.path\);\n\s+if \(ready && ready\.host === true\) \{\n\s+delete box\.vm;/);
+  const tools = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'lib', 'workspace-tools.cjs'), 'utf8');
+  assert.match(tools, /const ready = await box\.vm\.prepare\(open\.path\);\n\s+if \(ready && ready\.host === true\) \{\n\s+delete box\.vm;/, 'background jobs too');
+  // What lib/commands.cjs then builds: the host sandbox's line (no machine).
+  const box = { project: root, network: true, appData: '/data', vm: vm.seat({ host: true }) };
+  const ready = await box.vm.prepare(root);
+  if (ready.host) delete box.vm;
+  const line = commandLine('ls', { box, platform: 'darwin' });
+  assert.notEqual(line.file, 'fake-vm');
+  assert.equal(line.vm, undefined);
+  assert.ok(!driver.calls.some((c) => c[0] === 'commandLine'));
+});
+
+test('round 3 / 2: the reply for a worktree folder is told the isolation that applies, and the note comes once', async (t) => {
+  const root = worktreeFolder(t);
+  const { vm } = machine();
+  const service = createVmService({ userData: '/data', store: store({ vmSettings: { coworkVm: true } }), vm });
+  const base = { available: true, sandbox: true, network: true, appData: '/data' };
+  const policy = service.policy(base, 'working', { root, task: 'task-1' });
+  assert.equal(policy.vm, undefined, 'not the machine');
+  assert.equal(policy.sandbox, true);
+  assert.equal(service.approvalSandbox(undefined, 'working', 'on', root), 'on', 'the approval card says the sandbox');
+  let ran = 0;
+  const workspace = { current: () => ({ name: 'wt', path: root }), run: async () => { ran += 1; return { stdout: 'ok', stderr: '', exitCode: 0 }; } };
+  const tools = createWorkspaceTools({ getWorkspace: () => workspace, commandPolicy: () => service.policy(base, 'working', { root, task: 'task-1' }) });
+  const said = tools.definitions().find((d) => d.function.name === 'workspace_run').function.description;
+  assert.doesNotMatch(said, /virtual machine/);
+  assert.match(said, /Commands run in a sandbox/);
+  const first = await tools.call('run_command', { command: 'ls' });
+  const second = await tools.call('run_command', { command: 'ls' });
+  const text = (result) => (typeof result === 'string' ? result : result.text || JSON.stringify(result));
+  assert.match(text(first), /this folder is a Git worktree, so its commands run in the sandbox on this computer, not in the virtual machine/i);
+  assert.doesNotMatch(text(second), /Git worktree/, 'once per task folder');
+  assert.equal(ran, 2);
+  // Windows (no sandbox): it asks, and the note says so.
+  const other = worktreeFolder(t);
+  const askBase = { available: false, sandbox: false, network: true, appData: '/data' };
+  const asking = service.policy(askBase, 'working', { root: other });
+  assert.equal(asking.vm, undefined);
+  assert.match(asking.vmNote(), /each one asks first/);
+  // A plain folder still uses the machine, with the task's own home.
+  const plain = service.policy(base, 'working', { root: '/p/plain', task: 'task-1' });
+  assert.equal(plain.vm.kind, 'vm');
+});
+
+test('round 3 / 5 and 6: the task id reaches the guest; Preferences and Set up ask the driver again', async () => {
+  const { vm, driver } = machine();
+  const seat = vm.seat({ task: 'task-1' });
+  await seat.prepare('/p/a');
+  const line = seat.commandLine('ls', { root: '/p/a' });
+  assert.match(line.args[6], /^[0-9a-f]{12}$/, 'the task tag');
+  assert.notEqual(vm.seat({ task: 'task-2' }).commandLine('ls', { root: '/p/a' }).args[6], line.args[6]);
+  await vm.available();
+  assert.ok(driver.calls.some((c) => c[0] === 'recheck'));
 });

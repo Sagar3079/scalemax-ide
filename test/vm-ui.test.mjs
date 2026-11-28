@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { sizeText, vmStatus, stateText, controls, needed } from '../src/vm-ui.js';
+import { sizeText, vmStatus, stateText, controls, needed, descriptionText } from '../src/vm-ui.js';
 
 test('download sizes read as MB or GB', () => {
   assert.equal(sizeText(641 * 1024 * 1024), '641 MB');
@@ -66,4 +66,23 @@ test('item 8: the first Cowork command asks once, and the set-up does not ask ag
   } finally {
     delete globalThis.window;
   }
+});
+
+test('round 3 / 3: the Preferences description is per platform, and true there', () => {
+  const lima = descriptionText('lima');
+  const wsl = descriptionText('wsl');
+  const unknown = descriptionText('');
+  assert.notEqual(lima, wsl);
+  assert.match(lima, /cannot reach this computer's own services/);
+  assert.doesNotMatch(wsl, /cannot reach this computer's own services|not reachable from this computer/);
+  assert.match(wsl, /Not isolated on Windows/);
+  assert.match(wsl, /localhost forwarding/);
+  assert.match(wsl, /other WSL distributions/);
+  assert.match(wsl, /Windows' own localhost is not/);
+  assert.doesNotMatch(unknown, /cannot reach this computer's own services/, 'before main says which, only what holds everywhere');
+  assert.equal(vmStatus({ driver: 'wsl' }).driver, 'wsl');
+  assert.equal(vmStatus({ driver: 'evil' }).driver, '');
+  const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
+  const paragraph = /<p id="vm-enabled-desc"[^>]*>([^<]*)<\/p>/.exec(html)[1];
+  assert.equal(paragraph.replace(/&quot;/g, '"'), unknown, 'the page starts with the text true on every platform');
 });

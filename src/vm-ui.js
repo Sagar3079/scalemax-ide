@@ -42,7 +42,22 @@ export function vmStatus(value) {
     busy: Number.isSafeInteger(value.busy) && value.busy > 0 ? value.busy : 0,
     downloadBytes: Number(value.downloadBytes) || 0,
     available,
+    driver: value.driver === 'wsl' ? 'wsl' : value.driver === 'lima' ? 'lima' : '',
   };
+}
+
+// What the switch's description says, per platform, and only what holds there (lib/vm/guest.cjs,
+// lib/vm/wsl.cjs). Until main says which machine this is, only what holds on both.
+const DESCRIPTION_COMMON = 'Cowork\'s commands run as a user without admin rights, and each sees only its own task\'s folder: not your home folder, your keys, other tasks\' folders or the rest of this computer. Git folders and files and hook settings stay read-only there. A task that is a Git worktree runs its commands on this computer instead (in the sandbox where there is one). "Network in the sandbox" applies there too. ScaleMax Code keeps using the sandbox.';
+const DESCRIPTIONS = {
+  '': DESCRIPTION_COMMON,
+  lima: 'Cowork\'s commands run in a small Linux computer of their own, as a user without admin rights, and each sees only its own task\'s folder: not your home folder, your keys, other tasks\' folders or the rest of this computer. Git folders and files and hook settings stay read-only there. A task that is a Git worktree runs its commands in the sandbox on this computer instead. "Network in the sandbox" applies there too, and with network on commands still cannot reach this computer\'s own services. Servers started there (a dev server preview) are not reachable from this computer. ScaleMax Code keeps using the sandbox.',
+  wsl: 'Cowork\'s commands run in a Linux distribution of WSL 2 of their own, as a user without admin rights, and each sees only its own task\'s folder: not your Windows drives, your home folder, your keys or other tasks\' folders, and they cannot start Windows programs. Git folders and files and hook settings stay read-only there. A task that is a Git worktree asks before each command instead. "Network in the sandbox" applies there too. Not isolated on Windows: with network on, commands share WSL\'s network with your other WSL distributions, so servers running in those and services Windows offers to the network may be reachable (Windows\' own localhost is not), and servers started in the machine may be reachable from this computer through WSL\'s localhost forwarding. WSL in mirrored networking is not used. ScaleMax Code is not affected.',
+};
+
+/** The description under the switch, for the machine main reported ('lima', 'wsl' or unknown). */
+export function descriptionText(driver) {
+  return DESCRIPTIONS[driver === 'wsl' || driver === 'lima' ? driver : ''];
 }
 
 const PHASES = {
@@ -127,6 +142,8 @@ function render() {
     bar.hidden = !progress || !progress.total;
     if (progress?.total) bar.value = Math.min(1, progress.received / progress.total);
   }
+  const description = $('#vm-enabled-desc');
+  if (description) description.textContent = descriptionText(status?.driver);
   setText(stateText(status));
 }
 
