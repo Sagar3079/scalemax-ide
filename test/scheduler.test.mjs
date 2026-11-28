@@ -142,9 +142,9 @@ test('what main says after a run reaches the lists, the task and a toast', async
   assert.equal(app.tasks[0].id, 'task-1');
   assert.deepEqual(app.persisted, ['tasks'], 'saved at once, so main stops adding the run');
   assert.equal(app.unreadTasks.has('task-1'), true);
-  assert.deepEqual(app.toasts, ['Automation finished: Digest']);
+  assert.deepEqual(app.toasts, ['Scheduled task finished: Digest']);
   bridge.emit({ automations: [], running: [], finished: { id: 'a1', name: 'Digest', status: 'error', message: 'Rate limited', manual: false } });
-  assert.equal(app.toasts.at(-1), 'Automation failed: Digest — Rate limited');
+  assert.equal(app.toasts.at(-1), 'Scheduled task failed: Digest — Rate limited');
   bridge.emit({ running: [], finished: { id: 'a1', name: 'Digest', status: 'error', code: 'PROVIDER_NOT_CONFIGURED', manual: true } });
   assert.equal(app.toasts.length, 2, 'Run now says that one itself');
   assert.ok(app.rendered >= 3);
@@ -209,7 +209,7 @@ test('without the desktop app Run now says so and nothing else runs', async (t) 
   t.after(() => scheduler.stop());
   await scheduler.ready;
   assert.equal(await scheduler.runNow('a1'), 'error');
-  assert.deepEqual(app.toasts, ['Automations need the desktop app']);
+  assert.deepEqual(app.toasts, ['Scheduled tasks need the desktop app']);
 });
 
 test('the folder, the mode and when it was last edited survive a reload', () => {
@@ -234,8 +234,8 @@ test('a run whose tool calls were denied says it needs approval; a run stopped b
   t.after(() => scheduler.stop());
   await scheduler.ready;
   bridge.emit({ running: [], finished: { id: 'a1', name: 'Digest', status: 'denied', manual: false, note: '1 tool call denied: by you' } });
-  assert.deepEqual(app.toasts, ['Automation needs approval: Digest — 1 tool call denied: by you']);
-  bridge.emit({ running: [], finished: { id: 'a1', name: 'Digest', status: 'error', code: 'CANCELLED', message: 'Stopped: the automation was deleted.' } });
+  assert.deepEqual(app.toasts, ['Scheduled task needs approval: Digest — 1 tool call denied: by you']);
+  bridge.emit({ running: [], finished: { id: 'a1', name: 'Digest', status: 'error', code: 'CANCELLED', message: 'Stopped: the scheduled task was deleted.' } });
   assert.equal(app.toasts.length, 1, 'the window said "Stopped and deleted" itself');
 });
 

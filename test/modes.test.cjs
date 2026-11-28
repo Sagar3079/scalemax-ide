@@ -22,7 +22,7 @@ test('there are two modes and Working is the default', () => {
     assert.equal(mode.id, id);
     assert.ok(mode.label && mode.summary, id);
     assert.ok(mode.families.includes('workspace'), id);
-    assert.ok(mode.maxRounds >= 8 && mode.maxRounds <= 64, id);
+    assert.ok(mode.maxRounds >= 8 && mode.maxRounds <= 2000, id);
     assert.ok(mode.instructions.length > 400, id);
   }
 });
@@ -56,8 +56,8 @@ test('Working works the computer, Coding stays in the project', () => {
   assert.match(modeInstructions('working'), /todo_write/);
   assert.match(modeInstructions('coding'), /todo_write/);
   for (const mode of ['working', 'coding']) assert.match(modeInstructions(mode), /agent_task[\s\S]*"explore"[\s\S]*"general"/);
-  // Coding gets more rounds: explore, change, run the tests, fix, run again.
-  assert.ok(modeMaxRounds('coding') > modeMaxRounds('working'));
+  // Both modes have a budget for long work: 400 rounds (the wall clock ends a reply too).
+  assert.deepEqual([modeMaxRounds('working'), modeMaxRounds('coding')], [400, 400]);
   const working = modeInstructions('working');
   const coding = modeInstructions('coding');
   assert.match(working, /^You are ScaleMax Cowork,/);
@@ -213,6 +213,7 @@ test('the tool loop asks the source for the mode and honours its round limit', a
   assert.equal(rounds, 4);
   // A silly limit cannot exceed the hard cap.
   rounds = 0;
-  await createToolLoop({ provider, mcp: wrapped, maxRounds: 8 }).send({ requestId: 'r-big', messages: [{ role: 'user', content: 'hi' }] }, { permission: 'bypass', maxRounds: 5000 });
-  assert.equal(rounds, 65);
+  const quick = { chatTools: wrapped.chatTools, callTool: async () => ({ isError: false, text: 'ok' }) };
+  await createToolLoop({ provider, mcp: quick, maxRounds: 8 }).send({ requestId: 'r-big', messages: [{ role: 'user', content: 'hi' }] }, { permission: 'bypass', maxRounds: 5000 });
+  assert.equal(rounds, 2001, 'the hard limit of 2,000 rounds plus the final answer');
 });

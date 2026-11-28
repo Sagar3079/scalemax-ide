@@ -19,14 +19,17 @@ test('the new events are known, and only tool events keep a matcher', () => {
   assert.deepEqual(parsed.hooks.map((hook) => [hook.event, hook.matcher]), [['SessionStart', ''], ['PostToolUseFailure', 'workspace_run'], ['PreCompact', '']]);
 });
 
-test('only PreToolUse and UserPromptSubmit block; SessionStart adds context; PostToolUseFailure a note', () => {
-  for (const event of ['SessionStart', 'SubagentStop', 'Notification', 'PreCompact', 'Stop']) {
+test('only PreToolUse, UserPromptSubmit and Stop block; SessionStart adds context; PostToolUseFailure a note', () => {
+  for (const event of ['SessionStart', 'SubagentStop', 'Notification', 'PreCompact']) {
     const verdict = decide(event, ran({ code: 2, stderr: 'no' }));
     assert.equal(verdict.block, false, event);
     assert.equal(verdict.status, 'blocked', event);
     assert.equal(decide(event, ran({ stdout: '{"decision":"block","reason":"x"}' })).block, false, event);
   }
   assert.equal(decide('UserPromptSubmit', ran({ code: 2, stderr: 'no' })).block, true);
+  // A blocked Stop sends the reply on with its reason (lib/tool-loop.cjs, at most 3 times).
+  assert.equal(decide('Stop', ran({ code: 2, stderr: 'no' })).block, true);
+  assert.equal(decide('Stop', ran({ stdout: '{"decision":"block","reason":"x"}' })).block, true);
   assert.equal(decide('SessionStart', ran({ stdout: 'Branch is main.' })).context, 'Branch is main.');
   assert.equal(decide('SessionStart', ran({ stdout: '{"additionalContext":"Use pnpm."}' })).context, 'Use pnpm.');
   assert.equal(decide('PostToolUseFailure', ran({ stdout: 'Retry with --force' })).note, 'Retry with --force');

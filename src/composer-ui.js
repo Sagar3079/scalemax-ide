@@ -1060,8 +1060,8 @@ export function approvalTitle(request) {
 /** The line above the title: whose call it is (another task, an automation, a subagent). */
 export function approvalContext(request, taskTitle = '') {
   let text = 'Tool call';
-  if (request.automation) text += ` · Automation: ${request.automation}`;
-  else if (isAutomation(request)) text += ' · Automation';
+  if (request.automation) text += ` · Scheduled task: ${request.automation}`;
+  else if (isAutomation(request)) text += ' · Scheduled task';
   else if (taskTitle) text += ` · ${taskTitle}`;
   if (request.subagent) text += ` · Subagent: ${request.subagent}`;
   return text;
@@ -1424,8 +1424,8 @@ function renderApprovalNotice() {
   const waiting = approvals.showing ? [] : approvals.queue;
   notice.hidden = !waiting.length;
   setText('#approval-notice-text', approvalNoticeText(waiting, (item) => {
-    if (item.automation) return `Automation "${cutText(item.automation, 60)}"`;
-    if (isAutomation(item)) return 'An automation';
+    if (item.automation) return `Scheduled task "${cutText(item.automation, 60)}"`;
+    if (isAutomation(item)) return 'A scheduled task';
     const reply = approvals.app?.replyFor?.(item.requestId);
     const task = reply ? approvals.app.tasks?.find?.((entry) => entry.id === reply.taskId) : null;
     return task?.title ? `"${cutText(task.title, 60)}"` : 'A task';
@@ -1491,41 +1491,53 @@ export function bindApprovals(app) {
   if (!app || approvalsBound.has(app) || !bridge?.onRequest || !dialog) return;
   approvalsBound.add(app);
   approvals.app = app;
-  bridge.onRequest((request) => {
-    if (!request || typeof request.approvalId !== 'string') return;
-    approvals.queue.push({
-      approvalId: request.approvalId,
-      requestId: String(request.requestId || ''),
-      // 'MCP' for the resource tools of all servers; the summary and title depend on it.
-      serverId: typeof request.serverId === 'string' ? request.serverId.slice(0, 120) : '',
-      serverName: String(request.serverName || request.serverId || 'MCP server'),
-      kind: ['workspace', 'web', 'computer', 'agents', 'google'].includes(request.kind) ? request.kind : 'mcp',
-      // The subagent making this call (its description), when one does.
-      subagent: typeof request.subagent === 'string' ? request.subagent.slice(0, 120) : '',
-      // The automation whose run makes this call, when one does.
-      automation: typeof request.automation === 'string' ? request.automation.trim().slice(0, 120) : '',
-      toolName: String(request.toolName || 'tool'),
-      readOnly: request.readOnly === true,
-      arguments: String(request.arguments || '{}'),
-      // Shown whole above the preview: every recipient and the subject of a mail, the guests of an event.
-      details: typeof request.details === 'string' ? request.details.slice(0, 8192) : '',
-      folderName: shownFolderName(app, request),
-      // Why it always asks ('unsandboxed', 'egress', or another reason main gives), and how a command runs.
-      reason: typeof request.reason === 'string' && request.reason
-        ? (['unsandboxed', 'unsandboxed-input', 'no-sandbox', 'egress', 'private', 'hooks-config'].includes(request.reason) ? request.reason : 'required') : '',
-      host: typeof request.host === 'string' ? request.host.slice(0, 255) : '',
-      claimsReadOnly: request.claimsReadOnly === true,
-      sandbox: ['on', 'offline', 'off'].includes(request.sandbox) ? request.sandbox : '',
-    });
-    // One prompt on screen keeps it (only the waiting count changes); one for a task in the
-    // background waits in the notice bar.
-    syncApprovalPrompt();
-  });
+  bridge.onRequest((request) => queueApproval(request));
   bridge.onClosed?.((info) => {
     approvals.queue = approvals.queue.filter((item) => item.approvalId !== info?.approvalId);
     if (approvals.showing?.approvalId === info?.approvalId) approvals.showing = null;
     syncApprovalPrompt();
   });
+  bindApprovalButtons(app, dialog);
+}
+
+/**
+ * A tool call waiting for the user's answer: from main as it asks, or one a reply in the
+ * background asked while no window was open (src/background-ui.js, background:attach).
+ */
+export function queueApproval(request) {
+  const app = approvals.app;
+  if (!app || !request || typeof request.approvalId !== 'string') return;
+  if (approvals.queue.some((item) => item.approvalId === request.approvalId)) return;
+  approvals.queue.push({
+    approvalId: request.approvalId,
+    requestId: String(request.requestId || ''),
+    // 'MCP' for the resource tools of all servers; the summary and title depend on it.
+    serverId: typeof request.serverId === 'string' ? request.serverId.slice(0, 120) : '',
+    serverName: String(request.serverName || request.serverId || 'MCP server'),
+    kind: ['workspace', 'web', 'computer', 'agents', 'google'].includes(request.kind) ? request.kind : 'mcp',
+    // The subagent making this call (its description), when one does.
+    subagent: typeof request.subagent === 'string' ? request.subagent.slice(0, 120) : '',
+    // The automation whose run makes this call, when one does.
+    automation: typeof request.automation === 'string' ? request.automation.trim().slice(0, 120) : '',
+    toolName: String(request.toolName || 'tool'),
+    readOnly: request.readOnly === true,
+    arguments: String(request.arguments || '{}'),
+    // Shown whole above the preview: every recipient and the subject of a mail, the guests of an event.
+    details: typeof request.details === 'string' ? request.details.slice(0, 8192) : '',
+    folderName: shownFolderName(app, request),
+    // Why it always asks ('unsandboxed', 'egress', or another reason main gives), and how a command runs.
+    reason: typeof request.reason === 'string' && request.reason
+      ? (['unsandboxed', 'unsandboxed-input', 'no-sandbox', 'egress', 'private', 'hooks-config'].includes(request.reason) ? request.reason : 'required') : '',
+    host: typeof request.host === 'string' ? request.host.slice(0, 255) : '',
+    claimsReadOnly: request.claimsReadOnly === true,
+    sandbox: ['on', 'offline', 'off'].includes(request.sandbox) ? request.sandbox : '',
+  });
+  // One prompt on screen keeps it (only the waiting count changes); one for a task in the
+  // background waits in the notice bar.
+  syncApprovalPrompt();
+}
+
+function bindApprovalButtons(app, dialog) {
   $('#approval-once')?.addEventListener('click', () => void answerApproval(app, 'once'));
   $('#approval-all')?.addEventListener('click', () => void answerApproval(app, 'request'));
   $('#approval-deny')?.addEventListener('click', () => void answerApproval(app, 'deny'));

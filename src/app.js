@@ -7,11 +7,11 @@ import {
   normalizeTodos, normalizeMessageImages, openTodos,
   automaticCompactionPlan, compactionBoundary, compactionMessages, compactionInput, taskMetrics, taskMetricsLabel, metricsLabel, formatUsd, COMPACTION_TAIL_MESSAGES,
   INTERRUPTIONS, normalizeChanges, DEFAULT_SETTINGS, normalizeElapsed, durationText, contextShareLabel, taskContextShare,
-  retryableReply, plainPreview, taskTitleParts, storedTaskMode, modeInfo,
+  retryableReply, plainPreview, taskTitleParts, storedTaskMode, modeInfo, metricCalls, normalizeLimit, picturesNotice,
 } from './domain.mjs';
 import {
   createReply, applyProgress, patchReply, renderLiveReply, tickReply, partialReply, renderMessageSteps, renderTodoList,
-  renderReplyCompanion, timedSteps,
+  renderReplyCompanion, timedSteps, renderLimitNote, CONTINUE_PROMPT,
 } from './reply-ui.js';
 import { renderMascot, mascotSpec, setMascotState, companionStateFor, taskMascotState, taskStateTag } from './mascot.js';
 import { bindComposerContext, takeComposerContext, renderMessageImages, mentionBlocks, composerBusy, picturesAllowed } from './context-ui.js';
@@ -19,6 +19,8 @@ import { bindSlashUi, runSlashCommand } from './slash-ui.js';
 import { bindHooksUi, reviewProjectHooks } from './hooks-ui.js';
 import { bindSkillsUi } from './skills-ui.js';
 import { bindPluginsUi } from './plugins-ui.js';
+import { bindBackgroundReplies } from './background-ui.js';
+import { bindLongTaskSettings, renderLongTaskSettings, renderScheduleAction } from './long-tasks-ui.js';
 import { renderChangesCard, bindChangesUi } from './changes-ui.js';
 import { bindJobsUi, renderJobsBar, renderCommandSettings } from './jobs-ui.js';
 import { bindUpdatesUi } from './updates-ui.js';
@@ -65,7 +67,7 @@ const EXPERT_STARTERS = {
 const GITHUB_REPO_PATTERN = /github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/;
 const VIEW_NAMES = {
   chat: 'Chat', workspace: 'Workspace', assistant: 'Assistant', experts: 'Experts',
-  automation: 'Automation', more: 'More',
+  automation: 'Scheduled tasks', more: 'More',
 };
 const MAX_ATTACHMENT_BYTES = 1024 * 1024;
 // A task works in one folder: chat waits until there is one, and a task's folder never changes
@@ -336,12 +338,12 @@ const app = {
     bindHooksUi(this);
     bindSkillsUi(this);
     bindPluginsUi(this);
+    bindLongTaskSettings(this);
     // Quitting, closing or reloading with unsaved editor tabs, or while a reply (or the compaction
     // before one) is still working, is held back; main then asks whether to discard them
     // (will-prevent-unload in main.js).
     window.addEventListener('beforeunload', (event) => {
-      const dirty = this.workspace?.dirty || (Array.isArray(this.workspace?.tabs) && this.workspace.tabs.some((tab) => tab.dirty));
-      if (!dirty && !this.replies.size && !this.compactingTasks.size) return;
+      if (!this.holdsUnload()) return;
       event.preventDefault();
       event.returnValue = '';
     });
@@ -353,6 +355,8 @@ const app = {
     await this.restoreWorkspace();
     await this.settleStartFolder();
     window.scalemaxScheduler = startScheduler(this);
+    // Replies main runs in the background (the window was closed while they worked) show again.
+    void bindBackgroundReplies(this);
     this.updateSendEnabled();
     await this.loadVersion();
     document.body.dataset.appReady = 'true';
@@ -472,6 +476,9 @@ const app = {
         if (message.role === 'assistant' && message.plan === true) normalized.plan = true;
         // …unless it was run already: the card then says so instead of offering it again.
         if (message.role === 'assistant' && message.plan === true && message.planRun === true) normalized.planRun = true;
+        // It stopped at its round or time limit: the note (and Continue) stay under it.
+        const limit = message.role === 'assistant' ? normalizeLimit(message.limit) : null;
+        if (limit) normalized.limit = limit;
         // The model's to-do list and the pictures the user attached stay with their messages.
         const todos = message.role === 'assistant' ? normalizeTodos(message.todos) : [];
         if (todos.length) normalized.todos = todos;
@@ -487,6 +494,8 @@ const app = {
         // The automation run main appended it with (lib/automations.cjs): main stops adding the
         // run to what this window saves once it sees this mark.
         if (typeof message.run === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(message.run)) normalized.run = message.run;
+        // Saved by main (lib/background.cjs): a window copy under the same run id gives way to it.
+        if (message.role === 'assistant' && message.main === true) normalized.main = true;
         return normalized;
       }) : [],
       createdAt: Number.isFinite(task.createdAt) ? task.createdAt : now,
@@ -2515,6 +2524,11 @@ const app = {
         const card = renderPlanCard(this, message, task.id);
         if (card) bubble.append(card);
       }
+      // A reply that stopped at its round or time limit: Continue under the newest one.
+      if (message.role === 'assistant' && message.limit) {
+        const note = renderLimitNote(message, { last: index === messages.length - 1 && !reply, onContinue: () => this.continueReply(task.id) });
+        if (note) bubble.append(note);
+      }
       if (message.notice) {
         // A reply that failed says why in the failure's red; other notes stay quiet.
         const failed = message.role === 'assistant' && message.interrupted === 'failed';
@@ -2541,7 +2555,8 @@ const app = {
           const metric = element('span', 'msg-metrics', usage);
           // The title has the amounts in full ("<$0.01" is $0.003237 there).
           const exact = metricsLabel(message.metrics, { interrupted: message.interrupted, exact: true });
-          metric.title = message.metrics?.rounds?.length > 1 ? `${exact} across ${message.metrics.rounds.length} model calls` : exact;
+          const callCount = metricCalls(message.metrics);
+          metric.title = callCount > 1 ? `${exact} across ${callCount.toLocaleString('en-US')} model calls` : exact;
           // How much of the model's context window the reply filled, when the model publishes one.
           const share = contextShareLabel(message.metrics, this.contextWindowOf(message.metrics?.model));
           if (share) {
@@ -2578,6 +2593,7 @@ const app = {
     // The welcome hero and starter controls are a first-run surface: once the
     // task has messages the view becomes a plain transcript.
     $('.sm-home-page')?.classList.toggle('has-transcript', messages.length > 0 || Boolean(reply));
+    renderScheduleAction(this);
   },
 
   // The composer's context meter, left of the model button: how full the model's context window
@@ -2756,17 +2772,24 @@ const app = {
     return false;
   },
   bindReplyProgress() {
-    this.getProviderBridge()?.onProgress?.((event) => {
-      const reply = this.replyFor(event?.requestId);
-      if (!reply || reply.kind !== 'chat') return;
-      const change = applyProgress(reply, event);
-      // The task's row in the sidebar follows too, also for a task in the background.
-      if (change) this.updateTaskMood(reply);
-      if (!change || reply.taskId !== this.currentTaskId) return;
-      // The bubble was replaced (the chat was drawn again): patch the new one next time.
-      if (!patchReply(reply, change, $('#chat-messages'))) this.renderChat();
-    });
+    this.getProviderBridge()?.onProgress?.((event) => this.onReplyProgress(event));
     this.keepThreadEnd();
+  },
+  /** One progress event of a reply in this window (main.js provider:progress). */
+  onReplyProgress(event) {
+    const reply = this.replyFor(event?.requestId);
+    if (!reply || reply.kind !== 'chat') return;
+    // A reply this window attached to (src/background-ui.js) was handed its events up to `seen`.
+    if (Number.isSafeInteger(event.seq) && Number.isSafeInteger(reply.seen)) {
+      if (event.seq <= reply.seen) return;
+      reply.seen = event.seq;
+    }
+    const change = applyProgress(reply, event);
+    // The task's row in the sidebar follows too, also for a task in the background.
+    if (change) this.updateTaskMood(reply);
+    if (!change || reply.taskId !== this.currentTaskId) return;
+    // The bubble was replaced (the chat was drawn again): patch the new one next time.
+    if (!patchReply(reply, change, $('#chat-messages'))) this.renderChat();
   },
 
   // The transcript keeps its end in view when its own box changes height (the worktree bar
@@ -2842,6 +2865,9 @@ const app = {
     // The request ran in Plan permission: main refused every changing tool, so the reply is a
     // proposal (src/specs-ui.js puts "Run this plan" under it).
     if (role === 'assistant' && extra.plan === true) message.plan = true;
+    // It stopped at its round or time limit (lib/tool-loop.cjs): a note and Continue under it.
+    const limit = role === 'assistant' ? normalizeLimit(extra.limit) : null;
+    if (limit) message.limit = limit;
     const todos = role === 'assistant' ? normalizeTodos(extra.todos) : [];
     if (todos.length) message.todos = todos;
     const images = role === 'user' ? normalizeMessageImages(extra.images) : [];
@@ -2852,6 +2878,8 @@ const app = {
     if (media.length) message.media = media;
     if (typeof extra.mediaRequest === 'string' && extra.mediaRequest) message.mediaRequest = extra.mediaRequest.slice(0, 300);
     if (typeof extra.notice === 'string' && extra.notice.trim()) message.notice = extra.notice.trim().slice(0, 300);
+    // The request id of a reply main may save too (lib/background.cjs): one copy is kept.
+    if (role === 'assistant' && typeof extra.run === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(extra.run)) message.run = extra.run;
     task.messages.push(message);
     this.updateTask(task, message.time);
     if (this.currentTaskId === taskId) {
@@ -3064,6 +3092,38 @@ const app = {
     return this.runReply(task, { text, attachment, command, folder });
   },
 
+  /**
+   * Continue under a reply that stopped at its limit: the fixed follow-up goes out as an
+   * app-written message, like "Run this plan" (the draft in the message box is put back if it is
+   * not sent).
+   */
+  async continueReply(taskId) {
+    if (this.currentTaskId !== taskId) this.selectTask?.(taskId);
+    if (this.currentTaskId !== taskId || this.retryBusy(taskId)) return false;
+    const input = $('#chat-input');
+    if (!input) return false;
+    const draft = input.value;
+    input.value = CONTINUE_PROMPT;
+    this.updateSendEnabled();
+    const sent = await this.handleSend({ internal: true });
+    if (!sent && input.value === CONTINUE_PROMPT) {
+      input.value = draft;
+      this.updateSendEnabled();
+    }
+    return sent;
+  },
+
+  /**
+   * Whether leaving the page is held back (main then asks "Leave anyway?"): unsaved editor tabs,
+   * a compaction, or a reply still running here. A reply kept working in the background (the
+   * window let go of it, src/background-ui.js) or one main runs never holds it back.
+   */
+  holdsUnload() {
+    const dirty = this.workspace?.dirty || (Array.isArray(this.workspace?.tabs) && this.workspace.tabs.some((tab) => tab.dirty));
+    const working = [...this.replies.values()].some((reply) => !reply.detached && !reply.mainOwned);
+    return Boolean(dirty || working || this.compactingTasks.size);
+  },
+
   /** Whether a model is connected, so a message gets a real reply. */
   canReply() {
     return Boolean(this.getProviderBridge()?.send && this.provider?.configured);
@@ -3210,6 +3270,9 @@ const app = {
     // The task was deleted while it worked (its reply was stopped then): nothing to show. The
     // window is going away: keepRunningReplies already kept this reply as far as it got.
     if (!this.tasks.some((item) => item.id === taskId) || this.leaving) return true;
+    // Main saved it itself (its window let go of it, src/background-ui.js; it says so in the
+    // answer): its message comes back through the run merge, also when the close was cancelled.
+    if (result?.data?.savedByMain === true || result?.error?.savedByMain === true || live.mainSaved) return true;
     if (!result?.ok) {
       // Stopped or failed part way: what was written and done so far stays in the task.
       const cancelled = result?.error?.code === 'CANCELLED';
@@ -3250,6 +3313,8 @@ const app = {
         this.appendMessage('assistant', partial.text, taskId, {
           steps: partial.steps, reasoning: partial.reasoning, interrupted: cancelled ? 'stopped' : 'failed', notice,
           changes: partial.changes, metrics: failureMetrics, plan: planning && Boolean(partial.text), todos: partial.todos,
+          // Main's run id for this reply: should main save it too, the two copies merge into one.
+          run: requestId,
         });
         // The notice under the reply says why; a task in the background also gets a toast.
         if (!cancelled && (taskId !== this.currentTaskId || picturesRefused)) say(reason);
@@ -3275,10 +3340,12 @@ const app = {
       metrics: result.data.metrics,
       plan: result.data.plan === true,
       todos: result.data.todos,
+      limit: result.data.limit,
+      run: requestId,
       ...(thinking ? { thinkingMs } : {}),
       ...(notes ? {
         notice: `Created ${notesPath}: project notes ScaleMax reads in every chat in this folder. Edit them any time, or type /init to have ScaleMax rewrite them.`,
-      } : {}),
+      } : picturesNotice(result.data.picturesLeftOut) ? { notice: picturesNotice(result.data.picturesLeftOut) } : {}),
     });
     // The model changed files or ran a command in the folder that is open (or main created the
     // notes): reload the tree, Git status and the open tabs of what changed.
@@ -3347,6 +3414,8 @@ const app = {
       const { taskId } = reply;
       this.endReply(taskId, reply.requestId, { quiet: true });
       if (!this.tasks.some((item) => item.id === taskId)) continue;
+      // Working on in the background, or already main's: main saves it (lib/background.cjs).
+      if (reply.detached || reply.mainOwned) continue;
       if (reply.kind === 'media') {
         this.appendMessage('assistant', 'Generation stopped: the window was closed or reloaded before it finished.', taskId);
         continue;
@@ -3355,6 +3424,8 @@ const app = {
       this.appendMessage('assistant', partial.text, taskId, {
         steps: partial.steps, reasoning: partial.reasoning, changes: partial.changes, todos: partial.todos,
         interrupted: 'closed',
+        // The id main would save it under: if main ever saves it too, the run merge keeps one.
+        run: reply.requestId,
         notice: partial.text ? 'The window was closed or reloaded before the reply was finished.'
           : 'The window was closed or reloaded before an answer was written.',
       });
@@ -3466,7 +3537,7 @@ const app = {
     if (/\b(build|create)\b/i.test(text)) return 'Tell me what you want to build, who it is for, and which features matter most.';
     if (/\bcode\b/i.test(text)) return 'Which programming language or framework are you using? Share the code or describe the problem.';
     if (/\b(tasks?|todos?|to-do)\b/i.test(text)) return 'I can help break this into clear subtasks. What is the goal and what needs to be done first?';
-    if (/\bautomations?\b/i.test(text)) return 'Open the Automation view to save a daily, weekly, or monthly automation.';
+    if (/\bautomations?\b/i.test(text)) return 'Open Scheduled tasks to put a prompt on a daily, weekly or monthly schedule.';
     return 'I can help plan your next steps or draft code. Share a little more detail about the result you want.';
   },
 
@@ -3479,6 +3550,7 @@ const app = {
     this.renderProjectNotesToggle();
     this.renderAutoCompactToggle();
     this.renderCompanionToggle();
+    renderLongTaskSettings(this);
     renderCommandSettings(this);
     renderPermission(this);
     renderModelButton(this);
@@ -3944,7 +4016,7 @@ const app = {
   // The Bypass consent dialog, named for this automation (the composer's own dialog and wording).
   askAutomationBypassConsent() {
     const name = $('#automation-name')?.value.trim();
-    return askBypassConsent({ title: name ? `Bypass all permissions for runs of “${name}”?` : 'Bypass all permissions for this automation?' });
+    return askBypassConsent({ title: name ? `Bypass all permissions for runs of “${name}”?` : 'Bypass all permissions for this scheduled task?' });
   },
 
   // Bypass all permissions asks for the same consent as the composer's, every time it is chosen.
@@ -3983,7 +4055,7 @@ const app = {
   readAutomationForm() {
     const name = $('#automation-name')?.value.trim();
     const prompt = $('#automation-prompt')?.value.trim();
-    if (!name || !prompt) return { error: 'Enter an automation name and prompt' };
+    if (!name || !prompt) return { error: 'Enter a name and a prompt for the scheduled task' };
     const schedule = $('#automation-schedule')?.value || 'daily';
     if (!['once', 'hourly', 'daily', 'weekly', 'monthly', 'interval'].includes(schedule)) {
       return { error: 'Choose a valid schedule' };
@@ -4067,8 +4139,8 @@ const app = {
     this.renderAutomations();
     this.resetAutomationForm();
     await saved;
-    this.showToast(!existing ? 'Automation created'
-      : existing.active ? 'Automation updated' : 'Automation updated · still paused (resume it to run on schedule)');
+    this.showToast(!existing ? 'Scheduled task created'
+      : existing.active ? 'Scheduled task updated' : 'Scheduled task updated · still paused (resume it to run on schedule)');
   },
 
   editAutomation(automation) {
@@ -4111,10 +4183,10 @@ const app = {
     if (action === 'delete') {
       // Deleting one that runs now stops its run too (main sees it gone, lib/automations.cjs).
       const running = Boolean(window.scalemaxScheduler?.isRunning?.(automation.id));
-      if (!window.confirm(running ? `"${automation.name}" is running now. Stop it and delete it?` : `Delete the automation "${automation.name}"?`)) return;
+      if (!window.confirm(running ? `"${automation.name}" is running now. Stop it and delete it?` : `Delete the scheduled task "${automation.name}"?`)) return;
       this.automations = this.automations.filter((item) => item.id !== automation.id);
       if ($('#automation-edit-id')?.value === automation.id) this.resetAutomationForm();
-      this.showToast(running ? `Stopped and deleted ${automation.name}` : 'Automation deleted');
+      this.showToast(running ? `Stopped and deleted ${automation.name}` : 'Scheduled task deleted');
     } else if (action === 'toggle') {
       automation.active = !automation.active;
       if (automation.active) {
@@ -4130,7 +4202,7 @@ const app = {
       }
       automation.pendingCatchUp = false;
       automation.editedAt = Date.now();
-      this.showToast(automation.active ? 'Automation resumed' : (automation.lastError || 'Automation paused'));
+      this.showToast(automation.active ? 'Scheduled task resumed' : (automation.lastError || 'Scheduled task paused'));
     } else if (action === 'edit') {
       this.editAutomation(automation);
       return;

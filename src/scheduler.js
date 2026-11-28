@@ -7,6 +7,7 @@
 import {
   isRecord, normalizeAutomations, buildSystemPrompt, requestTemperature, requestReasoning,
   normalizeSteps, normalizeChanges, normalizeMetrics, normalizeTaskFolder,
+  INTERRUPTIONS, normalizeTodos, normalizeLimit, normalizeElapsed,
 } from './domain.mjs';
 
 const RUN_MARKER = /^[A-Za-z0-9._:-]{1,160}$/;
@@ -143,6 +144,20 @@ function runMessage(value) {
   if (changes) message.changes = changes;
   const metrics = normalizeMetrics(value.metrics);
   if (metrics) message.metrics = metrics;
+  // A chat reply main finished while no window had it (lib/background.cjs): how it ended, its
+  // thinking, to-do list, plan card and limit note stay with it, like a reply the window saved.
+  if (INTERRUPTIONS.includes(value.interrupted)) message.interrupted = value.interrupted;
+  if (value.main === true) message.main = true;
+  if (typeof value.notice === 'string' && value.notice.trim()) message.notice = value.notice.trim().slice(0, 300);
+  if (typeof value.reasoning === 'string' && value.reasoning.trim()) message.reasoning = value.reasoning.slice(0, 65536);
+  const todos = normalizeTodos(value.todos);
+  if (todos.length) message.todos = todos;
+  if (value.plan === true) message.plan = true;
+  const limit = normalizeLimit(value.limit);
+  if (limit) message.limit = limit;
+  const elapsedMs = normalizeElapsed(value.elapsedMs);
+  if (elapsedMs !== null) message.elapsedMs = elapsedMs;
+  if (Number.isSafeInteger(value.thinkingMs) && value.thinkingMs >= 0) message.thinkingMs = value.thinkingMs;
   return message;
 }
 
@@ -156,14 +171,22 @@ export function mergeRun(tasks, run) {
   if (!Array.isArray(tasks) || !shell || typeof shell.id !== 'string' || typeof shell.title !== 'string') return null;
   const messages = (Array.isArray(run.messages) ? run.messages : []).map(runMessage).filter(Boolean);
   let task = tasks.find((item) => item.id === shell.id);
+  // A chat reply main saved (lib/background.cjs) goes only into a task this window still has: a
+  // task deleted here is never brought back.
+  if (!task && run.chat === true) return null;
   if (!task) {
     task = { id: shell.id, title: shell.title, messages: [], createdAt: Number.isFinite(shell.createdAt) ? shell.createdAt : Date.now(), updatedAt: Date.now() };
     tasks.unshift(task);
   }
   for (const message of messages) {
-    if (task.messages.some((item) => item.run === message.run && item.role === message.role)) continue;
-    task.messages.push(message);
+    const at = task.messages.findIndex((item) => item.run === message.run && item.role === message.role);
+    // The window's own copy of a reply main also saved (the same run id): main's complete copy
+    // takes its place; one main saved already stays.
+    if (at !== -1 && message.main === true && task.messages[at].main !== true) task.messages[at] = message;
+    else if (at === -1) task.messages.push(message);
   }
+  // The task made when a first run started (src/background-ui.js) now holds that run.
+  if (messages.length) delete task.placeholder;
   task.title = shell.title;
   if (typeof shell.automationId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(shell.automationId)) task.automationId = shell.automationId;
   const folder = normalizeTaskFolder(shell.folder);
@@ -249,12 +272,23 @@ export function startScheduler(app) {
       }
     }
     const finished = isRecord(change.finished) ? change.finished : null;
-    if (finished?.status === 'success') app.showToast(`Automation finished: ${finished.name}`);
+    // A first run that ended with nothing saved: the task made for it while it ran goes again.
+    if (finished && finished.status !== 'success' && finished.status !== 'denied' && Array.isArray(app.tasks)) {
+      const index = app.tasks.findIndex((task) => task.placeholder === true && task.automationId === finished.id && !task.messages?.length);
+      if (index !== -1) {
+        const [gone] = app.tasks.splice(index, 1);
+        if (app.currentTaskId === gone.id) app.currentTaskId = app.tasks[0]?.id || null;
+        void app.persist?.('tasks');
+        app.renderTasks?.();
+        app.renderChat?.();
+      }
+    }
+    if (finished?.status === 'success') app.showToast(`Scheduled task finished: ${finished.name}`);
     else if (finished?.status === 'denied') {
-      app.showToast(`Automation needs approval: ${finished.name}${typeof finished.note === 'string' && finished.note ? ` — ${finished.note}` : ''}`);
+      app.showToast(`Scheduled task needs approval: ${finished.name}${typeof finished.note === 'string' && finished.note ? ` — ${finished.note}` : ''}`);
     // CANCELLED: the window deleted it while it ran, and said so itself.
     } else if (finished?.status === 'error' && finished.code !== 'PROVIDER_NOT_CONFIGURED' && finished.code !== 'CANCELLED') {
-      app.showToast(`Automation failed: ${finished.name} — ${finished.message || 'Provider request failed'}`);
+      app.showToast(`Scheduled task failed: ${finished.name} — ${finished.message || 'Provider request failed'}`);
     }
     sync();
   }
@@ -289,14 +323,14 @@ export function startScheduler(app) {
     pushContext,
     async runNow(automationId) {
       if (!api?.runNow) {
-        app.showToast('Automations need the desktop app');
+        app.showToast('Scheduled tasks need the desktop app');
         return 'error';
       }
       // A schedule made or edited a moment ago reaches main first: its save is queued before this.
       await app.saveQueue;
       const result = await api.runNow({ id: automationId });
       if (!result?.ok) {
-        app.showToast(result?.error?.message || 'The automation could not be run');
+        app.showToast(result?.error?.message || 'The scheduled task could not be run');
         return 'error';
       }
       if (result.data?.code === 'PROVIDER_NOT_CONFIGURED') app.showToast('Connect a provider in Assistant first');

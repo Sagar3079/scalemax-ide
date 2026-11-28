@@ -30,6 +30,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoCompact: true,
   // Automations fire while no window is open too (lib/automations.cjs; Preferences > Automations).
   automationsInBackground: true,
+  // Long tasks (Preferences > Long tasks; main reads them, src/long-tasks-ui.js): how many hours one
+  // reply may work, whether replies keep working with the window closed, a system notification when
+  // a long reply finishes or needs approval while the window is away, and keeping the computer
+  // from sleeping while replies run.
+  longTaskHours: 8,
+  repliesInBackground: true,
+  replyNotifications: true,
+  preventSleep: true,
   // The animated companion beside replies, teammates and sidebar marks (src/mascot.js;
   // Preferences > Appearance). Off hides every mascot.
   companion: true,
@@ -247,9 +255,10 @@ export function normalizeSettings(value) {
   if (result.permission === 'bypass' && !result.bypassConsent) result.permission = 'basic';
   if (typeof own(value, 'thinking') === 'boolean') result.thinking = value.thinking;
   if (typeof own(value, 'projectNotes') === 'boolean') result.projectNotes = value.projectNotes;
-  for (const key of ['sandbox', 'sandboxNetwork', 'autoCompact', 'automationsInBackground', 'companion']) {
+  for (const key of ['sandbox', 'sandboxNetwork', 'autoCompact', 'automationsInBackground', 'companion', 'repliesInBackground', 'replyNotifications', 'preventSleep']) {
     if (typeof own(value, key) === 'boolean') result[key] = value[key];
   }
+  if (integerIn(own(value, 'longTaskHours'), 1, 24)) result.longTaskHours = value.longTaskHours;
   // Where "Run this plan" puts the permission back; never Plan itself, never unconsented Bypass.
   const prePlan = own(value, 'prePlanPermission');
   if (prePlan === 'manual' || prePlan === 'basic') result.prePlanPermission = prePlan;
@@ -560,7 +569,7 @@ const MAX_AGENT_ROUNDS = 1000;
 export const AGENT_KINDS = Object.freeze(['explore', 'general']);
 const AGENT_STATUSES = ['done', 'failed', 'stopped'];
 const MAX_USAGE_ROUNDS = 64;
-const MAX_TOKEN_VALUE = 1_000_000_000;
+const MAX_TOKEN_VALUE = 100_000_000_000;
 const MAX_COST_MICRO_USD = Number.MAX_SAFE_INTEGER;
 const MAX_COST_NANO_USD = Number.MAX_SAFE_INTEGER;
 const MAX_COMPACTION_SUMMARY = 8_000;
@@ -657,7 +666,15 @@ function normalizeMetricRound(value) {
   if (Number.isSafeInteger(cost) && cost >= 0 && cost <= MAX_COST_MICRO_USD) entry.costMicroUsd = cost;
   const nano = own(value, 'costNanoUsd');
   if (Number.isSafeInteger(nano) && nano >= 0 && nano <= MAX_COST_NANO_USD) entry.costNanoUsd = nano;
+  // The oldest rounds of a long reply, summed into one entry (lib/metrics.cjs foldRounds).
+  const folded = own(value, 'folded');
+  if (Number.isSafeInteger(folded) && folded > 1 && folded <= 1_000_000) entry.folded = folded;
   return Object.keys(entry).length ? entry : null;
+}
+/** How many model calls a reply's ledger stands for (folded entries count every call in them). */
+export function metricCalls(metrics) {
+  const rounds = Array.isArray(metrics?.rounds) ? metrics.rounds : [];
+  return rounds.reduce((total, round) => total + (Number.isSafeInteger(round?.folded) && round.folded > 1 ? round.folded : 1), 0);
 }
 /** A reply/compaction metric kept in task state, or null when a provider reported nothing useful. */
 export function normalizeMetrics(value) {
@@ -1625,4 +1642,34 @@ export function searchItems(query, tasks, { experts = [], skills = [], actions =
     }
   }
   return result;
+}
+
+// ---- A reply that reached its round or time limit (lib/tool-loop.cjs `limit`) ---------------
+/** A reply's limit as kept with its message: { reason: 'rounds', rounds } | { reason: 'time', hours } | { reason: 'context' }, or null. */
+export function normalizeLimit(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (value.reason === 'rounds' && Number.isSafeInteger(value.rounds) && value.rounds > 0 && value.rounds <= 100_000) {
+    return { reason: 'rounds', rounds: value.rounds };
+  }
+  if (value.reason === 'context') return { reason: 'context' };
+  if (value.reason === 'time' && typeof value.hours === 'number' && Number.isFinite(value.hours) && value.hours > 0 && value.hours <= 24) {
+    return { reason: 'time', hours: Math.round(value.hours * 100) / 100 };
+  }
+  return null;
+}
+
+/** "This reply stopped at its limit of 400 tool rounds." / "…at its time limit (8 hours)." */
+export function limitText(limit) {
+  const value = normalizeLimit(limit);
+  if (!value) return '';
+  if (value.reason === 'rounds') return `This reply stopped at its limit of ${value.rounds.toLocaleString('en-US')} tool rounds.`;
+  if (value.reason === 'context') return 'This reply stopped because its recent work no longer fits the model\'s context, even after summarizing.';
+  const hours = value.hours >= 1 ? `${value.hours} hour${value.hours === 1 ? '' : 's'}` : `${Math.max(1, Math.round(value.hours * 60))} minutes`;
+  return `This reply stopped at its time limit (${hours}).`;
+}
+
+/** The note under a reply that left pictures out to stay within the limits ('' when none; the same words as lib/background.cjs). */
+export function picturesNotice(count) {
+  if (!Number.isSafeInteger(count) || count < 1) return '';
+  return `${count === 1 ? '1 picture' : `${count} pictures`} from this conversation ${count === 1 ? 'was' : 'were'} not sent again in this reply, to keep the request within the model's limits.`;
 }
