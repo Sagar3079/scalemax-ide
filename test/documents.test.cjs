@@ -864,16 +864,17 @@ function silentUtility() {
 }
 
 test('memory nobody can read ends the job: unknown is never zero', async () => {
-  assert.equal(MEMORY_LIMIT, 600 * 1024 * 1024);
+  assert.equal(MEMORY_LIMIT, 900 * 1024 * 1024);
   assert.equal(MEMORY_POLL_MS, 50);
   const utilityProcess = silentUtility();
   const run = createUtilityRunner({ utilityProcess, processMemory: async () => null, timeoutMs: 20_000, queue: createQueue() });
   const started = Date.now();
   await assert.rejects(run({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }), (error) => error.code === 'NO_MEMORY_WATCH');
-  assert.ok(Date.now() - started < 3000, 'within about a second, not the time limit');
+  const took = Date.now() - started;
+  assert.ok(took >= 2900 && took < 10_000, `after three failed looks over about 3 s, not the time limit (${took} ms)`);
   assert.equal(utilityProcess.forks[0].killed, true);
   // A size that is known and too large ends it as memory.
-  const big = createUtilityRunner({ utilityProcess: silentUtility(), processMemory: async () => 700 * 1024 * 1024, timeoutMs: 20_000, queue: createQueue() });
+  const big = createUtilityRunner({ utilityProcess: silentUtility(), processMemory: async () => 950 * 1024 * 1024, timeoutMs: 20_000, queue: createQueue() });
   await assert.rejects(big({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }), (error) => error.code === 'TOO_LARGE');
 });
 
@@ -902,7 +903,7 @@ test('the operating system is asked by pid when Electron\'s list has no entry, a
   assert.equal(await createProcessMemory({ platform: 'darwin', execFile: (f, a, o, cb) => cb(new Error('no ps')) })(5151), null);
   // In the runner: no entry in the list, the system's answer keeps the job going.
   const utilityProcess = silentUtility();
-  const run = createUtilityRunner({ utilityProcess, processMemory: createProcessMemory({ getAppMetrics: () => [], platform: 'linux', readFile: async () => 'VmRSS: 900000 kB\n' }), timeoutMs: 20_000, queue: createQueue() });
+  const run = createUtilityRunner({ utilityProcess, processMemory: createProcessMemory({ getAppMetrics: () => [], platform: 'linux', readFile: async () => 'VmRSS: 1000000 kB\n' }), timeoutMs: 20_000, queue: createQueue() });
   await assert.rejects(run({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }), (error) => error.code === 'TOO_LARGE');
 });
 
