@@ -1,6 +1,62 @@
 # ScaleMax IDE — Project Handoff
 
-Complete context for an AI or engineer taking over this project. Everything below reflects the state of branch `upgrade/codex-claude` on 2026-10-16 (§12, last entry). Counts were re-taken from the code that day; what was and was not run on this branch is listed in §7.
+Complete context for an AI or engineer taking over this project. §0 is the state on 2026-11-23 (`main` at `ca4e7e7`) and what to do next; §12 is the history. Sections 4–8 were written on 2026-10-16 and extended at each release since; where a count there is older, §0 and §7's first paragraph give the current one.
+
+---
+
+## 0. Start here (2026-11-23)
+
+### Where things stand
+
+- **Latest release:** [1.0.0-beta.7](https://github.com/Sagar3079/scalemax-ide/releases/tag/v1.0.0-beta.7), a public pre-release, published 2026-10-29. It has a Mac `.dmg` and `.zip` (Apple Silicon) and a Windows `Setup.exe` (x64).
+  - Share that exact page: GitHub's "latest release" link skips pre-releases.
+  - Beta 7 has **Update now** and checks for a new version 20 s after it opens, then every 6 hours. On Windows it installs the update itself; on a Mac it downloads and opens the `.dmg`.
+- **`main`:** `ca4e7e7`, PR #13 merged on 2026-11-02, with CI green on both systems. No PRs are open.
+  - Since beta 7, the only change to the app itself is **bug reports** (PR #13). They are **off**: `REPORT_URL` in `lib/bug-report.cjs` is `''`, so the card, `/bug` and the search entry don't show.
+  - `package.json` is still `1.0.0-beta.7`.
+- **Tests (CI on `8f3599f`, the code that was merged):**
+  - unit: 916 tests, all 916 pass on macOS; on Windows 861 pass and 55 are skipped (they need the Mac sandbox or a POSIX shell);
+  - smoke: 104/104 on macOS, 102/102 on Windows (the two sandbox checks are Mac-only).
+- **Relay:** not deployed. `npx wrangler@4 deploy --dry-run` in `relay/` has never been run, and `relay/src/worker.mjs` has no automated test; its rules are in the tested `relay/src/logic.mjs`.
+
+### Next steps, in order
+
+1. **The owner deploys the relay** (`relay/README.md`, steps 1–5): a Telegram bot from @BotFather, the chat ID from `getUpdates`, then `wrangler login`, the three secrets (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `IP_SALT`) and `wrangler deploy`. Run the dry run first.
+   - Secrets are typed only into `wrangler secret put`. Never write them into a file, a commit or a chat.
+2. **A PR sets `REPORT_URL`** to the printed `https://scalemax-bug-relay.<subdomain>.workers.dev` + `/report`. It must be https and end in `/report`; a unit test checks this.
+3. **In a packaged build:** send one real report and see it arrive in Telegram. Then send a 4th from the same install within 24 hours and check the limit message ("You've sent 3 reports today…").
+4. **Release 1.0.0-beta.8:**
+   - bump `package.json`;
+   - tag `v1.0.0-beta.8`; CI attaches the files to a draft release;
+   - the notes must say what a report sends: the message, the app's version and the system, nothing else.
+   - Beta 7 users then get it through Update now.
+5. **Before calling it 1.0 rather than a beta:**
+   - signing: a Developer ID plus notarization on Mac, and a code-signing certificate on Windows;
+   - a run on a real Windows 10/11 PC, including the uninstaller;
+   - the known issues in the beta 7 notes.
+   - Then the older backlog in "Suggested next session" at the end of §12.
+
+### Environment notes (the owner's Mac)
+
+- **Use `/usr/bin/git`** (2.39). `/usr/local/bin/git` is 2.15 and comes first on PATH. Push with `-c http.postBuffer=524288000`.
+- **Node:**
+  - `node` here is 26.12;
+  - CI runs Node 22;
+  - `~/.nvm/versions/node/v20.20.2/bin/node` behaves like CI where unref'd timers are concerned (see §11 and the 2026-11-02 entry), so use it to reproduce CI-only test cancellations;
+  - Homebrew's `node@24` is broken (a missing `libsimdjson`).
+- **The VPS** (`ssh cpu`, which global instructions name for heavy work) timed out on port 22 on 2026-11-01 and 2026-11-11. When it's down, CI is where the full suite and the smoke check run.
+- **Subagents:** the Cursor CLI is on the Free plan, which refuses `cursor-grok-4.6-high`/`-xhigh`. The owner chose Claude subagents instead: Sonnet builds and reviews, Opus does the final review.
+- **Files on this Mac:**
+  - `dist/` holds the beta 7 `.dmg` and `Setup.exe`, downloaded from the release on 2026-11-11, with sizes and SHA-256 matching the release notes. It also has old beta 4 and beta 5 Mac builds: don't share those, they can't update.
+  - The app in `/Applications` is beta 5, which has no Update now. Install beta 7 over it by hand.
+- **Scratch:** `.superpowers/sdd/2026-11-01-bug-reports/` (git-ignored) holds the bug-report build's briefs, reports and ledger. It can be deleted.
+- **GitHub (`Sagar3079`):** public repos are `scalemax-ide` and `scalemax-chrome-extension`. `telegram` was made private on 2026-11-11.
+  - Merged branches are kept on the remote (`feat/bug-reports`, `ci/windows-update-check`, …).
+  - PRs are merged with a merge commit titled `Merge PR #N: <title>`.
+- **Working rules:**
+  - commit, push, merge, tag or release only when the owner asks;
+  - commit messages end with a `Co-Authored-By:` line, and PR bodies with the Claude Code line;
+  - never enter or store real API keys.
 
 ---
 
@@ -10,7 +66,7 @@ Complete context for an AI or engineer taking over this project. Everything belo
 
 - **Stack**: Electron 33.4.11, electron-builder 26.18.0, vanilla ES modules — **no build step, no runtime dependencies**, no TypeScript, no bundler in the app. The one generated source file is `src/vendor/codemirror.js` (CodeMirror 6, ~1 MB, committed), produced by `node build/vendor-codemirror.cjs`, which installs pinned versions in a temp folder and bundles them with esbuild; `package.json` is untouched.
 - **Repository**: https://github.com/Sagar3079/scalemax-ide
-- **macOS-only** build target (dmg + zip, arm64), unsigned.
+- **Builds:** macOS (dmg + zip, arm64, signed ad hoc, not notarized) and, since 1.0.0-beta.6, Windows (NSIS x64, unsigned). There's no Intel Mac or Linux build.
 
 ---
 
@@ -21,14 +77,15 @@ git clone https://github.com/Sagar3079/scalemax-ide.git && cd scalemax-ide
 npm install                # devDeps only (electron, electron-builder)
 
 npm start                  # runtime check, then the branded dev runtime (build/dev-app.cjs; Dock/menu bar say ScaleMax IDE)
-npm test                   # node --test test/*.test.cjs test/*.test.mjs → 677 unit tests (~25 s)
+npm test                   # node --test test/*.test.cjs test/*.test.mjs → 916 unit tests (~25 s; 2026-11-02)
 npm run icons              # re-render icon.png + icon.icns from assets/icons/*.svg
 npm run build              # electron-builder --mac → dist/ScaleMax-IDE-<version>-arm64.dmg + -mac.zip (ad-hoc signed, build number = commit count)
+npm run build:win          # electron-builder --win → the NSIS x64 installer (CI builds it on windows-latest)
 node build/vendor-codemirror.cjs   # regenerate src/vendor/codemirror.js (only after changing a pinned version)
 
 # Hermetic end-to-end smoke check (boots the real app, isolated userData):
-SCALEMAX_SMOKE=1 npm start                     # 103 checks (103/103 on upgrade/codex-claude, 2026-10-16)
-# With live provider verification (discover → save → chat → streamed chat → clear): 109 checks
+SCALEMAX_SMOKE=1 npm start                     # 104 checks on macOS, 102 on Windows (all pass in CI, 2026-11-02)
+# With live provider verification (discover → save → chat → streamed chat → clear): 6 more checks
 SCALEMAX_SMOKE=1 SCALEMAX_LIVE_KEY='sm_live_…' SCALEMAX_LIVE_MODEL='deepseek-v4-flash' npm start
 # Prints "SMOKE_RESULT {ok, checks, …}" and exits 0/1.
 
@@ -48,12 +105,13 @@ Electron runtime issues (truncated installs, missing `path.txt`): `npm run repai
 Three tiers, textbook Electron:
 
 ```
-main.js (Node)             → 99 ipcMain.handle channels, all wrapped in {ok,data}/{ok,error} envelopes except app:* and store:*
-preload.js (contextBridge) → window.scalemaxAPI: 109 entry points (102 channel methods + 6 event subscriptions + getPlatform) across 19 namespaces
-                              (app 2, store 2, provider 16, media 7, approvals 3, connectors 15, mcp 10, dialog 2, workspace 10, specs 3, jobs 6,
-                               checkpoints 5, automations 4, git 8, worktrees 5, sessions 1, slash 2, hooks 3, mentions 1) + getPlatform()
-                              (provider.onProgress, media.onProgress, approvals.onRequest/onClosed, jobs.onChanged and automations.onChanged
-                               are main→renderer events; the counts above include them)
+main.js (Node)             → 108 IPC channels (see "IPC surface" below), all wrapped in {ok,data}/{ok,error} envelopes except app:* and store:*
+preload.js (contextBridge) → window.scalemaxAPI: 116 entry points (108 channel methods + 7 event subscriptions + getPlatform) across 21 namespaces
+                              (app 2, store 2, provider 16, media 7, approvals 3, connectors 15, mcp 11, dialog 2, workspace 10, specs 3, jobs 6,
+                               checkpoints 5, automations 4, git 10, worktrees 5, sessions 1, slash 2, hooks 3, mentions 1, updates 5, report 2)
+                              + getPlatform() (recounted 2026-11-23: 108 ipcRenderer.invoke and 7 ipcRenderer.on in preload.js)
+                              (provider.onProgress, media.onProgress, approvals.onRequest/onClosed, jobs.onChanged, automations.onChanged
+                               and updates.onChanged are main→renderer events; the counts above include them)
                               + the scalemax-media://<id>/ protocol (generated files, Range for video seeking)
 src/ (renderer, isolated)  → contextIsolation:true, nodeIntegration:false, webSecurity:true
 ```
@@ -73,6 +131,9 @@ src/ (renderer, isolated)  → contextIsolation:true, nodeIntegration:false, web
 | `lib/connectors.cjs` | ~1,160 | Connector credentials (encrypted), 24 validation endpoints, GitHub live fetch, **OAuth**: client configs (`connectorOAuthClients`), `startOAuth`, refresh, identity. |
 | `lib/local-secrets.cjs` | ~95 | Encryption for every saved secret without the keychain: AES-256-GCM with `<userData>/secrets.key` (0600), the same three methods as `safeStorage`; names keychain values from beta 4 and earlier (`SECRET_IN_KEYCHAIN`). See §6. |
 | `lib/updates.cjs` | ~290 | Update now: GitHub releases (`pickRelease`: newest later tag, prereleases only for prereleases, this platform's file with its `sha256:` digest and an exact github.com download URL), a download checked for size and SHA-256 from github.com hosts only into `<userData>/updates`, then the NSIS installer silently (Windows) or the .dmg opened (macOS). `SCALEMAX_UPDATE_FEED` / `SCALEMAX_UPDATE_CURRENT` work only unpackaged. |
+| `lib/bug-report.cjs` | ~90 | Bug reports from main: `createReporter({ url, version, …, store })` → `get()` (available, `osLabel` such as "macOS 15.1 (arm64)") and `send(text)`. It posts `{ installId, message, version, os }` to `REPORT_URL` (empty = off) with a 15 s timeout. The install ID is a random UUID made at the first report (main-only state key `reportInstallId`). It returns `{ sent, remaining, resetAt }` or `{ sent: false, code }` and rejects only when the install ID can't be kept. The relay's own codes are kept; anything else is `NETWORK`. Under `SCALEMAX_SMOKE` main swaps in a stub. |
+| `src/report-ui.js` | ~165 | The Report a bug card in Preferences & about and `#report-dialog` (10–2,000 characters, counter, Send waits while sending, Cancel/Escape blocked mid-send, the text kept on a refusal or on reopen); `openReportDialog(text)` for `/bug some words` and the search entry; pure helpers (`canSend`, `outcomeText`, `outcomeFromResult`, `laterText`) are unit-tested. |
+| `relay/` | ~200 | The Cloudflare Worker that forwards reports to Telegram (not packaged: `build.files` leaves it out). `src/logic.mjs`: validation, limits (3 per install, 10 per network with IPv6 counted by its /64, 100 in total, rolling 24 h), the Telegram text, `hashAddress`, `networkKey` and `missingSecrets`, all unit-tested in `test/bug-relay.test.mjs`. `src/worker.mjs`: the fetch handler (404, 405, 415, 503 `MISCONFIGURED`, 413, 400, 503 `RELAY_ERROR`) and the SQLite Durable Object `Limiter`, which reserves a report before sending it and releases the reservation if Telegram fails. Setup steps are in `relay/README.md`. |
 | `src/workspace-ui.js` | ~1,410 | Workspace tab and the editor's behaviour: per-tab model (one CodeMirror `EditorState` each: undo history, selection, scroll), `languageFor` / `LANGUAGES`, line-break and indentation detection, dirty = text differs from disk, one save at a time per tab, ARIA file tree + bounded filter crawl (open folders stay open across refreshes), splitters (persisted), panel tabs, Cmd/Ctrl+S; imports `src/editor.js` lazily and falls back to the plain `#editor-input` textarea when it cannot load; **inline review** of a reply's changes in clean tabs (`originalFromHunks` rebuilds the earlier text from `checkpoints.diff`), tabs reloaded after a reply edits them. Pure helpers are unit-tested. |
 | `src/editor.js` | ~510 | CodeMirror 6 setup only: `LANGUAGE_SUPPORT` (22 language ids), keymaps (Cmd+D, Alt+click, Cmd+F / Cmd+Alt+F, Ctrl+G, Cmd+/, Tab/Shift+Tab with Escape-then-Tab to leave), folding, completion, bracket closing, theme from CSS variables; `createTabState`, `reloadSpec`, `location`, and the review helpers `reviewSpec` / `reviewChanges` / `undoChangeSpec` / `undoAllSpec` / `keepChangeSpec` (unified merge view). Imports only `./vendor/codemirror.js`. |
 | `src/vendor/codemirror.js` + `codemirror.LICENSE.txt` | ~1 MB | **Generated** by `build/vendor-codemirror.cjs`: one minified ES module, no imports left, with style-mod patched (§11). Never edit by hand. |
@@ -319,7 +380,18 @@ The product is branded **ScaleMax everywhere** — no other brand names in sourc
 
 ## 7. Verification (how to prove things work)
 
-**State of `upgrade/codex-claude` (2026-10-16) — read this first.** Verified in real Electron 33.4.11 on macOS: **677/677 unit tests**, the smoke check **103/103 (`ok: true`)**, and a Playwright click-through of the new UI against a throwaway profile, a throwaway Git repo (`/private/tmp/sm-repo`) and a loopback stub model (no live key): CodeMirror under the real CSP (one adopted stylesheet, no `<style>` elements, syntax colours), typing, bracket auto-close, Cmd+F find / replace all / Escape / Cmd+Z, multi-cursor (Cmd+D ×2 renames three occurrences, Alt+click), light ↔ dark repaint, a CRLF file edited and saved with CRLF kept, dirty-tab close asking first; a reply editing an open file → inline review bar (per-change Keep / Undo, the bar hides when done, disk correct); the changes card; the slash menu (filter, Enter runs `/cost`); Recent sessions (⌘⇧O from the chat box and from inside the editor; Escape clears the search first, then closes); Rewind with undo (a file changed since is left and listed, a new file removed, the text back in the box) and Fork; Commit… with a suggested message (⌘↩, "no remote" note); the worktree chip → a task worktree, Commit… from its bar, Merge into main, Remove (branch kept); Preferences → Hooks (project hooks waiting for approval, the pre-send approval dialog, a PreToolUse hook blocking three edits, UserPromptSubmit context reaching the model) and Automations (the background switch reaches main; Run now from the Automation view runs in main); the MCP panel's resources, template and prompts (a required argument, Insert into message); 0 console errors; `app.quit()` exits in ~0.3 s with an MCP server running. Fixes from it and from a later UI sweep are listed in §12. **Still not run:** live-model checks (Phase 3–7 scripts), a real `gh pr create`, subagents, `@folder/` / `@https://` / `@job:`, custom `/commands`, and an automation firing on its own with the window closed.
+**State of `main` (2026-11-23) — read this first.** CI (`.github/workflows/ci.yml`) runs on every PR and on `main`, on `macos-latest` and `windows-latest` with Node 22:
+- the unit tests, then the smoke check through `build/ci-smoke.cjs`;
+- both builds; the installed Windows app and the Mac app from `dist` are started;
+- `installer-check.yml` (25 first installs plus the two update checks) when the build changes.
+
+On the merged bug-report code (`8f3599f`):
+- **macOS:** 916/916 unit tests and 104/104 smoke checks, including the first run of `bugReport`;
+- **Windows:** 861 unit tests pass with 55 skipped, and 102/102 smoke checks.
+
+Live-model runs, a real Windows PC and the relay have not been tested. The paragraphs below are the history of what was checked by hand before CI existed.
+
+**State of `upgrade/codex-claude` (2026-10-16).** Verified in real Electron 33.4.11 on macOS: **677/677 unit tests**, the smoke check **103/103 (`ok: true`)**, and a Playwright click-through of the new UI against a throwaway profile, a throwaway Git repo (`/private/tmp/sm-repo`) and a loopback stub model (no live key): CodeMirror under the real CSP (one adopted stylesheet, no `<style>` elements, syntax colours), typing, bracket auto-close, Cmd+F find / replace all / Escape / Cmd+Z, multi-cursor (Cmd+D ×2 renames three occurrences, Alt+click), light ↔ dark repaint, a CRLF file edited and saved with CRLF kept, dirty-tab close asking first; a reply editing an open file → inline review bar (per-change Keep / Undo, the bar hides when done, disk correct); the changes card; the slash menu (filter, Enter runs `/cost`); Recent sessions (⌘⇧O from the chat box and from inside the editor; Escape clears the search first, then closes); Rewind with undo (a file changed since is left and listed, a new file removed, the text back in the box) and Fork; Commit… with a suggested message (⌘↩, "no remote" note); the worktree chip → a task worktree, Commit… from its bar, Merge into main, Remove (branch kept); Preferences → Hooks (project hooks waiting for approval, the pre-send approval dialog, a PreToolUse hook blocking three edits, UserPromptSubmit context reaching the model) and Automations (the background switch reaches main; Run now from the Automation view runs in main); the MCP panel's resources, template and prompts (a required argument, Insert into message); 0 console errors; `app.quit()` exits in ~0.3 s with an MCP server running. Fixes from it and from a later UI sweep are listed in §12. **Still not run:** live-model checks (Phase 3–7 scripts), a real `gh pr create`, subagents, `@folder/` / `@https://` / `@job:`, custom `/commands`, and an automation firing on its own with the window closed.
 
 **Unit** — `npm test` → **677 tests** (2026-10-16). 497 through Phase 7; this branch added 47 for the audit fixes (544) and the suites `test/subagents.test.cjs`, `test/automations.test.cjs` (incl. `nextRunAt` main vs `src/domain.mjs` on 4,000 inputs), `test/git-flow.test.cjs` (real Git in temp repositories), `test/sessions.test.mjs`, `test/editor.test.mjs`, `test/slash-commands.test.cjs`, `test/slash-ui.test.mjs`, `test/hooks.test.cjs`, `test/app-send.test.mjs`, `test/computer-tools.test.cjs` and `test/web-shim.test.mjs`, plus additions to the MCP (resources, prompts, readiness, permission modes end to end), tool-loop (delegate, hooks), jobs/sandbox, provider, media, oauth, cli-auth, connectors, shell-path, reply-ui, scheduler, domain, workspace-tools and workspace-ui suites; the old tokenizer/indent tests went with the textarea editor. Before that: the Phase 7 tests (retries and their waits, Stop during a wait, a waiting retry keeping its id, an empty reply asked again with both attempts billed, picture refusals told apart from broken pictures and from requests without pictures, content parts, 1,200-message histories, reasoning passback only where asked, cached tokens, continuation and an empty continuation, only the last call of a cut-off reply held back, parallel reads in order, pruning with pictures and old thinking, the to-do tool, an address in the carried to-do list asking, the file finder sharing one walk), 14 jobs/sandbox tests, the Phase 6 security tests (bytes-level address classification including every hidden spelling of a private address, the connection's own lookup refusing a rebinding answer and a socket landing on this machine, a compressed page abandoned part way closing its connection, given vs made-up addresses in every mode, an echoed address never becoming given, an unreadable address asking, fragments counting for the browser, "Allow this site", the clipboard asking every time, untrusted MCP labels asking in Basic and being asked about in Plan, trust resetting when the program changes, the stdio environment allowlist, the widened secret-file list, automations running in their own folder and mode, the model's spec ticks checked against the revision it read), the Phase 5 spec/plan tests (slug safety with no truncation, CRLF task lists and fenced examples, a tick refused when the list changed since it was read, one unreadable document not hiding the folder's other specs, a task list with no checkbox called out, the four tools' read-only flags, Plan refusing a changing tool and an always-ask command with no prompt, `readonly`/`plan` → `plan`, `/init` under Plan) and the Phase 4 usage/cost + compaction tests (metrics normalization and nano-USD precision, frozen provider snapshots across tool rounds, partial usage kept when a later round fails, compaction boundaries/bounded prefixes, budget-aware automatic planning, task totals with prior compactions) (TTY, output ring/partial lines, input, process-group cleanup, limits, model job tools, sandbox rules, resolver isolation and outside-sandbox approval). The script lists files explicitly because `node --test` alone would also execute `test/fixtures/fake-mcp-server.cjs` (a stdio server) and hang.
 
@@ -386,6 +458,8 @@ Never commit it or write it into packaged files. Provider endpoint: discover tri
 8. **Session 3** — OAuth end to end (engine, verified 25-provider catalog, 5 methods, UI), 19 more validation endpoints (24 total), custom experts/skills UI, animated avatars, MCP (client, tool loop, IPC, UI, smoke), Workspace IDE redesign, smoke/test expansion, live click-through.
 9. **After session 3 → Phase 7 (2026-09-26 → 10-01)** — one-click sign-in, media, projects and folder-first tasks, modes, streaming and parallel tasks, review/undo, background jobs and sandbox, cost and compaction, Plan and specs, security hardening, reliability (§12).
 10. **Upgrade (2026-10-16, `upgrade/codex-claude`)** — code audit with 34 fixes, then subagents, main-process automations + MCP resources/prompts, Git flow/worktrees/sessions, CodeMirror 6 editor with inline review, slash commands/hooks/@-mentions (§12).
+11. **Releases (2026-10-27 → 10-31)** — betas 4–7: ad-hoc signing, no keychain (beta 5), Windows, Update now and CI (beta 6), the Windows first-install crash fixed with electron-builder 26.18 (beta 7), and CI checks that Windows Update now works end to end (§12).
+12. **Bug reports (2026-11-01 → 11-02, PR #13)** — Report a bug, `/bug` and a search entry, sent through the `relay/` Cloudflare Worker to Telegram. Merged, but off until the relay is deployed (§0).
 
 ---
 
@@ -393,7 +467,8 @@ Never commit it or write it into packaged files. Provider endpoint: discover tri
 
 - **One-click sign-in covers 14 connectors only.** GitHub, Google (Drive/Calendar/Gmail), Microsoft (OneDrive/Teams), Slack, HubSpot, Zoom, Discord, Shopify, Salesforce, Asana and Figma have no usable dynamic client registration (checked live 2026-09-26: Figma refuses it with 403, Asana offers it only on its legacy SSE endpoint, the rest have none). Making them one-click needs ScaleMax-owned app registrations with each provider (public client IDs where the provider supports PKCE without a secret; a small token-broker backend for providers that insist on a client secret). GitHub is covered through the GitHub CLI when `gh` is installed (see Connectors); without gh it could also go through ScaleMax's own device flow once the owner enables Device Flow on the ScaleMax OAuth app and approves shipping its client ID. Other CLIs were considered: none gives a token usable for Google Workspace, Microsoft 365, Slack, HubSpot, Zoom, Discord or Shopify APIs; cloud CLIs (aws, gcloud, az, sf) mint short-lived cloud tokens, which no ScaleMax feature uses yet.
 - **OAuth needs user app registrations** per provider (the Advanced path); a real sign-in has been completed for GitHub only (live token refresh not yet exercised). Several providers only document `localhost` redirects (Slack requires PKCE to be enabled first; Atlassian/Asana/Shopify loopback support is uncertain — see `redirectNote` in `lib/oauth-catalog.cjs`). OAuth `test()` uses the identity endpoint; for Slack/Linear/Shopify an identity field is required because they answer 200 on bad tokens.
-- **Everything from 2026-10-16 is unit-tested only** (§7): the smoke check, the Electron UI and live-model checks have not been run on `upgrade/codex-claude`.
+- **The 2026-10-16 features are not tested end to end.** That covers the editor, inline review, Git flow, worktrees, Rewind/Fork, slash commands, hooks, automations in main, and MCP resources/prompts. They are unit-tested and were clicked through with a stub model (§7). The smoke check only confirms that they exist, and no live-model run has covered them.
+- **Bug reports are off** until the relay is deployed and `REPORT_URL` is set (§0). The Worker's `fetch` handler and Durable Object (`relay/src/worker.mjs`) have no automated test, and its bundle has never been checked with `wrangler deploy --dry-run`.
 - **MCP**: no sampling or elicitation (tools, resources and prompts are in; per-call approval follows the permission modes; a server not ready within 5 s is left out of the reply instead of holding it up to ~90 s).
 - **Automation runs don't stream progress** to the window: a run started by main (including Run now) sends to nobody while it works, and its reply appears in its task when it ends (`automations:changed`).
 - **Connector fetch is GitHub-only.**
@@ -425,7 +500,7 @@ Never commit it or write it into packaged files. Provider endpoint: discover tri
 3. Native `<dialog>` paints in the top layer — `showToast()` re-parents the toast into any open dialog.
 4. `--sm-bg-*` are component-scoped; use `--sm-app-*` for shell surfaces.
 5. CSP blocks inline `style=` in HTML; CSSOM in JS is fine.
-6. The smoke check asserts exact bridge counts (16 provider, 7 media, 3 approvals, 10 workspace, 2 dialog, 15 connector, 10 mcp, 5 checkpoints, 6 jobs, 3 specs, 4 automations, 8 git, 5 worktrees, 1 sessions, 2 slash, 3 hooks, 1 mentions) — update `build/smoke-check.cjs` when adding bridge methods.
+6. The smoke check asserts exact bridge counts (16 provider, 7 media, 3 approvals, 10 workspace, 2 dialog, 15 connector, 11 mcp, 5 checkpoints, 6 jobs, 3 specs, 4 automations, 10 git, 5 worktrees, 1 sessions, 2 slash, 3 hooks, 1 mentions; `updates` and `report` aren't counted) — update `build/smoke-check.cjs` when adding bridge methods.
 7. `store:set` returns `true`/`false`; `persist()` falls back to localStorage on `false`.
 8. Renderer = ES modules, main = CommonJS; `package.json` has no `"type"` (Node prints a harmless module-type warning when tests import `src/*.js`).
 9. `sm-tokens.css` is generated.
@@ -489,6 +564,7 @@ Never commit it or write it into packaged files. Provider endpoint: discover tri
 67. **Playwright's `electronApp.close()` can hang** with this app (the window closes, the main process stays up with Playwright's inspector attached). Quit with `electronApp.evaluate(({ app }) => app.quit())` and wait for the process to exit; the app quits in ~0.3 s that way. Click-through driver used on 2026-10-16: `/private/tmp/sm-auto/clickthrough-driver.cjs` (stub model on 127.0.0.1:47200, control port 47123).
 68. **Status text uses the app's text tokens.** `--sm-app-text-danger`, `-success`, `-warning` and `-accent` (styles.css, both themes, 4.5:1 or more on the app's surfaces and tinted badges) are for text and small icons; the palette's 7–9 shades, `--sm-color-text-error-default` and `--sm-brand-primary` are fills and read at 2–3.7:1 as text (the error red is 2.0:1 in dark). Don't set colours inline from JS either: `renderAutomations` had `#888` / `#dc2626` that ignored dark mode.
 69. **The chat toolbar holds three controls** (Recent sessions, the Export menu with `#export-transcript-btn` / `#export-task-btn`, and `#delete-task-btn` as a trash icon) so it stays one row at the 900 px minimum; add new task actions to the Export menu or elsewhere, not as a fifth button.
+70. **On Node 20 and 22, `node:test` cancels a test that waits only on an unref'd timer.** This includes `AbortSignal.timeout` and unref'd retry waits. The event loop empties, and that test and the rest of its file show as `cancelled` ("Promise resolution is still pending but the event loop has already resolved"). Node 26 here doesn't show this, so CI (Node 22) can fail when local runs pass. Fix it in the test: keep a timer that holds the process open running until the wait ends (`test/bug-report.test.cjs`'s hanging fetch, and the oauth/provider/subagents files). Reproduce with `~/.nvm/versions/node/v20.20.2/bin/node --test <file>`.
 
 ---
 
@@ -681,15 +757,27 @@ The user asked for a Mac `.dmg`, a PC `.exe` and an Update now button for later 
    - The bot token, chat ID and address salt exist only as Worker secrets.
    - **A failure inside main** (for example the install ID can't be saved) shows "The report could not be sent." instead of the connection line, "The report wasn't sent. Check your connection and try again." The page never shows main's error text, which can hold a file path.
 2. **Off until the relay is deployed:** while `REPORT_URL` is empty, the card, `/bug` and the search entry don't show. The smoke run switches reports on with a stub in main, which also refuses messages containing "smoke-limit", and checks them as `bugReport`.
-3. **Still to do:**
-   - run the Worker bundle check on the VPS (`ssh cpu`), not on this Mac: `npx wrangler@4 deploy --dry-run` in `relay/` (no login needed). It hasn't been run: the VPS was unreachable on 2026-11-01. The CI smoke run is also the first run of `bugReport`;
-   - deploy the relay (`relay/README.md`);
-   - a PR sets `REPORT_URL`;
-   - in the packaged app, send one real report, then a 4th from the same install within 24 hours to see the limit message;
-   - the beta 8 release notes must say what a report sends: the message, the app's version and the system, nothing else;
-   - release 1.0.0-beta.8.
+3. **How it was built:**
+   - brainstormed into `docs/superpowers/specs/2026-11-01-bug-reports-design.md`, then planned in `docs/superpowers/plans/2026-11-01-bug-reports.md`;
+   - 7 tasks, each built and reviewed by Claude subagents;
+   - an Opus whole-branch review, then one round of fixes (IPv6 /64, secrets checked, the Durable Object call caught, JSON only, Cancel blocked mid-send, the text kept on reopen).
+   - **The owner chose:** the Cloudflare Worker relay; a report sends only the message, the version and the system; limits of 3 per install, 10 per network and 100 in total over 24 h; the card, `/bug` and search as the ways in; a failure inside main reads as "could not be sent"; `/bug` in the smoke check is sent with Enter.
+4. **Still to do:** see §0 → Next steps. The Worker bundle check (`npx wrangler@4 deploy --dry-run` in `relay/`, no login needed) hasn't been run.
+
+### 2026-11-02 → 11-23 — bug reports merged (PR #13); beta 7 copies on this Mac
+
+1. **PR #13** (`feat/bug-reports`, 15 commits) was opened on 2026-11-01 with Auto-fix on.
+   - **The first CI run failed** on both systems: 3 tests in `test/bug-report.test.cjs` were cancelled on Node 22 (§11, gotcha 70). The smoke check passed: 104/104 on macOS and 102/102 on Windows, including `bugReport`'s first run.
+   - **The fix (`8f3599f`):** the timeout test's stand-in fetch holds a timer until the abort, as a real request holds its socket. It was reproduced and checked on Node 20 and 26.
+   - **Then:** CI was green, and the PR was merged on 2026-11-02 as `ca4e7e7` (a merge commit; the branch was kept). CI on `main` is green.
+2. **Release question:** the owner asked about releasing both versions to the public.
+   - **The answer:** beta 7 is already public. A new release is worth making once bug reports are on (beta 8). Dropping the beta label needs signing and a real Windows PC test (§0).
+3. **Beta 7 copies:** on 2026-11-11 the `.dmg` and `Setup.exe` were downloaded from the release into `dist/`, and both match the release's sizes and SHA-256.
+4. **GitHub housekeeping:** the `telegram` repository (no stars, forks or watchers) was made private on 2026-11-11.
+5. **Not done:** the relay deployment (the owner's part, §0), so there's no `REPORT_URL` PR and no beta 8. The VPS was unreachable again on 2026-11-11.
 
 ### Suggested next session
 
-1. **Finish verifying this branch** (the editor, inline review, Commit…, worktrees, Rewind/Fork, sessions, slash menu, hooks, automations preference and MCP resources/prompts were clicked through on 2026-10-16 with a stub model): with a live key, a sandboxed command refused a commit in a task worktree, a subagent reply (explore + general), a custom `/command`, `@folder/` / `@https://` / `@job:`, MCP resources/prompts on a real server, an automation firing with the window closed. Extend the smoke check with end-to-end flows for these (it only probes their presence now).
+0. **First, §0 → Next steps:** deploy the relay, set `REPORT_URL`, test one real report, and release 1.0.0-beta.8. The items below are the older backlog.
+1. **Finish verifying the 2026-10-16 features** (the editor, inline review, Commit…, worktrees, Rewind/Fork, sessions, slash menu, hooks, automations preference and MCP resources/prompts were clicked through on 2026-10-16 with a stub model): with a live key, a sandboxed command refused a commit in a task worktree, a subagent reply (explore + general), a custom `/command`, `@folder/` / `@https://` / `@job:`, MCP resources/prompts on a real server, an automation firing with the window closed. Extend the smoke check with end-to-end flows for these (it only probes their presence now).
 2. Then the rest of Phase 8: xterm.js + node-pty for the terminal, ripgrep search, file create/rename/delete and a file watcher. Then Phases 11–13 (workflow depth, headless CLI, ship-readiness). Do not add screen/mouse/keyboard control until the user explicitly consents.
