@@ -141,11 +141,11 @@ test('A: the submodule set comes from the index too: with .gitmodules gone, the 
   // without memory too (a fresh session).
   fs.rmSync(path.join(root, '.gitmodules'));
   assert.deepEqual(gitlinks.submoduleSet(root, { memory: null }).paths, ['vendor/lib']);
-  // Never fewer than before in this session: what .gitmodules listed stays too.
-  assert.deepEqual(gitlinks.submoduleSet(root, { memory }).paths, ['vendor/lib', 'docs/theme']);
+  // Round 5: .gitmodules is taken as it is now; what the index listed is never fewer.
+  assert.deepEqual(gitlinks.submoduleSet(root, { memory }).paths, ['vendor/lib']);
   // Even when the index changes on this computer (the user removed the submodule).
   writeRepo(root, []);
-  assert.deepEqual(gitlinks.submoduleSet(root, { memory }).paths, ['vendor/lib', 'docs/theme']);
+  assert.deepEqual(gitlinks.submoduleSet(root, { memory }).paths, ['vendor/lib']);
   assert.deepEqual(gitlinks.submoduleSet(root, { memory }).trusted, ['vendor/lib']);
 });
 
@@ -154,16 +154,23 @@ test('A: nested submodules are followed through their own indexes (in .git/modul
   writeRepo(root, ['a']);
   fs.mkdirSync(path.join(root, 'a'));
   fs.writeFileSync(path.join(root, 'a', '.git'), 'gitdir: ../.git/modules/a\n');
-  fs.mkdirSync(path.join(root, '.git', 'modules', 'a'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.git', 'modules', 'a', 'index'), buildIndex([{ path: 'b', mode: GITLINK }]));
-  fs.mkdirSync(path.join(root, 'a', 'b', '.git'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'a', 'b', '.git', 'index'), buildIndex([{ path: 'c', mode: GITLINK }]));
-  fs.mkdirSync(path.join(root, 'a', 'b', 'c', '.git'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'a', 'b', 'c', '.git', 'index'), buildIndex([{ path: 'too-deep', mode: GITLINK }]));
+  const repo = (dir, links) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'config'), '[core]\n\tbare = false\n');
+    fs.writeFileSync(path.join(dir, 'index'), buildIndex(links.map((link) => ({ path: link, mode: GITLINK }))));
+  };
+  repo(path.join(root, '.git', 'modules', 'a'), ['b']);
+  repo(path.join(root, 'a', 'b', '.git'), ['c']);
+  repo(path.join(root, 'a', 'b', 'c', '.git'), []);
   const set = gitlinks.submoduleSet(root, { memory: null, depth: 3 });
   assert.deepEqual(set.paths, ['a', 'a/b', 'a/b/c']);
   assert.deepEqual(set.trusted, ['a', 'a/b', 'a/b/c'], 'reached only through indexes');
   assert.equal(set.error, null);
+  // Round 5 / 2: one level deeper is refused (the fallback), never left out.
+  repo(path.join(root, 'a', 'b', 'c', '.git'), ['too-deep']);
+  const deep = gitlinks.submoduleSet(root, { memory: null, depth: 3 });
+  assert.equal(deep.error.trusted, true);
+  assert.match(deep.error.reason, /nested more than 3 levels deep \(under a\/b\/c\)/);
   // A nested index that cannot be read, in the trusted part: the whole set cannot be told.
   fs.writeFileSync(path.join(root, '.git', 'modules', 'a', 'index'), buildIndex([], { version: 9 }));
   const broken = gitlinks.submoduleSet(root, { memory: null });
@@ -221,8 +228,11 @@ test('A (Linux sandbox): with .gitmodules removed, the index\'s gitlink still ge
   fs.rmSync(path.join(project, '.gitmodules'));
   const fresh = linuxPlan({ project, home, appData, submoduleMemory: gitlinks.createMemory() });
   assert.deepEqual(fresh.placeholders, [path.join(project, 'vendor')], 'the index alone keeps vendor/lib protected');
+  // Round 5: the index's gitlinks are never fewer in a session (the index changed on this
+  // computer); .gitmodules is taken as it is now.
+  writeRepo(project, []);
   const again = linuxPlan({ project, home, appData, submoduleMemory });
-  assert.deepEqual(again.placeholders, first.placeholders, 'never fewer in a session');
+  assert.deepEqual(again.placeholders, [path.join(project, 'vendor')], 'never fewer gitlinks in a session');
   for (const placeholder of again.placeholders) {
     const at = again.args.indexOf(placeholder);
     assert.deepEqual(again.args.slice(at - 1, at + 3), ['--tmpfs', placeholder, '--remount-ro', placeholder]);
@@ -238,4 +248,71 @@ test('A (Linux sandbox): with .gitmodules removed, the index\'s gitlink still ge
   // More than its cap: refused, not cut.
   writeRepo(project, Array.from({ length: sandbox.LINUX_SUBMODULES + 1 }, (_, i) => `m${String(i).padStart(3, '0')}`));
   assert.throws(() => linuxPlan({ project, home, appData, submoduleMemory: gitlinks.createMemory() }), { code: 'SANDBOX_SUBMODULES' });
+});
+
+// ---- round 5 ------------------------------------------------------------------------------------
+
+test('round 5 / 1: a refusal from too many .gitmodules entries clears as soon as they are removed (set and Linux sandbox)', (t) => {
+  const { home, project, appData } = linuxFixture(t);
+  writeRepo(project, ['vendor/lib']);
+  const memory = gitlinks.createMemory();
+  const many = Array.from({ length: 300 }, (_, i) => `[submodule "s${i}"]\n\tpath = s${i}\n`).join('');
+  fs.writeFileSync(path.join(project, '.gitmodules'), many);
+  assert.equal(gitlinks.submoduleSet(project, { memory, max: 64 }).error.trusted, false);
+  assert.throws(() => linuxPlan({ project, home, appData, submoduleMemory: memory }), { code: 'SANDBOX_SUBMODULES' });
+  fs.writeFileSync(path.join(project, '.gitmodules'), '[submodule "lib"]\n\tpath = vendor/lib\n');
+  assert.deepEqual(gitlinks.submoduleSet(project, { memory, max: 64 }), { paths: ['vendor/lib'], trusted: ['vendor/lib'], error: null });
+  assert.deepEqual(linuxPlan({ project, home, appData, submoduleMemory: memory }).placeholders, [path.join(project, 'vendor')], 'sandboxed commands run again');
+});
+
+test('round 5 / 3: a gitlink name that is not valid UTF-8 cannot be parsed (it would not be the real path)', () => {
+  const index = buildIndex([{ path: 'ok', mode: GITLINK }]);
+  // Replace the name "ok" by the bytes 0x6f 0xff (same length), and fix the checksum.
+  const at = index.indexOf(Buffer.from('ok\0'));
+  const body = Buffer.from(index.subarray(0, index.length - 20));
+  body[at + 1] = 0xff;
+  const bad = Buffer.concat([body, require('node:crypto').createHash('sha1').update(body).digest()]);
+  const result = gitlinks.parseIndex(bad);
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /not valid UTF-8/);
+  assert.deepEqual(gitlinks.parseIndex(buildIndex([{ path: 'vendor/libé', mode: GITLINK }])).gitlinks, ['vendor/libé'], 'valid UTF-8 is kept as it is');
+});
+
+test('round 5 / 4: the id size comes from the repository\'s extensions.objectformat; unknown fails closed', (t) => {
+  const root = temp(t);
+  writeRepo(root, ['vendor/lib'], { hash: 'sha256', skipHash: true });
+  assert.deepEqual(gitlinks.objectFormat(path.join(root, '.git')), { size: 32 });
+  assert.deepEqual(gitlinks.submoduleSet(root, { memory: null }).paths, ['vendor/lib']);
+  // An index whose checksum is all zeros parses either way; with the config saying SHA-1 the
+  // 32-byte entries do not fit, and nothing is guessed.
+  fs.writeFileSync(path.join(root, '.git', 'config'), '[core]\n\trepositoryformatversion = 0\n');
+  assert.equal(gitlinks.submoduleSet(root, { memory: null }).error.trusted, true);
+  fs.writeFileSync(path.join(root, '.git', 'config'), '[extensions] objectFormat = "SHA256" ; comment\n');
+  assert.deepEqual(gitlinks.objectFormat(path.join(root, '.git')), { size: 32 });
+  fs.writeFileSync(path.join(root, '.git', 'config'), '[extensions]\n\tobjectformat = blake3\n');
+  const unknown = gitlinks.submoduleSet(root, { memory: null });
+  assert.equal(unknown.error.trusted, true);
+  assert.match(unknown.error.reason, /object format "blake3"/);
+  fs.rmSync(path.join(root, '.git', 'config'));
+  assert.match(gitlinks.submoduleSet(root, { memory: null }).error.reason, /config cannot be read/);
+  // A worktree's object format is its commondir's.
+  const admin = path.join(root, 'main-git', 'worktrees', 'w');
+  fs.mkdirSync(admin, { recursive: true });
+  fs.writeFileSync(path.join(admin, 'commondir'), '../..\n');
+  fs.writeFileSync(path.join(root, 'main-git', 'config'), '[extensions]\n\tobjectformat = sha256\n');
+  assert.deepEqual(gitlinks.objectFormat(admin), { size: 32 });
+});
+
+test('round 5 / 5: a path only .gitmodules names is never read as a repository (its .git file is the command\'s)', (t) => {
+  const root = temp(t);
+  const elsewhere = temp(t, 'sm-gl-else-');
+  writeRepo(root, []);
+  // An index elsewhere on this computer that would add paths, and one that cannot be parsed.
+  fs.mkdirSync(path.join(elsewhere, 'g'));
+  fs.writeFileSync(path.join(elsewhere, 'g', 'config'), '');
+  fs.writeFileSync(path.join(elsewhere, 'g', 'index'), buildIndex([{ path: 'planted', mode: GITLINK }], { version: 9 }));
+  fs.writeFileSync(path.join(root, '.gitmodules'), '[submodule "x"]\n\tpath = x\n');
+  fs.mkdirSync(path.join(root, 'x'));
+  fs.writeFileSync(path.join(root, 'x', '.git'), `gitdir: ${path.join(elsewhere, 'g')}\n`);
+  assert.deepEqual(gitlinks.submoduleSet(root, { memory: null }), { paths: ['x'], trusted: [], error: null });
 });

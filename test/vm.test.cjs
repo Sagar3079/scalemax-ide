@@ -624,8 +624,24 @@ test('round 4 / A: never fewer submodule paths across two prepares in a session'
   writeRepo(root, []);
   await vm.prepare(root);
   const second = vm.commandLine('ls', { root });
-  assert.deepEqual(second.args.slice(7), ['vendor/lib', 'docs/theme'], 'what was seen before stays protected');
+  assert.deepEqual(second.args.slice(7), ['vendor/lib'], 'what the index listed before stays protected; .gitmodules is read as it is now');
   second.release(0);
+});
+
+test('round 5 / 1: too many .gitmodules entries refuse the VM command only until they are removed', async (t) => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = repoFolder(t, ['vendor/lib']);
+  fs.writeFileSync(path.join(root, '.gitmodules'), Array.from({ length: 70 }, (_, i) => `[submodule "s${i}"]\n\tpath = s${i}\n`).join(''));
+  const { vm } = machine();
+  assert.deepEqual(vm.route(root), { host: false });
+  await assert.rejects(vm.prepare(root), { code: 'VM_SUBMODULES', message: /fix it .* and the next command runs/ });
+  fs.writeFileSync(path.join(root, '.gitmodules'), '[submodule "lib"]\n\tpath = vendor/lib\n');
+  assert.deepEqual(vm.route(root), { host: false });
+  await vm.prepare(root);
+  const line = vm.commandLine('ls', { root });
+  assert.deepEqual(line.args.slice(7), ['vendor/lib'], 'commands run again');
+  line.release(0);
 });
 
 test('round 4 / A: an index that cannot be parsed takes the fallback: no machine, the card and the note say so', async (t) => {

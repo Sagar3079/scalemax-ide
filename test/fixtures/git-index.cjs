@@ -62,6 +62,8 @@ function buildIndex(entries, { version = 2, hash = 'sha1', extensions = [], skip
 function writeRepo(root, gitlinks = [], options = {}) {
   fs.mkdirSync(path.join(root, '.git'), { recursive: true });
   fs.writeFileSync(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  // The object format comes from the config (lib/gitlinks.cjs objectFormat).
+  fs.writeFileSync(path.join(root, '.git', 'config'), options.hash === 'sha256' ? '[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n' : '[core]\n\trepositoryformatversion = 0\n');
   const entries = [{ path: 'README.md' }, ...gitlinks.map((item) => ({ path: item, mode: GITLINK }))].sort((a, b) => (Buffer.compare(Buffer.from(a.path), Buffer.from(b.path))));
   fs.writeFileSync(path.join(root, '.git', 'index'), buildIndex(entries, options));
 }

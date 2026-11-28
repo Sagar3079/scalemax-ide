@@ -143,6 +143,10 @@ test('round 3 / 1: submodule paths come from .gitmodules on the host (nested too
   modules(path.join(root, 'b', 'deep', 'c'), 'd');
   modules(path.join(root, 'b', 'deep', 'c', 'd'), 'too-deep');
   assert.deepEqual(common.submoduleList(root).paths, ['vendor/lib', 'b', 'b/deep/c', 'b/deep/c/d'], `nested, ${common.SUBMODULE_DEPTH} deep at most; nothing outside`);
+  // Round 5 / 2: what is nested deeper is refused (only .gitmodules says so: the command), not left out.
+  assert.match(common.submoduleList(root).error.reason, /nested more than 3 levels deep/);
+  assert.equal(common.submoduleList(root).error.trusted, false);
+  fs.rmSync(path.join(root, 'b', 'deep', 'c', 'd', '.gitmodules'));
   assert.equal(common.submoduleList(root).error, null);
   const many = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-subs-many-'));
   t.after(() => fs.rmSync(many, { recursive: true, force: true }));
