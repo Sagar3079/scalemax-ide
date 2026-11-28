@@ -319,7 +319,8 @@ test('a finished, unseen task keeps its title in the row (its mark leads, the st
   app.renderTasks();
   const row = body.querySelectorAll('#tasks-list .task-item').find((node) => node.dataset.taskId === 't1');
   assert.ok(row.classes.has('has-state'));
-  assert.deepEqual(row.children.map((node) => node.className.split(' ')[0]), ['task-status', 'task-title', 'task-state-line']);
+  // The task's product prints after its title, before the state line.
+  assert.deepEqual(row.children.map((node) => node.className.split(' ')[0]), ['task-status', 'task-title', 'task-product-tag', 'task-state-line']);
   assert.equal(row.querySelector('.task-title').textContent, 'Add a GET /health endpoint');
 });
 
