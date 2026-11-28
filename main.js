@@ -396,8 +396,11 @@ function browserEnabled() {
     return true;
   }
 }
-/** Asks before a page's download is saved in its task's folder (a modal question over the browser). */
-function confirmBrowserDownload({ fileName, size, host, folderName }, parent) {
+/**
+ * Asks before a page's download is saved in its task's folder. The question is asynchronous: the
+ * download waits, paused, and every reply and channel keeps running meanwhile.
+ */
+async function confirmBrowserDownload({ fileName, size, host, folderName }, parent) {
   if (process.env.SCALEMAX_SMOKE === '1') return false;
   const megabytes = size > 0 ? ` (${size >= 1024 * 1024 ? `${(size / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(size / 1024))} KB`})` : '';
   const options = {
@@ -408,7 +411,8 @@ function confirmBrowserDownload({ fileName, size, host, folderName }, parent) {
     message: `Save ${fileName}${megabytes}${host ? ` from ${host}` : ''}?`,
     detail: `It goes into the task's folder "${folderName}". Open a downloaded file only if you trust the site it came from.`,
   };
-  return (parent ? dialog.showMessageBoxSync(parent, options) : dialog.showMessageBoxSync(options)) === 0;
+  const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  return answer?.response === 0;
 }
 let browserNotifyTimer = null;
 function notifyBrowser() {
@@ -420,13 +424,22 @@ function notifyBrowser() {
   browserNotifyTimer.unref?.();
 }
 const agentBrowser = createBrowser({
-  electron: { BaseWindow, WebContentsView, session: electronSession },
+  // `app`: the browser's own proxy is answered through the proxy-auth login event.
+  electron: { BaseWindow, WebContentsView, session: electronSession, app },
   icon: ICON_PATH,
   onChange: notifyBrowser,
   confirmDownload: confirmBrowserDownload,
 });
 function browserState() {
   return { enabled: browserEnabled(), ...agentBrowser.state() };
+}
+// A task the window deletes takes its browser tabs with it: the ids it last saved that are gone.
+let savedTaskIds = null;
+function closeDeletedTaskTabs(tasks) {
+  if (!Array.isArray(tasks)) return;
+  const ids = new Set(tasks.map((task) => (task && typeof task.id === 'string' ? task.id : '')).filter(Boolean));
+  if (savedTaskIds) agentBrowser.closeOwners([...savedTaskIds].filter((id) => !ids.has(id)).map((id) => `task:${id}`));
+  savedTaskIds = ids;
 }
 const BUILTIN_TOOLS = {
   workspace: workspaceTools, web: webTools, computer: computerTools,
@@ -1087,6 +1100,7 @@ ipcMain.handle('store:set', async (event, key, value) => {
     // window writes there is merged with that, never written over it (lib/automations.cjs).
     if (automations.merges(key)) automations.fromWindow(key, value);
     else stateStore.set(key, value);
+    if (key === 'tasks') closeDeletedTaskTabs(value);
     return true;
   } catch {
     return false;
