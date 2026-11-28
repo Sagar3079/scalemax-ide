@@ -8,7 +8,7 @@ const { PassThrough } = require('node:stream');
 const { EventEmitter } = require('node:events');
 const {
   runHeadless, encodeMessage, createLineReader, parseInputMessage, createReadOnlyStore, readOnlySecrets, createApprover,
-  guardAppData, createMessageWriter, createProcessIo,
+  guardAppData, createMessageWriter, createProcessIo, createStopDeadline,
 } = require('../lib/headless.cjs');
 const { parseHeadlessArgs } = require('../lib/headless-args.cjs');
 
@@ -568,4 +568,160 @@ test('the reader closing stdout mid-reply stops the run, and the run ends instea
   stdout.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
   assert.equal(await within(running, 4000), 1);
   assert.ok(lines.some((line) => line.includes('"assistant_delta"')));
+});
+
+// ---- Fix round 3: a slow reader, a lost reader, the stop deadline ----
+
+function fakeClock() {
+  let now = 0;
+  let next = 0;
+  const timers = new Map();
+  return {
+    setTimer(fn, ms) { next += 1; timers.set(next, { at: now + ms, fn, ms }); return next; },
+    clearTimer(handle) { timers.delete(handle); },
+    pending: () => [...timers.values()],
+    advance(ms) {
+      now += ms;
+      for (const [handle, timer] of [...timers]) {
+        if (timer.at <= now) { timers.delete(handle); timer.fn(); }
+      }
+    },
+  };
+}
+
+// A stdout that stops taking data (write returns false, as a full pipe does) once it has been
+// handed the first text delta, until the test lets it drain.
+function slowStdout() {
+  const stdout = new EventEmitter();
+  stdout.lines = [];
+  stdout.paused = false;
+  stdout.write = (text) => {
+    stdout.lines.push(text);
+    if (text.includes('"assistant_delta"')) stdout.paused = true;
+    return !stdout.paused;
+  };
+  stdout.messages = () => stdout.lines.join('').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  return stdout;
+}
+
+async function until(predicate, what) {
+  const started = Date.now();
+  while (!predicate()) {
+    if (Date.now() - started > 5000) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+function slowReaderRun(t) {
+  const clock = fakeClock();
+  const stdout = slowStdout();
+  const processIo = createProcessIo({ stdout, stderr: { write: () => true }, stdin: null });
+  const streamed = (_request, options) => {
+    options.onDelta?.({ type: 'text', text: 'Hi there' });
+    return textReply('Hi there', USAGE);
+  };
+  const h = setup(t, { replies: [streamed] });
+  const options = parseHeadlessArgs(['--headless', '-p', 'hello', '--cwd', h.project, '--output-format', 'stream-json']);
+  const running = runHeadless({ options, services: { ...h.services, setTimer: clock.setTimer, clearTimer: clock.clearTimer }, io: processIo.io });
+  return { clock, stdout, running };
+}
+
+test('a reader that pauses 12 s after the last turn and then reads gets the whole result, and the run exits 0', async (t) => {
+  const { clock, stdout, running } = slowReaderRun(t);
+  await until(() => clock.pending().some((timer) => timer.ms === 60_000), 'the final wait for the reader');
+  assert.ok(!stdout.messages().some((message) => message.type === 'result'), 'the result waits in the writer');
+  clock.advance(12_000);
+  stdout.paused = false;
+  stdout.emit('drain');
+  assert.equal(await within(running, 4000), 0);
+  const result = stdout.messages().find((message) => message.type === 'result');
+  assert.equal(result.text, 'Hi there');
+  assert.equal(result.subtype, 'success');
+});
+
+test('a reader that never reads again: after the idle period the result is handed to stdout and the run exits 1', async (t) => {
+  const { clock, stdout, running } = slowReaderRun(t);
+  await until(() => clock.pending().some((timer) => timer.ms === 60_000), 'the final wait for the reader');
+  clock.advance(59_000);
+  assert.equal(await within(running, 50), 'timed out');
+  clock.advance(1_000);
+  assert.equal(await within(running, 4000), 1);
+  // Handed over before the exit (stdout buffers what it was given).
+  assert.ok(stdout.messages().some((message) => message.type === 'result'));
+});
+
+test('progress restarts the idle wait: a reader that takes a little every 50 s is never given up on', async () => {
+  const clock = fakeClock();
+  const lines = [];
+  let resume = null;
+  const writer = createMessageWriter({ write: (text) => { lines.push(text); return false; }, onDrain: (callback) => { resume = callback; } });
+  for (const turn of [1, 2, 3]) writer.send({ type: 'result', turn, text: String(turn) });
+  let outcome = null;
+  const flushing = writer.flush({ idleMs: 60_000, setTimer: clock.setTimer, clearTimer: clock.clearTimer }).then((value) => { outcome = value; });
+  for (let index = 0; index < 2; index += 1) {
+    clock.advance(50_000);
+    resume();
+  }
+  clock.advance(50_000);
+  assert.equal(outcome, null);
+  resume();
+  await flushing;
+  assert.equal(outcome, true);
+  assert.equal(lines.length, 3);
+});
+
+test('stdout closing (not only an error) mid-reply stops the run and ends it', async (t) => {
+  const stdout = new EventEmitter();
+  let closed = false;
+  stdout.write = () => !closed;
+  const processIo = createProcessIo({ stdout, stderr: { write: () => true }, stdin: new PassThrough() });
+  let arrived = null;
+  const textArrived = new Promise((resolve) => { arrived = resolve; });
+  const hang = (_request, options) => {
+    options.onDelta?.({ type: 'text', text: 'Working' });
+    arrived();
+    return new Promise(() => {});
+  };
+  const h = setup(t, { replies: [hang] });
+  const options = parseHeadlessArgs(['--headless', '-p', 'x', '--cwd', h.project, '--output-format', 'stream-json', '--input-format', 'stream-json']);
+  const running = runHeadless({ options, services: h.services, io: processIo.io });
+  await textArrived;
+  closed = true;
+  stdout.emit('close');
+  assert.equal(await within(running, 4000), 1);
+});
+
+test('the stop deadline ends the commands first, then exits, once', () => {
+  const clock = fakeClock();
+  const calls = [];
+  const arm = createStopDeadline({ forceStop: () => calls.push('forceStop'), exit: (code) => calls.push(`exit ${code}`), ms: 15_000, setTimer: clock.setTimer });
+  arm();
+  arm();
+  clock.advance(14_999);
+  assert.deepEqual(calls, []);
+  clock.advance(1);
+  assert.deepEqual(calls, ['forceStop', 'exit 1']);
+});
+
+test('what the stop deadline runs ends the background jobs and the reply\'s commands', async (t) => {
+  let stopped = 0;
+  const jobs = { stopAll: () => { stopped += 1; }, list: () => [], get: () => null, cursors: new Map() };
+  const stdout = new EventEmitter();
+  stdout.write = () => true;
+  const processIo = createProcessIo({ stdout, stderr: { write: () => true }, stdin: new PassThrough() });
+  let arrived = null;
+  const textArrived = new Promise((resolve) => { arrived = resolve; });
+  const hang = (_request, options) => {
+    options.onDelta?.({ type: 'text', text: 'Working' });
+    arrived();
+    return new Promise(() => {});
+  };
+  const h = setup(t, { replies: [hang] });
+  const options = parseHeadlessArgs(['--headless', '-p', 'x', '--cwd', h.project, '--output-format', 'stream-json', '--input-format', 'stream-json']);
+  const running = runHeadless({ options, services: { ...h.services, jobs }, io: processIo.io });
+  await textArrived;
+  processIo.forceStop();
+  assert.equal(stopped, 1, 'jobs.stopAll ran while the reply was still running');
+  processIo.stop();
+  assert.equal(await within(running, 4000), 1);
 });
