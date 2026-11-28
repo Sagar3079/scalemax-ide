@@ -483,6 +483,29 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
    * Background commands the model started (lib/jobs.cjs): list them, read their output from a
    * character offset, type into them, stop them. onChanged hears the list when it changes.
    */
+  /**
+   * Linux: what a sandboxed command may have made that runs code outside the sandbox
+   * (lib/sandbox-guard.cjs): list it, trust it, set it aside, search a folder again or trust it as
+   * it is. onChanged hears the list.
+   */
+  sandboxGuard: {
+    list: () => ipcRenderer.invoke('sandboxGuard:list'),
+    /** @param {{root: string, path: string}} input */
+    trust: (input) => ipcRenderer.invoke('sandboxGuard:trust', input),
+    /** @param {{root: string, path: string}} input */
+    setAside: (input) => ipcRenderer.invoke('sandboxGuard:setAside', input),
+    /** @param {{root: string}} input  a folder listed as not fully checked */
+    searchAgain: (input) => ipcRenderer.invoke('sandboxGuard:searchAgain', input),
+    /** @param {{root: string}} input  a folder listed as not fully checked, or without its record */
+    trustFolder: (input) => ipcRenderer.invoke('sandboxGuard:trustFolder', input),
+    onChanged: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event, list) => callback(list);
+      ipcRenderer.on('sandboxGuard:changed', listener);
+      return () => ipcRenderer.removeListener('sandboxGuard:changed', listener);
+    }
+  },
+
   jobs: {
     /** @returns {Promise<{ok: boolean, data?: {sandboxAvailable: boolean, policy: object}}>} */
     info: () => ipcRenderer.invoke('jobs:info'),

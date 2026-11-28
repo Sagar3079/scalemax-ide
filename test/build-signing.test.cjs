@@ -47,6 +47,18 @@ test('pull-request builds and other systems stay ad hoc, as electron-builder wou
   assert.equal(signingPlan(env, { platform: 'linux', target: 'mac' }).mac, 'ad-hoc');
 });
 
+test('a Linux build reads no signing variable and passes no signing option', () => {
+  const env = { CSC_LINK: 'base64-p12', ...NOTARY, ...AZURE, WIN_CSC_LINK: 'win.p12' };
+  for (const platform of ['linux', 'darwin']) {
+    const plan = signingPlan(env, { platform, target: 'linux' });
+    assert.deepEqual(plan.args, []);
+    assert.equal(plan.mac, 'ad-hoc');
+    assert.equal(plan.win, 'unsigned');
+  }
+  // A partly set Developer ID or Azure set does not stop a Linux build.
+  assert.doesNotThrow(() => signingPlan({ CSC_LINK: 'base64-p12', AZURE_TENANT_ID: 'x' }, { platform: 'linux', target: 'linux' }));
+});
+
 test('Windows signs with Azure Trusted Signing, else a certificate file, else not at all', () => {
   const azure = signingPlan(AZURE, WIN);
   assert.equal(azure.win, 'azure');

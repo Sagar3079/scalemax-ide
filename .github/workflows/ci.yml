@@ -1,7 +1,13 @@
-# Tests and builds ScaleMax IDE on macOS and Windows.
+# Tests and builds ScaleMax IDE on macOS, Windows and Linux.
 # - Every push to main, pull request and manual run: unit tests and the end-to-end smoke check on
-#   both systems, then the macOS .dmg/.zip and the Windows installer .exe, kept as run artifacts.
-#   The Windows installer is installed silently and the installed app is started once.
+#   all three systems, then the macOS .dmg/.zip, the Windows installer .exe and the Linux AppImage
+#   and .deb (x64 and arm64), kept as run artifacts. The Windows installer is installed silently
+#   and the installed app is started once; so is the packaged Linux app (x64).
+# - Linux runs with bubblewrap installed, so the sandbox's live tests run there. Ubuntu 24.04's
+#   AppArmor blocks the unprivileged user namespaces bubblewrap and Electron's own sandbox need:
+#   the Linux jobs allow them first. Electron gets a display from xvfb-run.
+# - Signing (docs/signing.md): the macOS build gets the Developer ID and notarization secrets and
+#   the Windows build its signing secrets, never on pull requests; the Linux build gets none.
 # - A tag v*: the same, then the files are attached to that version's GitHub release (a draft
 #   pre-release is made when there is none yet, to be written up and published by hand).
 name: CI
@@ -26,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -35,6 +41,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Linux sandbox and display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap xvfb
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          bwrap --version
+          bwrap --die-with-parent --unshare-pid --unshare-ipc --unshare-net --ro-bind / / --dev /dev --proc /proc true
       - run: npm ci
       - name: Download the Electron runtime
         # Electron 42+ has no postinstall download; the smoke check needs the runtime.
@@ -43,8 +59,11 @@ jobs:
         run: node --test --test-reporter=spec "test/*.test.cjs" "test/*.test.mjs"
       - name: Smoke check (the real app)
         # Runs after failing unit tests too, so both results show.
-        if: success() || failure()
+        if: (success() || failure()) && runner.os != 'Linux'
         run: node build/ci-smoke.cjs
+      - name: Smoke check (the real app, Linux)
+        if: (success() || failure()) && runner.os == 'Linux'
+        run: xvfb-run -a node build/ci-smoke.cjs
 
   build:
     name: Build (${{ matrix.os }})
@@ -56,6 +75,8 @@ jobs:
             target: --mac
           - os: windows-latest
             target: --win
+          - os: ubuntu-latest
+            target: --linux
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -66,6 +87,14 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Linux display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - run: npm ci
       - name: Build
         run: node build/build.cjs ${{ matrix.target }}
@@ -117,6 +146,17 @@ jobs:
       - name: Start the macOS app
         if: runner.os == 'macOS'
         run: node build/ci-launch.cjs "dist/mac-arm64/ScaleMax IDE.app/Contents/MacOS/ScaleMax IDE"
+      - name: Check and start the Linux app
+        if: runner.os == 'Linux'
+        run: |
+          ls -l dist
+          # The names lib/updates.cjs looks for (x64 is x86_64 in an AppImage's name).
+          version=$(node -p "require('./package.json').version")
+          for file in "ScaleMax-IDE-$version-x86_64.AppImage" "ScaleMax-IDE-$version-arm64.AppImage" "ScaleMax-IDE-$version-amd64.deb" "ScaleMax-IDE-$version-arm64.deb"; do
+            test -f "dist/$file" || { echo "::error::dist/$file is missing"; exit 1; }
+          done
+          dpkg-deb --field "dist/ScaleMax-IDE-$version-amd64.deb" Package Version Depends
+          xvfb-run -a node build/ci-launch.cjs dist/linux-unpacked/scalemax-ide
       - uses: actions/upload-artifact@v4
         with:
           name: scalemax-ide-${{ runner.os }}
@@ -124,6 +164,8 @@ jobs:
             dist/*.dmg
             dist/*.zip
             dist/*.exe
+            dist/*.AppImage
+            dist/*.deb
           if-no-files-found: error
           retention-days: 14
 

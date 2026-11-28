@@ -30,8 +30,12 @@ const state = {
   selected: '',
   opener: null,
   timer: null,
-  // The sandbox exists here (macOS); unknown until main says.
+  // The sandbox exists here (macOS, Linux with bubblewrap); unknown until main says.
   sandboxAvailable: null,
+  // Why it does not (main's words, e.g. how to install bubblewrap), or ''.
+  sandboxReason: '',
+  // Why sandboxed commands get no network here (a Linux desktop without pasta), or ''.
+  networkReason: '',
 };
 // The output of the selected job: complete lines in `stable`, the line being written in `tail`,
 // read again from `cursor` (the start of that line).
@@ -346,11 +350,23 @@ export function renderCommandSettings(app = state.app) {
   }
   const network = $('#sandbox-network-toggle');
   if (network) {
-    network.setAttribute('aria-checked', String(settings.sandboxNetwork !== false));
-    network.disabled = !available || !on;
+    network.setAttribute('aria-checked', String(settings.sandboxNetwork !== false && !state.networkReason));
+    network.disabled = !available || !on || Boolean(state.networkReason);
+  }
+  // On Linux network off is a network of the command's own: only its own localhost.
+  const networkDesc = $('#sandbox-network-desc');
+  if (networkDesc) {
+    if (!networkDesc.dataset.text) networkDesc.dataset.text = networkDesc.textContent;
+    const linux = globalThis.window?.scalemaxAPI?.getPlatform?.() === 'linux';
+    networkDesc.textContent = state.networkReason
+      || (linux ? 'Off: sandboxed commands get no network at all, and each reaches only its own localhost: a dev server and its tests work in one command, not across commands, and installs and downloads fail.' : networkDesc.dataset.text);
   }
   const note = $('#sandbox-unavailable');
-  if (note) note.hidden = available || state.sandboxAvailable === null;
+  if (note) {
+    note.hidden = available || state.sandboxAvailable === null;
+    if (!note.dataset.text) note.dataset.text = note.textContent;
+    note.textContent = state.sandboxReason ? `${state.sandboxReason} Without it ScaleMax asks before every command the model runs, whatever the permission mode.` : note.dataset.text;
+  }
 }
 
 export function bindJobsUi(app) {
@@ -366,6 +382,8 @@ export function bindJobsUi(app) {
   void refreshList();
   void Promise.resolve(api.info?.()).then((result) => {
     state.sandboxAvailable = Boolean(result?.ok && result.data?.sandboxAvailable === true);
+    state.sandboxReason = !state.sandboxAvailable && typeof result?.data?.sandboxReason === 'string' ? result.data.sandboxReason.slice(0, 600) : '';
+    state.networkReason = state.sandboxAvailable && typeof result?.data?.networkReason === 'string' ? result.data.networkReason.slice(0, 600) : '';
     renderCommandSettings(app);
   }).catch(() => {
     state.sandboxAvailable = false;

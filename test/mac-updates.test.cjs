@@ -50,12 +50,14 @@ function request(url, { method = 'GET', host, rawPath } = {}) {
   });
 }
 
-test('the update path: installer on Windows, in place on a signed Mac, the .dmg otherwise', () => {
+test('the update path: installer on Windows, in place on a signed Mac, the AppImage saved on Linux, the .dmg otherwise', () => {
   assert.equal(installMethod({ platform: 'win32' }), 'installer');
   assert.equal(installMethod({ platform: 'win32', signed: true }), 'installer');
   assert.equal(installMethod({ platform: 'darwin', signed: true }), 'in-place');
   assert.equal(installMethod({ platform: 'darwin', signed: false }), 'open');
   assert.equal(installMethod({ platform: 'darwin' }), 'open');
+  assert.equal(installMethod({ platform: 'linux' }), 'save');
+  assert.equal(installMethod({ platform: 'linux', signed: true }), 'save', 'Squirrel.Mac is never used off a Mac');
   assert.equal(assetName('1.2.3', { platform: 'darwin', arch: 'x64', inPlace: true }), 'ScaleMax-IDE-1.2.3-x64-mac.zip');
 });
 

@@ -4,6 +4,7 @@
   "description": "ScaleMax IDE — your AI-powered development workspace",
   "main": "main.js",
   "author": "ScaleMax",
+  "homepage": "https://github.com/Sagar3079/scalemax-ide",
   "license": "MIT",
   "scripts": {
     "prestart": "node build/electron-runtime.cjs --check",
@@ -14,7 +15,8 @@
     "test": "node --test test/*.test.cjs test/*.test.mjs",
     "build": "node build/build.cjs --mac",
     "build:dir": "node build/build.cjs --mac --dir",
-    "build:win": "node build/build.cjs --win"
+    "build:win": "node build/build.cjs --win",
+    "build:linux": "node build/build.cjs --linux"
   },
   "devDependencies": {
     "electron": "^45.5.0",
@@ -56,6 +58,35 @@
       ],
       "icon": "assets/icons/icon.png",
       "artifactName": "ScaleMax-IDE-${version}-${arch}-win.${ext}"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "assets/icons/icon.png",
+      "category": "Development",
+      "executableName": "scalemax-ide",
+      "synopsis": "AI-powered development workspace",
+      "maintainer": "ScaleMax",
+      "artifactName": "ScaleMax-IDE-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "recommends": [
+        "bubblewrap"
+      ]
     },
     "nsis": {
       "oneClick": true,

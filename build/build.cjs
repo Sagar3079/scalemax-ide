@@ -1,7 +1,8 @@
 'use strict';
-// npm run build (macOS .dmg and .zip), build:win (Windows installer .exe) and build:dir:
-// electron-builder with the build number taken from the commit count. On macOS it is
-// CFBundleVersion (About shows it); on Windows the fourth part of the file version (1.0.0.87).
+// npm run build (macOS .dmg and .zip), build:win (Windows installer .exe), build:linux (AppImage
+// and .deb for x64 and arm64) and build:dir: electron-builder with the build number taken from
+// the commit count. On macOS it is CFBundleVersion (About shows it); on Windows the fourth part of
+// the file version (1.0.0.87); on Linux the AppImage's X-AppImage-Version.
 // A script rather than "$(git …)" in package.json, which only a Unix shell understands.
 //
 // Signing (docs/signing.md) is chosen from the environment, never from files in the repository:
@@ -13,9 +14,10 @@
 //     ad-hoc one from before (build.mac.identity null, build/after-pack.cjs signs it ad hoc).
 //   - Windows: Azure Trusted Signing when all its variables are set, else a certificate file
 //     (WIN_CSC_LINK), else unsigned.
+//   - Linux: never signed; no signing variable is read and no signing option is passed.
 // Only variable names are printed, never their values.
 //
-//   node build/build.cjs --mac | --win [more electron-builder options]
+//   node build/build.cjs --mac | --win | --linux [more electron-builder options]
 const { execFileSync, spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -59,7 +61,8 @@ function isPullRequest(env) {
 /**
  * How this build signs, from the environment alone (a pure function: no files, no processes).
  * Returns { mac: 'developer-id' | 'ad-hoc', win: 'azure' | 'certificate' | 'unsigned',
- * args: electron-builder options, notes: lines to print (names only) }. Throws when a set of
+ * args: electron-builder options, notes: lines to print (names only) }. For target 'linux' it
+ * reads nothing and returns no options (the AppImage and .deb are not signed). Throws when a set of
  * variables is only partly there, so a release is never quietly built half signed.
  */
 function signingPlan(env = process.env, { platform = process.platform, target = 'mac' } = {}) {
@@ -109,6 +112,8 @@ function signingPlan(env = process.env, { platform = process.platform, target = 
       notes.push('Windows: unsigned (no Azure Trusted Signing or certificate variables).');
     }
   }
+
+  if (target === 'linux') notes.push('Linux: AppImage and .deb, not signed.');
   return { mac, win, args, notes };
 }
 
@@ -133,7 +138,7 @@ function writeNotaryKey(contents, keyId) {
 
 if (require.main === module) {
   const args = process.argv.slice(2);
-  const target = args.includes('--win') ? 'win' : 'mac';
+  const target = args.includes('--win') ? 'win' : args.includes('--linux') ? 'linux' : 'mac';
   let plan;
   try {
     plan = signingPlan(process.env, { target });

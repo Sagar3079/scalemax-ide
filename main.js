@@ -21,6 +21,7 @@ const { createProgressForwarder } = require('./lib/progress.cjs');
 const { createCheckpoints, validId: validCheckpointId } = require('./lib/checkpoints.cjs');
 const { createJobManager } = require('./lib/jobs.cjs');
 const sandbox = require('./lib/sandbox.cjs');
+const { guard: sandboxGuard } = require('./lib/sandbox-guard.cjs');
 const { platformEnvironment } = require('./lib/commands.cjs');
 const { createWorkspaceTools, combineToolSources } = require('./lib/workspace-tools.cjs');
 const { createWebTools } = require('./lib/web-tools.cjs');
@@ -408,17 +409,21 @@ const jobs = createJobManager({
   onUpdate: notifyJobs,
 });
 /**
- * How the model's commands run (Preferences > Commands): in the macOS sandbox unless it is off
- * or missing, with or without network. The sandbox also keeps commands out of ScaleMax's data.
+ * How the model's commands run (Preferences > Commands): in the sandbox (Seatbelt on macOS,
+ * bubblewrap on Linux) unless it is off or missing, with or without network. The sandbox also
+ * keeps commands out of ScaleMax's data.
  */
 function commandPolicy() {
   let settings = {};
   try { settings = stateStore.get('settings') || {}; } catch { /* defaults */ }
   return {
-    // False on a computer without the sandbox (Windows): there every command asks first.
+    // False on a computer without the sandbox (Windows, Linux without a working bwrap): there
+    // every command asks first.
     available: sandbox.available(),
     sandbox: sandbox.available() && settings.sandbox !== false,
-    network: settings.sandboxNetwork !== false,
+    // Off where sandboxed commands cannot have it safely (a Linux desktop whose abstract sockets
+    // would come along, without pasta): there a command that needs it leaves the sandbox and asks.
+    network: settings.sandboxNetwork !== false && sandbox.status().network.available,
     appData: app.getPath('userData'),
   };
 }
@@ -1119,6 +1124,9 @@ const updater = createUpdater({
   current: app.getVersion(),
   dir: path.join(app.getPath('userData'), 'updates'),
   openPath: (file) => shell.openPath(file),
+  // Linux: the AppImage is saved in Downloads and shown there.
+  downloadsDir: () => app.getPath('downloads'),
+  showItem: (file) => shell.showItemInFolder(file),
   spawnImpl: spawn,
   quit: () => app.quit(),
   signed: MAC_SIGNED,
@@ -1942,7 +1950,10 @@ function jobId(input) {
   return id;
 }
 const jobChannels = {
-  'jobs:info': () => ({ sandboxAvailable: sandbox.available(), policy: { ...commandPolicy(), appData: undefined } }),
+  'jobs:info': () => {
+    const found = sandbox.status();
+    return { sandboxAvailable: found.available, sandboxReason: found.reason, networkReason: found.network.available ? '' : found.network.reason, policy: { ...commandPolicy(), appData: undefined } };
+  },
   'jobs:list': () => jobs.list(),
   'jobs:output': (_event, input) => {
     const from = Number.isSafeInteger(input?.from) && input.from >= 0 ? input.from : 0;
@@ -1957,6 +1968,53 @@ const jobChannels = {
 for (const [channel, run] of Object.entries(jobChannels)) {
   ipcMain.handle(channel, wrap(run, JOBS_FALLBACK));
 }
+
+// Linux: what a sandboxed command may have made that runs code outside the sandbox
+// (lib/sandbox-guard.cjs). The window lists it at once; the user trusts it or sets it aside.
+sandboxGuard.setStore(path.join(app.getPath('userData'), 'sandbox-placeholders.json'));
+sandboxGuard.setAppData(app.getPath('userData'));
+// Active only while the bubblewrap sandbox is in use (available and switched on).
+sandboxGuard.setInUse(() => process.platform === 'linux' && commandPolicy().sandbox);
+sandboxGuard.onChange((list) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('sandboxGuard:changed', list);
+});
+const GUARD_FALLBACK = { code: 'GUARD_ERROR', message: 'That could not be done.' };
+const guardPath = (input) => {
+  const root = typeof input?.root === 'string' ? input.root : '';
+  const file = typeof input?.path === 'string' ? input.path : '';
+  // Only what the guard itself listed.
+  if (!sandboxGuard.view().some((item) => item.root === root && item.path === file)) throw Object.assign(new Error('That is no longer listed.'), { code: 'GUARD_UNKNOWN' });
+  return { root, file };
+};
+const guardFolder = (input, kinds) => {
+  const root = typeof input?.root === 'string' ? input.root : '';
+  if (!sandboxGuard.view().some((item) => item.root === root && item.path === root && kinds.includes(item.kind))) throw Object.assign(new Error('That is no longer listed.'), { code: 'GUARD_UNKNOWN' });
+  return root;
+};
+const guardChannels = {
+  'sandboxGuard:list': () => sandboxGuard.view(),
+  'sandboxGuard:trust': (_event, input) => {
+    const { root, file } = guardPath(input);
+    sandboxGuard.trust(root, file);
+    return sandboxGuard.view();
+  },
+  'sandboxGuard:setAside': (_event, input) => {
+    const { root, file } = guardPath(input);
+    const renamed = sandboxGuard.setAside(root, file);
+    return { renamed, list: sandboxGuard.view() };
+  },
+  // A folder that could not be checked, or whose record was lost: only one the guard listed.
+  'sandboxGuard:searchAgain': (_event, input) => sandboxGuard.searchAgain(guardFolder(input, ['incomplete'])),
+  'sandboxGuard:trustFolder': (_event, input) => sandboxGuard.trustFolder(guardFolder(input, ['incomplete', 'decide'])),
+};
+for (const [channel, run] of Object.entries(guardChannels)) {
+  ipcMain.handle(channel, wrap(run, GUARD_FALLBACK));
+}
+app.whenReady().then(() => {
+  // Placeholders a crash left, and private /tmp folders no command used for a week.
+  sandboxGuard.cleanPlaceholders();
+  void sandboxGuard.cleanTemps().catch(() => {});
+}).catch(() => {});
 
 // ---------------------------------------------------------------------------
 // Specs IPC (lib/specs.cjs): the window lists the specs of the open folder, reads their three

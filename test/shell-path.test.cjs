@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { applyShellPath, readShellPath, readShellEnvironment, mergePaths, DARWIN_FALLBACK, DEFAULT_LANG } = require('../lib/shell-path.cjs');
 // PATH lists here are joined with ":" (path.delimiter); Windows joins them with ";" and never reads a
@@ -96,4 +97,18 @@ test('the real login shell answers with absolute folders', { skip: process.platf
   if (value === null) return; // no usable login shell on this machine
   assert.ok(value.split(':').every((entry) => entry.startsWith('/')));
   assert.ok(value.split(':').includes('/usr/bin'));
+});
+
+test('on Linux the login shell is asked too, with bash as the fallback and the usual folders after', async () => {
+  const { linuxFallback, loginShell } = require('../lib/shell-path.cjs');
+  assert.deepEqual(linuxFallback('/home/me'), ['/home/me/.local/bin', '/usr/local/bin', '/snap/bin']);
+  assert.deepEqual(linuxFallback(''), ['/usr/local/bin', '/snap/bin']);
+  assert.ok(path.isAbsolute(loginShell('linux')));
+  const env = { PATH: '/usr/bin:/bin' };
+  await applyShellPath({ env, platform: 'linux', home: '/home/me', read: async () => ({ PATH: '/home/me/.nvm/versions/node/v22/bin:/usr/bin' }) });
+  assert.equal(env.PATH, '/home/me/.nvm/versions/node/v22/bin:/usr/bin:/bin:/home/me/.local/bin:/usr/local/bin:/snap/bin');
+  const failed = { PATH: '/usr/bin' };
+  await applyShellPath({ env: failed, platform: 'linux', home: '/home/me', read: async () => null });
+  assert.equal(failed.PATH, '/usr/bin:/home/me/.local/bin:/usr/local/bin:/snap/bin');
+  assert.equal(failed.LANG, undefined);
 });

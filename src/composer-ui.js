@@ -10,8 +10,8 @@ import {
   modeInfo, modeSummary, normalizeMode, storedTaskMode, isTaskModeFixed,
 } from './domain.mjs';
 
-// Where a file is shown: the Finder on a Mac, File Explorer on Windows.
-const FILE_MANAGER = globalThis.window?.scalemaxAPI?.getPlatform?.() === 'win32' ? 'File Explorer' : 'the Finder';
+// Where a file is shown: the Finder on a Mac, File Explorer on Windows, Files on Linux.
+const FILE_MANAGER = { win32: 'File Explorer', linux: 'Files' }[globalThis.window?.scalemaxAPI?.getPlatform?.()] || 'the Finder';
 const $ = (selector) => document.querySelector(selector);
 const PERMISSION_LABELS = { plan: 'Plan', manual: 'Manual', basic: 'Basic', bypass: 'Bypass all' };
 // What each permission means, in plain words, for the chip's tooltip and description.

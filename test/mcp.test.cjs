@@ -2,7 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createMcpManager, McpError } = require('../lib/mcp.cjs');
@@ -444,12 +446,14 @@ test('passes the merged environment and extends PATH on macOS only', { skip: pro
   assert.equal(options.windowsHide, true);
   assert.equal(options.cwd, null);
 
+  // A folder that exists on the computer running the test (/private/tmp is macOS's).
+  const workingFolder = fs.realpathSync.native(os.tmpdir());
   const linux = makeManager({ env: { PATH: '/usr/bin:/bin' }, platform: 'linux' });
   t.after(() => linux.mcp.closeAll());
-  linux.mcp.save(stdioInput({ cwd: '/private/tmp' }));
+  linux.mcp.save(stdioInput({ cwd: workingFolder }));
   await linux.mcp.test({ id: 'fake' });
   assert.equal(linux.spawnCalls[0].options.env.PATH, '/usr/bin:/bin');
-  assert.equal(linux.spawnCalls[0].options.cwd, '/private/tmp');
+  assert.equal(linux.spawnCalls[0].options.cwd, workingFolder);
 });
 
 test('a crashing server fails cleanly with a redacted stderr excerpt', async (t) => {
