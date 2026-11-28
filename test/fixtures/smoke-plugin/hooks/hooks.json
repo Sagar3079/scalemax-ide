@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "echo smoke-plugin-hook-said" }] }
+    ]
+  }
+}
