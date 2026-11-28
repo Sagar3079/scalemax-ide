@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { sizeText, vmStatus, stateText, controls } from '../src/vm-ui.js';
+import { sizeText, vmStatus, stateText, controls, needed } from '../src/vm-ui.js';
 
 test('download sizes read as MB or GB', () => {
   assert.equal(sizeText(641 * 1024 * 1024), '641 MB');
@@ -49,4 +49,21 @@ test('Preferences > Cowork has the switch, the status line and the buttons, labe
   assert.match(html, /<script type="module" src="vm-ui.js"><\/script>/);
   const source = readFileSync(new URL('../src/vm-ui.js', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /innerHTML|\.style\./);
+});
+
+test('item 8: the first Cowork command asks once, and the set-up does not ask again', async () => {
+  let setups = 0;
+  globalThis.window = { scalemaxAPI: { vm: { setup: async () => { setups += 1; return { ok: true, data: { state: 'running', ready: true } }; }, status: async () => ({ ok: false }) } } };
+  try {
+    let asked = 0;
+    await needed({ state: 'not-set-up', ready: false, available: { ok: true } }, { ask: async () => { asked += 1; return true; } });
+    assert.equal(asked, 1);
+    assert.equal(setups, 1);
+    let declined = 0;
+    await needed({ state: 'not-set-up', ready: false, available: { ok: true } }, { ask: async () => { declined += 1; return false; } });
+    assert.equal(declined, 1);
+    assert.equal(setups, 1, 'Not now sets nothing up');
+  } finally {
+    delete globalThis.window;
+  }
 });

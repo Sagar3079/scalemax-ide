@@ -92,7 +92,7 @@ export function controls(status, busy = false) {
   };
 }
 
-const $ = (selector) => document.querySelector(selector);
+const $ = (selector) => (typeof document === 'undefined' ? null : document.querySelector(selector));
 
 function setText(text) {
   const node = $('#vm-state');
@@ -164,10 +164,10 @@ async function confirmSetup(returnFocus) {
   });
 }
 
-async function setup(event) {
+async function setup(event, { confirmed = false, ask = confirmSetup } = {}) {
   const api = bridge();
   if (!api || state.busy) return;
-  if (!state.status?.ready && !(await confirmSetup(event?.currentTarget || null))) return;
+  if (!confirmed && !state.status?.ready && !(await ask(event?.currentTarget || null))) return;
   // Long: the window keeps working; progress arrives through vm:changed meanwhile.
   state.status = state.status ? { ...state.status, state: state.status.ready ? 'starting' : 'downloading', error: '' } : state.status;
   render();
@@ -211,16 +211,15 @@ async function refresh() {
 }
 
 // The first Cowork command found the switch on and no machine: offer it once.
-async function needed(value) {
+export async function needed(value, { ask = confirmSetup } = {}) {
   const next = vmStatus(value);
   if (next) {
     state.status = next;
     render();
   }
   if (state.busy || state.status?.state === 'downloading' || state.status?.available?.ok === false) return;
-  if (await confirmSetup(null)) {
-    await setup(null);
-  }
+  // Asked once: the set-up itself does not ask again.
+  if (await ask(null)) await setup(null, { confirmed: true, ask });
 }
 
 export function bindVmUi() {

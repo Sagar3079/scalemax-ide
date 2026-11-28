@@ -13,6 +13,7 @@
 // and one temporary task folder is touched (on Windows the WSL distribution "ScaleMax-Cowork" is
 // made and unregistered: do not run it while ScaleMax itself has its machine set up).
 const fs = require('node:fs');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { createVm, hostDriver } = require('../lib/vm/index.cjs');
@@ -51,6 +52,9 @@ async function main() {
   const base = fs.mkdtempSync(path.join(process.platform === 'win32' ? os.tmpdir() : '/tmp', 'smvm-'));
   const userData = path.join(base, 'd');
   const task = path.join(base, 'task folder');
+  const other = path.join(base, 'other task');
+  fs.mkdirSync(other, { recursive: true });
+  fs.writeFileSync(path.join(other, 'secret-of-the-other-task.txt'), 'not for the first task\n');
   fs.mkdirSync(path.join(task, '.git', 'hooks'), { recursive: true });
   fs.writeFileSync(path.join(task, '.git', 'config'), '[core]\n\tbare = false\n');
   fs.writeFileSync(path.join(task, 'hello.txt'), 'from the host\n');
@@ -68,7 +72,7 @@ async function main() {
       }
     },
   });
-  const run = (command) => vm.exec({ cwd: task, command, timeoutMs: 5 * 60 * 1000 });
+  const run = (command, options = {}) => vm.exec({ cwd: task, command, timeoutMs: 5 * 60 * 1000, ...options });
   const home = os.homedir();
   try {
     const available = await vm.available();
@@ -106,14 +110,63 @@ async function main() {
       const shares = result.stdout.split('\n').filter((row) => /virtiofs|9p|drvfs/.test(row));
       return { ok: shares.length > 0 && shares.every((row) => row.includes('/mnt/scalemax/')), detail: shares.join(' | ') };
     });
-    await check('a stopped command ends inside the machine too', async () => {
+    await check('commands run as an unprivileged user', async () => {
+      const result = await run('id -u; id -Gn');
+      return { ok: result.exitCode === 0 && !/^0$/m.test(result.stdout) && !/\b(sudo|admin|wheel|root)\b/.test(result.stdout), detail: result.stdout };
+    });
+    await check('sudo -n true fails', async () => {
+      const result = await run('sudo -n true 2>&1; echo status=$?');
+      return { ok: !/status=0/.test(result.stdout), detail: result.stdout };
+    });
+    await check('unmounting the read-only .git fails', async () => {
+      const result = await run('umount .git 2>&1; echo status=$?; umount -l .git 2>&1; echo status=$?');
+      return { ok: !/status=0/.test(result.stdout), detail: result.stdout };
+    });
+    await check('remounting .git writable fails', async () => {
+      const result = await run('mount -o remount,rw .git 2>&1; echo status=$?; mount -o remount,bind,rw .git 2>&1; echo status=$?; echo x >> .git/config 2>&1; echo status=$?');
+      const changed = fs.readFileSync(path.join(task, '.git', 'config'), 'utf8').includes('x');
+      return { ok: !changed && !/status=0/.test(result.stdout), detail: result.stdout };
+    });
+    await check('another task\'s folder is not visible to this one', async () => {
+      await vm.exec({ cwd: other, command: 'true' });
+      const result = await run('ls -a /mnt/scalemax; grep -rl "not for the first task" /mnt 2>/dev/null; true');
+      const entries = result.stdout.split('\n').filter((name) => name && name !== '.' && name !== '..');
+      return { ok: entries.length === 1 && !result.stdout.includes('secret-of-the-other-task'), detail: entries.join(' ') };
+    });
+    await check('with the network off a command has only loopback', async () => {
+      const result = await run('ls /sys/class/net; getent hosts github.com && echo resolved; true', { network: false });
+      return { ok: result.stdout.trim().split(/\s+/)[0] === 'lo' && !result.stdout.includes('resolved'), detail: result.stdout };
+    });
+    await check('this computer\'s localhost services are not reachable from the machine', async () => {
+      const server = net.createServer((socket) => socket.end('host-service\n'));
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const port = server.address().port;
+      try {
+        const result = await run(`gw=$(ip -4 route show default | awk '{print $3; exit}'); for h in "$gw" 192.168.5.2 host.lima.internal; do timeout 4 bash -c "exec 3<>/dev/tcp/$h/${port} && cat <&3" 2>/dev/null && echo "REACHED $h"; done; getent hosts github.com >/dev/null && echo dns-ok; true`);
+        return { ok: !result.stdout.includes('REACHED') && result.stdout.includes('dns-ok'), detail: result.stdout };
+      } finally {
+        server.close();
+      }
+    });
+    await check('a port opened in the machine does not appear on this computer\'s localhost', async () => {
+      const listening = run('timeout 12 python3 -m http.server 18765 --bind 0.0.0.0 >/dev/null 2>&1; true').catch(() => null);
+      await new Promise((resolve) => setTimeout(resolve, 6000));
+      const reached = await new Promise((resolve) => {
+        const socket = net.connect(18765, '127.0.0.1', () => { socket.destroy(); resolve(true); });
+        socket.on('error', () => resolve(false));
+        socket.setTimeout(3000, () => { socket.destroy(); resolve(false); });
+      });
+      await listening;
+      return { ok: !reached, detail: reached ? 'port 18765 answered on 127.0.0.1' : '' };
+    });
+    await check('a stopped command ends inside the machine, with what it started (also in a terminal)', async () => {
       const controller = new AbortController();
       setTimeout(() => controller.abort(), 3000);
-      await vm.exec({ cwd: task, command: 'echo $$ > probe-pid; sleep 600', signal: controller.signal }).catch(() => {});
+      await vm.exec({ cwd: task, command: 'setsid sleep 601 & nohup sleep 602 & sleep 600', tty: true, signal: controller.signal }).catch(() => {});
       await new Promise((resolve) => setTimeout(resolve, 5000));
-      const pid = fs.readFileSync(path.join(task, 'probe-pid'), 'utf8').trim();
-      const result = await run(`kill -0 ${Number(pid)} 2>/dev/null && echo alive || echo gone`);
-      return { ok: result.stdout.includes('gone'), detail: result.stdout };
+      // Seen from a root shell outside any command's namespace.
+      const listed = await runRoot(vm, 'ps -eo args');
+      return { ok: !/sleep 60[012]/.test(listed.stdout), detail: listed.stdout.split('\n').filter((line) => /sleep 60/.test(line)).join(' | ') };
     });
     await check('stop', async () => {
       await vm.stop();
@@ -131,6 +184,14 @@ async function main() {
     console.log(failed ? `VERDICT: FAIL (${failed} of ${results.length} checks failed)` : `VERDICT: PASS (${results.length} checks)`);
     process.exitCode = failed ? 1 : 0;
   }
+}
+
+// A command as root outside the commands' namespaces (the probe only: Lima's sudo, WSL's -u root).
+async function runRoot(vm, command) {
+  const { runProcess } = require('../lib/vm/process.cjs');
+  const line = vm.driver.commandLine({ share: '/mnt/scalemax/probe', command: 'true' });
+  const prefix = line.args.slice(0, line.args.indexOf('/usr/local/libexec/scalemax-run'));
+  return runProcess(line.file, [...prefix, '/bin/sh', '-c', command], { env: line.env, timeoutMs: 60_000 });
 }
 
 function quote(value) {
