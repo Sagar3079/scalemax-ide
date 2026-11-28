@@ -874,7 +874,9 @@ function googleSummary(request) {
   switch (request.toolName) {
     case 'gmail_send': {
       const to = ['to', 'cc', 'bcc'].flatMap((key) => googlePeople(args, key));
-      return `The model wants to send an email from your Gmail${to.length ? ` to ${cutText(to.join(', '), 300)}` : ''}${subject ? ` with the subject "${cutText(subject, 200)}"` : ''}. A sent email cannot be taken back, so ScaleMax asks about every one, whatever the permission mode. Check the recipients and the text below.`;
+      const count = to.length ? ` to ${to.length} recipient${to.length === 1 ? '' : 's'}` : '';
+      const listed = request.details ? ' Every recipient and the subject are listed below, in full.' : '';
+      return `The model wants to send an email from your Gmail${count}${subject && !request.details ? ` with the subject "${cutText(subject, 200)}"` : ''}. A sent email cannot be taken back, so ScaleMax asks about every one, whatever the permission mode.${listed} Check the recipients and the text below.`;
     }
     case 'gmail_draft': return 'The model wants to save an email as a draft in your Gmail. Nothing is sent; you can review and send the draft from Gmail yourself.';
     case 'drive_upload': return 'The model wants to upload a file of the task folder to your Google Drive.';
@@ -883,7 +885,8 @@ function googleSummary(request) {
       const guests = googlePeople(args, 'attendees');
       const action = request.toolName === 'calendar_create' ? 'create an event on' : 'change an event on';
       if (!request.reason) return `The model wants to ${action} your Google Calendar.`;
-      return `The model wants to ${action} your Google Calendar${guests.length ? ` with the guests ${cutText(guests.join(', '), 300)}` : ''}. Google emails the guests about it, so ScaleMax asks about this every time, whatever the permission mode.`;
+      const listed = request.details ? ' Every guest is listed below, in full.' : '';
+      return `The model wants to ${action} your Google Calendar${guests.length ? ` with ${guests.length} guest${guests.length === 1 ? '' : 's'}` : ''}. Google emails the guests about it, so ScaleMax asks about this every time, whatever the permission mode.${listed}`;
     }
     default: return 'The model wants to read your Gmail, Google Drive or Google Calendar. What it reads goes to the model marked as untrusted data.';
   }
@@ -1265,6 +1268,12 @@ function renderApproval(request) {
   const outside = ['unsandboxed', 'unsandboxed-input', 'no-sandbox'].includes(request.reason);
   setText('#approval-title', approvalTitle(request));
   setText('#approval-summary', approvalSummary(request));
+  const details = $('#approval-details');
+  if (details) {
+    details.textContent = request.details || '';
+    details.hidden = !request.details;
+    details.scrollTop = 0;
+  }
   const preview = approvalPreview(request);
   renderApprovalPreview(preview);
   // The raw arguments stay one click away, except when the preview already is them.
@@ -1383,6 +1392,8 @@ export function bindApprovals(app) {
       toolName: String(request.toolName || 'tool'),
       readOnly: request.readOnly === true,
       arguments: String(request.arguments || '{}'),
+      // Shown whole above the preview: every recipient and the subject of a mail, the guests of an event.
+      details: typeof request.details === 'string' ? request.details.slice(0, 8192) : '',
       folderName: shownFolderName(app, request),
       // Why it always asks ('unsandboxed', 'egress', or another reason main gives), and how a command runs.
       reason: typeof request.reason === 'string' && request.reason

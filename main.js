@@ -320,6 +320,8 @@ function requestToolApproval(request, { signal } = {}) {
       // The server labels the tool read-only, but the user has not chosen to trust its labels.
       ...(request.claimsReadOnly === true ? { claimsReadOnly: true } : {}),
       arguments: request.arguments,
+      // Text the tool wants shown whole (every recipient of a mail); the tool keeps it short.
+      ...(typeof request.details === 'string' && request.details ? { details: request.details.slice(0, 8192) } : {}),
       // Why this call always asks, whatever the permission mode ('unsandboxed': a command that
       // leaves the sandbox; 'egress': an address the model made up, with its host).
       ...(typeof request.reason === 'string' && request.reason ? { reason: request.reason } : {}),

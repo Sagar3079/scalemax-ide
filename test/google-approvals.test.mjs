@@ -10,7 +10,7 @@ test('a Gmail send prompt names the recipients and the subject', () => {
   const request = google('gmail_send', { to: ['cfo@example.com'], cc: 'ops@example.com', subject: 'Quarterly numbers', body: 'Hi' }, { reason: 'required' });
   assert.equal(approvalTitle(request), 'Send an email to cfo@example.com?');
   const summary = approvalSummary(request);
-  assert.match(summary, /send an email from your Gmail to cfo@example\.com, ops@example\.com with the subject "Quarterly numbers"/);
+  assert.match(summary, /send an email from your Gmail to 2 recipients with the subject "Quarterly numbers"/);
   assert.match(summary, /asks about every one, whatever the permission mode/);
 });
 
@@ -18,13 +18,16 @@ test('a prompt cut at 4 KB still shows recipients and subject (main puts them fi
   const raw = `{\n  "to": [\n    "anna@example.com",\n    "bob@example.com"\n  ],\n  "subject": "Plan",\n  "body": "${'x'.repeat(4000)}\n[truncated]`;
   const request = { kind: 'google', serverId: 'Google', serverName: 'Google', toolName: 'gmail_send', reason: 'required', arguments: raw };
   assert.equal(approvalTitle(request), 'Send an email to anna@example.com, bob@example.com?');
-  assert.match(approvalSummary(request), /to anna@example\.com, bob@example\.com with the subject "Plan"/);
+  assert.match(approvalSummary(request), /to 2 recipients with the subject "Plan"/);
+  // With main's uncut list, the summary points at it instead of quoting a cut version.
+  const listed = approvalSummary({ ...request, details: 'To: anna@example.com, bob@example.com\nSubject: Plan' });
+  assert.match(listed, /Every recipient and the subject are listed below, in full\./);
 });
 
 test('calendar prompts say when Google will email the guests', () => {
   const invite = google('calendar_create', { summary: 'Sync', attendees: ['bob@example.com'], start: '2026-12-01T10:00:00Z', end: '2026-12-01T10:30:00Z' }, { reason: 'required' });
   assert.equal(approvalTitle(invite), 'Create the event "Sync"?');
-  assert.match(approvalSummary(invite), /with the guests bob@example\.com\. Google emails the guests about it, so ScaleMax asks about this every time/);
+  assert.match(approvalSummary(invite), /with 1 guest\. Google emails the guests about it, so ScaleMax asks about this every time/);
   const solo = google('calendar_create', { summary: 'Focus', start: '2026-12-01', end: '2026-12-02' });
   assert.equal(approvalSummary(solo), 'The model wants to create an event on your Google Calendar.');
   assert.equal(approvalTitle(google('calendar_update', { event_id: 'e1' })), 'Change a calendar event?');
