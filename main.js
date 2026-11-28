@@ -31,6 +31,9 @@ const { hostedClients } = require('./lib/hosted-oauth.cjs');
 const { normalizeMode, modeFamilies, modeInstructions, modeMaxRounds, planInstructions } = require('./lib/modes.cjs');
 const { createSpecStore, createSpecTools, DOCS: SPEC_DOCS } = require('./lib/specs.cjs');
 const { createTodoTools, todoLines } = require('./lib/todo-tools.cjs');
+const { createDocumentTools } = require('./lib/document-tools.cjs');
+const { createPdfRenderer } = require('./lib/documents/pdf-window.cjs');
+const { createUtilityRunner } = require('./lib/documents/isolate.cjs');
 const { createFileFinder } = require('./lib/file-find.cjs');
 const { collectNames, restoreNames, modelNames } = require('./lib/reply-names.cjs');
 const { createProjectNotes, prepareChatRequest } = require('./lib/project-notes.cjs');
@@ -297,6 +300,7 @@ function mcpServerName(serverId) {
   if (serverId === computerTools.SERVER_ID) return 'Computer';
   if (serverId === googleTools.SERVER_ID) return 'Google';
   if (serverId === BROWSER_SERVER_ID) return 'ScaleMax Browser';
+  if (serverId === documentTools.SERVER_ID) return 'Documents';
   try {
     return mcp.list().find((server) => server.id === serverId)?.name || serverId;
   } catch {
@@ -504,10 +508,23 @@ function closeDeletedTaskTabs(tasks) {
   if (savedTaskIds) agentBrowser.closeOwners([...savedTaskIds].filter((id) => !ids.has(id)).map((id) => `task:${id}`));
   savedTaskIds = ids;
 }
+// Documents (lib/document-tools.cjs): PDFs are printed in a hidden window without scripts or
+// network (lib/documents/pdf-window.cjs), made on the first PDF.
+const renderPdf = createPdfRenderer({ BrowserWindow, session: electronSession });
+// Files the app did not write are parsed in a utility process of their own, with a heap limit
+// and a time limit (lib/documents/isolate.cjs), never in this process.
+const runParse = createUtilityRunner({
+  utilityProcess: require('electron').utilityProcess,
+  // Its whole size (heap and buffers), so a file that unpacks to gigabytes is stopped too:
+  // Electron's process list, else the operating system by pid; unknown stops the parse.
+  processMemory: require('./lib/documents/process-memory.cjs').createProcessMemory({ getAppMetrics: () => app.getAppMetrics() }),
+});
+const documentTools = createDocumentTools({ getWorkspace: () => getWorkspace(), renderPdf, runParse });
 const BUILTIN_TOOLS = {
   workspace: workspaceTools, web: webTools, computer: computerTools,
   skills: skillsLib.createSkillTools(), google: googleTools,
   browser: createBrowserTools({ browser: agentBrowser, owner: 'window', enabled: browserEnabled }),
+  documents: documentTools,
 };
 const builtinsFor = (mode) => modeFamilies(mode).map((family) => BUILTIN_TOOLS[family]).filter(Boolean);
 // The ScaleMax API replaces the word "kiro" in reply text with the model's name, which turned a
@@ -816,6 +833,8 @@ async function openChatSession(input) {
     // Specs are project files, so they are recorded with the reply's changes like any other edit.
     specs: createSpecTools({ getWorkspace: getSession, onChange }),
     todos,
+    // Documents are recorded with the reply's changes too (as binary files).
+    documents: createDocumentTools({ getWorkspace: getSession, onChange, renderPdf, runParse }),
     // Subagents work through this reply's tools (see "--- Subagents ---" above).
     agents: subagents,
     skills,
