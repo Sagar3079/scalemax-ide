@@ -1548,6 +1548,8 @@ async function folderCommands(roots) {
 
 /** The hooks that may run for a folder: its approved own, the user's, and approved plugin hooks. */
 async function activeHooksFor(scopes) {
+  // A plugin whose files changed since its approvals loses them, and its servers, first.
+  await verifyPlugins();
   let fromPlugins = [];
   try { fromPlugins = await plugins.activeHooks(); } catch { fromPlugins = []; }
   return [...hookApprovals.active(scopes), ...fromPlugins];
@@ -1838,6 +1840,21 @@ function removePluginServers(ids) {
     try { mcp.remove({ id }); } catch { /* already gone */ }
   }
 }
+/** Adds a plugin's MCP servers under an approval (`hash`, checked again by lib/plugins.cjs). */
+async function addPluginServers(name, hash) {
+  const servers = await plugins.mcpServersFor(name, hash);
+  // Added again (never twice): what an earlier confirmation added goes first.
+  removePluginServers(plugins.mcpIds(name));
+  const ids = [];
+  try {
+    for (const server of servers) ids.push(mcp.save(server).id);
+  } catch (error) {
+    removePluginServers(ids);
+    throw error;
+  }
+  plugins.recordMcp(name, hash, ids);
+  return ids.length;
+}
 const pluginChannels = {
   'plugins:list': () => plugins.list(),
   // { type: 'folder' } opens a folder picker here in main; { type: 'git', url } clones;
@@ -1861,30 +1878,31 @@ const pluginChannels = {
     removePluginServers(result.removedMcpIds);
     return { removed: true };
   },
-  'plugins:set-enabled': (_event, input) => plugins.setEnabled(input?.name, input?.enabled === true),
+  // Off stops and removes the plugin's servers; on adds them again while their approval holds.
+  'plugins:set-enabled': async (_event, input) => {
+    const result = await plugins.setEnabled(input?.name, input?.enabled === true);
+    removePluginServers(result.removedMcpIds);
+    if (result.restoreMcpHash) await addPluginServers(result.name, result.restoreMcpHash);
+    return { name: result.name, enabled: result.enabled };
+  },
   // { name, hash } allows the plugin's hooks exactly as shown; { name, revoke: true } takes it back.
   'plugins:approve-hooks': (_event, input) => plugins.approveHooks(input?.name, input?.revoke === true ? null : input?.hash),
   // { name, hash }: the window showed the servers' commands and the user confirmed them.
-  'plugins:add-mcp': async (_event, input) => {
-    const servers = await plugins.mcpServersFor(input?.name, input?.hash);
-    // Added again (never twice): what an earlier confirmation added goes first.
-    removePluginServers(plugins.mcpIds(input.name));
-    const ids = [];
-    try {
-      for (const server of servers) ids.push(mcp.save(server).id);
-    } catch (error) {
-      removePluginServers(ids);
-      throw error;
-    }
-    plugins.recordMcp(input.name, input.hash, ids);
-    return { added: ids.length };
-  },
+  'plugins:add-mcp': async (_event, input) => ({ added: await addPluginServers(input?.name, input?.hash) }),
   'plugins:marketplace-add': (_event, input) => plugins.addMarketplace(input),
   'plugins:marketplace-remove': (_event, input) => plugins.removeMarketplace(input?.id),
   'plugins:marketplace-browse': (_event, input) => plugins.browse({ refresh: input?.refresh === true }),
 };
 for (const [channel, run] of Object.entries(skillChannels)) ipcMain.handle(channel, wrap(run, SKILLS_FALLBACK));
 for (const [channel, run] of Object.entries(pluginChannels)) ipcMain.handle(channel, wrap(run, PLUGINS_FALLBACK));
+/** Drops plugin approvals that no longer match the plugins' files, and the servers they covered. */
+async function verifyPlugins() {
+  try {
+    removePluginServers((await plugins.verify()).removedMcpIds);
+  } catch (error) {
+    console.error('[ScaleMax] Plugins could not be checked:', error?.code || 'error');
+  }
+}
 ipcMain.handle('mention:resolve', wrap((_event, input) => resolveMention(input), MENTION_FALLBACK));
 
 // ---------------------------------------------------------------------------
@@ -2074,7 +2092,8 @@ const MCP_WARM_DELAY_MS = 3_000;
 app.whenReady().then(() => {
   setTimeout(() => {
     // The smoke check starts its own servers when it needs them.
-    if (!quitting && process.env.SCALEMAX_SMOKE !== '1') mcp.warm();
+    // Plugin servers whose files changed since they were approved are removed before any starts.
+    if (!quitting && process.env.SCALEMAX_SMOKE !== '1') void verifyPlugins().then(() => { if (!quitting) mcp.warm(); });
   }, MCP_WARM_DELAY_MS).unref?.();
 }).catch(() => {});
 
