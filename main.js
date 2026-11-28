@@ -30,6 +30,7 @@ const { createSpecStore, createSpecTools, DOCS: SPEC_DOCS } = require('./lib/spe
 const { createTodoTools, todoLines } = require('./lib/todo-tools.cjs');
 const { createDocumentTools } = require('./lib/document-tools.cjs');
 const { createPdfRenderer } = require('./lib/documents/pdf-window.cjs');
+const { createUtilityRunner } = require('./lib/documents/isolate.cjs');
 const { createFileFinder } = require('./lib/file-find.cjs');
 const { collectNames, restoreNames, modelNames } = require('./lib/reply-names.cjs');
 const { createProjectNotes, prepareChatRequest } = require('./lib/project-notes.cjs');
@@ -393,7 +394,10 @@ const skillsLib = require('./lib/skills.cjs');
 // Documents (lib/document-tools.cjs): PDFs are printed in a hidden window without scripts or
 // network (lib/documents/pdf-window.cjs), made on the first PDF.
 const renderPdf = createPdfRenderer({ BrowserWindow, session: electronSession });
-const documentTools = createDocumentTools({ getWorkspace: () => getWorkspace(), renderPdf });
+// Files the app did not write are parsed in a utility process of their own, with a heap limit
+// and a time limit (lib/documents/isolate.cjs), never in this process.
+const runParse = createUtilityRunner({ utilityProcess: require('electron').utilityProcess });
+const documentTools = createDocumentTools({ getWorkspace: () => getWorkspace(), renderPdf, runParse });
 const BUILTIN_TOOLS = { workspace: workspaceTools, web: webTools, computer: computerTools, skills: skillsLib.createSkillTools(), documents: documentTools };
 const builtinsFor = (mode) => modeFamilies(mode).map((family) => BUILTIN_TOOLS[family]).filter(Boolean);
 // The ScaleMax API replaces the word "kiro" in reply text with the model's name, which turned a
@@ -684,7 +688,7 @@ async function openChatSession(input) {
     specs: createSpecTools({ getWorkspace: getSession, onChange }),
     todos,
     // Documents are recorded with the reply's changes too (as binary files).
-    documents: createDocumentTools({ getWorkspace: getSession, onChange, renderPdf }),
+    documents: createDocumentTools({ getWorkspace: getSession, onChange, renderPdf, runParse }),
     // Subagents work through this reply's tools (see "--- Subagents ---" above).
     agents: subagents,
     skills,
