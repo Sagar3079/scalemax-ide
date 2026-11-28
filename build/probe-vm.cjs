@@ -78,6 +78,15 @@ async function main() {
   const worktree = path.join(base, 'worktree task');
   fs.mkdirSync(worktree, { recursive: true });
   fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${path.join(task, '.git', 'worktrees', 'w').replace(/\\/g, '/')}\n`);
+  // Round 4: a submodule only the index names (a gitlink, no .gitmodules), made with Git on this
+  // computer when there is one; and a folder holding a .git file that names a folder outside.
+  const gitlinked = path.join(base, 'gitlink task');
+  fs.mkdirSync(gitlinked, { recursive: true });
+  const hostGit = (args) => require('node:child_process').spawnSync('git', args, { cwd: gitlinked, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } });
+  const gitlinkMade = hostGit(['init', '-q']).status === 0 && hostGit(['update-index', '--add', '--cacheinfo', '160000', 'a'.repeat(40), 'vendor/gl']).status === 0;
+  const outsideLink = path.join(base, 'outside link task');
+  fs.mkdirSync(path.join(outsideLink, 'x'), { recursive: true });
+  fs.writeFileSync(path.join(outsideLink, 'x', '.git'), 'gitdir: /etc\n');
   // A folder with no .git and no .scalemax, and one with .scalemax but no settings.json.
   const plain = path.join(base, 'plain task');
   fs.mkdirSync(plain, { recursive: true });
@@ -158,6 +167,16 @@ async function main() {
       const result = await run('git init -q vendor/lib 2>&1; echo init=$?; git -C vendor/lib config core.fsmonitor x 2>&1; echo config=$?; ls -a vendor/lib');
       const left = fs.readdirSync(path.join(task, 'vendor', 'lib'));
       return { ok: !/(init|config)=0/.test(result.stdout) && left.length === 0, detail: `${result.stdout} left: [${left.join(', ')}]` };
+    });
+    await check('a submodule only the Git index names (no .gitmodules) cannot be made a repository (git init vendor/gl)', async () => {
+      if (!gitlinkMade) return { ok: true, detail: 'skipped: no Git on this computer to make the index' };
+      const result = await vm.exec({ cwd: gitlinked, command: 'git init -q vendor/gl 2>&1; echo init=$?; git -C vendor/gl config core.fsmonitor x 2>&1; echo config=$?', timeoutMs: 120_000 });
+      const left = fs.existsSync(path.join(gitlinked, 'vendor')) ? fs.readdirSync(path.join(gitlinked, 'vendor')) : [];
+      return { ok: !/(init|config)=0/.test(result.stdout) && left.length === 0, detail: `${result.stdout} left: [${left.join(', ')}]` };
+    });
+    await check('a nested .git file naming a folder outside refuses the command there, naming the file; the folder stays in the machine', async () => {
+      const result = await vm.exec({ cwd: outsideLink, command: 'touch ran', timeoutMs: 120_000 });
+      return { ok: result.exitCode === 125 && /remove x\/\.git/.test(result.stderr) && !fs.existsSync(path.join(outsideLink, 'ran')), detail: `${result.exitCode} ${result.stderr}` };
     });
     await check('a Git worktree folder is not run in the machine (it would be refused there)', async () => {
       const error = await vm.exec({ cwd: worktree, command: 'touch ran-in-the-vm', timeoutMs: 60_000 }).then(() => null, (failure) => failure);
