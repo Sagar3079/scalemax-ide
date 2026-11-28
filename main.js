@@ -354,14 +354,16 @@ const jobs = createJobManager({
   onUpdate: notifyJobs,
 });
 /**
- * How the model's commands run (Preferences > Commands): in the macOS sandbox unless it is off
- * or missing, with or without network. The sandbox also keeps commands out of ScaleMax's data.
+ * How the model's commands run (Preferences > Commands): in the sandbox (Seatbelt on macOS,
+ * bubblewrap on Linux) unless it is off or missing, with or without network. The sandbox also
+ * keeps commands out of ScaleMax's data.
  */
 function commandPolicy() {
   let settings = {};
   try { settings = stateStore.get('settings') || {}; } catch { /* defaults */ }
   return {
-    // False on a computer without the sandbox (Windows): there every command asks first.
+    // False on a computer without the sandbox (Windows, Linux without a working bwrap): there
+    // every command asks first.
     available: sandbox.available(),
     sandbox: sandbox.available() && settings.sandbox !== false,
     network: settings.sandboxNetwork !== false,
@@ -1415,7 +1417,7 @@ function jobId(input) {
   return id;
 }
 const jobChannels = {
-  'jobs:info': () => ({ sandboxAvailable: sandbox.available(), policy: { ...commandPolicy(), appData: undefined } }),
+  'jobs:info': () => ({ sandboxAvailable: sandbox.available(), sandboxReason: sandbox.status().reason, policy: { ...commandPolicy(), appData: undefined } }),
   'jobs:list': () => jobs.list(),
   'jobs:output': (_event, input) => {
     const from = Number.isSafeInteger(input?.from) && input.from >= 0 ? input.from : 0;

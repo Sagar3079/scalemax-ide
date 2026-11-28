@@ -30,8 +30,10 @@ const state = {
   selected: '',
   opener: null,
   timer: null,
-  // The sandbox exists here (macOS); unknown until main says.
+  // The sandbox exists here (macOS, Linux with bubblewrap); unknown until main says.
   sandboxAvailable: null,
+  // Why it does not (main's words, e.g. how to install bubblewrap), or ''.
+  sandboxReason: '',
 };
 // The output of the selected job: complete lines in `stable`, the line being written in `tail`,
 // read again from `cursor` (the start of that line).
@@ -350,7 +352,11 @@ export function renderCommandSettings(app = state.app) {
     network.disabled = !available || !on;
   }
   const note = $('#sandbox-unavailable');
-  if (note) note.hidden = available || state.sandboxAvailable === null;
+  if (note) {
+    note.hidden = available || state.sandboxAvailable === null;
+    if (!note.dataset.text) note.dataset.text = note.textContent;
+    note.textContent = state.sandboxReason ? `${state.sandboxReason} Without it ScaleMax asks before every command the model runs, whatever the permission mode.` : note.dataset.text;
+  }
 }
 
 export function bindJobsUi(app) {
@@ -366,6 +372,7 @@ export function bindJobsUi(app) {
   void refreshList();
   void Promise.resolve(api.info?.()).then((result) => {
     state.sandboxAvailable = Boolean(result?.ok && result.data?.sandboxAvailable === true);
+    state.sandboxReason = !state.sandboxAvailable && typeof result?.data?.sandboxReason === 'string' ? result.data.sandboxReason.slice(0, 600) : '';
     renderCommandSettings(app);
   }).catch(() => {
     state.sandboxAvailable = false;

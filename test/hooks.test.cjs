@@ -16,7 +16,7 @@ const { createToolLoop } = require('../lib/tool-loop.cjs');
 const { commandLine } = require('../lib/commands.cjs');
 const sandbox = require('../lib/sandbox.cjs');
 
-const macSandbox = { skip: !sandbox.available() && 'needs macOS sandbox-exec' };
+const macSandbox = { skip: !(process.platform === 'darwin' && sandbox.available()) && 'needs macOS sandbox-exec' };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Real folders for real hook scripts: /private/tmp (the canonical /tmp on macOS) when there is one.
 const TEMP = fs.existsSync('/private/tmp') ? '/private/tmp' : os.tmpdir();

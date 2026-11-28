@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// Whether this computer has the command sandbox (macOS); its checks run only there.
+// Whether this computer has the command sandbox (macOS, Linux with bubblewrap); its checks run only there.
 const SANDBOXED = require('../lib/sandbox.cjs').available();
 
 // Windows keeps a folder busy while the app still has it open (EBUSY): cleanup tries a few times
@@ -1702,9 +1702,10 @@ async function run(win) {
     jobsWindow: Boolean(e2e && e2e.jobBar && e2e.jobDialogOutput && (!SANDBOXED || /in the sandbox/.test(e2e.jobWhere)) && e2e.jobTyped
       && e2e.jobStopped && /^Stopped/.test(e2e.jobStateText) && e2e.jobInputOff && e2e.jobBarGone),
     // In the sandbox a command cannot read ScaleMax's data, and the model hears what it allows.
-    // The sandbox is macOS's: elsewhere (Windows) there is none to refuse or to leave.
+    // The sandbox is macOS's and Linux's (bubblewrap says "Permission denied"): elsewhere
+    // (Windows) there is none to refuse or to leave.
     ...(SANDBOXED ? {
-      sandboxRefusal: Boolean(e2e && /operation not permitted/i.test(e2e.refusalText) && /sandbox: false/.test(e2e.refusalText)),
+      sandboxRefusal: Boolean(e2e && /operation not permitted|permission denied/i.test(e2e.refusalText) && /sandbox: false/.test(e2e.refusalText)),
       // Leaving the sandbox asks even in Bypass, one call at a time, and then works.
       unsandboxedAsks: Boolean(e2e && e2e.outsideAsked && e2e.outsideTitle === 'Run this command outside the sandbox?'
         && /outside the sandbox/.test(e2e.outsideSummary) && e2e.outsideAllHidden && /outside-ok/.test(e2e.outsideText)),
