@@ -121,15 +121,26 @@ export async function agreeToDetach(app, api, ask) {
   return [...kept];
 }
 
-/** The close was cancelled (unsaved editor tabs): every reply let go of is the window's again. */
-export function takeRepliesBack(app) {
-  let count = 0;
-  for (const reply of app.replies.values()) {
-    if (!reply.detached) continue;
-    delete reply.detached;
-    count += 1;
+/**
+ * The close was cancelled (unsaved editor tabs): the replies main hands back are the window's
+ * again, once it has told main so (main saves them until then). Returns the ids taken back.
+ */
+export async function takeRepliesBack(app, api, requestIds = null) {
+  const wanted = Array.isArray(requestIds) ? new Set(requestIds) : null;
+  const ids = [...app.replies.values()].filter((reply) => reply.detached && (!wanted || wanted.has(reply.requestId))).map((reply) => reply.requestId);
+  if (!ids.length) return [];
+  let answer = null;
+  try {
+    answer = await api?.retaken?.({ requestIds: ids });
+  } catch {
+    answer = null;
   }
-  return count;
+  const back = answer?.ok && Array.isArray(answer.data?.retaken) ? answer.data.retaken : [];
+  for (const id of back) {
+    const reply = app.replyFor(id);
+    if (reply) delete reply.detached;
+  }
+  return back;
 }
 
 export function bindBackgroundReplies(app) {
@@ -144,7 +155,7 @@ export function bindBackgroundReplies(app) {
     if (buffered.length < MAX_BUFFERED) buffered.push(event);
   });
   api.onDetach?.((ask) => agreeToDetach(app, api, ask));
-  api.onUndetach?.(() => takeRepliesBack(app));
+  api.onUndetach?.((event) => { void takeRepliesBack(app, api, event?.requestIds); });
   api.onFinished?.((event) => finishAdopted(app, event?.requestId));
   api.onStarted?.((event) => adoptReply(app, { ...event, kind: 'automation', events: [], seq: 0 }));
   api.onFocus?.((event) => {

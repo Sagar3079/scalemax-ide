@@ -296,13 +296,48 @@ test('closing is cancelled after the window let go: the reply comes back once an
   const reply = app.currentReply();
   await agreeToDetach(app, { detached: async () => ({ ok: true, data: { detached: [reply.requestId] } }) }, { token: 't', requestIds: [reply.requestId] });
   assert.equal(app.holdsUnload(), false);
-  // The unsaved-tabs prompt was cancelled: main hands the replies back (background:undetach).
-  assert.equal(takeRepliesBack(app), 1);
-  assert.equal(takeRepliesBack(app), 0, 'exactly once');
+  // The unsaved-tabs prompt was cancelled: main hands the replies back (background:undetach),
+  // and they are the window's once main has heard it took them.
+  const retaken = { retaken: async ({ requestIds }) => ({ ok: true, data: { retaken: requestIds } }) };
+  assert.deepEqual(await takeRepliesBack(app, retaken, [reply.requestId]), [reply.requestId]);
+  assert.deepEqual(await takeRepliesBack(app, retaken, [reply.requestId]), [], 'exactly once');
   assert.equal(app.holdsUnload(), true);
   sent.resolve({ ok: true, data: { text: 'Done here.' } });
   await sending;
   assert.equal(assistantCopies(task), 1);
+});
+
+test('closing is cancelled but the hand-back is lost: main keeps saving it, and the window saves no second copy', async () => {
+  const sent = deferred();
+  const { task } = setup({ send: () => sent.promise });
+  input.value = 'A long job';
+  const sending = app.handleSend();
+  await new Promise((resolve) => setImmediate(resolve));
+  const reply = app.currentReply();
+  await agreeToDetach(app, { detached: async () => ({ ok: true, data: { detached: [reply.requestId] } }) }, { token: 't', requestIds: [reply.requestId] });
+  // The window's "I took them back" never reaches main.
+  assert.deepEqual(await takeRepliesBack(app, { retaken: async () => { throw new Error('lost'); } }, [reply.requestId]), []);
+  assert.equal(reply.detached, true, 'still main\'s');
+  mainSaves(task, reply.requestId);
+  sent.resolve({ ok: true, data: { text: 'Finished in the background.', savedByMain: true } });
+  await sending;
+  assert.equal(assistantCopies(task), 1);
+});
+
+test('the window\'s cut-off copy gives way to main\'s complete one in the merge', () => {
+  const { task } = setup();
+  const reply = app.beginReply(task.id, 'chat-task-1-88');
+  reply.sent = true;
+  app.persistNow = () => {};
+  app.keepRunningReplies();
+  assert.equal(task.messages.at(-1).interrupted, 'closed');
+  mergeRun(app.tasks, {
+    runId: 'chat-task-1-88', chat: true, task: { id: task.id, title: task.title, createdAt: 0, updatedAt: 9 },
+    messages: [{ role: 'assistant', text: 'The whole answer.', time: 9, run: 'chat-task-1-88', main: true }],
+  });
+  assert.equal(assistantCopies(task), 1);
+  assert.equal(task.messages.at(-1).text, 'The whole answer.');
+  assert.equal(task.messages.at(-1).interrupted, undefined);
 });
 
 test('if both sides ever save a reply, its run id makes them one copy', () => {

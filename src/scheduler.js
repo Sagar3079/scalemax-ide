@@ -147,6 +147,7 @@ function runMessage(value) {
   // A chat reply main finished while no window had it (lib/background.cjs): how it ended, its
   // thinking, to-do list, plan card and limit note stay with it, like a reply the window saved.
   if (INTERRUPTIONS.includes(value.interrupted)) message.interrupted = value.interrupted;
+  if (value.main === true) message.main = true;
   if (typeof value.notice === 'string' && value.notice.trim()) message.notice = value.notice.trim().slice(0, 300);
   if (typeof value.reasoning === 'string' && value.reasoning.trim()) message.reasoning = value.reasoning.slice(0, 65536);
   const todos = normalizeTodos(value.todos);
@@ -178,8 +179,11 @@ export function mergeRun(tasks, run) {
     tasks.unshift(task);
   }
   for (const message of messages) {
-    if (task.messages.some((item) => item.run === message.run && item.role === message.role)) continue;
-    task.messages.push(message);
+    const at = task.messages.findIndex((item) => item.run === message.run && item.role === message.role);
+    // The window's own copy of a reply main also saved (the same run id): main's complete copy
+    // takes its place; one main saved already stays.
+    if (at !== -1 && message.main === true && task.messages[at].main !== true) task.messages[at] = message;
+    else if (at === -1) task.messages.push(message);
   }
   // The task made when a first run started (src/background-ui.js) now holds that run.
   if (messages.length) delete task.placeholder;

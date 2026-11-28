@@ -177,7 +177,7 @@ test('main saves a background reply into its task, and a window save that misses
   const store = memoryStore({ tasks: [{ id: 'task-1', title: 'Fix the build', messages: [{ role: 'user', text: 'Fix it', time: 1 }], createdAt: 1, updatedAt: 1 }] });
   const changes = [];
   const automations = createAutomations({ store, send: async () => ({}), configured: () => true, windowOpen: () => false, notify: (change) => changes.push(change) });
-  const message = { role: 'assistant', text: 'Fixed.', time: 50, run: 'chat-task-1-10' };
+  const message = { role: 'assistant', text: 'Fixed.', time: 50, run: 'chat-task-1-10', main: true };
   const entry = automations.keepReply('task-1', message);
   assert.equal(entry.runId, 'chat-task-1-10');
   assert.deepEqual(store.data.tasks[0].messages.map((item) => item.text), ['Fix it', 'Fixed.']);
@@ -384,4 +384,86 @@ test('a reply that left pictures out says so under it, in main\'s copy and the w
   const { picturesNotice: mainNotice } = require('../lib/background.cjs');
   assert.equal(picturesNotice(1), mainNotice(1));
   assert.equal(picturesNotice(0), '');
+});
+
+// ---- Fix round 3, part 2: main is the saver of last resort ----------------------------------
+// Who ends up with the reply: main saved it (its runner says so), or the window does (its answer
+// is unmarked). With main's run id on both copies the merge keeps one; these orderings must end
+// with main saving it, the complete copy.
+async function lastResort(steps) {
+  const registry = createBackgroundReplies();
+  const saves = [];
+  const runner = createReplyRunner({ registry, save: (entry) => saves.push(entry.requestId) });
+  const answer = deferred();
+  const running = runner.run('chat-t-1', { owner: contents(1) }, () => answer.promise);
+  await steps(registry, answer);
+  const result = await running.catch((error) => error);
+  return { mainSaved: saves.length, savedByMain: result?.savedByMain === true };
+}
+
+test('the window\'s answer never arrives and the window closes: main saves the reply', async () => {
+  const outcome = await lastResort(async (registry, answer) => {
+    registry.beginDetach(['chat-t-1'], 1);
+    registry.finishDetach([], 1, { timedOut: true });
+    registry.release(1);
+    answer.resolve({ text: 'all of it' });
+  });
+  assert.deepEqual(outcome, { mainSaved: 1, savedByMain: true });
+});
+
+test('the window\'s answer never arrives and the renderer crashes: the reply keeps working, main saves it', async () => {
+  const outcome = await lastResort(async (registry, answer) => {
+    registry.beginDetach(['chat-t-1'], 1);
+    const kept = registry.windowGone(1);
+    assert.deepEqual(kept.map((entry) => entry.requestId), ['chat-t-1']);
+    assert.equal(registry.stopsWith('chat-t-1', 1), false, 'not stopped with the crashed window');
+    answer.resolve({ text: 'all of it' });
+  });
+  assert.deepEqual(outcome, { mainSaved: 1, savedByMain: true });
+});
+
+test('the window\'s answer arrives after the window has closed: main saves it once', async () => {
+  const outcome = await lastResort(async (registry, answer) => {
+    registry.beginDetach(['chat-t-1'], 1);
+    registry.finishDetach([], 1, { timedOut: true });
+    registry.release(1);
+    // The late answer (main.js detaches what is still that window's): nothing changes now.
+    assert.deepEqual(registry.detach(['chat-t-1'], 1), []);
+    answer.resolve({ text: 'all of it' });
+  });
+  assert.deepEqual(outcome, { mainSaved: 1, savedByMain: true });
+});
+
+test('the close is cancelled but the hand-back is lost: main still saves it; acknowledged, the window has it', async () => {
+  const lost = await lastResort(async (registry, answer) => {
+    registry.beginDetach(['chat-t-1'], 1);
+    registry.finishDetach(['chat-t-1'], 1);
+    assert.deepEqual(registry.handBack(1), ['chat-t-1']);
+    answer.resolve({ text: 'all of it' });
+  });
+  assert.deepEqual(lost, { mainSaved: 1, savedByMain: true });
+  const acknowledged = await lastResort(async (registry, answer) => {
+    registry.beginDetach(['chat-t-1'], 1);
+    registry.finishDetach(['chat-t-1'], 1);
+    registry.handBack(1);
+    assert.deepEqual(registry.retaken(['chat-t-1'], 1), ['chat-t-1']);
+    answer.resolve({ text: 'all of it' });
+  });
+  assert.deepEqual(acknowledged, { mainSaved: 0, savedByMain: false }, 'the window saves it');
+});
+
+test('main\'s complete copy replaces the window\'s cut-off copy of the same reply, in the store and in the window\'s writes', () => {
+  const cut = { role: 'assistant', text: 'Half', time: 4, run: 'chat-task-1-3', interrupted: 'closed' };
+  const store = memoryStore({ tasks: [{ id: 'task-1', title: 'Job', messages: [{ role: 'user', text: 'Go', time: 1 }, cut], createdAt: 1, updatedAt: 4 }] });
+  const automations = createAutomations({ store, send: async () => ({}), configured: () => true, windowOpen: () => true });
+  const whole = { role: 'assistant', text: 'All of it.', time: 9, run: 'chat-task-1-3', main: true };
+  assert.ok(automations.keepReply('task-1', whole));
+  assert.deepEqual(store.data.tasks[0].messages.map((message) => message.text), ['Go', 'All of it.']);
+  // The window, which still has its cut-off copy, writes again: main's copy stays.
+  automations.fromWindow('tasks', [{ id: 'task-1', title: 'Job', messages: [{ role: 'user', text: 'Go', time: 1 }, cut], createdAt: 1, updatedAt: 4 }]);
+  assert.deepEqual(store.data.tasks[0].messages.map((message) => message.text), ['Go', 'All of it.']);
+  // Once the window writes main's copy, nothing more is added.
+  automations.fromWindow('tasks', store.data.tasks);
+  assert.deepEqual(automations.state().runs, []);
+  assert.equal(automations.keepReply('task-1', whole), null, 'saved once');
 });

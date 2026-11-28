@@ -507,6 +507,9 @@ function stopWindowWork({ contentsId = null, closed = false } = {}) {
   if (closed) releaseWindowReplies(contentsId);
   // The page is gone: it is asked nothing more until a page calls background:attach again.
   windowGate.reset(contentsId);
+  // A reload or crash in the middle of a close: what the window was asked to let go of keeps
+  // working and main saves it (it may have let go of it without its answer reaching main).
+  if (!closed) backgroundReplies.windowGone(contentsId);
   const elsewhere = (requestId) => !backgroundReplies.stopsWith(requestId, contentsId);
   denyAllApprovals(elsewhere);
   for (const [requestId, tracked] of chatRequests) {
@@ -1445,8 +1448,9 @@ function askWindowToDetach(contents, requestIds) {
     const contentsId = contents.id;
     const timer = setTimeout(() => {
       detachAsks.delete(token);
-      // No answer: nothing is detached, and the replies that waited for it go back to the window.
-      backgroundReplies.finishDetach([], contentsId);
+      // No answer: main keeps them (the saver of last resort; a window that did not let go of one
+      // saves its copy under main's run id, and the merge keeps main's).
+      backgroundReplies.finishDetach([], contentsId, { timedOut: true });
       resolve([]);
     }, DETACH_WAIT_MS);
     detachAsks.set(token, { contentsId: contents.id, resolve: (ids) => { clearTimeout(timer); detachAsks.delete(token); resolve(ids); } });
@@ -1464,8 +1468,10 @@ function keepWindowReplies(win) {
   cancelQuit();
   if (win.isDestroyed()) return;
   win.scalemaxClosing = false;
-  backgroundReplies.undetach(win.webContents.id);
-  win.webContents.send('background:undetach', {});
+  // They stay main's until the window says it took them back (background:retaken): a lost
+  // hand-back never leaves a reply saved by nobody.
+  const requestIds = backgroundReplies.handBack(win.webContents.id);
+  if (requestIds.length) win.webContents.send('background:undetach', { requestIds });
 }
 // The window closed: what it let go of belongs to main now, and approvals they wait for stay
 // open for the next window (with a notification).
@@ -1562,6 +1568,11 @@ const backgroundChannels = {
   'background:shown': (event, input) => {
     backgroundReplies.shown(Array.isArray(input?.requestIds) ? input.requestIds.filter((id) => typeof id === 'string').slice(0, 64) : [], event.sender.id);
     return { accepted: true };
+  },
+  // The window took back the replies of a cancelled close (background:undetach).
+  'background:retaken': (event, input) => {
+    const ids = Array.isArray(input?.requestIds) ? input.requestIds.filter((id) => typeof id === 'string').slice(0, 64) : [];
+    return { retaken: backgroundReplies.retaken(ids, event.sender.id) };
   },
   // The window let go of the replies it was asked about (background:detach).
   'background:detached': (event, input) => {

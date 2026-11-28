@@ -649,8 +649,10 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     shown: (input) => ipcRenderer.invoke('background:shown', input),
     /** @param {(ask: {token: string, requestIds: string[]}) => void} callback @returns {() => void} */
     onDetach: (callback) => listen('background:detach', callback),
-    /** @param {() => void} callback @returns {() => void} */
+    /** @param {(event: {requestIds: string[]}) => void} callback @returns {() => void} */
     onUndetach: (callback) => listen('background:undetach', callback),
+    /** The window took back the replies of a cancelled close. @param {{requestIds: string[]}} input */
+    retaken: (input) => ipcRenderer.invoke('background:retaken', input),
     /** @param {(event: {requestId: string, taskId: string}) => void} callback @returns {() => void} */
     onFinished: (callback) => listen('background:finished', callback),
     /** @param {(event: {requestId: string, taskId: string, startedAt: number, kind: string}) => void} callback @returns {() => void} */

@@ -496,6 +496,8 @@ const app = {
         // The automation run main appended it with (lib/automations.cjs): main stops adding the
         // run to what this window saves once it sees this mark.
         if (typeof message.run === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(message.run)) normalized.run = message.run;
+        // Saved by main (lib/background.cjs): a window copy under the same run id gives way to it.
+        if (message.role === 'assistant' && message.main === true) normalized.main = true;
         return normalized;
       }) : [],
       createdAt: Number.isFinite(task.createdAt) ? task.createdAt : now,
@@ -3280,6 +3282,8 @@ const app = {
         this.appendMessage('assistant', partial.text, taskId, {
           steps: partial.steps, reasoning: partial.reasoning, interrupted: cancelled ? 'stopped' : 'failed', notice,
           changes: partial.changes, metrics: failureMetrics, plan: planning && Boolean(partial.text), todos: partial.todos,
+          // Main's run id for this reply: should main save it too, the two copies merge into one.
+          run: requestId,
         });
         // The notice under the reply says why; a task in the background also gets a toast.
         if (!cancelled && (taskId !== this.currentTaskId || picturesRefused)) say(reason);
@@ -3306,6 +3310,7 @@ const app = {
       plan: result.data.plan === true,
       todos: result.data.todos,
       limit: result.data.limit,
+      run: requestId,
       ...(thinking ? { thinkingMs } : {}),
       ...(notes ? {
         notice: `Created ${notesPath}: project notes ScaleMax reads in every chat in this folder. Edit them any time, or type /init to have ScaleMax rewrite them.`,
