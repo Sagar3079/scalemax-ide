@@ -57,14 +57,15 @@ if (scenario === 'simple') {
   handlers.user = (message) => { turn += 1; result(turn, `echo: ${message.text}`); };
 } else if (scenario === 'hang') {
   turn += 1;
-  say({ type: 'assistant_delta', turn, round: 0, kind: 'text', text: 'Working' });
   const stopped = (how) => {
     result(turn, '', { subtype: 'stopped', how });
     exit(1);
   };
   handlers.stop = () => stopped('message');
   handlers.end = () => {};
+  // Listening before saying anything: the SDK may send SIGINT as soon as it reads the text.
   process.on('SIGINT', () => stopped('signal'));
+  say({ type: 'assistant_delta', turn, round: 0, kind: 'text', text: 'Working' });
 } else if (scenario === 'crash') {
   process.stderr.write('something broke badly\n');
   clearInterval(keepAlive);
