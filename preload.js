@@ -627,6 +627,43 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     /** @param {{id: string, enabled: boolean}} input */
     setEnabled: (input) => ipcRenderer.invoke('hooks:set-enabled', input)
   },
+  /**
+   * Skills (lib/skills.cjs) of a task folder, of the user, built in and of enabled plugins, per
+   * scope; switch one on or off.
+   */
+  skills: {
+    /** @param {{folder?: string}} input @returns {Promise<{ok: boolean, data?: {folder: object|null, scopes: Array<object>, errors: string[]}}>} */
+    list: (input) => ipcRenderer.invoke('skills:list', input),
+    /** @param {{id: string, enabled: boolean}} input */
+    setEnabled: (input) => ipcRenderer.invoke('skills:set-enabled', input)
+  },
+  /**
+   * Plugins (lib/plugins.cjs): install from a folder (main opens the picker), a Git address or a
+   * marketplace; update, remove, switch on or off; allow a plugin's hooks and add its MCP servers
+   * exactly as shown (by their hash); marketplaces by address.
+   */
+  plugins: {
+    /** @returns {Promise<{ok: boolean, data?: {plugins: Array<object>, marketplaces: Array<object>}}>} */
+    list: () => ipcRenderer.invoke('plugins:list'),
+    /** @param {{type: 'folder'} | {type: 'git', url: string} | {type: 'marketplace', marketplace: string, plugin: string}} input */
+    install: (input) => ipcRenderer.invoke('plugins:install', input),
+    /** @param {{name: string}} input */
+    update: (input) => ipcRenderer.invoke('plugins:update', input),
+    /** @param {{name: string}} input */
+    remove: (input) => ipcRenderer.invoke('plugins:remove', input),
+    /** @param {{name: string, enabled: boolean}} input */
+    setEnabled: (input) => ipcRenderer.invoke('plugins:set-enabled', input),
+    /** @param {{name: string, hash?: string, revoke?: boolean}} input */
+    approveHooks: (input) => ipcRenderer.invoke('plugins:approve-hooks', input),
+    /** @param {{name: string, hash: string}} input */
+    addMcp: (input) => ipcRenderer.invoke('plugins:add-mcp', input),
+    /** @param {{url: string}} input */
+    addMarketplace: (input) => ipcRenderer.invoke('plugins:marketplace-add', input),
+    /** @param {{id: string}} input */
+    removeMarketplace: (input) => ipcRenderer.invoke('plugins:marketplace-remove', input),
+    /** @param {{refresh?: boolean}} [input] */
+    browse: (input) => ipcRenderer.invoke('plugins:marketplace-browse', input)
+  },
   /** @-mentions of a folder ("@src/"), a web page ("@https://…") or a background command ("@job:j2"), as text. */
   mentions: {
     /** @param {{folder?: string, kind: 'folder'|'url'|'job', value: string}} input @returns {Promise<{ok: boolean, data?: {kind: string, label: string, text: string}}>} */

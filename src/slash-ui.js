@@ -35,7 +35,8 @@ export const BUILTIN_COMMANDS = Object.freeze([
 const BUILTIN_NAMES = new Set(BUILTIN_COMMANDS.map((command) => command.name));
 // Commands handled elsewhere: their text goes through the normal send path as typed.
 const PASSED_ON = new Set(['compact', 'init', 'review']);
-const SOURCE_LABELS = { 'built-in': 'ScaleMax', project: 'This project', user: 'Yours' };
+const SOURCE_LABELS = { 'built-in': 'ScaleMax', project: 'This project', user: 'Yours', plugin: 'Plugin', skill: 'Skill' };
+const CUSTOM_SOURCES = new Set(['project', 'user', 'plugin', 'skill']);
 // "/name" or "/name arguments"; namespaces with ":" (/frontend:component). "/usr/bin" is no command.
 const COMMAND_TEXT = /^\/([A-Za-z0-9][\w.-]{0,63}(?::[A-Za-z0-9][\w.-]{0,63}){0,2})(?:\s+([\s\S]*))?$/;
 const VALID_NAME = /^[A-Za-z0-9][\w.-]{0,63}(?::[A-Za-z0-9][\w.-]{0,63}){0,2}$/;
@@ -92,7 +93,7 @@ export function mergeCommands(custom) {
       name: command.name,
       description: typeof command.description === 'string' ? command.description.slice(0, 200) : '',
       argumentHint: typeof command.argumentHint === 'string' ? command.argumentHint.slice(0, 80) : '',
-      source: command.source === 'project' ? 'project' : 'user',
+      source: CUSTOM_SOURCES.has(command.source) ? command.source : 'user',
     });
   }
   return [...BUILTIN_COMMANDS, ...extra];

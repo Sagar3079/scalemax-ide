@@ -581,7 +581,7 @@
               <div id="experts-grid" class="catalog-grid"></div>
             </section>
             <section class="catalog-section" aria-labelledby="skills-title">
-              <div class="catalog-heading"><div><h2 id="skills-title">30 skills</h2></div><div class="catalog-heading-actions"><span class="small-label">Install one to use it in chat</span><button id="add-skill-btn" class="button secondary compact" type="button" aria-haspopup="dialog" aria-controls="custom-dialog">+ New skill</button></div></div>
+              <div class="catalog-heading"><div><h2 id="skills-title">Skill templates</h2></div><div class="catalog-heading-actions"><span class="small-label">Install one to use it in chat</span><button id="add-skill-btn" class="button secondary compact" type="button" aria-haspopup="dialog" aria-controls="custom-dialog">+ New skill</button></div></div>
               <div id="skills-list" class="catalog-grid"></div>
             </section>
             <section class="catalog-section" aria-labelledby="community-title">
@@ -696,9 +696,34 @@
             <!-- Hooks of the folder on screen and the user's own (src/hooks-ui.js; main runs them, lib/hooks.cjs). -->
             <section id="hooks-card" class="settings-card" aria-labelledby="hooks-title">
               <h2 id="hooks-title">Hooks</h2>
-              <p class="status-text">Commands you set up in .scalemax/settings.json to run before or after the assistant's tool calls (PreToolUse, PostToolUse), before a message goes out (UserPromptSubmit) and when a reply finishes (Stop). They run on this computer, outside the sandbox. A project's own hooks run only after you allow them, and a changed set is asked about again.</p>
+              <p class="status-text">Commands you set up in .scalemax/settings.json to run before or after the assistant's tool calls (PreToolUse, PostToolUse, PostToolUseFailure), before a task's first message (SessionStart) and every message (UserPromptSubmit), when a subagent or a reply finishes (SubagentStop, Stop), when ScaleMax needs you (Notification) and before a conversation is compacted (PreCompact). They run on this computer, outside the sandbox. A project's own hooks run only after you allow them, and a changed set is asked about again.</p>
               <div id="hooks-panel" class="hooks-panel"></div>
               <div class="button-row"><button id="hooks-refresh" class="button secondary" type="button">Refresh</button></div>
+            </section>
+            <!-- Skills of the folder on screen, the user's, built in and of plugins (src/skills-ui.js; lib/skills.cjs). -->
+            <section id="skills-prefs-card" class="settings-card" aria-labelledby="skills-prefs-title">
+              <h2 id="skills-prefs-title">Skills</h2>
+              <p class="status-text">Folders with a SKILL.md in .scalemax/skills or .claude/skills of the project or of your home folder, built into ScaleMax, or from a plugin. The assistant sees each one's name and description and loads a skill when the work fits it; type /skill-name to use one yourself. A skill's text is treated like a project's AGENTS.md, and its scripts run like any other command.</p>
+              <div id="skills-prefs-panel" class="hooks-panel"></div>
+              <div class="button-row"><button id="skills-prefs-refresh" class="button secondary" type="button">Refresh</button></div>
+            </section>
+            <!-- Installed plugins and marketplaces (src/plugins-ui.js; lib/plugins.cjs). -->
+            <section id="plugins-card" class="settings-card" aria-labelledby="plugins-title">
+              <h2 id="plugins-title">Plugins</h2>
+              <p class="status-text">A plugin bundles commands, skills, hooks and MCP servers. Its commands and skills work once it is installed; its hooks run only after you allow them, and its MCP servers are added only after you confirm their commands. An update that changes either asks again.</p>
+              <div class="button-row"><button id="plugins-add-folder" class="button secondary" type="button">Install from a folder…</button></div>
+              <form id="plugins-git-form" class="form-group plugins-form">
+                <label for="plugins-git-url">Install from a Git repository (https)</label>
+                <div class="plugins-form-row"><input id="plugins-git-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/plugin" /><button id="plugins-git-install" class="button secondary" type="submit">Install</button></div>
+              </form>
+              <div id="plugins-panel" class="hooks-panel" aria-live="polite"></div>
+              <h3 class="hooks-scope-title">Marketplaces</h3>
+              <form id="plugins-market-form" class="form-group plugins-form">
+                <label for="plugins-market-url">Add a marketplace: the address of a marketplace.json, or of a Git repository with one</label>
+                <div class="plugins-form-row"><input id="plugins-market-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/marketplace.json" /><button id="plugins-market-add" class="button secondary" type="submit">Add</button></div>
+              </form>
+              <div id="plugins-market" class="hooks-panel"></div>
+              <div class="button-row"><button id="plugins-refresh" class="button secondary" type="button">Refresh</button></div>
             </section>
             <!-- Filled from src/shortcuts.mjs (src/app.js renderShortcutList). -->
             <section id="shortcuts-card" class="settings-card" aria-labelledby="shortcuts-title">
