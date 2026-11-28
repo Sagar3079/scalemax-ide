@@ -568,7 +568,7 @@ test('the four built-in document skills load, and every tool they name exists', 
   }
 });
 
-const { createWorkerRunner, createUtilityRunner } = require('../lib/documents/isolate.cjs');
+const { createWorkerRunner, createUtilityRunner, createQueue, childEnvironment, sharedQueue, CONCURRENCY } = require('../lib/documents/isolate.cjs');
 const { checkZip } = require('../lib/documents/zip.cjs');
 const { vendor } = require('../lib/documents/vendor.cjs');
 const { cleanMessage } = require('../lib/documents/common.cjs');
@@ -607,6 +607,7 @@ test('the utility-process runner: the job once spawned, the answer, a kill, and 
   const utilityProcess = {
     fork(file, args, options) {
       const child = new EventEmitter();
+      child.pid = 4242;
       child.killed = false;
       child.kill = () => { child.killed = true; return true; };
       child.postMessage = (job) => { child.job = job; if (child.answer) void handle(job).then((answer) => child.emit('message', answer)); else child.emit('exit', 134); };
@@ -624,7 +625,10 @@ test('the utility-process runner: the job once spawned, the answer, a kill, and 
   assert.ok(forks[0].child.job.bytes instanceof Uint8Array);
   assert.deepEqual(forks[0].options.execArgv, ['--max-old-space-size=256']);
   assert.match(forks[0].file, /parse-child\.cjs$/);
-  await assert.rejects(run({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }), /more memory/);
+  assert.equal(forks[0].options.env.SCALEMAX_DOCUMENTS_MEMORY_LIMIT, String(1024 * 1024 * 1024));
+  assert.equal(Object.keys(forks[0].options.env).some((key) => /KEY|TOKEN|SECRET/i.test(key)), false);
+  // A crash is a crash; the child's own memory exit code is "too much memory".
+  await assert.rejects(run({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }), /stopped unexpectedly/);
 });
 
 test('a zip part that unpacks to more than it declares is refused before any library sees it', async (t) => {
@@ -714,4 +718,110 @@ test('paging through a file parses it once (text cached by revision)', async (t)
   assert.equal(old.get('k').text, 'x');
   clock = 10;
   assert.equal(old.get('k'), null, 'gone after its time');
+});
+
+const HANG = path.join(__dirname, 'fixtures', 'hang-child.cjs');
+const { Worker: RealWorker } = require('node:worker_threads');
+// Counts the workers a runner starts.
+function countingWorker() {
+  const counter = { started: 0 };
+  counter.Worker = class extends RealWorker {
+    constructor(...args) { super(...args); counter.started += 1; }
+  };
+  return counter;
+}
+
+test('at most two parses run at a time in the whole app; the rest wait, and not forever', async () => {
+  assert.equal(CONCURRENCY, 2);
+  assert.equal(typeof sharedQueue.run, 'function');
+  const counter = countingWorker();
+  const run = createWorkerRunner({ timeoutMs: 700, childPath: HANG, Worker: counter.Worker, queue: createQueue({ concurrency: 2 }) });
+  const jobs = [1, 2, 3].map(() => run({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }).then(() => 'ok', (error) => error.code));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(counter.started, 2, 'the third waits for a free place');
+  // The time limit starts when a job starts: the third one runs its full 700 ms after the others.
+  assert.deepEqual(await Promise.all(jobs), ['TIMEOUT', 'TIMEOUT', 'TIMEOUT']);
+  assert.equal(counter.started, 3);
+  // Waiting too long for a place fails plainly.
+  const busy = createQueue({ concurrency: 1, maxWaitMs: 100 });
+  const slow = createWorkerRunner({ timeoutMs: 1000, childPath: HANG, queue: busy });
+  const first = slow({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }).catch((error) => error.code);
+  await assert.rejects(slow({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }), (error) => error.code === 'BUSY' && /busy/.test(error.message));
+  assert.equal(await first, 'TIMEOUT');
+});
+
+test('a child that takes memory outside the V8 heap is ended and reported, and this process carries on', async () => {
+  const run = createWorkerRunner({ timeoutMs: 20_000, memoryLimit: 200 * 1024 * 1024, childPath: path.join(__dirname, 'fixtures', 'alloc-child.cjs'), queue: createQueue() });
+  const started = Date.now();
+  await assert.rejects(run({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }), (error) => error.code === 'TOO_LARGE' && /more memory/.test(error.message));
+  assert.ok(Date.now() - started < 15_000, 'stopped by the memory limit, not the time limit');
+  // The child also watches itself.
+  const { watchMemory, EXIT_MEMORY } = require('../lib/documents/parse-child.cjs');
+  const code = await new Promise((resolve) => {
+    let size = 0;
+    const timer = watchMemory({ limit: 100, measure: () => (size += 60), exit: (value) => { clearInterval(timer); resolve(value); }, everyMs: 5 });
+    const hold = setTimeout(() => resolve('never'), 2000);
+    hold.unref();
+  });
+  assert.equal(code, EXIT_MEMORY);
+});
+
+test('a cancelled call ends its running parse or drops its waiting one', async (t) => {
+  const counter = countingWorker();
+  const run = createWorkerRunner({ timeoutMs: 20_000, childPath: HANG, Worker: counter.Worker, queue: createQueue({ concurrency: 1 }) });
+  const running = new AbortController();
+  const waiting = new AbortController();
+  const started = Date.now();
+  const first = run({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }, { signal: running.signal });
+  const second = run({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }, { signal: waiting.signal });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  waiting.abort();
+  await assert.rejects(second, (error) => error.code === 'CANCELLED');
+  running.abort();
+  await assert.rejects(first, (error) => error.code === 'CANCELLED' && /cancelled/.test(error.message));
+  assert.ok(Date.now() - started < 5000);
+  assert.equal(counter.started, 1, 'the dropped job never started');
+  // The tool call's signal reaches the runner.
+  const { workspace } = await setup(t);
+  fs.writeFileSync(path.join(workspace.current().path, 'x.pdf'), makePdf(['x']));
+  let seen = null;
+  const tools = createDocumentTools({ getWorkspace: () => workspace, textCache: createTextCache(), runParse: (job, options) => { seen = options.signal; return Promise.reject(Object.assign(new Error('stop'), { code: 'CANCELLED' })); } });
+  const controller = new AbortController();
+  await assert.rejects(tools.call('read', { path: 'x.pdf' }, { signal: controller.signal }));
+  assert.equal(seen, controller.signal);
+});
+
+test('a parse runs with a minimal environment', () => {
+  const env = childEnvironment({ PATH: '/usr/bin', LANG: 'en_US.UTF-8', OPENAI_API_KEY: 'sk-x', GITHUB_TOKEN: 'ghp', HOME: '/Users/me', AWS_SECRET_ACCESS_KEY: 'a' });
+  assert.deepEqual(env, { PATH: '/usr/bin', LANG: 'en_US.UTF-8' });
+});
+
+// A zip with one stored part, built by hand so its headers can say anything.
+function storedZip(name, content, { centralExtra = Buffer.alloc(0), localName = name } = {}) {
+  const data = Buffer.from(content);
+  const nameBytes = Buffer.from(name);
+  const localNameBytes = Buffer.from(localName);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(localNameBytes.length, 26); local.writeUInt16LE(0, 28);
+  const localPart = Buffer.concat([local, localNameBytes, data]);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24);
+  central.writeUInt16LE(nameBytes.length, 28); central.writeUInt16LE(centralExtra.length, 30); central.writeUInt32LE(0, 42);
+  const centralPart = Buffer.concat([central, nameBytes, centralExtra]);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(centralPart.length, 12); end.writeUInt32LE(localPart.length, 16);
+  return Buffer.concat([localPart, centralPart, end]);
+}
+
+test('a zip part renamed by a Unicode Path extra field, or named differently in its two headers, is refused', () => {
+  assert.equal(checkZip(storedZip('xl/workbook.xml', '<w/>')).length, 1);
+  const unicodeName = Buffer.from('xl/charts/chart1.xml');
+  const field = Buffer.alloc(4 + 5);
+  field.writeUInt16LE(0x7075, 0); field.writeUInt16LE(5 + unicodeName.length, 2); field.writeUInt8(1, 4);
+  const extra = Buffer.concat([field, unicodeName]);
+  assert.throws(() => checkZip(storedZip('xl/workbook.xml', '<w/>', { centralExtra: extra })), /renames a part/);
+  assert.throws(() => checkZip(storedZip('xl/workbook.xml', '<w/>', { localName: 'xl/charts/chart.xml' })), /differently in two places/);
 });

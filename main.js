@@ -396,7 +396,14 @@ const skillsLib = require('./lib/skills.cjs');
 const renderPdf = createPdfRenderer({ BrowserWindow, session: electronSession });
 // Files the app did not write are parsed in a utility process of their own, with a heap limit
 // and a time limit (lib/documents/isolate.cjs), never in this process.
-const runParse = createUtilityRunner({ utilityProcess: require('electron').utilityProcess });
+const runParse = createUtilityRunner({
+  utilityProcess: require('electron').utilityProcess,
+  // Its whole size (heap and buffers), so a file that unpacks to gigabytes is stopped too.
+  processMemory: (pid) => {
+    const metric = app.getAppMetrics().find((item) => item.pid === pid);
+    return metric ? metric.memory.workingSetSize * 1024 : 0;
+  },
+});
 const documentTools = createDocumentTools({ getWorkspace: () => getWorkspace(), renderPdf, runParse });
 const BUILTIN_TOOLS = { workspace: workspaceTools, web: webTools, computer: computerTools, skills: skillsLib.createSkillTools(), documents: documentTools };
 const builtinsFor = (mode) => modeFamilies(mode).map((family) => BUILTIN_TOOLS[family]).filter(Boolean);
