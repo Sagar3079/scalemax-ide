@@ -75,3 +75,25 @@ test('only the newest pictures stay; only data URLs of pictures are used', () =>
   assert.equal(readsPictures({ model: 'm', models: [{ id: 'm' }] }), false);
   assert.equal(readsPictures(null), false);
 });
+
+test('a request over the size limit drops tool pictures before any tool result', () => {
+  const { pruneToolResults } = require('../lib/tool-loop.cjs');
+  const big = `data:image/jpeg;base64,${'A'.repeat(900 * 1024)}`;
+  const chat = [{ role: 'user', content: 'go' }];
+  for (let round = 0; round < 4; round += 1) {
+    chat.push({ role: 'assistant', content: null, tool_calls: [{ id: `c${round}`, type: 'function', function: { name: 'browser_screenshot', arguments: '{}' } }] });
+    chat.push({ role: 'tool', tool_call_id: `c${round}`, content: `result ${round} ${'x'.repeat(3000)}` });
+    chat.push({ role: 'user', toolPictures: true, content: [{ type: 'text', text: 'note' }, { type: 'image_url', image_url: { url: big } }] });
+  }
+  // Four pictures of 0.9 MB each are over the 3.5 MB a request may be; the context budget is not.
+  const pruned = pruneToolResults(chat, 10 * 1024 * 1024);
+  assert.equal(pruned, 0, 'no tool result was shortened');
+  assert.ok(chat.filter((message) => message.role === 'tool').every((message) => !message.pruned));
+  const gone = chat.filter((message) => message.toolPictures && typeof message.content === 'string');
+  assert.ok(gone.length >= 1);
+  assert.ok(Array.isArray(chat[chat.length - 1].content), 'the newest picture stays');
+  // An unknown context window still keeps the request size.
+  const unknown = chat.map((message) => (message.toolPictures ? { ...message, content: [{ type: 'text', text: 'n' }, { type: 'image_url', image_url: { url: big } }] } : message));
+  pruneToolResults(unknown, Infinity, { picturesOnly: true });
+  assert.ok(unknown.some((message) => message.toolPictures && typeof message.content === 'string'));
+});
