@@ -170,6 +170,9 @@ export function mergeRun(tasks, run) {
   if (!Array.isArray(tasks) || !shell || typeof shell.id !== 'string' || typeof shell.title !== 'string') return null;
   const messages = (Array.isArray(run.messages) ? run.messages : []).map(runMessage).filter(Boolean);
   let task = tasks.find((item) => item.id === shell.id);
+  // A chat reply main saved (lib/background.cjs) goes only into a task this window still has: a
+  // task deleted here is never brought back.
+  if (!task && run.chat === true) return null;
   if (!task) {
     task = { id: shell.id, title: shell.title, messages: [], createdAt: Number.isFinite(shell.createdAt) ? shell.createdAt : Date.now(), updatedAt: Date.now() };
     tasks.unshift(task);
@@ -178,6 +181,8 @@ export function mergeRun(tasks, run) {
     if (task.messages.some((item) => item.run === message.run && item.role === message.role)) continue;
     task.messages.push(message);
   }
+  // The task made when a first run started (src/background-ui.js) now holds that run.
+  if (messages.length) delete task.placeholder;
   task.title = shell.title;
   if (typeof shell.automationId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(shell.automationId)) task.automationId = shell.automationId;
   const folder = normalizeTaskFolder(shell.folder);
@@ -263,6 +268,17 @@ export function startScheduler(app) {
       }
     }
     const finished = isRecord(change.finished) ? change.finished : null;
+    // A first run that ended with nothing saved: the task made for it while it ran goes again.
+    if (finished && finished.status !== 'success' && finished.status !== 'denied' && Array.isArray(app.tasks)) {
+      const index = app.tasks.findIndex((task) => task.placeholder === true && task.automationId === finished.id && !task.messages?.length);
+      if (index !== -1) {
+        const [gone] = app.tasks.splice(index, 1);
+        if (app.currentTaskId === gone.id) app.currentTaskId = app.tasks[0]?.id || null;
+        void app.persist?.('tasks');
+        app.renderTasks?.();
+        app.renderChat?.();
+      }
+    }
     if (finished?.status === 'success') app.showToast(`Scheduled task finished: ${finished.name}`);
     else if (finished?.status === 'denied') {
       app.showToast(`Scheduled task needs approval: ${finished.name}${typeof finished.note === 'string' && finished.note ? ` — ${finished.note}` : ''}`);

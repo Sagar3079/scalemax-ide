@@ -18,7 +18,7 @@ import { bindComposerContext, takeComposerContext, renderMessageImages, mentionB
 import { bindSlashUi, runSlashCommand } from './slash-ui.js';
 import { bindHooksUi, reviewProjectHooks } from './hooks-ui.js';
 import { bindBackgroundReplies } from './background-ui.js';
-import { bindLongTaskSettings, renderLongTaskSettings } from './long-tasks-ui.js';
+import { bindLongTaskSettings, renderLongTaskSettings, renderScheduleAction } from './long-tasks-ui.js';
 import { renderChangesCard, bindChangesUi } from './changes-ui.js';
 import { bindJobsUi, renderJobsBar, renderCommandSettings } from './jobs-ui.js';
 import { bindUpdatesUi } from './updates-ui.js';
@@ -2570,6 +2570,7 @@ const app = {
     // The welcome hero and starter controls are a first-run surface: once the
     // task has messages the view becomes a plain transcript.
     $('.sm-home-page')?.classList.toggle('has-transcript', messages.length > 0 || Boolean(reply));
+    renderScheduleAction(this);
   },
 
   // The composer's context meter, left of the model button: how full the model's context window
@@ -3226,6 +3227,9 @@ const app = {
     // The task was deleted while it worked (its reply was stopped then): nothing to show. The
     // window is going away: keepRunningReplies already kept this reply as far as it got.
     if (!this.tasks.some((item) => item.id === taskId) || this.leaving) return true;
+    // Let go of for the background (src/background-ui.js): main saves it, and its message comes
+    // back through the run merge, also when the close was cancelled.
+    if (live.detached || live.mainSaved) return true;
     if (!result?.ok) {
       // Stopped or failed part way: what was written and done so far stays in the task.
       const cancelled = result?.error?.code === 'CANCELLED';
@@ -3485,7 +3489,7 @@ const app = {
     if (/\b(build|create)\b/i.test(text)) return 'Tell me what you want to build, who it is for, and which features matter most.';
     if (/\bcode\b/i.test(text)) return 'Which programming language or framework are you using? Share the code or describe the problem.';
     if (/\b(tasks?|todos?|to-do)\b/i.test(text)) return 'I can help break this into clear subtasks. What is the goal and what needs to be done first?';
-    if (/\bautomations?\b/i.test(text)) return 'Open the Automation view to save a daily, weekly, or monthly automation.';
+    if (/\bautomations?\b/i.test(text)) return 'Open Scheduled tasks to put a prompt on a daily, weekly or monthly schedule.';
     return 'I can help plan your next steps or draft code. Share a little more detail about the result you want.';
   },
 
@@ -3964,7 +3968,7 @@ const app = {
   // The Bypass consent dialog, named for this automation (the composer's own dialog and wording).
   askAutomationBypassConsent() {
     const name = $('#automation-name')?.value.trim();
-    return askBypassConsent({ title: name ? `Bypass all permissions for runs of “${name}”?` : 'Bypass all permissions for this automation?' });
+    return askBypassConsent({ title: name ? `Bypass all permissions for runs of “${name}”?` : 'Bypass all permissions for this scheduled task?' });
   },
 
   // Bypass all permissions asks for the same consent as the composer's, every time it is chosen.
@@ -4003,7 +4007,7 @@ const app = {
   readAutomationForm() {
     const name = $('#automation-name')?.value.trim();
     const prompt = $('#automation-prompt')?.value.trim();
-    if (!name || !prompt) return { error: 'Enter an automation name and prompt' };
+    if (!name || !prompt) return { error: 'Enter a name and a prompt for the scheduled task' };
     const schedule = $('#automation-schedule')?.value || 'daily';
     if (!['once', 'hourly', 'daily', 'weekly', 'monthly', 'interval'].includes(schedule)) {
       return { error: 'Choose a valid schedule' };
@@ -4087,8 +4091,8 @@ const app = {
     this.renderAutomations();
     this.resetAutomationForm();
     await saved;
-    this.showToast(!existing ? 'Automation created'
-      : existing.active ? 'Automation updated' : 'Automation updated · still paused (resume it to run on schedule)');
+    this.showToast(!existing ? 'Scheduled task created'
+      : existing.active ? 'Scheduled task updated' : 'Scheduled task updated · still paused (resume it to run on schedule)');
   },
 
   editAutomation(automation) {
@@ -4131,10 +4135,10 @@ const app = {
     if (action === 'delete') {
       // Deleting one that runs now stops its run too (main sees it gone, lib/automations.cjs).
       const running = Boolean(window.scalemaxScheduler?.isRunning?.(automation.id));
-      if (!window.confirm(running ? `"${automation.name}" is running now. Stop it and delete it?` : `Delete the automation "${automation.name}"?`)) return;
+      if (!window.confirm(running ? `"${automation.name}" is running now. Stop it and delete it?` : `Delete the scheduled task "${automation.name}"?`)) return;
       this.automations = this.automations.filter((item) => item.id !== automation.id);
       if ($('#automation-edit-id')?.value === automation.id) this.resetAutomationForm();
-      this.showToast(running ? `Stopped and deleted ${automation.name}` : 'Automation deleted');
+      this.showToast(running ? `Stopped and deleted ${automation.name}` : 'Scheduled task deleted');
     } else if (action === 'toggle') {
       automation.active = !automation.active;
       if (automation.active) {
@@ -4150,7 +4154,7 @@ const app = {
       }
       automation.pendingCatchUp = false;
       automation.editedAt = Date.now();
-      this.showToast(automation.active ? 'Automation resumed' : (automation.lastError || 'Automation paused'));
+      this.showToast(automation.active ? 'Scheduled task resumed' : (automation.lastError || 'Scheduled task paused'));
     } else if (action === 'edit') {
       this.editAutomation(automation);
       return;

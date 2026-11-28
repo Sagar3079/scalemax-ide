@@ -250,7 +250,7 @@
         return { ok: true, data: { running: [], background: true } };
       },
       runNow: async function () {
-        return failure('UNAVAILABLE', 'Automations run in the desktop app.');
+        return failure('UNAVAILABLE', 'Scheduled tasks run in the desktop app.');
       },
       setContext: async function () {
         return { ok: true, data: { saved: false } };

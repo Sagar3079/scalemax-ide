@@ -56,10 +56,6 @@ if (process.env.SCALEMAX_SMOKE === '1') {
   app.setPath('userData', path.resolve(process.env.SCALEMAX_USER_DATA));
 }
 
-// One ScaleMax per profile: replies may keep working with no window (lib/background.cjs), and a
-// second copy started then would write the same state file. Starting it again shows the window.
-if (!app.requestSingleInstanceLock()) process.exit(0);
-
 // ScaleMax never uses the macOS keychain: an ad-hoc signed app looks new to the keychain after
 // every update, so macOS would ask for access each time. Saved secrets are encrypted with
 // lib/local-secrets.cjs, and Chromium, which encrypts its own cookie store with a keychain item
@@ -69,6 +65,19 @@ app.commandLine.appendSwitch('use-mock-keychain');
 // ---------------------------------------------------------------------------
 // Persistent state (atomic, validated key/value store)
 // ---------------------------------------------------------------------------
+// One windowed ScaleMax per profile: replies may keep working with no window (lib/background.cjs),
+// and a second copy would write the same state file; starting it again shows the first copy's
+// window instead (second-instance, below). Asked as late as possible, just before the state file
+// is opened: ANY START-UP BRANCH THAT RUNS WITHOUT A WINDOW (a headless run) MUST RETURN BEFORE
+// THIS CALL, so it neither takes the lock from the app nor exits because the app holds it.
+function claimSingleInstance() {
+  return app.requestSingleInstanceLock();
+}
+if (!claimSingleInstance()) {
+  app.exit(0);
+  return;
+}
+
 const STATE_FILE = path.join(app.getPath('userData'), 'scalemax-state.json');
 
 // lib/state.cjs expects the state directory to already exist.
@@ -179,7 +188,7 @@ function createWindow() {
       defaultId: 1,
       cancelId: 1,
       message: 'Unsaved changes or a reply is still running.',
-      detail: 'Leaving discards unsaved editor changes and stops any running reply (what it wrote so far is kept). Cancel to go back.',
+      detail: 'Leaving discards unsaved editor changes. Replies that keep working in the background (Preferences > Long tasks) go on and are saved in their tasks; any other running reply stops, and what it wrote so far is kept. Cancel to go back.',
     });
     // preventDefault here lets the unload go ahead.
     if (choice === 0) event.preventDefault();
@@ -213,6 +222,8 @@ function createWindow() {
   mainWindow.on('closed', () => {
     stopWindowWork({ contentsId, closed: true });
     if (mainWindow === win) mainWindow = null;
+    // Windows and Linux: replies working on without a window get a tray icon to come back by.
+    updateTray();
   });
 }
 
@@ -278,10 +289,12 @@ function mcpServerName(serverId) {
 }
 
 function requestToolApproval(request, { signal } = {}) {
-  const target = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
-  // A reply working in the background (its window closed) waits for a window instead: a system
-  // notification says so, and the window that opens shows the prompt (background:attach).
-  const waits = !target && backgroundReplies.mainOwned(request.requestId);
+  // Only a window that is ready (it called background:attach) is asked; until then a prompt
+  // waits and the window gets it when it attaches. A reply working in the background (its window
+  // closed) waits for a window too: a system notification says so.
+  const open = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+  const target = windowGate.target(open);
+  const waits = !target && (Boolean(open) || backgroundReplies.mainOwned(request.requestId));
   if (!target && !waits) return Promise.resolve(noWindowDecision(request));
   return new Promise((resolve) => {
     const approvalId = randomUUID();
@@ -492,10 +505,9 @@ function stopWindowWork({ contentsId = null, closed = false } = {}) {
   // saves them (lib/background.cjs). Replies main already owned keep working too, unless this
   // window was showing them: a reload or crash stops those as before, and main saves them.
   if (closed) releaseWindowReplies(contentsId);
-  const elsewhere = (requestId) => {
-    const entry = backgroundReplies.get(requestId);
-    return Boolean(entry?.released) && entry.owner?.id !== contentsId;
-  };
+  // The page is gone: it is asked nothing more until a page calls background:attach again.
+  windowGate.reset(contentsId);
+  const elsewhere = (requestId) => !backgroundReplies.stopsWith(requestId, contentsId);
   denyAllApprovals(elsewhere);
   for (const [requestId, tracked] of chatRequests) {
     // Automations run without a window (lib/automations.cjs): they keep working.
@@ -1301,7 +1313,13 @@ const providerChannels = {
 // itself, and a window that opens again re-attaches to the ones still running
 // (background:attach). A reload or a crash still stops a window's replies (stopWindowWork).
 const { Notification, powerSaveBlocker } = require('electron');
-const { createBackgroundReplies, shouldNotify, createSleepGuard } = require('./lib/background.cjs');
+const {
+  createBackgroundReplies, shouldNotify, createSleepGuard, noticeText, createWindowGate, createQuitGate, keepsRepliesOnClose,
+} = require('./lib/background.cjs');
+// The window that may be asked for approvals (only once its page called background:attach), and
+// a quit that may still be cancelled.
+const windowGate = createWindowGate();
+const quitGate = createQuitGate();
 const backgroundReplies = createBackgroundReplies({
   windowContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),
 });
@@ -1343,6 +1361,7 @@ function showWindow(taskId = '') {
   if (!mainWindow || mainWindow.isDestroyed()) {
     focusTaskOnAttach = taskId;
     createWindow();
+    destroyTray();
     return;
   }
   if (mainWindow.isMinimized()) mainWindow.restore();
@@ -1371,8 +1390,8 @@ function notifyApproval(requestId) {
   const entry = backgroundReplies.get(requestId);
   if (!entry || entry.kind !== 'chat') return;
   if (!shouldNotify({ enabled: longTaskSetting('replyNotifications'), startedAt: entry.startedAt, approval: true, ...windowState() })) return;
-  const title = taskTitleOf(entry.taskId);
-  systemNotice('ScaleMax needs your approval', title ? `${title}: a tool call waits for your answer.` : 'A tool call waits for your answer.', entry.taskId);
+  const notice = noticeText('approval', taskTitleOf(entry.taskId));
+  systemNotice(notice.title, notice.body, entry.taskId);
 }
 
 /**
@@ -1380,10 +1399,12 @@ function notifyApproval(requestId) {
  * (Windows and Linux ask first), once the window has let go of them.
  */
 function closeWithReplies(event, win) {
-  if (quitting || appQuitting || win.scalemaxClosing || !longTaskSetting('repliesInBackground')) return;
   const contents = win.webContents;
   const ids = backgroundReplies.detachable(contents.id);
-  if (!ids.length) return;
+  if (!keepsRepliesOnClose({
+    quitting: quitting || quitGate.active(), closing: win.scalemaxClosing === true,
+    enabled: longTaskSetting('repliesInBackground'), running: ids.length,
+  })) return;
   event.preventDefault();
   void (async () => {
     if (process.platform !== 'darwin') {
@@ -1429,6 +1450,8 @@ function askWindowToDetach(contents, requestIds) {
 }
 // The close was cancelled after all (unsaved editor tabs): the window keeps its replies.
 function keepWindowReplies(win) {
+  // A quit that was cancelled at that prompt is over: closing the window later works as usual.
+  quitGate.cancel();
   if (win.isDestroyed()) return;
   win.scalemaxClosing = false;
   backgroundReplies.undetach(win.webContents.id);
@@ -1457,19 +1480,21 @@ function settleReply(entry, { result = null, error = null }) {
     if (contents && entry.taskId) contents.send('background:finished', { requestId: entry.requestId, taskId: entry.taskId });
     return;
   }
-  if (entry.saved) return;
-  if (entry.kind === 'chat' && entry.released) {
-    entry.saved = true;
+  // Every reply its window let go of is main's to save, also one that ends between the page
+  // going away and the window closing (the window saves no detached reply), and one whose close
+  // was cancelled after it ended: the window then gets it back through the run merge.
+  if (backgroundReplies.claimSave(entry)) {
     const message = backgroundReplies.message(entry, { result, error, closed: entry.closedBy || '', time });
     if (entry.taskId) automations.keepReply(entry.taskId, message);
     if (contents) contents.send('background:finished', { requestId: entry.requestId, taskId: entry.taskId });
   }
-  // Stopped on purpose (Stop, a reload): nobody needs to be told.
+  updateTray();
+  // Stopped on purpose (Stop, a reload, quitting): nobody needs to be told. The words are the
+  // task's title and the outcome only (noticeText), never the reply's text.
   if (entry.kind === 'chat' && error?.code !== 'CANCELLED'
     && shouldNotify({ enabled: longTaskSetting('replyNotifications'), startedAt: entry.startedAt, time, ...windowState() })) {
-    const title = taskTitleOf(entry.taskId) || 'ScaleMax';
-    if (error) systemNotice('A reply failed', `${title}: ${typeof error.message === 'string' ? error.message : 'The reply ended early.'}`, entry.taskId);
-    else systemNotice('A reply finished', `${title}${typeof result?.text === 'string' && result.text.trim() ? `: ${result.text.trim().replace(/\s+/g, ' ')}` : ''}`, entry.taskId);
+    const notice = noticeText(error ? 'failed' : 'finished', taskTitleOf(entry.taskId));
+    systemNotice(notice.title, notice.body, entry.taskId);
   }
 }
 
@@ -1479,12 +1504,13 @@ providerChannels['provider:send'] = async (event, input) => {
   const requestId = typeof input?.requestId === 'string' ? input.requestId : '';
   const automationRun = event.sender === AUTOMATION_SENDER;
   const entry = requestId && provider.get().configured
-    ? backgroundReplies.begin(requestId, automationRun ? { kind: 'automation', taskId: automations.taskOf(requestId) } : { owner: event.sender })
+    ? backgroundReplies.begin(requestId, automationRun ? { kind: 'automation', ...(() => { const task = automations.runTask(requestId); return { taskId: task?.id || '', task }; })() } : { owner: event.sender })
     : null;
   updateSleepGuard();
   // A scheduled run streams into its task in an open window, like a chat reply.
   if (entry?.kind === 'automation' && entry.taskId && mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('background:started', { requestId, taskId: entry.taskId, startedAt: entry.startedAt, kind: 'automation' });
+    // With the task's shell: a first run's task does not exist in the window yet.
+    mainWindow.webContents.send('background:started', { requestId, taskId: entry.taskId, startedAt: entry.startedAt, kind: 'automation', task: automations.runTask(requestId) });
   }
   let result = null;
   let failure = null;
@@ -1518,10 +1544,12 @@ const backgroundChannels = {
   // A window that opened: the replies main runs in the background as far as they got (then
   // their progress follows), the approvals they wait for, and the task to show first.
   'background:attach': (event) => {
+    // From now on this page is asked for approvals; it gets every prompt still waiting.
+    windowGate.attached(event.sender);
     const replies = backgroundReplies.attach(event.sender);
     const approvals = [];
     for (const entry of pendingApprovals.values()) {
-      if (entry.webContentsId !== null || !entry.payload) continue;
+      if (!entry.payload) continue;
       entry.target = event.sender;
       entry.webContentsId = event.sender.id;
       approvals.push(entry.payload);
@@ -1529,6 +1557,11 @@ const backgroundChannels = {
     const focus = focusTaskOnAttach;
     focusTaskOnAttach = '';
     return { replies, approvals, ...(focus ? { focus } : {}) };
+  },
+  // The attached replies this window shows (a reload of it stops those, and only those).
+  'background:shown': (event, input) => {
+    backgroundReplies.shown(Array.isArray(input?.requestIds) ? input.requestIds.filter((id) => typeof id === 'string').slice(0, 64) : [], event.sender.id);
+    return { accepted: true };
   },
   // The window let go of the replies it was asked about (background:detach).
   'background:detached': (event, input) => {
@@ -1544,18 +1577,72 @@ for (const [channel, run] of Object.entries(backgroundChannels)) {
 }
 
 // Quitting stops replies in the background too; what they wrote is saved as cut off.
-let appQuitting = false;
-app.on('before-quit', () => { appQuitting = true; });
+// Quitting with no window while replies work in the background asks first.
+let quitConfirmed = false;
+app.on('before-quit', (event) => {
+  quitGate.begin();
+  const working = backgroundReplies.releasedCount();
+  if (quitConfirmed || !working || (mainWindow && !mainWindow.isDestroyed())) return;
+  event.preventDefault();
+  void dialog.showMessageBox({
+    type: 'question',
+    buttons: ['Quit', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    message: `${working === 1 ? '1 reply is' : `${working} replies are`} still working. Quit anyway?`,
+    detail: 'Quitting stops them; what they wrote so far is kept in their tasks.',
+  }).then(({ response }) => {
+    if (response === 0) {
+      quitConfirmed = true;
+      app.quit();
+    } else {
+      quitGate.cancel();
+    }
+  });
+});
 app.on('will-quit', () => {
   for (const entry of backgroundReplies.running()) {
-    if (entry.kind !== 'chat' || !entry.released || entry.saved) continue;
-    entry.saved = true;
+    if (!backgroundReplies.claimSave(entry)) continue;
     try {
       if (entry.taskId) automations.keepReply(entry.taskId, backgroundReplies.message(entry, { error: { code: 'CANCELLED' }, closed: 'quit' }));
     } catch { /* quitting anyway */ }
   }
+  destroyTray();
 });
+// Starting ScaleMax again shows its window, also when the first copy has none.
 app.on('second-instance', () => showWindow());
+
+// Windows and Linux: while ScaleMax runs without a window for replies in the background, a tray
+// icon is the way back (Open, how many replies work, Quit). macOS has the Dock for that.
+let tray = null;
+function destroyTray() {
+  if (tray) tray.destroy();
+  tray = null;
+}
+function updateTray() {
+  if (process.platform === 'darwin') return;
+  const working = backgroundReplies.releasedCount();
+  if ((mainWindow && !mainWindow.isDestroyed()) || !working || quitting) {
+    destroyTray();
+    return;
+  }
+  try {
+    const { Tray } = require('electron');
+    if (!tray) {
+      tray = new Tray(nativeImage.createFromPath(ICON_PATH));
+      tray.setToolTip('ScaleMax IDE');
+      tray.on('click', () => showWindow());
+    }
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Open ScaleMax IDE', click: () => showWindow() },
+      { label: `${working === 1 ? '1 reply' : `${working} replies`} working`, enabled: false },
+      { type: 'separator' },
+      { label: 'Quit', click: () => app.quit() },
+    ]));
+  } catch (error) {
+    console.warn('[ScaleMax] The tray icon could not be shown:', error?.message);
+  }
+}
 
 for (const [channel, run] of Object.entries(providerChannels)) {
   ipcMain.handle(channel, wrap(run, { code: 'PROVIDER_ERROR', message: 'Provider request failed.' }));

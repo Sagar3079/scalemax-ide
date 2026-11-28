@@ -39,9 +39,29 @@ export function renderLongTaskSettings(app, doc = globalThis.document) {
   }
 }
 
+/**
+ * The task's mode: its own when it has one (a task owns its product), else the one picked above
+ * the message box. 'working' is ScaleMax Cowork.
+ */
+export function taskMode(app) {
+  const task = typeof app.currentTask === 'function' ? app.currentTask() : null;
+  const own = typeof task?.mode === 'string' ? task.mode : (typeof task?.product === 'string' ? task.product : '');
+  return own || app.settings?.mode || 'working';
+}
+
+/** "Schedule a task" shows on Cowork's empty task only (the CSS hides it once there are messages). */
+export function renderScheduleAction(app, doc = globalThis.document) {
+  const holder = doc?.querySelector?.('.home-schedule');
+  if (holder) holder.hidden = taskMode(app) !== 'working';
+}
+
 export function bindLongTaskSettings(app, doc = globalThis.document) {
   if (!doc) return;
   renderLongTaskSettings(app, doc);
+  renderScheduleAction(app, doc);
+  // The mode can change from several places (the pills, the chip's menu, /mode, another task):
+  // after any click the button follows it.
+  doc.addEventListener?.('click', () => queueMicrotask(() => renderScheduleAction(app, doc)));
   doc.querySelector('#long-task-hours')?.addEventListener('change', async (event) => {
     const value = Number(event.target?.value);
     if (!Number.isInteger(value) || value < 1 || value > 24) return;

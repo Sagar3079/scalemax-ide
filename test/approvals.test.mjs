@@ -351,7 +351,7 @@ test('an automation waits in the notice by its name; Escape denies', async () =>
   emit({ approvalId: 'd1', requestId: 'automation-stamp-1', automation: 'Stamp changelog', serverId: 'Workspace', serverName: 'Workspace',
     kind: 'workspace', toolName: 'run_command', sandbox: 'on', folderName: 'project', arguments: json({ command: 'npm version patch' }) });
   assert.equal(dialog.open, false);
-  assert.equal(nodes['approval-notice-text'].textContent, 'Automation "Stamp changelog" is waiting for your approval');
+  assert.equal(nodes['approval-notice-text'].textContent, 'Scheduled task "Stamp changelog" is waiting for your approval');
   nodes['approval-notice-review'].click();
   assert.equal(nodes['approval-eyebrow'].textContent, 'Tool call · Scheduled task: Stamp changelog');
   assert.equal(nodes['approval-title'].textContent, 'Run a command?');

@@ -30,6 +30,19 @@ export function adoptReply(app, info) {
   if (!info || typeof info.requestId !== 'string' || typeof info.taskId !== 'string') return null;
   const existing = app.replyFor(info.requestId);
   if (existing) return existing;
+  // A scheduled task's first run: its task is made here as it starts (main gives it the same id
+  // when it saves the run; src/scheduler.js removes it again if the run ends with nothing).
+  const shell = info.task && typeof info.task === 'object' && info.task.id === info.taskId ? info.task : null;
+  if (!app.tasks.some((task) => task.id === info.taskId) && info.kind === 'automation' && shell) {
+    const time = Number.isFinite(info.startedAt) ? info.startedAt : Date.now();
+    app.tasks.unshift({
+      id: shell.id, title: typeof shell.title === 'string' ? shell.title.slice(0, 200) : 'Scheduled task', messages: [], createdAt: time, updatedAt: time,
+      ...(typeof shell.automationId === 'string' ? { automationId: shell.automationId } : {}),
+      ...(shell.folder && typeof shell.folder.path === 'string' ? { folder: { name: String(shell.folder.name || ''), path: shell.folder.path } } : {}),
+      placeholder: true,
+    });
+    app.renderTasks?.();
+  }
   if (!app.tasks.some((task) => task.id === info.taskId) || app.replies.has(info.taskId)) return null;
   const reply = app.beginReply(info.taskId, info.requestId);
   // Main saves it and stops it (Stop still works: it was sent long ago).
@@ -48,10 +61,16 @@ export function adoptReply(app, info) {
   return reply;
 }
 
-/** The live reply of a request main finished and saved ends here (its message is in the task). */
+/**
+ * The live reply of a request main finished and saved ends here: one this window attached to, or
+ * one it let go of when it was to close (also when the close was then cancelled). Its message
+ * comes through the run merge; the window never saves it itself.
+ */
 export function finishAdopted(app, requestId) {
   const reply = app.replyFor(requestId);
-  if (!reply || !reply.mainOwned) return false;
+  // Main sends this only for a reply it saved itself (or a scheduled run it records).
+  if (!reply) return false;
+  reply.mainSaved = true;
   app.endReply(reply.taskId, requestId, { quiet: true });
   if (reply.taskId === app.currentTaskId) app.renderChat();
   return true;
@@ -88,13 +107,18 @@ export function bindBackgroundReplies(app) {
     for (const reply of app.replies.values()) delete reply.detached;
   });
   api.onFinished?.((event) => finishAdopted(app, event?.requestId));
-  api.onStarted?.((event) => adoptReply(app, { ...event, events: [], seq: 0 }));
+  api.onStarted?.((event) => adoptReply(app, { ...event, kind: 'automation', events: [], seq: 0 }));
   api.onFocus?.((event) => {
     if (typeof event?.taskId === 'string' && app.tasks.some((task) => task.id === event.taskId)) app.selectTask(event.taskId);
   });
   return Promise.resolve(api.attach()).then((result) => {
     if (!result?.ok || !result.data) return;
-    for (const info of Array.isArray(result.data.replies) ? result.data.replies : []) adoptReply(app, info);
+    const shown = [];
+    for (const info of Array.isArray(result.data.replies) ? result.data.replies : []) {
+      if (adoptReply(app, info)) shown.push(info.requestId);
+    }
+    // Main stops on a reload only what this window really shows.
+    if (shown.length) void Promise.resolve(api.shown?.({ requestIds: shown })).catch(() => {});
     for (const request of Array.isArray(result.data.approvals) ? result.data.approvals : []) queueApproval(request);
     const focus = result.data.focus;
     if (typeof focus === 'string' && app.tasks.some((task) => task.id === focus)) app.selectTask(focus);

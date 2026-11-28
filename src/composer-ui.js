@@ -1240,8 +1240,8 @@ function renderApprovalNotice() {
   const waiting = approvals.showing ? [] : approvals.queue;
   notice.hidden = !waiting.length;
   setText('#approval-notice-text', approvalNoticeText(waiting, (item) => {
-    if (item.automation) return `Automation "${cutText(item.automation, 60)}"`;
-    if (isAutomation(item)) return 'An automation';
+    if (item.automation) return `Scheduled task "${cutText(item.automation, 60)}"`;
+    if (isAutomation(item)) return 'A scheduled task';
     const reply = approvals.app?.replyFor?.(item.requestId);
     const task = reply ? approvals.app.tasks?.find?.((entry) => entry.id === reply.taskId) : null;
     return task?.title ? `"${cutText(task.title, 60)}"` : 'A task';

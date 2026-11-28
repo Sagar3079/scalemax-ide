@@ -208,6 +208,33 @@ test('a reply main saved keeps how it ended, its note and its limit when the win
   assert.equal(tasks[0].title, 'Long job');
 });
 
+test('the window never saves a reply it let go of; a deleted task is not re-created by its merge', async () => {
+  const { task } = setup({
+    send: (payload) => {
+      // The window is closing: it let go of this reply while it ran (src/background-ui.js).
+      detachReplies(app, [payload.requestId]);
+      return { ok: true, data: { text: 'Finished in the background.' } };
+    },
+  });
+  input.value = 'A long job';
+  assert.equal(await app.handleSend(), true);
+  assert.deepEqual(task.messages.map((message) => message.role), ['user'], 'main saves it, not the window');
+  const tasks = [{ id: 'task-x', title: 'Kept', messages: [], createdAt: 1, updatedAt: 1 }];
+  assert.equal(mergeRun(tasks, { runId: 'chat-gone-1', chat: true, task: { id: 'gone', title: 'Gone', createdAt: 1, updatedAt: 2 }, messages: [{ role: 'assistant', text: 'x', time: 2, run: 'chat-gone-1' }] }), null);
+  assert.deepEqual(tasks.map((item) => item.id), ['task-x']);
+});
+
+test('a scheduled task\'s first run streams into a task made for it, removed again if the run saves nothing', () => {
+  setup();
+  const reply = adoptReply(app, { requestId: 'automation-a1-7', taskId: 'task-new', kind: 'automation', task: { id: 'task-new', title: 'Scheduled task · Digest', automationId: 'a1' }, events: [] });
+  assert.ok(reply);
+  const made = app.tasks.find((item) => item.id === 'task-new');
+  assert.deepEqual([made.title, made.automationId, made.placeholder], ['Scheduled task · Digest', 'a1', true]);
+  finishAdopted(app, 'automation-a1-7');
+  mergeRun(app.tasks, { runId: 'automation-a1-7', task: { id: 'task-new', title: 'Scheduled task · Digest', automationId: 'a1', createdAt: 1, updatedAt: 2 }, messages: [{ role: 'user', text: 'Go', time: 1, run: 'automation-a1-7' }] });
+  assert.equal(made.placeholder, undefined, 'it holds the run now');
+});
+
 // A live reply ticks once a second (app.beginReply); the tests end it so the process can exit.
 test.after(() => {
   window.clearInterval(app.replyTimer);

@@ -195,3 +195,81 @@ test('main saves a background reply into its task, and a window save that misses
   // A task that is gone gets nothing.
   assert.equal(automations.keepReply('task-gone', { ...message, run: 'chat-task-gone-11' }), null);
 });
+
+// ---- Fix round 1 ----------------------------------------------------------------------------
+const { noticeText, createWindowGate, createQuitGate, keepsRepliesOnClose } = require('../lib/background.cjs');
+
+test('main saves every reply its window let go of, also one that ends before the window has closed', () => {
+  const registry = createBackgroundReplies();
+  const owner = contents(1);
+  const detached = registry.begin('chat-a-1', { owner });
+  const kept = registry.begin('chat-b-2', { owner });
+  registry.detach(['chat-a-1'], 1);
+  // Not released yet (the page has gone, the window has not closed): main saves it, once.
+  assert.equal(registry.claimSave(detached), true);
+  assert.equal(registry.claimSave(detached), false);
+  // A reply its window kept is the window's to save.
+  assert.equal(registry.claimSave(kept), false);
+  registry.detach(['chat-b-2'], 1);
+  registry.release(1);
+  assert.equal(registry.claimSave(kept), true);
+});
+
+test('a reload stops only the attached replies the window really shows', () => {
+  const registry = createBackgroundReplies();
+  registry.begin('chat-a-1', { owner: contents(1) });
+  registry.begin('chat-b-2', { owner: contents(1) });
+  registry.detach(['chat-a-1', 'chat-b-2'], 1);
+  registry.release(1);
+  const next = contents(2);
+  registry.attach(next);
+  registry.shown(['chat-a-1'], 2);
+  assert.equal(registry.stopsWith('chat-a-1', 2), true);
+  assert.equal(registry.stopsWith('chat-b-2', 2), false, 'its task was busy: the window never showed it');
+  assert.equal(registry.stopsWith('chat-unknown-3', 2), true, 'a reply that is not main\'s is the window\'s');
+});
+
+test('approvals go only to a window that attached; a reload takes that back', () => {
+  const gate = createWindowGate();
+  const page = contents(5);
+  assert.equal(gate.target(page), null, 'a window still loading is not asked');
+  gate.attached(page);
+  assert.equal(gate.target(page), page);
+  assert.equal(gate.target(contents(6)), null);
+  gate.reset(5);
+  assert.equal(gate.target(page), null);
+  gate.attached(page);
+  page.destroy();
+  assert.equal(gate.target(page), null);
+});
+
+test('a cancelled quit does not turn background replies off', () => {
+  const quit = createQuitGate();
+  const close = () => keepsRepliesOnClose({ quitting: quit.active(), enabled: true, running: 2 });
+  assert.equal(close(), true);
+  quit.begin();
+  assert.equal(close(), false, 'quitting stops replies');
+  quit.cancel();
+  assert.equal(close(), true, 'after the quit was cancelled, closing keeps them working again');
+  assert.equal(keepsRepliesOnClose({ enabled: false, running: 2 }), false);
+  assert.equal(keepsRepliesOnClose({ enabled: true, running: 0 }), false);
+  assert.equal(keepsRepliesOnClose({ closing: true, enabled: true, running: 1 }), false);
+});
+
+test('notifications name the task and the outcome, never the reply\'s text', () => {
+  assert.deepEqual(noticeText('finished', 'Fix the build'), { title: 'A reply finished', body: 'Fix the build: the reply is done.' });
+  assert.deepEqual(noticeText('failed', 'Fix the build'), { title: 'A reply ended early', body: 'Fix the build: the reply did not finish. Open it to see why.' });
+  assert.match(noticeText('approval', '').body, /^A tool call waits/);
+  assert.equal(noticeText.length, 1, 'it takes no reply text');
+});
+
+test('a task the window deleted is never brought back by a reply main saved for it', () => {
+  const store = memoryStore({ tasks: [{ id: 'task-1', title: 'Doomed', messages: [{ role: 'user', text: 'Go', time: 1 }], createdAt: 1, updatedAt: 1 }, { id: 'task-2', title: 'Other', messages: [], createdAt: 1, updatedAt: 1 }] });
+  const automations = createAutomations({ store, send: async () => ({}), configured: () => true, windowOpen: () => true });
+  const entry = automations.keepReply('task-1', { role: 'assistant', text: 'Done.', time: 5, run: 'chat-task-1-3' });
+  assert.equal(entry.chat, true);
+  // The window's write that deleted it arrives after main saved the reply.
+  automations.fromWindow('tasks', [{ id: 'task-2', title: 'Other', messages: [], createdAt: 1, updatedAt: 1 }]);
+  assert.deepEqual(store.data.tasks.map((task) => task.id), ['task-2']);
+  assert.deepEqual(automations.state().runs, [], 'and it is forgotten');
+});

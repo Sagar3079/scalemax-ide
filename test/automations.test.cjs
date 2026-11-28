@@ -579,7 +579,7 @@ test('deleting an automation in the window while it runs stops its run, which re
     }),
   });
   const outcome = await scheduler.runNow('a1');
-  assert.deepEqual(outcome, { status: 'error', code: 'CANCELLED', message: 'Stopped: the automation was deleted.' });
+  assert.deepEqual(outcome, { status: 'error', code: 'CANCELLED', message: 'Stopped: the scheduled task was deleted.' });
   assert.equal(cancelled.length, 1);
   assert.match(cancelled[0], /^automation-a1-\d+$/);
   assert.deepEqual(saved().automations, []);

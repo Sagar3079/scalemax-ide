@@ -235,7 +235,7 @@ test('a run whose tool calls were denied says it needs approval; a run stopped b
   await scheduler.ready;
   bridge.emit({ running: [], finished: { id: 'a1', name: 'Digest', status: 'denied', manual: false, note: '1 tool call denied: by you' } });
   assert.deepEqual(app.toasts, ['Scheduled task needs approval: Digest — 1 tool call denied: by you']);
-  bridge.emit({ running: [], finished: { id: 'a1', name: 'Digest', status: 'error', code: 'CANCELLED', message: 'Stopped: the automation was deleted.' } });
+  bridge.emit({ running: [], finished: { id: 'a1', name: 'Digest', status: 'error', code: 'CANCELLED', message: 'Stopped: the scheduled task was deleted.' } });
   assert.equal(app.toasts.length, 1, 'the window said "Stopped and deleted" itself');
 });
 

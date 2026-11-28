@@ -645,6 +645,8 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     attach: () => ipcRenderer.invoke('background:attach'),
     /** @param {{token: string, requestIds: string[]}} input */
     detached: (input) => ipcRenderer.invoke('background:detached', input),
+    /** The attached replies this window shows (a reload of it stops only those). @param {{requestIds: string[]}} input */
+    shown: (input) => ipcRenderer.invoke('background:shown', input),
     /** @param {(ask: {token: string, requestIds: string[]}) => void} callback @returns {() => void} */
     onDetach: (callback) => listen('background:detach', callback),
     /** @param {() => void} callback @returns {() => void} */
