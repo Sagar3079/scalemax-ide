@@ -722,6 +722,26 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
   },
 
   /**
+   * Cowork's virtual machine (lib/vm/service.cjs), Preferences > Cowork. State: { enabled, state,
+   * ready, error, progress, folders, downloadBytes, available, driver }. Folder paths, commands and
+   * the machine's files never cross the bridge.
+   */
+  vm: {
+    status: () => ipcRenderer.invoke('vm:status'),
+    /** @param {boolean} enabled "Run commands in a virtual machine" */
+    setEnabled: (enabled) => ipcRenderer.invoke('vm:set-enabled', enabled),
+    /** Downloads (checksum-verified) and starts it; progress comes through onChanged. */
+    setup: () => ipcRenderer.invoke('vm:setup'),
+    cancel: () => ipcRenderer.invoke('vm:cancel'),
+    stop: () => ipcRenderer.invoke('vm:stop'),
+    remove: () => ipcRenderer.invoke('vm:remove'),
+    /** @param {(state: object) => void} callback @returns {() => void} */
+    onChanged: (callback) => listen('vm:changed', callback),
+    /** The first Cowork command with the switch on and no machine. @param {(state: object) => void} callback */
+    onNeeded: (callback) => listen('vm:needed', callback)
+  },
+
+  /**
    * Long tasks (lib/background.cjs): replies that keep working while the window is closed. On
    * close, main asks the window to let go of its running replies (onDetach, answered with
    * detached); a window that opens attaches to the ones still running and follows them; main

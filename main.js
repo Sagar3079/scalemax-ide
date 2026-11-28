@@ -22,6 +22,7 @@ const { createCheckpoints, validId: validCheckpointId } = require('./lib/checkpo
 const { createJobManager } = require('./lib/jobs.cjs');
 const sandbox = require('./lib/sandbox.cjs');
 const { guard: sandboxGuard } = require('./lib/sandbox-guard.cjs');
+const { createVmService } = require('./lib/vm/service.cjs');
 const { platformEnvironment } = require('./lib/commands.cjs');
 const { createWorkspaceTools, combineToolSources } = require('./lib/workspace-tools.cjs');
 const { createWebTools } = require('./lib/web-tools.cjs');
@@ -431,6 +432,15 @@ function commandPolicy() {
     appData: app.getPath('userData'),
   };
 }
+// Cowork's virtual machine (lib/vm, Preferences > Cowork): a Cowork reply's commands and jobs run
+// there when it is on and set up (openChatSession passes the reply's mode); otherwise, and for
+// Code, commandPolicy() above as it is.
+const coworkVm = createVmService({
+  userData: app.getPath('userData'),
+  store: stateStore,
+  guard: sandboxGuard,
+  send: (channel, value) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, value); },
+});
 /** How a command the user is asked about would run (the approval prompt says so). */
 function commandSandbox(reason) {
   const policy = commandPolicy();
@@ -814,7 +824,8 @@ async function openChatSession(input) {
     }
     if (typeof chat.onChanges === 'function') chat.onChanges(recorder.summary());
   } : null;
-  const tools = createWorkspaceTools({ getWorkspace: getSession, onChange, jobs, commandPolicy });
+  // The reply's mode is known once the request was read (provider:send sets chat.mode).
+  const tools = createWorkspaceTools({ getWorkspace: getSession, onChange, jobs, commandPolicy: () => coworkVm.policy(commandPolicy(), chat.mode) });
   // The to-do list the previous reply left (the window sends it with the request), so this one
   // picks up where that stopped.
   const todos = createTodoTools({ initial: input && typeof input === 'object' ? input.todos : [] });
@@ -1336,6 +1347,7 @@ const providerChannels = {
       // Working or Coding: the mode decides the working agreement, which tools are offered and
       // how many tool rounds a reply may take.
       const mode = normalizeMode(extras.mode || input?.mode);
+      chat.mode = mode;
       // Read once: the whole reply runs under the permission it started with, and Plan adds a
       // working agreement of its own (investigate, then propose) on top of the mode's.
       // An automation run works under its own permission (main re-checks its Bypass consent,
@@ -1993,7 +2005,8 @@ for (const [channel, run] of Object.entries(jobChannels)) {
 sandboxGuard.setStore(path.join(app.getPath('userData'), 'sandbox-placeholders.json'));
 sandboxGuard.setAppData(app.getPath('userData'));
 // Active only while the bubblewrap sandbox is in use (available and switched on).
-sandboxGuard.setInUse(() => process.platform === 'linux' && commandPolicy().sandbox);
+// Also while Cowork's virtual machine is in use (lib/vm/service.cjs), on every system.
+sandboxGuard.setInUse(() => (process.platform === 'linux' && commandPolicy().sandbox) || coworkVm.inUse());
 sandboxGuard.onChange((list) => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('sandboxGuard:changed', list);
 });
@@ -2661,6 +2674,12 @@ app.whenReady().then(() => {
   console.error('[ScaleMax] Automations could not start:', error?.message);
 });
 app.on('will-quit', () => automations.stop());
+
+// --- Cowork's virtual machine (lib/vm/service.cjs): Preferences > Cowork ---
+const VM_FALLBACK = { code: 'VM_FAILED', message: 'The virtual machine could not do that.' };
+for (const [channel, run] of Object.entries(coworkVm.channels)) ipcMain.handle(channel, wrap(run, VM_FALLBACK));
+// Told to stop at quit; it finishes on its own (lib/vm/index.cjs quit).
+app.on('will-quit', () => coworkVm.quit());
 
 // --- The ScaleMax Browser (lib/browser.cjs): the window's Browser button and Preferences ---
 const BROWSER_FALLBACK = { code: 'BROWSER_FAILED', message: 'The ScaleMax Browser could not do that.' };
