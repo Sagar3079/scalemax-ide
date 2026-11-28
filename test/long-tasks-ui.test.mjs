@@ -34,7 +34,7 @@ globalThis.document = {
 const { default: app } = await import('../src/app.js');
 const { renderLimitNote, CONTINUE_PROMPT } = await import('../src/reply-ui.js');
 const { normalizeLimit, limitText, normalizeSettings } = await import('../src/domain.mjs');
-const { adoptReply, finishAdopted, detachReplies, bindBackgroundReplies } = await import('../src/background-ui.js');
+const { adoptReply, finishAdopted, detachReplies, detachableReplies, bindBackgroundReplies } = await import('../src/background-ui.js');
 const { bindLongTaskSettings, renderLongTaskSettings, longTaskHours } = await import('../src/long-tasks-ui.js');
 const { mergeRun } = await import('../src/scheduler.js');
 
@@ -127,7 +127,9 @@ test('closing with replies running: the window lets go of them and saves nothing
   const working = app.beginReply(task.id, 'chat-task-1-7');
   working.sent = true;
   const unsent = app.beginReply(other.id, 'chat-task-2-8');
-  assert.deepEqual(detachReplies(app, ['chat-task-1-7', 'chat-task-2-8', 'nope']), ['chat-task-1-7']);
+  // Only a reply that was sent can be let go of; the window marks what main then detached.
+  assert.deepEqual(detachableReplies(app, ['chat-task-1-7', 'chat-task-2-8', 'nope']), ['chat-task-1-7']);
+  assert.deepEqual(detachReplies(app, ['chat-task-1-7']), ['chat-task-1-7']);
   app.persistNow = () => {};
   app.keepRunningReplies();
   // Only the reply that stays here is saved as cut off.
@@ -210,11 +212,8 @@ test('a reply main saved keeps how it ended, its note and its limit when the win
 
 test('the window never saves a reply it let go of; a deleted task is not re-created by its merge', async () => {
   const { task } = setup({
-    send: (payload) => {
-      // The window is closing: it let go of this reply while it ran (src/background-ui.js).
-      detachReplies(app, [payload.requestId]);
-      return { ok: true, data: { text: 'Finished in the background.' } };
-    },
+    // The window let go of this reply while it ran, and main saved it: its answer says so.
+    send: () => ({ ok: true, data: { text: 'Finished in the background.', savedByMain: true } }),
   });
   input.value = 'A long job';
   assert.equal(await app.handleSend(), true);

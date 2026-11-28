@@ -76,12 +76,23 @@ export function finishAdopted(app, requestId) {
   return true;
 }
 
-/** Marks the replies main asked about as let go of; returns the ids that are. */
+/** The replies main asked about that this window can let go of (sent chat replies). */
+export function detachableReplies(app, requestIds) {
+  return (Array.isArray(requestIds) ? requestIds : []).filter((id) => {
+    const reply = app.replyFor(id);
+    return Boolean(reply && reply.kind === 'chat' && reply.sent);
+  });
+}
+
+/**
+ * Marks as let go of exactly the replies main detached (its answer to background:detached): main
+ * saves those, and this window no longer does, also when the page goes away.
+ */
 export function detachReplies(app, requestIds) {
   const ids = [];
   for (const id of Array.isArray(requestIds) ? requestIds : []) {
     const reply = app.replyFor(id);
-    if (!reply || reply.kind !== 'chat' || !reply.sent) continue;
+    if (!reply || reply.kind !== 'chat') continue;
     reply.detached = true;
     ids.push(id);
   }
@@ -100,8 +111,10 @@ export function bindBackgroundReplies(app) {
     if (buffered.length < MAX_BUFFERED) buffered.push(event);
   });
   api.onDetach?.((ask) => {
-    const ids = detachReplies(app, ask?.requestIds);
-    void Promise.resolve(api.detached?.({ token: ask?.token, requestIds: ids })).catch(() => {});
+    const ids = detachableReplies(app, ask?.requestIds);
+    void Promise.resolve(api.detached?.({ token: ask?.token, requestIds: ids }))
+      .then((answer) => { if (answer?.ok && Array.isArray(answer.data?.detached)) detachReplies(app, answer.data.detached); })
+      .catch(() => {});
   });
   api.onUndetach?.(() => {
     for (const reply of app.replies.values()) delete reply.detached;

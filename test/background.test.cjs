@@ -273,3 +273,104 @@ test('a task the window deleted is never brought back by a reply main saved for 
   assert.deepEqual(store.data.tasks.map((task) => task.id), ['task-2']);
   assert.deepEqual(automations.state().runs, [], 'and it is forgotten');
 });
+
+// ---- Fix round 2 ----------------------------------------------------------------------------
+const { createReplyRunner, shouldConfirmQuit } = require('../lib/background.cjs');
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
+}
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+// One reply that the test ends whenever it likes, and who saved it.
+function oneReply() {
+  const registry = createBackgroundReplies();
+  const saves = [];
+  const runner = createReplyRunner({ registry, save: (entry) => saves.push(entry.requestId) });
+  const answer = deferred();
+  const owner = contents(1);
+  const running = runner.run('chat-t-1', { owner }, () => answer.promise);
+  // Who saves it: main (saves) or the window (the answer it gets back is not marked).
+  const outcome = async () => {
+    const result = await running.catch((error) => error);
+    const byMain = result?.savedByMain === true;
+    return { main: saves.length, window: byMain ? 0 : 1, byMain };
+  };
+  return { registry, answer, outcome };
+}
+
+test('exactly one side saves a reply, whatever the order of its end and the window letting go of it', async () => {
+  // 1. It ends before main asks: the window has it.
+  let reply = oneReply();
+  reply.answer.resolve({ text: 'a' });
+  await flush();
+  assert.deepEqual(reply.registry.beginDetach(['chat-t-1'], 1), [], 'gone already, nothing to ask about');
+  assert.deepEqual(await reply.outcome(), { main: 0, window: 1, byMain: false });
+
+  // 2. It ends between the ask and the answer: it waits, then main saves it.
+  reply = oneReply();
+  reply.registry.beginDetach(['chat-t-1'], 1);
+  reply.answer.resolve({ text: 'b' });
+  await flush();
+  reply.registry.finishDetach(['chat-t-1'], 1);
+  assert.deepEqual(await reply.outcome(), { main: 1, window: 0, byMain: true });
+
+  // 3. It ends after the answer: main saves it.
+  reply = oneReply();
+  reply.registry.beginDetach(['chat-t-1'], 1);
+  reply.registry.finishDetach(['chat-t-1'], 1);
+  reply.answer.resolve({ text: 'c' });
+  assert.deepEqual(await reply.outcome(), { main: 1, window: 0, byMain: true });
+
+  // 4. The window never answers (main gives up after its wait): the window has it.
+  reply = oneReply();
+  reply.registry.beginDetach(['chat-t-1'], 1);
+  reply.answer.resolve({ text: 'd' });
+  await flush();
+  reply.registry.finishDetach([], 1);
+  assert.deepEqual(await reply.outcome(), { main: 0, window: 1, byMain: false });
+
+  // 5. The window answers without it (it could not let go of it): the window has it.
+  reply = oneReply();
+  reply.registry.beginDetach(['chat-t-1'], 1);
+  reply.answer.resolve({ text: 'e' });
+  await flush();
+  reply.registry.finishDetach(['chat-other'], 1);
+  assert.deepEqual(await reply.outcome(), { main: 0, window: 1, byMain: false });
+
+  // 6. It fails while it waits: main saves it, and the failure says so.
+  reply = oneReply();
+  reply.registry.beginDetach(['chat-t-1'], 1);
+  reply.answer.reject(Object.assign(new Error('Rate limited'), { code: 'PROVIDER_ERROR' }));
+  await flush();
+  reply.registry.finishDetach(['chat-t-1'], 1);
+  assert.deepEqual(await reply.outcome(), { main: 1, window: 0, byMain: true });
+});
+
+test('the runner settles a reply after it left the registry (the tray counts what still works)', async () => {
+  const registry = createBackgroundReplies();
+  const counts = [];
+  const runner = createReplyRunner({ registry, settled: () => counts.push(registry.running().length) });
+  await runner.run('chat-t-2', {}, async () => ({ text: 'x' }));
+  assert.deepEqual(counts, [0]);
+});
+
+test('"Quit anyway?" only on the first quit attempt, with no window, never once teardown began', () => {
+  assert.equal(shouldConfirmQuit({ windows: 0, released: 2 }), true);
+  assert.equal(shouldConfirmQuit({ windows: 1, released: 2 }), false, 'a window open: its own prompts decide');
+  assert.equal(shouldConfirmQuit({ windows: 0, released: 0 }), false);
+  // The second before-quit that teardown raises (setImmediate(app.quit)) never asks.
+  assert.equal(shouldConfirmQuit({ quitting: true, windows: 0, released: 2 }), false);
+  assert.equal(shouldConfirmQuit({ asked: true, windows: 0, released: 2 }), false);
+  // Teardown empties the registry, so nothing counts as working after it.
+  const registry = createBackgroundReplies();
+  registry.begin('chat-a-1', { owner: contents(1) });
+  registry.detach(['chat-a-1'], 1);
+  registry.release(1);
+  assert.equal(registry.releasedCount(), 1);
+  registry.clear();
+  assert.equal(registry.releasedCount(), 0);
+});

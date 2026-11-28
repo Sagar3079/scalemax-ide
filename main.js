@@ -1106,7 +1106,8 @@ function wrap(run, fallback) {
         ? error.message
         : fallback.message;
       const metrics = error?.publicMetrics && typeof error.publicMetrics === 'object' ? error.publicMetrics : null;
-      return { ok: false, error: { code, message, ...(metrics ? { metrics } : {}) } };
+      // Main saved the reply itself (lib/background.cjs): the window must not save it again.
+      return { ok: false, error: { code, message, ...(metrics ? { metrics } : {}), ...(error?.savedByMain === true ? { savedByMain: true } : {}) } };
     }
   };
 }
@@ -1315,6 +1316,7 @@ const providerChannels = {
 const { Notification, powerSaveBlocker } = require('electron');
 const {
   createBackgroundReplies, shouldNotify, createSleepGuard, noticeText, createWindowGate, createQuitGate, keepsRepliesOnClose,
+  createReplyRunner, shouldConfirmQuit,
 } = require('./lib/background.cjs');
 // The window that may be asked for approvals (only once its page called background:attach), and
 // a quit that may still be cancelled.
@@ -1424,9 +1426,10 @@ function closeWithReplies(event, win) {
         return;
       }
     }
-    const agreed = await askWindowToDetach(contents, ids);
+    // Marked before the window is asked: a reply that ends meanwhile waits for the answer.
+    backgroundReplies.beginDetach(ids, contents.id);
+    await askWindowToDetach(contents, ids);
     if (win.isDestroyed()) return;
-    backgroundReplies.detach(agreed, contents.id);
     win.scalemaxClosing = true;
     win.close();
   })();
@@ -1439,9 +1442,11 @@ function askWindowToDetach(contents, requestIds) {
   const token = randomUUID();
   return new Promise((resolve) => {
     // No answer in time: nothing is detached, and a late answer is taken back.
+    const contentsId = contents.id;
     const timer = setTimeout(() => {
       detachAsks.delete(token);
-      if (!contents.isDestroyed()) contents.send('background:undetach', {});
+      // No answer: nothing is detached, and the replies that waited for it go back to the window.
+      backgroundReplies.finishDetach([], contentsId);
       resolve([]);
     }, DETACH_WAIT_MS);
     detachAsks.set(token, { contentsId: contents.id, resolve: (ids) => { clearTimeout(timer); detachAsks.delete(token); resolve(ids); } });
@@ -1449,9 +1454,14 @@ function askWindowToDetach(contents, requestIds) {
   });
 }
 // The close was cancelled after all (unsaved editor tabs): the window keeps its replies.
-function keepWindowReplies(win) {
-  // A quit that was cancelled at that prompt is over: closing the window later works as usual.
+// A quit that was cancelled (the unsaved-tabs prompt, "Quit anyway?") is over: closing the window
+// later keeps replies working again, and the next quit asks again.
+function cancelQuit() {
   quitGate.cancel();
+  quitAsked = false;
+}
+function keepWindowReplies(win) {
+  cancelQuit();
   if (win.isDestroyed()) return;
   win.scalemaxClosing = false;
   backgroundReplies.undetach(win.webContents.id);
@@ -1471,73 +1481,63 @@ function releaseWindowReplies(contentsId) {
   }
 }
 
-/** A reply ended: main saves it when its window let go of it, and says so when nobody saw it. */
-function settleReply(entry, { result = null, error = null }) {
+/**
+ * Every reply its window let go of is main's to save (createReplyRunner claims it once): also one
+ * that ends between the page going away and the window closing, and one whose close was
+ * cancelled after it ended (the window then gets it back through the run merge).
+ */
+function saveReply(entry, { result = null, error = null }) {
+  const contents = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+  const message = backgroundReplies.message(entry, { result, error, closed: entry.closedBy || '', time: Date.now() });
+  if (entry.taskId) automations.keepReply(entry.taskId, message);
+  if (contents) contents.send('background:finished', { requestId: entry.requestId, taskId: entry.taskId });
+}
+/** A reply left the registry: the tray, the sleep guard and a notification when nobody saw it end. */
+function settledReply(entry, { result = null, error = null }) {
   const time = Date.now();
   const contents = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+  updateSleepGuard();
+  updateTray();
+  // Windows and Linux kept running only for replies in the background: done, so quit (after a
+  // moment, so a notification can still be clicked).
+  if (process.platform !== 'darwin' && !mainWindow && !backgroundReplies.releasedCount()) {
+    setTimeout(() => {
+      if (!mainWindow && !backgroundReplies.releasedCount()) app.quit();
+    }, QUIT_AFTER_BACKGROUND_MS);
+  }
   if (entry.kind === 'automation') {
     // Its messages follow through automations:changed (lib/automations.cjs); the live view ends.
     if (contents && entry.taskId) contents.send('background:finished', { requestId: entry.requestId, taskId: entry.taskId });
     return;
   }
-  // Every reply its window let go of is main's to save, also one that ends between the page
-  // going away and the window closing (the window saves no detached reply), and one whose close
-  // was cancelled after it ended: the window then gets it back through the run merge.
-  if (backgroundReplies.claimSave(entry)) {
-    const message = backgroundReplies.message(entry, { result, error, closed: entry.closedBy || '', time });
-    if (entry.taskId) automations.keepReply(entry.taskId, message);
-    if (contents) contents.send('background:finished', { requestId: entry.requestId, taskId: entry.taskId });
-  }
-  updateTray();
   // Stopped on purpose (Stop, a reload, quitting): nobody needs to be told. The words are the
   // task's title and the outcome only (noticeText), never the reply's text.
-  if (entry.kind === 'chat' && error?.code !== 'CANCELLED'
+  if (error?.code !== 'CANCELLED'
     && shouldNotify({ enabled: longTaskSetting('replyNotifications'), startedAt: entry.startedAt, time, ...windowState() })) {
     const notice = noticeText(error ? 'failed' : 'finished', taskTitleOf(entry.taskId));
     systemNotice(notice.title, notice.body, entry.taskId);
   }
 }
 
-// provider:send with the bookkeeping above around it: registered, progress routed, settled.
+// provider:send with the bookkeeping above around it: registered, progress routed, settled once
+// (lib/background.cjs createReplyRunner: a reply that ends while its window is being asked to let
+// go of it waits for the answer, so exactly one side saves it).
 const sendChatRequest = providerChannels['provider:send'];
+const replyRunner = createReplyRunner({ registry: backgroundReplies, save: saveReply, settled: settledReply });
 providerChannels['provider:send'] = async (event, input) => {
   const requestId = typeof input?.requestId === 'string' ? input.requestId : '';
   const automationRun = event.sender === AUTOMATION_SENDER;
-  const entry = requestId && provider.get().configured
-    ? backgroundReplies.begin(requestId, automationRun ? { kind: 'automation', ...(() => { const task = automations.runTask(requestId); return { taskId: task?.id || '', task }; })() } : { owner: event.sender })
-    : null;
-  updateSleepGuard();
-  // A scheduled run streams into its task in an open window, like a chat reply.
-  if (entry?.kind === 'automation' && entry.taskId && mainWindow && !mainWindow.isDestroyed()) {
-    // With the task's shell: a first run's task does not exist in the window yet.
-    mainWindow.webContents.send('background:started', { requestId, taskId: entry.taskId, startedAt: entry.startedAt, kind: 'automation', task: automations.runTask(requestId) });
-  }
-  let result = null;
-  let failure = null;
-  try {
-    result = await sendChatRequest(event, input);
-    return result;
-  } catch (error) {
-    failure = error;
-    throw error;
-  } finally {
-    if (entry) {
-      try {
-        settleReply(entry, { result, error: failure });
-      } catch (error) {
-        console.error('[ScaleMax] A background reply could not be saved:', error?.message);
-      }
-      backgroundReplies.end(requestId);
-    }
+  if (!requestId || !provider.get().configured) return sendChatRequest(event, input);
+  const task = automationRun ? automations.runTask(requestId) : null;
+  return replyRunner.run(requestId, automationRun ? { kind: 'automation', taskId: task?.id || '', task } : { owner: event.sender }, (entry) => {
     updateSleepGuard();
-    // Windows and Linux kept running only for replies in the background: done, so quit (after a
-    // moment, so a notification can still be clicked).
-    if (process.platform !== 'darwin' && !mainWindow && !backgroundReplies.releasedCount()) {
-      setTimeout(() => {
-        if (!mainWindow && !backgroundReplies.releasedCount()) app.quit();
-      }, QUIT_AFTER_BACKGROUND_MS);
+    // A scheduled run streams into its task in an open window, like a chat reply (with the
+    // task's shell: a first run's task does not exist in the window yet).
+    if (entry?.kind === 'automation' && entry.taskId && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('background:started', { requestId, taskId: entry.taskId, startedAt: entry.startedAt, kind: 'automation', task });
     }
-  }
+    return sendChatRequest(event, input);
+  });
 };
 
 const backgroundChannels = {
@@ -1567,9 +1567,12 @@ const backgroundChannels = {
   'background:detached': (event, input) => {
     const token = typeof input?.token === 'string' ? input.token : '';
     const ask = detachAsks.get(token);
-    if (!ask || ask.contentsId !== event.sender.id) return { accepted: false };
-    ask.resolve(Array.isArray(input.requestIds) ? input.requestIds.filter((id) => typeof id === 'string').slice(0, 64) : []);
-    return { accepted: true };
+    if (!ask || ask.contentsId !== event.sender.id) return { accepted: false, detached: [] };
+    // Detached here, in the same turn as the answer: from now on main saves them, and the window
+    // marks exactly these (its answer's `detached`).
+    const detached = backgroundReplies.finishDetach(Array.isArray(input.requestIds) ? input.requestIds.filter((id) => typeof id === 'string').slice(0, 64) : [], event.sender.id);
+    ask.resolve(detached);
+    return { accepted: true, detached };
   },
 };
 for (const [channel, run] of Object.entries(backgroundChannels)) {
@@ -1577,12 +1580,17 @@ for (const [channel, run] of Object.entries(backgroundChannels)) {
 }
 
 // Quitting stops replies in the background too; what they wrote is saved as cut off.
-// Quitting with no window while replies work in the background asks first.
-let quitConfirmed = false;
+// Quitting with no window while replies work in the background asks first: on the first quit
+// attempt only, and never once teardown began (shouldConfirmQuit).
+let quitAsked = false;
 app.on('before-quit', (event) => {
   quitGate.begin();
   const working = backgroundReplies.releasedCount();
-  if (quitConfirmed || !working || (mainWindow && !mainWindow.isDestroyed())) return;
+  const ask = shouldConfirmQuit({
+    quitting, asked: quitAsked, windows: mainWindow && !mainWindow.isDestroyed() ? 1 : 0, released: working,
+  });
+  quitAsked = true;
+  if (!ask) return;
   event.preventDefault();
   void dialog.showMessageBox({
     type: 'question',
@@ -1592,12 +1600,8 @@ app.on('before-quit', (event) => {
     message: `${working === 1 ? '1 reply is' : `${working} replies are`} still working. Quit anyway?`,
     detail: 'Quitting stops them; what they wrote so far is kept in their tasks.',
   }).then(({ response }) => {
-    if (response === 0) {
-      quitConfirmed = true;
-      app.quit();
-    } else {
-      quitGate.cancel();
-    }
+    if (response === 0) app.quit();
+    else cancelQuit();
   });
 });
 app.on('will-quit', () => {
@@ -1607,6 +1611,8 @@ app.on('will-quit', () => {
       if (entry.taskId) automations.keepReply(entry.taskId, backgroundReplies.message(entry, { error: { code: 'CANCELLED' }, closed: 'quit' }));
     } catch { /* quitting anyway */ }
   }
+  // Teardown saved what ran in the background: nothing counts as working any more.
+  backgroundReplies.clear();
   destroyTray();
 });
 // Starting ScaleMax again shows its window, also when the first copy has none.

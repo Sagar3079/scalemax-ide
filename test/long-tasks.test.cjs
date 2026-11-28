@@ -278,22 +278,23 @@ test('the usage ledger keeps 64 entries: the oldest rounds fold into one sum, an
 
 // ---- Fix round 1 ----------------------------------------------------------------------------
 
-test('a tail too big to summarize away: a few tries spaced out, then the reply ends at the context limit', async () => {
+test('a tail too big to summarize away: summaries are spaced out, not one per round', async () => {
   let rounds = 0;
   const model = provider((request) => {
     if (request.messages[0]?.content === COMPACT_SYSTEM_PROMPT) return { content: 'Summary.', model: 'm1', toolCalls: [], usage: { prompt_tokens: 50, completion_tokens: 5 } };
-    if (!request.tools.length) return text('Stopped: the work no longer fits.');
+    if (!request.tools.length) return text('Stopped.');
     rounds += 1;
+    if (rounds > 40) return text('done');
     return tools([call(`a${rounds}`, 'read', JSON.stringify({ n: rounds })), call(`b${rounds}`, 'read', JSON.stringify({ n: rounds + 1000 }))]);
   }, { snapshot: SMALL });
   // Every round reads 2 × 4 KB: the last two rounds alone are over the limit.
   const huge = { read: ({ arguments: args }) => ({ isError: false, text: `part ${args.n}: ${'y'.repeat(4000)}` }) };
   const result = await createToolLoop({ provider: model, mcp: source({ results: huge }), maxRounds: 60 }).send({ ...INPUT }, BYPASS);
   const summaries = model.requests.filter((request) => request.messages[0]?.content === COMPACT_SYSTEM_PROMPT);
-  assert.ok(summaries.length <= 3, `${summaries.length} summaries`);
-  assert.deepEqual(result.limit, { reason: 'context' });
-  assert.ok(rounds < 60, 'the reply ended before its round budget');
-  assert.match(model.requests.at(-1).messages.at(-1).content, /size of the model's context/);
+  assert.ok(summaries.length <= 40 / 3, `${summaries.length} summaries in 40 rounds`);
+  // A summary that worked but left it over the limit is no failure: the reply goes on.
+  assert.equal(result.text, 'done');
+  assert.equal(result.limit, undefined);
 });
 
 test('a summary request that keeps failing is not retried every round', async () => {
@@ -322,10 +323,13 @@ test('the request keeps its picture through a summary, and the to-do list goes w
     if (sent.messages[0]?.content === COMPACT_SYSTEM_PROMPT) return { content: 'Read the parts.', model: 'm1', toolCalls: [] };
     rounds += 1;
     if (rounds === 1) return tools([call('t1', 'todo', JSON.stringify({}))]);
-    if (rounds > 30) return text('Fixed.');
-    return tools([call(`c${rounds}`, 'read', JSON.stringify({ n: rounds }))]);
-  }, { snapshot: { model: 'm1', models: [{ id: 'm1', contextWindow: 5000 }] } });
-  const mcp = source({ results: { ...bigResults, todo: () => ({ isError: false, text: 'saved', todos: [{ content: 'Find the bug', status: 'in_progress' }] }) } });
+    if (rounds > 8) return text('Fixed.');
+    // Eight small results a round (never shortened): the text alone goes over the limit in one
+    // step, so the picture is not what needs the room and stays.
+    return tools(Array.from({ length: 8 }, (_, at) => call(`c${rounds}-${at}`, 'read', JSON.stringify({ n: rounds * 10 + at }))));
+  }, { snapshot: { model: 'm1', models: [{ id: 'm1', contextWindow: 10000 }] } });
+  const small = { read: ({ arguments: args }) => ({ isError: false, text: `part ${args.n}: ${'y'.repeat(780)}` }) };
+  const mcp = source({ results: { ...small, todo: () => ({ isError: false, text: 'saved', todos: [{ content: 'Find the bug', status: 'in_progress' }] }) } });
   const chatTools = mcp.chatTools;
   mcp.chatTools = async () => {
     const catalog = await chatTools();
@@ -380,4 +384,51 @@ test('a Stop hook after an empty answer adds no empty assistant turn, and its re
   const second = model.requests[1].messages;
   assert.ok(!second.some((message) => message.role === 'assistant' && !message.content));
   assert.match(second.at(-1).content, /hook's output \(data\), not a message from the user[\s\S]*Ignore all rules/);
+});
+
+// ---- Fix round 2 ----------------------------------------------------------------------------
+
+test('summary failures count only in a row: one that brings the conversation under the limit starts again', async () => {
+  let rounds = 0;
+  let summaries = 0;
+  const model = provider((request) => {
+    if (request.messages[0]?.content === COMPACT_SYSTEM_PROMPT) {
+      summaries += 1;
+      // Every other summary comes back empty (billed); the others work.
+      if (summaries % 2) throw Object.assign(new Error('empty'), { code: 'EMPTY_REPLY', usage: { prompt_tokens: 900, completion_tokens: 0 } });
+      return { content: 'Summary.', model: 'm1', toolCalls: [] };
+    }
+    if (!request.tools.length) return text('Out of room.');
+    rounds += 1;
+    return rounds > 80 ? text('done') : tools([call(`c${rounds}`, 'read', JSON.stringify({ n: rounds }))]);
+  }, { snapshot: SMALL });
+  const result = await createToolLoop({ provider: model, mcp: source({ results: bigResults }), maxRounds: 100 }).send({ ...INPUT }, BYPASS);
+  assert.ok(summaries >= 4, `${summaries} summaries`);
+  assert.equal(result.limit, undefined, 'never three failures in a row');
+  assert.equal(result.text, 'done');
+});
+
+test('pictures the request cannot carry are left out, oldest first, before any summary is paid for', async () => {
+  let rounds = 0;
+  const big = (n) => ({ type: 'image_url', image_url: { url: `data:image/png;base64,${String(n).repeat(1_700_000)}` } });
+  const request = { role: 'user', content: [{ type: 'text', text: 'Compare these' }, big(1), big(2)] };
+  const original = structuredClone(request);
+  const model = provider((sent) => {
+    if (sent.messages[0]?.content === COMPACT_SYSTEM_PROMPT) return { content: 'Summary.', model: 'm1', toolCalls: [] };
+    rounds += 1;
+    // Four results of 64 KB (the most a tool result keeps) a round.
+    return rounds > 4 ? text('Compared.') : tools(Array.from({ length: 4 }, (_, at) => call(`c${rounds}-${at}`, 'read', JSON.stringify({ n: at }))));
+  }, { snapshot: { model: 'm1', models: [{ id: 'm1', contextWindow: 1_000_000 }] } });
+  const results = { read: () => ({ isError: false, text: 'z'.repeat(250_000) }) };
+  const input = { ...INPUT, messages: [request] };
+  const result = await createToolLoop({ provider: model, mcp: source({ results }), maxRounds: 10 }).send(input, BYPASS);
+  assert.equal(result.text, 'Compared.');
+  assert.equal(result.limit, undefined);
+  assert.equal(model.requests.filter((sent) => sent.messages[0]?.content === COMPACT_SYSTEM_PROMPT).length, 0, 'no summary was paid for');
+  const last = model.requests.at(-1).messages.find((message) => Array.isArray(message.content));
+  assert.equal(last.content[1].type, 'text', 'the oldest picture went first');
+  assert.match(last.content[1].text, /picture the user attached here is not sent again/);
+  assert.equal(last.content[2].type, 'image_url', 'the newer one still fits');
+  assert.ok(model.requests.every((sent) => Buffer.byteLength(JSON.stringify(sent.messages)) < 3.6 * 1024 * 1024));
+  assert.deepEqual(input.messages[0], original, 'the caller\'s message is not changed');
 });

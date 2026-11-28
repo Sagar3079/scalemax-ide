@@ -615,10 +615,19 @@ test('a subagent ends within the reply\'s own time limit, and answers instead of
     },
   });
   // Many rounds allowed: only the time limit can end it within the test's 5 seconds.
-  const { loop } = setup({ provider, options: { maxRounds: 1000 } });
+  const { loop } = setup({ provider, options: { maxRounds: 1000, minStartMs: 10 } });
   // The reply has 100 ms left: its subagent (otherwise 2 hours) gets that, and ends gracefully.
   const result = await loop.send({ ...INPUT }, { permission: 'bypass', maxDurationMs: 100 });
   const [answer] = toolMessages(provider.calls.complete.find((request) => request.requestId === PARENT && toolMessages(request).length)).map((message) => message.content);
   assert.match(answer, /^Here is what I found so far\./);
   assert.ok(result.text);
+});
+
+test('no subagent starts when its reply has less than a minute left', { timeout: 5000 }, async () => {
+  const provider = fakeProvider({ parent: [toolReply([agentCall('a1', 'Late', 'Late.')]), textReply('done')] });
+  const { loop } = setup({ provider });
+  await loop.send({ ...INPUT }, { permission: 'bypass', maxDurationMs: 30_000 });
+  const [answer] = toolMessages(provider.calls.complete.find((request) => request.requestId === PARENT && toolMessages(request).length)).map((message) => message.content);
+  assert.match(answer, /did not start: this reply has less than 1 minute of its time left/);
+  assert.equal(requestsFor(provider, 'Late.').length, 0, 'no paid call was made for it');
 });

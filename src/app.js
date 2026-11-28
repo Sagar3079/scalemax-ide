@@ -3227,9 +3227,9 @@ const app = {
     // The task was deleted while it worked (its reply was stopped then): nothing to show. The
     // window is going away: keepRunningReplies already kept this reply as far as it got.
     if (!this.tasks.some((item) => item.id === taskId) || this.leaving) return true;
-    // Let go of for the background (src/background-ui.js): main saves it, and its message comes
-    // back through the run merge, also when the close was cancelled.
-    if (live.detached || live.mainSaved) return true;
+    // Main saved it itself (its window let go of it, src/background-ui.js; it says so in the
+    // answer): its message comes back through the run merge, also when the close was cancelled.
+    if (result?.data?.savedByMain === true || result?.error?.savedByMain === true || live.mainSaved) return true;
     if (!result?.ok) {
       // Stopped or failed part way: what was written and done so far stays in the task.
       const cancelled = result?.error?.code === 'CANCELLED';
