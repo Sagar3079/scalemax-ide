@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { MODES, MODE_IDS, DEFAULT_MODE, normalizeMode, modeConfig, modeFamilies, modeInstructions, modeMaxRounds } = require('../lib/modes.cjs');
+const { MODES, MODE_IDS, MODE_ALIASES, DEFAULT_MODE, normalizeMode, modeConfig, modeFamilies, modeInstructions, modeMaxRounds } = require('../lib/modes.cjs');
 const { createWorkspace } = require('../lib/workspace.cjs');
 const { createWorkspaceTools, combineToolSources } = require('../lib/workspace-tools.cjs');
 const { createWebTools } = require('../lib/web-tools.cjs');
@@ -33,6 +33,21 @@ test('anything unexpected is Working', () => {
   assert.equal(modeConfig('nope').id, 'working');
 });
 
+test('the modes are the products ScaleMax Cowork and ScaleMax Code, and their names work as aliases', () => {
+  assert.equal(MODES.working.label, 'ScaleMax Cowork');
+  assert.equal(MODES.working.shortLabel, 'Cowork');
+  assert.equal(MODES.coding.label, 'ScaleMax Code');
+  assert.equal(MODES.coding.shortLabel, 'Code');
+  assert.deepEqual({ ...MODE_ALIASES }, { cowork: 'working', code: 'coding' });
+  assert.equal(normalizeMode('cowork'), 'working');
+  assert.equal(normalizeMode('code'), 'coding');
+  assert.equal(modeConfig('code').id, 'coding');
+  assert.deepEqual(modeFamilies('code'), modeFamilies('coding'));
+  // Only the exact words: anything else is still Cowork, and the ids never change.
+  for (const value of ['Code', 'CODE', 'coder', 'scalemax code']) assert.equal(normalizeMode(value), 'working');
+  assert.deepEqual(MODE_IDS, ['working', 'coding']);
+});
+
 test('Working works the computer, Coding stays in the project', () => {
   assert.deepEqual(modeFamilies('working'), ['workspace', 'web', 'computer', 'specs', 'todos', 'agents']);
   // Coding stays in the project, but writing a feature down before building it, keeping a to-do
@@ -45,11 +60,11 @@ test('Working works the computer, Coding stays in the project', () => {
   assert.ok(modeMaxRounds('coding') > modeMaxRounds('working'));
   const working = modeInstructions('working');
   const coding = modeInstructions('coding');
-  assert.match(working, /^Mode: Working\./);
+  assert.match(working, /^You are ScaleMax Cowork,/);
   assert.match(working, /plan/i);
   assert.match(working, /web_search/);
   assert.match(working, /clipboard/);
-  assert.match(coding, /^Mode: Coding\./);
+  assert.match(coding, /^You are ScaleMax Code,/);
   assert.match(coding, /workspace_edit/);
   assert.match(coding, /tests/);
   assert.match(coding, /Do not commit or push unless the user asks/);
@@ -161,9 +176,9 @@ test('the request carries the mode agreement, the folder and the project context
     });
     const prompt = prepared.input.systemPrompt;
     assert.ok(prompt.startsWith('Be brief.\n\n'), mode);
-    assert.match(prompt, mode === 'coding' ? /Mode: Coding\./ : /Mode: Working\./);
+    assert.match(prompt, mode === 'coding' ? /You are ScaleMax Code,/ : /You are ScaleMax Cowork,/);
     // The agreement comes before the folder facts, which come before the project context.
-    assert.ok(prompt.indexOf('Mode:') < prompt.indexOf(path.basename(root)), mode);
+    assert.ok(prompt.indexOf('You are ScaleMax') < prompt.indexOf(path.basename(root)), mode);
     assert.ok(prompt.indexOf(path.basename(root)) < prompt.indexOf('## Project notes'), mode);
   }
   assert.equal(typeof notes.context, 'function');
