@@ -1,10 +1,11 @@
 'use strict';
-// npm run build (macOS .dmg and .zip), build:win (Windows installer .exe) and build:dir:
-// electron-builder with the build number taken from the commit count. On macOS it is
-// CFBundleVersion (About shows it); on Windows the fourth part of the file version (1.0.0.87).
+// npm run build (macOS .dmg and .zip), build:win (Windows installer .exe), build:linux (AppImage
+// and .deb for x64 and arm64) and build:dir: electron-builder with the build number taken from
+// the commit count. On macOS it is CFBundleVersion (About shows it); on Windows the fourth part of
+// the file version (1.0.0.87); on Linux the AppImage's X-AppImage-Version.
 // A script rather than "$(git …)" in package.json, which only a Unix shell understands.
 //
-//   node build/build.cjs --mac | --win [more electron-builder options]
+//   node build/build.cjs --mac | --win | --linux [more electron-builder options]
 const { execFileSync, spawnSync } = require('node:child_process');
 const path = require('node:path');
 
