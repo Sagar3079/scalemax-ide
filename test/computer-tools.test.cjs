@@ -37,7 +37,7 @@ test('computer_open refuses apps, programs and launchers (they would run outside
     // Windows programs, installers, shortcuts and scripts.
     'setup.EXE', 'run.bat', 'go.cmd', 'Tool.lnk', 'site.url', 'install.msi', 'do.ps1', 'do.vbs', 'do.js', 'keys.reg', 'app.appref-ms',
     // Linux desktop entries, AppImages, scripts, installers and packages (without an execute bit).
-    'app.desktop', 'ScaleMax-IDE-1.0.0-x86_64.AppImage', 'install.sh', 'do.bash', 'setup.run', 'tool.deb', 'tool.rpm', 'app.flatpakref'];
+    'app.desktop', 'ScaleMax-IDE-1.0.0-x86_64.AppImage', 'install.sh', 'do.bash', 'setup.run', 'tool.deb', 'tool.rpm', 'app.flatpakref', 'start.jnlp'];
   for (const name of launchers) fs.writeFileSync(path.join(root, name), 'x\n');
   fs.writeFileSync(path.join(root, 'program'), '#!/bin/sh\necho hi\n', { mode: 0o755 });
   fs.writeFileSync(path.join(root, 'notes.txt'), 'x\n', { mode: 0o744 });
