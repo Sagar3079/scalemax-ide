@@ -169,3 +169,19 @@ test('switches, modes and the compact list in the instructions', async () => {
   assert.ok(Buffer.byteLength(capped) <= LIMITS.listingBytes + 100, String(Buffer.byteLength(capped)));
   assert.match(capped, /\(\d+ more skills are not listed here/);
 });
+
+test('fix 7: a project skills folder that is a link out of the project is not used', posix, async (t) => {
+  const project = folder(t, 'sm-project-');
+  const elsewhere = folder(t, 'sm-elsewhere-');
+  skill(elsewhere, 'outside', 'description: Lives elsewhere');
+  fs.mkdirSync(path.join(project, '.scalemax'));
+  fs.symlinkSync(elsewhere, path.join(project, '.scalemax', 'skills'));
+  const { skills, errors } = await loadSkills(skillRoots({ project }));
+  assert.deepEqual(skills, []);
+  assert.ok(errors.some((error) => /leads outside the project/.test(error)), errors.join('\n'));
+  // A link that stays inside the project is fine.
+  skill(path.join(project, 'shared'), 'inside', 'description: Lives in the project');
+  fs.mkdirSync(path.join(project, '.claude'));
+  fs.symlinkSync(path.join(project, 'shared'), path.join(project, '.claude', 'skills'));
+  assert.deepEqual((await loadSkills(skillRoots({ project }))).skills.map((item) => item.name), ['inside']);
+});

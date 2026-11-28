@@ -23,6 +23,8 @@ test('Preferences > Skills: scopes in order, empty project and user scopes kept,
 
 test('Preferences > Plugins: what a plugin runs is shown as it is', () => {
   assert.equal(serverLine({ name: 'tools', transport: 'stdio', command: '/p/server', args: ['--port', '1'] }), 'tools: /p/server --port 1');
+  assert.equal(serverLine({ name: 'tools', transport: 'stdio', command: 'node', args: ['s.js'], cwd: '/p', env: { NODE_OPTIONS: '--require /tmp/x.js' } }),
+    'tools: node s.js · in /p · with NODE_OPTIONS=--require /tmp/x.js');
   assert.equal(serverLine({ name: 'remote', transport: 'http', url: 'https://mcp.example.com/' }), 'remote: https://mcp.example.com/');
   assert.equal(hookLine({ event: 'PreToolUse', matcher: 'workspace_write', command: './check.sh' }), 'PreToolUse · workspace_write: ./check.sh');
   assert.equal(hookLine({ event: 'Stop', matcher: '', command: 'say done' }), 'Stop: say done');
@@ -50,4 +52,6 @@ test('the Skills and Plugins cards are in Preferences, built without HTML string
     const source = fs.readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML|\.style\./, file);
   }
+  // Every hook and server is shown in the confirmation: nothing is approved unseen.
+  assert.doesNotMatch(fs.readFileSync(new URL('../src/plugins-ui.js', import.meta.url), 'utf8'), /\.slice\(0, 12\)/);
 });

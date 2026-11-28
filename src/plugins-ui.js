@@ -26,11 +26,19 @@ function toast(text) {
   state.app?.showToast?.(text);
 }
 
-/** "./run.sh --flag" for an MCP server, or its address. */
+/**
+ * Everything an MCP server runs with, as text: its command and arguments, the folder it runs in
+ * and every environment value (NODE_OPTIONS and the like change what runs), or its address.
+ */
 export function serverLine(server) {
   if (server?.transport === 'http') return `${server.name}: ${server.url}`;
   const args = Array.isArray(server?.args) ? server.args : [];
-  return `${server?.name}: ${[server?.command, ...args].filter(Boolean).join(' ')}`;
+  const env = server?.env && typeof server.env === 'object' ? Object.entries(server.env).map(([key, value]) => `${key}=${value}`) : [];
+  return [
+    `${server?.name}: ${[server?.command, ...args].filter(Boolean).join(' ')}`,
+    server?.cwd ? `in ${server.cwd}` : '',
+    env.length ? `with ${env.join(' ')}` : '',
+  ].filter(Boolean).join(' · ');
 }
 
 /** "PreToolUse · workspace_write: ./check.sh" for a plugin hook. */
@@ -223,7 +231,8 @@ async function onPluginAction(button) {
     const yes = await askConfirm({
       title: `Allow the hooks of “${name}”?`,
       message: 'These commands will run on this computer, outside the sandbox, with your permissions, at the points named. Allow them only if you trust this plugin.',
-      details: plugin.hooks.list.map(hookLine).slice(0, 12),
+      // Every hook, in a list that scrolls: what is allowed is exactly what was shown.
+      details: plugin.hooks.list.map(hookLine),
       note: 'A change to these hooks asks again.',
       confirmLabel: 'Allow these hooks', danger: true,
     });
@@ -239,7 +248,7 @@ async function onPluginAction(button) {
     const yes = await askConfirm({
       title: `Add the MCP servers of “${name}”?`,
       message: 'A local server runs its command on this computer with your permissions, outside the sandbox; its tools are then offered to the assistant. Add them only if you trust this plugin.',
-      details: plugin.mcp.servers.map(serverLine).slice(0, 12),
+      details: plugin.mcp.servers.map(serverLine),
       note: 'They appear with your other MCP servers. A change to them in an update asks again.',
       confirmLabel: 'Add these servers', danger: true,
     });
