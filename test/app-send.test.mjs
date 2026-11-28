@@ -105,6 +105,99 @@ test('a send goes out and resolves to true once the message is in the task', asy
   assert.equal(app.appendMessage('user', 'x', 'no-such-task'), false, 'a message for a missing task is refused');
 });
 
+test('a task is fixed to the product on screen at its first message, and every request sends its own', async () => {
+  const { task, sent, saved } = setup();
+  app.settings.mode = 'coding';
+  input.value = 'Fix the failing test';
+  assert.equal(await app.handleSend(), true);
+  assert.equal(task.mode, 'coding', 'stored with the task, like its folder');
+  assert.equal(sent[0].mode, 'coding');
+  assert.match(sent[0].systemPrompt, /ScaleMax Code:/);
+  assert.ok(saved.some((entry) => entry.key === 'tasks' && entry.value.some((item) => item.id === task.id && item.mode === 'coding')), 'and saved');
+  // The window now shows Cowork (a new task, another task): this task still sends Code.
+  app.settings.mode = 'working';
+  input.value = 'And the next one';
+  assert.equal(await app.handleSend(), true);
+  assert.equal(task.mode, 'coding');
+  assert.equal(sent[1].mode, 'coding');
+  assert.doesNotMatch(sent[1].systemPrompt, /ScaleMax Cowork/);
+  // A task saved before tasks had a product takes the window's with its next message.
+  const legacy = { id: 'task-old', title: 'Old', messages: [{ role: 'user', text: 'hi', time: 0 }, { role: 'assistant', text: 'hello', time: 0 }], createdAt: 0, updatedAt: 0, folder: { name: 'project', path: ROOT } };
+  app.tasks.push(legacy);
+  app.currentTaskId = legacy.id;
+  input.value = 'Go on';
+  assert.equal(await app.handleSend(), true);
+  assert.equal(legacy.mode, 'working');
+  assert.equal(sent[2].mode, 'working');
+});
+
+test('selecting a task shows its product, also while another task\'s reply runs; a new task takes it', async () => {
+  let release = null;
+  // The first request waits until released; later ones answer at once.
+  const { task, sent } = setup({ send: () => (release ? { ok: true, data: { text: 'at once' } }
+    : new Promise((resolve) => { release = resolve; })) });
+  const code = { id: 'task-code', title: 'Code task', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: 0, mode: 'coding', folder: { name: 'project', path: ROOT } };
+  app.tasks.push(code);
+  app.settings.mode = 'working';
+  input.value = 'Research this';
+  const pending = app.handleSend();
+  for (let i = 0; i < 20 && !release; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(release, 'the Cowork request went out');
+  assert.equal(app.replies.has(task.id), true, 'and its reply runs');
+  app.selectTask(code.id, { show: false });
+  assert.equal(app.settings.mode, 'coding', 'the window shows the Code task\'s product');
+  // A new task takes the product on screen at its first message.
+  const fresh = app.newTask();
+  assert.ok(fresh && fresh !== task);
+  assert.equal(fresh.mode, undefined, 'not fixed before its first message');
+  input.value = 'New code work';
+  assert.equal(await app.handleSend(), true);
+  assert.equal(fresh.mode, 'coding');
+  assert.equal(sent.at(-1).mode, 'coding');
+  release({ ok: true, data: { text: 'done' } });
+  assert.equal(await pending, true);
+  assert.equal(task.mode, 'working', 'the running reply kept its own product');
+  assert.equal(sent[0].mode, 'working');
+});
+
+test('a task rewound to empty takes the product chosen for it, not the one it had', async () => {
+  const { setMode } = await import('../src/composer-ui.js');
+  const { task, sent } = setup();
+  app.settings.mode = 'working';
+  input.value = 'Research this';
+  assert.equal(await app.handleSend(), true);
+  assert.equal(task.mode, 'working');
+  // Rewound to its first message (src/sessions-ui.js): empty again, an old product still on it.
+  task.messages = [];
+  task.mode = 'working';
+  assert.equal(await setMode(app, 'coding'), 'coding', 'an empty task can change product');
+  assert.equal(app.settings.mode, 'coding');
+  input.value = 'Fix the bug instead';
+  assert.equal(await app.handleSend(), true);
+  assert.equal(task.mode, 'coding', 'its first message fixes the product on screen');
+  assert.equal(sent.at(-1).mode, 'coding');
+  assert.match(sent.at(-1).systemPrompt, /ScaleMax Code:/);
+});
+
+test('"New task in Code" reusing a rewound empty task shows and sends Code', async () => {
+  const { newTaskInMode, shownMode } = await import('../src/composer-ui.js');
+  const { sent } = setup();
+  const started = { id: 'task-cowork', title: 'Cowork task', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: 0, mode: 'working', folder: { name: 'project', path: ROOT } };
+  // The one empty task, rewound from a Cowork task: startTaskIn reuses it.
+  const rewound = { id: 'task-rewound', title: 'Old', messages: [], createdAt: 0, updatedAt: 0, mode: 'working', folder: { name: 'project', path: ROOT } };
+  app.tasks = [started, rewound];
+  app.currentTaskId = started.id;
+  app.settings.mode = 'working';
+  const fresh = await newTaskInMode(app, 'coding');
+  assert.equal(fresh, rewound, 'the empty task is reused');
+  assert.equal(Object.hasOwn(fresh, 'mode'), false, 'and loses the product it carried');
+  assert.equal(shownMode(app), 'coding');
+  input.value = 'Add tests';
+  assert.equal(await app.handleSend(), true);
+  assert.equal(fresh.mode, 'coding');
+  assert.equal(sent.at(-1).mode, 'coding');
+});
+
 test('an app-written send leaves the pictures waiting in the message box for the user', async () => {
   const { task } = setup();
   bindComposerContext(app);
@@ -494,15 +587,20 @@ test('an active sidebar row prints its state tag and time under the title; idle 
     app.endReply(task.id, 'chat-task-1-2', { quiet: true });
     // Finished while away: DONE, or FAILED, with when it ended.
     app.unreadTasks.add(other.id);
-    const failed = app.renderTaskRow(other).children[2].children;
+    // A task with messages prints its product after the title ("Cowork", the window's here).
+    const otherRow = app.renderTaskRow(other);
+    assert.deepEqual(otherRow.children.map((node) => node.className), ['task-status is-unread has-mascot', 'task-title', 'task-product-tag', 'task-state-line']);
+    const failed = otherRow.children[3].children;
     assert.deepEqual([failed[0].dataset.state, failed[0].textContent, failed[1].textContent], ['failed', 'Failed', '5m ago']);
     other.messages[0].interrupted = undefined;
-    assert.deepEqual(app.renderTaskRow(other).children[2].children[0].dataset.state, 'done');
+    assert.deepEqual(app.renderTaskRow(other).children[3].children[0].dataset.state, 'done');
     app.unreadTasks.delete(other.id);
     // Idle: title and time, one line, no tag.
+    idle.mode = 'coding';
     const quiet = app.renderTaskRow(idle);
-    assert.deepEqual(quiet.children.map((node) => node.className), ['task-title', 'task-time']);
-    assert.equal(quiet.children[1].textContent, '2m ago');
+    assert.deepEqual(quiet.children.map((node) => node.className), ['task-title', 'task-product-tag', 'task-time']);
+    assert.deepEqual([quiet.children[1].textContent, quiet.children[1].dataset.mode, quiet.children[1].title], ['Code', 'coding', 'ScaleMax Code']);
+    assert.equal(quiet.children[2].textContent, '2m ago');
     assert.equal(quiet.classList.contains('has-state'), false);
   } finally {
     document.createElement = createElement;

@@ -9,7 +9,7 @@
  * to main as typed (main reviews the folder's changes read-only).
  * DOM is built with createElement and textContent only (no HTML).
  */
-import { taskMetrics, taskMetricsLabel, MODE_IDS, modeInfo } from './domain.mjs';
+import { taskMetrics, taskMetricsLabel, MODE_IDS, modeInfo, isModeWord, normalizeMode } from './domain.mjs';
 import { setPermission, setMode } from './composer-ui.js';
 import { openReportDialog, reportAvailable } from './report-ui.js';
 
@@ -27,7 +27,7 @@ export const BUILTIN_COMMANDS = Object.freeze([
   { name: 'cost', description: 'Show the tokens and cost of this task so far', argumentHint: '', run: true },
   { name: 'help', description: 'List the commands', argumentHint: '', run: true },
   { name: 'init', description: 'Read the project and write its notes (.scalemax/SCALEMAX.md)', argumentHint: '', run: true },
-  { name: 'mode', description: 'Switch between Working and Coding', argumentHint: 'working | coding', run: false },
+  { name: 'mode', description: 'Switch between ScaleMax Code and ScaleMax Cowork', argumentHint: 'code | cowork', run: false },
   { name: 'model', description: 'Choose the model', argumentHint: '', run: true },
   { name: 'plan', description: 'Switch to Plan: read-only until you run the plan', argumentHint: '', run: true },
   { name: 'review', description: 'Review the uncommitted changes in this folder, read-only', argumentHint: '[what to focus on]', run: true },
@@ -181,12 +181,16 @@ export async function runSlashCommand(app, text) {
       openPopover('#model-menu', '#model-button');
       return { handled: true };
     case 'mode': {
-      const wanted = parsed.args.toLowerCase();
+      // "/mode code" and "/mode cowork", or the old "/mode coding" and "/mode working".
+      const wanted = parsed.args.trim().toLowerCase();
       handled();
-      if (MODE_IDS.includes(wanted)) await setMode(app, wanted);
-      else {
+      if (isModeWord(wanted)) {
+        const mode = normalizeMode(wanted);
+        // Refused for a task that already has messages: the menu offers "New task in …" instead.
+        if (await setMode(app, mode) !== mode) openPopover('#mode-menu', '#mode-chip');
+      } else {
         openPopover('#mode-menu', '#mode-chip');
-        app.showToast?.(`Type ${MODE_IDS.map((id) => `/mode ${id}`).join(' or ')} (${MODE_IDS.map((id) => modeInfo(id).label).join(' or ')})`);
+        app.showToast?.(`Type ${[...MODE_IDS].reverse().map((id) => `/mode ${modeInfo(id).short.toLowerCase()}`).join(' or ')} (${[...MODE_IDS].reverse().map((id) => modeInfo(id).label).join(' or ')})`);
       }
       return { handled: true };
     }

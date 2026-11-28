@@ -6,7 +6,7 @@
  */
 import {
   isRecord, normalizeChanges, normalizeCompaction, normalizeTaskFolder, stepSummary, changesSummary, metricsLabel,
-  normalizeMessageImages,
+  normalizeMessageImages, storedTaskMode,
 } from './domain.mjs';
 
 const MAX_TITLE = 60;
@@ -130,6 +130,9 @@ export function forkedTask(task, index, { id, now = Date.now() } = {}) {
   if (folder) fork.folder = folder;
   const worktree = normalizeWorktree(task.worktree);
   if (worktree) fork.worktree = worktree;
+  // The same product (ScaleMax Cowork or Code): the conversation it copies ran there.
+  const mode = storedTaskMode(task);
+  if (mode) fork.mode = mode;
   const compaction = keptCompaction(task, index);
   if (compaction) fork.compaction = JSON.parse(JSON.stringify(compaction));
   return fork;

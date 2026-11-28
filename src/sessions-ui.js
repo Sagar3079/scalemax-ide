@@ -185,7 +185,9 @@ async function runRewind({ undoFiles = false } = {}) {
   task.messages = next.messages;
   if (next.compaction) task.compaction = next.compaction;
   else delete task.compaction;
-  // Back to no message at all: it is the empty task now (there is never more than one).
+  // Back to no message at all: it is the empty task now (there is never more than one), and like
+  // any empty task its product is the one on screen until its first message fixes one again.
+  if (!task.messages.length) delete task.mode;
   if (!task.messages.length) app.tasks = app.tasks.filter((item) => item.messages.length || item === task);
   app.updateTask(task, next.updatedAt);
   // The removed replies' recorded changes go with them (unless a fork still shows them).

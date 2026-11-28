@@ -109,6 +109,14 @@ test('fork: a deep copy of the conversation before the message, in the same fold
   assert.equal(forkedTask({ ...source, title: 'x'.repeat(80) }, 2, { id: 'y' }).title, `${'x'.repeat(60)}… (fork)`);
 });
 
+test('a fork stays in its task\'s product (ScaleMax Code or Cowork)', () => {
+  assert.equal(forkedTask({ ...task(), mode: 'coding' }, 2, { id: 'f1' }).mode, 'coding');
+  assert.equal(forkedTask({ ...task(), mode: 'working' }, 2, { id: 'f2' }).mode, 'working');
+  // A task saved before tasks had a product: the fork takes the window's, like its source.
+  assert.equal('mode' in forkedTask(task(), 2, { id: 'f3' }), false);
+  assert.equal('mode' in forkedTask({ ...task(), mode: 'code' }, 2, { id: 'f4' }), false);
+});
+
 test('a fork shares its replies\' changes: they are forgotten only with the last task that shows them', () => {
   const source = task();
   const fork = forkedTask(source, 4, { id: 'task-2' });

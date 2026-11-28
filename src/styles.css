@@ -1084,6 +1084,28 @@ body:not(.companion-off) .task-item > .task-status.has-mascot:first-child {
   vertical-align: 1px;
 }
 
+/* The product a task is in ("Code" or "Cowork"), after its title on the sidebar row and in search
+   results: a small printed mark in sentence case (caps are for state tags), Code in the blue ink. */
+.task-product-tag {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border: 1px solid var(--sm-app-border);
+  border-radius: 3px;
+  color: var(--riso-rail-ink-3);
+  font-family: var(--sm-font-display);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+}
+
+.task-product-tag[data-mode="coding"] {
+  color: var(--sm-app-text-accent);
+}
+
+.search-result .task-product-tag {
+  align-self: center;
+}
+
 .task-time {
   flex-shrink: 0;
   margin-inline-start: auto;
@@ -1225,6 +1247,11 @@ body:not(.companion-off) .task-item > .task-status.has-mascot:first-child {
 
 .statusbar-spacer {
   flex: 1;
+}
+
+/* The product of the task on screen, left of the model. */
+.statusbar-mode {
+  color: var(--riso-ink-2);
 }
 
 #statusbar-model {
@@ -2094,7 +2121,7 @@ input[type="range"] {
   background-color: var(--riso-blue-wash);
 }
 
-/* A reply is running: the mode it was sent with cannot change until it ends. */
+/* A task with messages keeps its product (the pills only show on an empty task). */
 .sm-scene-tabs__pill:disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -2105,7 +2132,7 @@ input[type="range"] {
   margin-bottom: 8px;
 }
 
-/* One line under the pills saying what the chosen mode does (src/composer-ui.js renderMode). */
+/* One sentence under the pills saying what the chosen product is for (src/composer-ui.js renderMode). */
 .mode-note {
   max-width: var(--chat-column);
   margin: 0 0 24px;

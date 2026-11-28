@@ -65,44 +65,94 @@ function mediaOptions(value, kind) {
 export const PERMISSION_MODES = Object.freeze(['plan', 'manual', 'basic', 'bypass']);
 export const REASONING_EFFORTS = Object.freeze(['low', 'medium', 'high']);
 
-// The two modes the pills above the message box choose. lib/modes.cjs decides which tools each
-// mode is offered and how it works; the window only keeps the words for them, in one place, so the
-// pills, the chip and the menu always say the same thing.
+// The two products, ScaleMax Cowork (`working`) and ScaleMax Code (`coding`): the pills above the
+// message box choose one for a new task, and a task keeps its product once it has messages.
+// lib/modes.cjs decides which tools each is offered and how it works; the window only keeps the
+// words for them, in one place, so the pills, the chip, the menu, the sidebar mark and the empty
+// state always say the same thing. The ids never change (stored tasks and automations use them).
 export const MODE_IDS = Object.freeze(['working', 'coding']);
+// The product names work as well as the ids ("/mode code"); lib/modes.cjs knows the same ones.
+export const MODE_ALIASES = Object.freeze({ cowork: 'working', code: 'coding' });
 export const MODE_TOOLS = Object.freeze({
   working: Object.freeze(['Files', 'Web', 'Clipboard', 'Specs']),
   coding: Object.freeze(['Files', 'Web', 'Specs']),
 });
 const MODE_TEXT = {
   working: {
-    label: 'Working',
+    label: 'ScaleMax Cowork',
+    short: 'Cowork',
     note: 'Researches on the web, works with your files and hands results back.',
     desc: 'Everyday work on this computer.',
     detail: 'The web, your files, commands, the clipboard.',
+    purpose: 'Cowork does everyday work with you: research, documents, files and errands on this computer.',
+    examples: Object.freeze([
+      Object.freeze({ label: 'Research and cite', prompt: 'Research the current options for this and save a short comparison with sources as a Markdown file: ' }),
+      Object.freeze({ label: 'Tidy a folder', prompt: 'Look through the files in this folder and suggest a cleaner structure before moving anything.' }),
+      Object.freeze({ label: 'Draft a document', prompt: 'Draft a one-page document in this folder about ' }),
+    ]),
   },
   coding: {
-    label: 'Coding',
+    label: 'ScaleMax Code',
+    short: 'Code',
     note: 'Explores your project, makes focused changes and runs your tests.',
     desc: 'A coding agent in your project.',
     detail: 'Your files, commands and the web; runs your tests.',
+    purpose: 'Code is a coding agent in your project: it reads the code, makes focused changes and runs your tests.',
+    examples: Object.freeze([
+      Object.freeze({ label: 'Fix a bug', prompt: 'Find and fix this bug, then run the tests: ' }),
+      Object.freeze({ label: 'Explain this project', prompt: 'Read this project and explain how it is structured and where the main pieces live.' }),
+      Object.freeze({ label: 'Add tests', prompt: 'Add tests for the code that has none yet, starting with ' }),
+    ]),
   },
 };
 
-/** The mode to work with: only 'working' and 'coding' exist, anything else is Working. */
+/** The mode to work with: 'working' and 'coding' (or 'cowork' and 'code'); anything else is Cowork. */
 export function normalizeMode(value) {
-  return MODE_IDS.includes(value) ? value : 'working';
+  if (MODE_IDS.includes(value)) return value;
+  return typeof value === 'string' && Object.hasOwn(MODE_ALIASES, value) ? MODE_ALIASES[value] : 'working';
 }
 
-/** What the window shows for a mode: its name, the line under the pills, the menu wording. */
+/** True for a mode id or a product name the window accepts ('/mode code'), case-insensitive. */
+export function isModeWord(value) {
+  const word = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return MODE_IDS.includes(word) || Object.hasOwn(MODE_ALIASES, word);
+}
+
+/**
+ * What the window shows for a product: its name ("ScaleMax Code") and short name ("Code"), the
+ * line under the pills, the menu wording, and the empty state's sentence and example prompts.
+ */
 export function modeInfo(value) {
   const mode = normalizeMode(value);
-  return { id: mode, ...MODE_TEXT[mode], tools: [...MODE_TOOLS[mode]] };
+  const text = MODE_TEXT[mode];
+  return { id: mode, ...text, examples: text.examples.map((example) => ({ ...example })), tools: [...MODE_TOOLS[mode]] };
 }
 
 /** What a mode can use, for the dim line in the mode menu ("Files · Web"). */
 export function modeSummary(value) {
   return MODE_TOOLS[normalizeMode(value)].join(' · ');
 }
+
+/** The product stored with a task at its first message, or null (an empty task, or one saved before tasks had one). */
+export function storedTaskMode(task) {
+  const mode = isRecord(task) ? own(task, 'mode') : undefined;
+  return MODE_IDS.includes(mode) ? mode : null;
+}
+
+/**
+ * The product a task works in: the one stored with it, else `fallback` (the product the window
+ * shows, which an empty task takes and a task saved before this takes too).
+ */
+export function taskMode(task, fallback) {
+  return storedTaskMode(task) || normalizeMode(fallback);
+}
+
+/** A task keeps its product once it has messages: only an empty task can change it. */
+export function isTaskModeFixed(task) {
+  const messages = isRecord(task) ? own(task, 'messages') : undefined;
+  return Array.isArray(messages) && messages.length > 0;
+}
+
 // Earlier permission values: a read-only one becomes Plan (which is exactly that, and now real);
 // the others become basic, because bypassing everything always needs a fresh consent.
 const LEGACY_PERMISSIONS = { ask: 'basic', 'auto-write': 'basic', full: 'basic', readonly: 'plan' };
@@ -180,6 +230,8 @@ export function requestTemperature(settings) {
 export function normalizeSettings(value) {
   const result = { ...DEFAULT_SETTINGS };
   if (!isRecord(value)) return result;
+  // A product name saved by hand ("code") is the same mode.
+  if (Object.hasOwn(MODE_ALIASES, String(own(value, 'mode')))) result.mode = MODE_ALIASES[value.mode];
   for (const [key, allowed] of [
     ['mode', MODE_IDS],
     // catalog-ui.js offers 'system'; dropping it here reset the theme on reload.
@@ -1233,6 +1285,8 @@ export function normalizeTasks(value, now = Date.now()) {
       createdAt,
       updatedAt: Math.max(createdAt, latestMessage, timestamp(own(task, 'updatedAt'), fallbackTime)),
       ...(folder ? { folder } : {}),
+      // The product the task belongs to (ScaleMax Cowork or ScaleMax Code), fixed at its first message.
+      ...(storedTaskMode(task) ? { mode: task.mode } : {}),
       ...(compaction && compaction.through < messages.length ? { compaction } : {}),
       // The automation whose runs this task collects (lib/automations.cjs).
       ...(validId(own(task, 'automationId')) ? { automationId: task.automationId } : {}),
@@ -1476,8 +1530,8 @@ export function buildSystemPrompt(settings, { experts = [], skills = [] } = {}) 
     // The mode's working agreement (which tools, how to work, how to report) is added by the main
     // process, which owns the tools: lib/modes.cjs. Only the short reminder belongs here.
     normalized.mode === 'coding'
-      ? 'Coding mode: software work in the user\'s project. Prefer minimal, maintainable, secure changes, and never invent results you did not see.'
-      : 'Working mode: everyday work on the user\'s computer. Plan, check your facts, produce something the user can keep, and never invent results you did not see.',
+      ? 'ScaleMax Code: software work in the user\'s project. Prefer minimal, maintainable, secure changes, and never invent results you did not see.'
+      : 'ScaleMax Cowork: everyday work on the user\'s computer. Plan, check your facts, produce something the user can keep, and never invent results you did not see.',
   ];
   if (normalized.systemPrompt.trim()) parts.push(`User system instructions:\n${normalized.systemPrompt}`);
   if (expert) parts.push(`Selected expert: ${expert.name}\n${expert.prompt}`);
@@ -1547,6 +1601,8 @@ export function searchItems(query, tasks, { experts = [], skills = [], actions =
     result.push({
       kind: 'task', id: task.id, title: task.title,
       description: boundedText(message?.text ?? task.messages.at(-1)?.text, MAX_TITLE),
+      // The task's product, for its mark in the results (null: saved before tasks had one).
+      mode: storedTaskMode(task),
     });
     if (result.length === 100) return result;
   }

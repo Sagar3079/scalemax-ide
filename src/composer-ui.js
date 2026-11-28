@@ -1,13 +1,13 @@
 /**
  * ScaleMax composer controls: the model menu (model, thinking on/off, reasoning effort), the
- * tool permissions menu (Manual / Basic / Bypass all, with a consent step), the mode chip and its
- * menu (Working / Coding, which decides the assistant's tools), the folder menu (the task's folder,
+ * tool permissions menu (Manual / Basic / Bypass all, with a consent step), the product chip and its
+ * menu (ScaleMax Cowork / ScaleMax Code, which decides the assistant's tools), the folder menu (the task's folder,
  * open another or a recent one, new tasks, project notes), and the prompt that asks the user to
  * approve a tool call. DOM is built with textContent and CSSOM only (CSP).
  */
 import {
   MODE_IDS, PERMISSION_MODES, REASONING_EFFORTS, effectivePermission, folderName, isTaskLocked,
-  modeInfo, modeSummary, normalizeMode,
+  modeInfo, modeSummary, normalizeMode, storedTaskMode, isTaskModeFixed,
 } from './domain.mjs';
 
 // Where a file is shown: the Finder on a Mac, File Explorer on Windows.
@@ -620,82 +620,197 @@ export async function setPermission(app, mode) {
   return mode;
 }
 
-// ---- Mode (Working / Coding) -----------------------------------------------------
+// ---- Product (ScaleMax Cowork / ScaleMax Code) -------------------------------------------------
+//
+// The two products are the modes `working` (Cowork) and `coding` (Code). A task belongs to one:
+// it is stored with the task at its first message (src/app.js appendMessage), every request sends
+// the task's own, and only an empty task can change it. `app.settings.mode` is the product the
+// window shows: a new task takes it, and selecting a task that has one makes it that task's.
+
+function currentTask(app) {
+  return typeof app.currentTask === 'function' ? app.currentTask()
+    : (app.tasks || []).find((task) => task.id === app.currentTaskId) || null;
+}
 
 /**
- * Everything that shows the mode: the pills above the message box (only on an empty task), the chip
- * in the composer toolbar, the line under the pills, and the menu while it is open.
+ * The product a task works in: the one stored with it once it has messages; an automation's task without one, its
+ * automation's; otherwise the one the window shows (an empty task, or one saved before tasks
+ * had a product).
+ */
+export function taskModeFor(app, task) {
+  // Only a task with messages has a product of its own: an empty one (new, or rewound to its
+  // first message) takes the one on screen, whatever it still carries.
+  const stored = isTaskModeFixed(task) ? storedTaskMode(task) : null;
+  if (stored) return stored;
+  const automation = task?.automationId ? (app.automations || []).find((item) => item.id === task.automationId) : null;
+  if (automation && MODE_IDS.includes(automation.mode)) return automation.mode;
+  return normalizeMode(app.settings?.mode);
+}
+
+/** The product on screen: the current task's. */
+export function shownMode(app) {
+  return taskModeFor(app, currentTask(app));
+}
+
+/**
+ * Selecting a task with messages shows its product, and the next new task takes it too. Returns
+ * true when the window's product changed (it is saved, so it is still the one after a restart).
+ */
+export function followTaskMode(app, task = currentTask(app)) {
+  if (!isTaskModeFixed(task)) return false;
+  const mode = taskModeFor(app, task);
+  if (normalizeMode(app.settings.mode) === mode) return false;
+  app.settings.mode = mode;
+  void app.persist?.('settings');
+  return true;
+}
+
+/**
+ * Everything that shows the product: the pills above the message box (only on an empty task),
+ * the line under them and the three example prompts, the chip in the composer toolbar, the status
+ * bar, and the menu while it is open.
  */
 export function renderMode(app) {
-  const mode = normalizeMode(app.settings.mode);
+  const mode = shownMode(app);
   const info = modeInfo(mode);
-  const busy = chatBusy(app);
+  const fixed = isTaskModeFixed(currentTask(app));
   const chip = $('#mode-chip');
   const label = $('#mode-chip-label');
   if (chip && label) {
-    label.textContent = info.label;
-    // The chip's icon follows the mode (CSS picks one of the two in the markup).
+    label.textContent = info.short;
+    // The chip's icon follows the product (CSS picks one of the two in the markup).
     chip.dataset.mode = mode;
     chip.title = `${info.label}: ${info.note}`;
-    chip.setAttribute('aria-label', `Mode: ${info.label}. ${info.note} Change mode`);
+    chip.setAttribute('aria-label', fixed
+      ? `This task is in ${info.label}. Start a new task in the other product`
+      : `Product: ${info.label}. ${info.note} Change product`);
   }
   for (const button of document.querySelectorAll('#mode-switch .mode-btn[data-mode]')) {
     const pill = modeInfo(button.dataset.mode);
     const selected = pill.id === mode;
+    button.textContent = pill.label;
     button.classList.toggle('sm-scene-tabs__pill--active', selected);
     button.setAttribute('aria-pressed', String(selected));
     button.title = pill.note;
-    button.setAttribute('aria-label', `${pill.label} mode: ${pill.note}`);
-    // The mode is read from the saved settings for the next request, so it waits for the reply.
-    button.disabled = busy;
+    button.setAttribute('aria-label', `${pill.label}: ${pill.note}`);
+    // The pills show on an empty task only; a task with messages keeps its product.
+    button.disabled = fixed;
   }
   const note = $('#mode-note');
-  if (note) note.textContent = info.note;
+  if (note) note.textContent = info.purpose;
+  renderModeExamples(info);
+  const status = $('#statusbar-mode');
+  if (status) {
+    status.textContent = info.label;
+    status.title = `This task works in ${info.label}`;
+  }
   if ($('#mode-menu')?.matches(':popover-open')) renderModeMenu(app);
 }
 
-/** The mode chip's menu: one option per mode, and a dim line with what the active mode can use. */
+// The empty task's three example prompts for the product on screen. Drawn again only when the
+// product changes, so a focused example keeps its focus while the rest of the window redraws.
+function renderModeExamples(info) {
+  const row = $('#tag-row');
+  if (!row || row.dataset.mode === info.id) return;
+  row.dataset.mode = info.id;
+  row.setAttribute('aria-label', `Examples for ${info.label}`);
+  row.replaceChildren(...info.examples.map((example, index) => {
+    const chip = element('button', 'tag-chip', example.label);
+    chip.dataset.example = String(index);
+    chip.title = example.prompt.trim();
+    return chip;
+  }));
+}
+
+/** The example prompt an example chip stands for, in the product on screen ('' for none). */
+export function modeExamplePrompt(app, index) {
+  return modeInfo(shownMode(app)).examples[Number(index)]?.prompt || '';
+}
+
+/**
+ * The product chip's menu: on an empty task one option per product; on a task with messages its
+ * product, why it stays, and "New task in <the other one>". A dim line says what it can use.
+ */
 export function renderModeMenu(app) {
   const menu = $('#mode-menu');
   if (!menu) return;
-  const mode = normalizeMode(app.settings.mode);
-  const busy = chatBusy(app);
-  const nodes = [element('p', 'composer-menu-title', 'Mode')];
+  const mode = shownMode(app);
+  const fixed = isTaskModeFixed(currentTask(app));
+  const nodes = [element('p', 'composer-menu-title', 'Product')];
   for (const id of MODE_IDS) {
     const info = modeInfo(id);
     const option = element('button', 'composer-menu-option');
-    option.dataset.mode = id;
-    option.setAttribute('role', 'menuitemradio');
-    option.setAttribute('aria-checked', String(id === mode));
-    option.disabled = busy;
-    option.append(element('span', 'composer-menu-option-name', info.label),
-      element('span', 'composer-menu-option-desc', info.desc),
-      element('span', 'composer-menu-option-desc mode-option-detail', info.detail));
+    if (fixed && id !== mode) {
+      // A started task keeps its product: the other one is a new task.
+      option.dataset.newTaskMode = id;
+      option.setAttribute('role', 'menuitem');
+      option.append(element('span', 'composer-menu-option-name', `New task in ${info.short}`),
+        element('span', 'composer-menu-option-desc', info.desc),
+        element('span', 'composer-menu-option-desc mode-option-detail', info.detail));
+    } else {
+      option.dataset.mode = id;
+      option.setAttribute('role', 'menuitemradio');
+      option.setAttribute('aria-checked', String(id === mode));
+      option.append(element('span', 'composer-menu-option-name', info.label),
+        element('span', 'composer-menu-option-desc', info.desc),
+        element('span', 'composer-menu-option-desc mode-option-detail', info.detail));
+    }
     nodes.push(option);
   }
-  if (busy) nodes.push(element('p', 'mode-menu-reason', 'Wait for the reply to finish'));
-  nodes.push(element('p', 'mode-menu-tools', `${modeInfo(mode).label} can use: ${modeSummary(mode)}`));
+  if (fixed) nodes.push(element('p', 'mode-menu-reason', `This task stays in ${modeInfo(mode).label}`));
+  nodes.push(element('p', 'mode-menu-tools', `${modeInfo(mode).short} can use: ${modeSummary(mode)}`));
   const focused = menu.contains(document.activeElement);
   menu.replaceChildren(...nodes);
   // Rebuilt while open (a reply started or ended): keyboard focus stays in the menu.
   if (focused) menu.querySelector('button:not(:disabled)')?.focus();
 }
 
-/** Switches the mode. The pills and the chip both come through here, so they cannot disagree. */
+/**
+ * Switches the product of the task on screen. The pills, the chip's menu and /mode all come
+ * through here, so they cannot disagree. An empty task takes it (and so does the window, for the
+ * next new task); a task with messages keeps its own, also while replies of other tasks run.
+ * Resolves to the product the task is in afterwards.
+ */
 export async function setMode(app, mode) {
   const next = normalizeMode(mode);
-  const current = normalizeMode(app.settings.mode);
-  // A reply already went out with the old mode; changing it now would only confuse.
-  if (next === current || chatBusy(app)) {
+  const current = shownMode(app);
+  if (next === current) {
+    renderMode(app);
+    return current;
+  }
+  // The task's conversation already ran with its product's tools and working agreement.
+  if (isTaskModeFixed(currentTask(app))) {
+    app.showToast(`This task stays in ${modeInfo(current).label}. Choose "New task in ${modeInfo(next).short}" to start one there.`);
     renderMode(app);
     return current;
   }
   app.settings.mode = next;
-  // Main reads the persisted settings for every chat request, so this must land first.
   await app.persist('settings');
   renderMode(app);
-  app.showToast(`${modeInfo(next).label} mode: ${modeInfo(next).note}`);
+  app.showToast(`${modeInfo(next).label}: ${modeInfo(next).note}`);
   return next;
+}
+
+/**
+ * "New task in Code" (or Cowork): a new task in the same folder, in that product. Resolves to the
+ * task, or null when no new task could be started (unsaved files in the editor, say).
+ */
+export async function newTaskInMode(app, mode) {
+  const next = normalizeMode(mode);
+  const folder = currentTask(app)?.folder || app.rootFolder?.() || null;
+  const before = app.settings.mode;
+  // Set first: the new task shows and takes the window's product as it opens.
+  app.settings.mode = next;
+  const task = app.newTask?.(folder ? { folder } : {}) || null;
+  if (!task) {
+    app.settings.mode = before;
+    renderMode(app);
+    return null;
+  }
+  await app.persist('settings');
+  renderMode(app);
+  app.showToast(`New task in ${modeInfo(next).label}`);
+  return task;
 }
 
 // ---- Tool approval prompts -------------------------------------------------------
@@ -1585,10 +1700,12 @@ export function bindComposerUi(app) {
     void setPermission(app, option.dataset.permission);
   });
   $('#mode-menu')?.addEventListener('click', (event) => {
-    const option = event.target.closest('[data-mode]');
+    const fresh = event.target.closest('[data-new-task-mode]');
+    const option = fresh || event.target.closest('[data-mode]');
     if (!option || option.disabled) return;
     $('#mode-menu')?.hidePopover?.();
-    void setMode(app, option.dataset.mode);
+    if (fresh) void newTaskInMode(app, fresh.dataset.newTaskMode);
+    else void setMode(app, option.dataset.mode);
   });
   bindApprovals(app);
   renderPermission(app);
