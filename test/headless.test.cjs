@@ -368,6 +368,11 @@ test('fails with exit 1 and a reason: no provider, an unknown model, a missing f
   assert.equal(await missing.run(), 1);
   assert.match(missing.err.join(''), /does not exist/);
 
+  const appData = setup(t, { replies: [textReply('x')] });
+  const inside = parseHeadlessArgs(['--headless', '-p', 'x', '--cwd', appData.userData]);
+  assert.equal(await runHeadless({ options: inside, services: appData.services, io: { write: () => {}, writeError: (text) => appData.err.push(text) } }), 1);
+  assert.match(appData.err.join(''), /own data folder/);
+
   const noPrompt = setup(t, { replies: [textReply('x')] });
   assert.equal(await noPrompt.run(), 1);
   assert.match(noPrompt.err.join(''), /Give the prompt/);
