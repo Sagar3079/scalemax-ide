@@ -142,3 +142,26 @@ test('no app found: the iterator rejects with APP_NOT_FOUND', async () => {
 test('an app path that does not exist: the iterator rejects with APP_START_FAILED', async () => {
   await assert.rejects(query({ prompt: 'x', appPath: path.join(os.tmpdir(), 'no-such-scalemax-app-42') }).next(), (error) => error.code === 'APP_START_FAILED');
 });
+
+test('leaving the loop while the app is stuck still ends it by force after the grace period', { skip: process.platform === 'win32', timeout: 20000 }, async () => {
+  let pid = 0;
+  for await (const message of run({ prompt: 'x', onApproval: () => 'deny' }, 'stubborn')) {
+    if (message.type === 'system') pid = message.pid;
+    if (message.type === 'assistant_delta') break;
+  }
+  assert.ok(pid > 0);
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const started = Date.now();
+  while (alive() && Date.now() - started < 9000) await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(alive(), false, 'the stuck app was never killed');
+});
+
+test('an error about one input line is not an answer: a crash after it is still APP_EXITED', async () => {
+  const messages = await collect(run({ prompt: 'x' }, 'line-error-then-crash'));
+  assert.deepEqual(messages.map((message) => message.code).filter(Boolean), ['INVALID_MESSAGE', 'APP_EXITED']);
+});
+
+test('a fatal error ends the run without a second APP_EXITED', async () => {
+  const messages = await collect(run({ prompt: 'x' }, 'fatal'));
+  assert.deepEqual(messages.filter((message) => message.type === 'error').map((message) => message.code), ['PROVIDER_NOT_CONFIGURED']);
+});

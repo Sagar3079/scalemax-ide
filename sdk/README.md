@@ -84,7 +84,7 @@ One JSON object per line on the app's stdout; the SDK parses them for you.
 | `step` | a tool call | `turn`, `phase` (`approval`, `started`, `output`, `done`, `todos`), `callId`, `title`, `server`, `tool`, `ok`, `outcome` |
 | `approval_request` | a call needs approval | `id`, `server`, `tool`, `readOnly`, `arguments`, `reason`, `host`, `subagent` |
 | `result` | a turn ended | `turn`, `session`, `subtype` (`success`/`stopped`), `text`, `model`, `usage`, `cost`, `changedFiles`, `checkpoint`, `durationMs`, `plan` |
-| `error` | something failed | `turn` (when a turn failed), `code`, `message` |
+| `error` | something failed | `turn` (a turn failed) or `fatal: true` (the run ends), `code`, `message`; with neither, one line you sent was refused |
 
 ## The command line
 

@@ -111,6 +111,8 @@ export interface ResultMessage {
 export interface ErrorMessage {
   type: 'error';
   turn?: number;
+  /** The run ends (bad arguments, no provider, …). With neither turn nor fatal, one input line was refused. */
+  fatal?: true;
   code: string;
   message: string;
 }

@@ -154,7 +154,8 @@ function query(options) {
     if (finished) return;
     finished = true;
     failure = error;
-    clearTimeout(stopTimer);
+    // stopTimer is left alone: a run stopped by return() must still be ended by force if it
+    // does not wind down (it is cleared when the app's process closes).
     signal?.removeEventListener?.('abort', onAbort);
     for (const next of waiting.splice(0)) {
       if (error && !buffered.length) next.reject(error);
@@ -202,7 +203,10 @@ function query(options) {
     deliver(message);
     // One prompt: once its turn has ended there is nothing more to say.
     if (single && (message.type === 'result' || (message.type === 'error' && message.turn !== undefined))) closeInput();
-    if (message.type === 'result' || message.type === 'error') sawEnd = true;
+    const ends = message.type === 'result' || (message.type === 'error' && (message.turn !== undefined || message.fatal === true));
+    // A turn's end, or the run's (fatal). An error with neither (a line the app could not read, an unknown approval
+    // id) ends nothing, so an exit after it still reports APP_EXITED.
+    if (ends) sawEnd = true;
   }
 
   async function feed() {
@@ -269,6 +273,7 @@ function query(options) {
       finish(new ScaleMaxIdeError('APP_START_FAILED', `ScaleMax IDE could not be started: ${error.message}`));
     });
     child.on('close', (code, closeSignal) => {
+      clearTimeout(stopTimer);
       if (pending.trim()) {
         try { onMessage(JSON.parse(pending.trim())); } catch { /* not a protocol line */ }
       }

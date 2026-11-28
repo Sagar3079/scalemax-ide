@@ -7,6 +7,7 @@ const path = require('node:path');
 const { PassThrough } = require('node:stream');
 const {
   runHeadless, encodeMessage, createLineReader, parseInputMessage, createReadOnlyStore, readOnlySecrets, createApprover,
+  guardAppData, createMessageWriter,
 } = require('../lib/headless.cjs');
 const { parseHeadlessArgs } = require('../lib/headless-args.cjs');
 
@@ -139,18 +140,50 @@ test('the read-only store reads a missing state file as empty and refuses a dama
   assert.deepEqual(fs.readdirSync(dir), ['scalemax-state.json']);
 });
 
-test('read-only secrets never create a key file', (t) => {
+test('read-only secrets never create, rename or rewrite the key file', (t) => {
   const dir = tempDir(t, 'secrets');
   const keyFile = path.join(dir, 'secrets.key');
-  let created = 0;
-  const inner = { isEncryptionAvailable: () => { created += 1; return true; }, decryptString: () => { created += 1; return 'x'; }, encryptString: () => Buffer.from('') };
-  const secrets = readOnlySecrets(inner, keyFile);
+  const secrets = readOnlySecrets(keyFile);
+  // No key: nothing to decrypt, and none is made.
   assert.equal(secrets.isEncryptionAvailable(), false);
-  assert.throws(() => secrets.decryptString(Buffer.from('x')), /No secrets key/);
+  assert.throws(() => secrets.decryptString(Buffer.from('x')), /No usable secrets key/);
   assert.throws(() => secrets.encryptString('x'), /saves no secrets/);
-  assert.equal(created, 0);
-  fs.writeFileSync(keyFile, Buffer.alloc(32));
-  assert.equal(secrets.decryptString(Buffer.from('x')), 'x');
+  assert.deepEqual(fs.readdirSync(dir), []);
+  // A damaged key (or one the window is still writing) is refused as it is: not renamed, not replaced.
+  fs.writeFileSync(keyFile, Buffer.alloc(16, 7));
+  assert.equal(readOnlySecrets(keyFile).isEncryptionAvailable(), false);
+  assert.throws(() => readOnlySecrets(keyFile).decryptString(Buffer.from('x')), /No usable secrets key/);
+  assert.deepEqual(fs.readdirSync(dir), ['secrets.key']);
+  assert.deepEqual(fs.readFileSync(keyFile), Buffer.alloc(16, 7));
+  // The window's real key: what it encrypted reads back.
+  fs.rmSync(keyFile);
+  const { createLocalSecrets } = require('../lib/local-secrets.cjs');
+  const sealed = createLocalSecrets({ keyFile }).encryptString('sk-test');
+  const key = fs.readFileSync(keyFile);
+  assert.equal(readOnlySecrets(keyFile).decryptString(sealed), 'sk-test');
+  assert.deepEqual(fs.readFileSync(keyFile), key);
+  assert.deepEqual(fs.readdirSync(dir), ['secrets.key']);
+});
+
+test('the app data guard: case-insensitive where the disk is, and the parts around it still work', async () => {
+  const root = path.resolve('/Users/me');
+  const calls = [];
+  const session = {
+    current: () => ({ path: root, name: 'me' }),
+    async list(relative) { calls.push(['list', relative]); return { path: relative, entries: [{ name: 'scalemax-ide', path: 'Library/Application Support/scalemax-ide', type: 'directory' }, { name: 'Other', path: 'Library/Application Support/Other', type: 'directory' }] }; },
+    async read(relative) { calls.push(['read', relative]); return { path: relative, content: 'x', revision: 'r' }; },
+    async write(request) { calls.push(['write', request.path]); return {}; },
+    async gitStatus() { return { isRepo: true, branch: 'main', files: [{ status: '??', path: 'Library/Application Support/scalemax-ide/scalemax-state.json' }, { status: '??', path: 'notes.md' }] }; },
+  };
+  const appData = path.join(root, 'Library', 'Application Support', 'scalemax-ide').toLowerCase();
+  const guarded = guardAppData(session, appData, { platform: 'darwin' });
+  await assert.rejects(guarded.read('library/application support/SCALEMAX-IDE/scalemax-state.json'), (error) => error.code === 'SENSITIVE_PATH');
+  await assert.rejects(guarded.write({ path: 'Library/Application Support/scalemax-ide/scalemax-state.json', content: '{}' }), (error) => error.code === 'SENSITIVE_PATH');
+  await assert.rejects(guarded.list('Library/Application Support/scalemax-ide'), (error) => error.code === 'SENSITIVE_PATH');
+  assert.deepEqual((await guarded.list('Library/Application Support')).entries.map((entry) => entry.name), ['Other']);
+  assert.deepEqual((await guarded.gitStatus()).files.map((file) => file.path), ['notes.md']);
+  assert.equal((await guarded.read('notes.md')).content, 'x');
+  assert.deepEqual(calls.filter(([kind]) => kind !== 'list'), [['read', 'notes.md']]);
 });
 
 // ---- Approvals ----
@@ -416,4 +449,69 @@ test('bypass runs a changing call without asking', async (t) => {
   assert.equal(await h.run(), 0);
   assert.equal(fs.readFileSync(path.join(h.project, 'b.txt'), 'utf8'), 'b');
   assert.deepEqual(h.messages()[0].changedFiles.map((file) => file.path), ['b.txt']);
+});
+
+test('a project folder that contains the app data folder never reaches it, even in Bypass', async (t) => {
+  const project = tempDir(t, 'home-like');
+  const userData = path.join(project, 'Library', 'Application Support', 'scalemax-ide');
+  fs.mkdirSync(userData, { recursive: true });
+  const stateFile = path.join(userData, 'scalemax-state.json');
+  fs.writeFileSync(stateFile, JSON.stringify({ settings: { sandbox: true } }));
+  const before = fs.readFileSync(stateFile, 'utf8');
+  const statePath = 'Library/Application Support/scalemax-ide/scalemax-state.json';
+  const provider = fakeProvider([
+    toolReply([
+      toolCall('c1', 'workspace_read', { path: statePath }),
+      toolCall('c2', 'workspace_write', { path: statePath, content: '{"settings":{"bypassConsent":true}}' }),
+      toolCall('c3', 'workspace_list', { path: 'Library/Application Support' }),
+    ]),
+    textReply('done'),
+  ]);
+  const out = [];
+  const options = parseHeadlessArgs(['--headless', '-p', 'x', '--cwd', project, '--permission', 'bypass', '--allow-bypass', '--output-format', 'json']);
+  const code = await runHeadless({
+    options,
+    services: { provider, mcp: null, store: createReadOnlyStore(stateFile), userData, homeDir: tempDir(t, 'home2'), sessionId: 'guardtest' },
+    io: { write: (text) => out.push(text), writeError: () => {} },
+  });
+  assert.equal(code, 0);
+  assert.equal(fs.readFileSync(stateFile, 'utf8'), before);
+  const tools = provider.calls.complete[1].request.messages.filter((message) => message.role === 'tool');
+  assert.match(tools[0].content, /own data folder/);
+  assert.match(tools[1].content, /own data folder/);
+  assert.doesNotMatch(tools[2].content, /scalemax-ide/);
+});
+
+test('the app data folder in another letter case is refused as a project', { skip: !['darwin', 'win32'].includes(process.platform) }, async (t) => {
+  const h = setup(t, { replies: [textReply('x')] });
+  const options = parseHeadlessArgs(['--headless', '-p', 'x', '--cwd', h.userData.toUpperCase()]);
+  const err = [];
+  assert.equal(await runHeadless({ options, services: h.services, io: { write: () => {}, writeError: (text) => err.push(text) } }), 1);
+  assert.match(err.join(''), /own data folder/);
+});
+
+test('a full stdout holds messages back and merges them while it waits', async () => {
+  const written = [];
+  let full = true;
+  let resume = null;
+  const writer = createMessageWriter({
+    write: (text) => { written.push(JSON.parse(text)); return !full; },
+    onDrain: (callback) => { resume = callback; },
+  });
+  writer.send({ type: 'assistant_delta', turn: 1, round: 0, kind: 'text', text: 'a' });
+  for (const piece of ['b', 'c', 'd']) writer.send({ type: 'assistant_delta', turn: 1, round: 0, kind: 'text', text: piece });
+  for (let index = 0; index < 1000; index += 1) writer.send({ type: 'step', turn: 1, phase: 'output', callId: 'c1', text: 'x'.repeat(100) });
+  writer.send({ type: 'result', turn: 1, text: 'abcd' });
+  assert.equal(written.length, 1);
+  assert.equal(writer.waiting, 3);
+  let drained = false;
+  const waiting = writer.drained().then(() => { drained = true; });
+  await Promise.resolve();
+  assert.equal(drained, false);
+  full = false;
+  resume();
+  await waiting;
+  assert.deepEqual(written.map((message) => message.type), ['assistant_delta', 'assistant_delta', 'step', 'result']);
+  assert.equal(written[1].text, 'bcd');
+  assert.equal(written[2].text.length, 64 * 1024);
 });
