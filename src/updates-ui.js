@@ -1,6 +1,7 @@
 // Updates (lib/updates.cjs through the bridge's `updates`): the Updates card in Preferences &
 // about, and a notice in the status bar while a newer version is waiting. Update now installs it
-// on Windows (the app closes and opens again) and opens its .dmg on macOS.
+// on Windows and on a Developer ID signed Mac (the app closes and opens again; `method`
+// 'installer' or 'in-place'), and opens its .dmg on an ad-hoc signed Mac (`method` 'open').
 import { askConfirm } from './confirm-dialog.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -33,7 +34,8 @@ export function updateStatusText(updates) {
     case 'installing':
       return `Installing version ${release?.version}. ScaleMax IDE closes and opens again by itself.`;
     case 'opened':
-      return `Version ${release?.version} is open in a Finder window. Quit ScaleMax IDE, drag the new ScaleMax IDE onto Applications and choose Replace, then open it again.`;
+      // note: the in-place install failed and the .dmg was opened instead (lib/updates.cjs).
+      return `${updates.note ? `${updates.note} ` : ''}Version ${release?.version} is open in a Finder window. Quit ScaleMax IDE, drag the new ScaleMax IDE onto Applications and choose Replace, then open it again.`;
     case 'error':
       return updates.error || 'The update could not be checked.';
     default:
@@ -107,10 +109,13 @@ async function updateNow() {
   const updates = state.updates;
   const release = updates?.release;
   if (!release?.downloadable) return;
-  // On Windows the app closes for the installer: say so first.
-  if (updates.platform === 'win32' && !(await askConfirm({
+  // The app closes for the installer (Windows) or for Squirrel.Mac (a signed Mac): say so first.
+  const closes = updates.method ? updates.method !== 'open' : updates.platform === 'win32';
+  if (closes && !(await askConfirm({
     title: `Install version ${release.version}?`,
-    message: `ScaleMax IDE downloads the update (${megabytes(release.size)}), closes, installs it and opens again.`,
+    message: updates.method === 'in-place'
+      ? `ScaleMax IDE downloads the update (${megabytes(release.size)}), prepares it, then closes and opens again as the new version.`
+      : `ScaleMax IDE downloads the update (${megabytes(release.size)}), closes, installs it and opens again.`,
     note: 'Replies that are still running stop when it closes. Your tasks and settings stay.',
     confirmLabel: 'Update now',
     returnFocus: $('#updates-install'),

@@ -13,6 +13,7 @@ const { createWorkspace } = require('./lib/workspace.cjs');
 const { createStore } = require('./lib/state.cjs');
 const { createLocalSecrets } = require('./lib/local-secrets.cjs');
 const { createUpdater } = require('./lib/updates.cjs');
+const { installWithSquirrel } = require('./lib/mac-updates.cjs');
 const { createReporter } = require('./lib/bug-report.cjs');
 const { createMcpManager } = require('./lib/mcp.cjs');
 const { createToolLoop } = require('./lib/tool-loop.cjs');
@@ -941,7 +942,8 @@ ipcMain.handle('app:quit', async (event) => {
 // ---------------------------------------------------------------------------
 // Updates (lib/updates.cjs): newer releases on GitHub, checked 20 seconds after launch and then
 // every six hours while Preferences > "Check for updates automatically" is on. Update now
-// installs one on Windows and opens its .dmg on macOS.
+// installs one on Windows and on a Developer ID signed Mac (in place, through Squirrel.Mac), and
+// opens its .dmg on an ad-hoc signed Mac.
 // ---------------------------------------------------------------------------
 const UPDATE_FIRST_CHECK_MS = 20_000;
 const UPDATE_CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
@@ -951,12 +953,22 @@ const UPDATE_TEST = app.isPackaged ? {} : {
   ...(process.env.SCALEMAX_UPDATE_FEED ? { feedUrl: process.env.SCALEMAX_UPDATE_FEED } : {}),
   ...(process.env.SCALEMAX_UPDATE_CURRENT ? { current: process.env.SCALEMAX_UPDATE_CURRENT } : {}),
 };
+// build/build.cjs records a Developer ID build in the packaged package.json.
+const MAC_SIGNED = process.platform === 'darwin' && app.isPackaged && require('./package.json').scalemaxSigning === 'developer-id';
 const updater = createUpdater({
   current: app.getVersion(),
   dir: path.join(app.getPath('userData'), 'updates'),
   openPath: (file) => shell.openPath(file),
   spawnImpl: spawn,
   quit: () => app.quit(),
+  signed: MAC_SIGNED,
+  ...(MAC_SIGNED ? {
+    installInPlace: (file, asset, version) => installWithSquirrel({
+      autoUpdater: require('electron').autoUpdater, file, size: asset.size, sha256: asset.sha256, version,
+      log: (message) => console.error(`[ScaleMax] ${message}`),
+    }),
+    restart: () => require('electron').autoUpdater.quitAndInstall(),
+  } : {}),
   onChange: (state) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('updates:changed', state);
   },
@@ -1690,11 +1702,19 @@ ipcMain.handle('mention:resolve', wrap((_event, input) => resolveMention(input),
 const DIALOG_FALLBACK = { code: 'DIALOG_ERROR', message: 'Dialog request failed.' };
 const WORKSPACE_FALLBACK = { code: 'WORKSPACE_ERROR', message: 'Workspace request failed.' };
 
-/** Opens a native picker, attached to the main window when one exists. */
-function showOpenDialog(options) {
-  return mainWindow
-    ? dialog.showOpenDialog(mainWindow, options)
-    : dialog.showOpenDialog(options);
+/**
+ * Opens a native picker, attached to the main window when one exists. Since Electron 43 a picker
+ * without defaultPath opens in Downloads and the system no longer remembers the last folder, so
+ * the app remembers it (this run only), starting from the home folder.
+ */
+let lastPickerFolder = '';
+async function showOpenDialog(options) {
+  const withFolder = { defaultPath: lastPickerFolder || os.homedir(), ...options };
+  const result = mainWindow
+    ? await dialog.showOpenDialog(mainWindow, withFolder)
+    : await dialog.showOpenDialog(withFolder);
+  if (!result.canceled && result.filePaths?.[0]) lastPickerFolder = path.dirname(result.filePaths[0]);
+  return result;
 }
 
 ipcMain.handle('dialog:open-folder', wrap(async () => {
