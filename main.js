@@ -398,11 +398,9 @@ const renderPdf = createPdfRenderer({ BrowserWindow, session: electronSession })
 // and a time limit (lib/documents/isolate.cjs), never in this process.
 const runParse = createUtilityRunner({
   utilityProcess: require('electron').utilityProcess,
-  // Its whole size (heap and buffers), so a file that unpacks to gigabytes is stopped too.
-  processMemory: (pid) => {
-    const metric = app.getAppMetrics().find((item) => item.pid === pid);
-    return metric ? metric.memory.workingSetSize * 1024 : 0;
-  },
+  // Its whole size (heap and buffers), so a file that unpacks to gigabytes is stopped too:
+  // Electron's process list, else the operating system by pid; unknown stops the parse.
+  processMemory: require('./lib/documents/process-memory.cjs').createProcessMemory({ getAppMetrics: () => app.getAppMetrics() }),
 });
 const documentTools = createDocumentTools({ getWorkspace: () => getWorkspace(), renderPdf, runParse });
 const BUILTIN_TOOLS = { workspace: workspaceTools, web: webTools, computer: computerTools, skills: skillsLib.createSkillTools(), documents: documentTools };

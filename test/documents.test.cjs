@@ -568,7 +568,7 @@ test('the four built-in document skills load, and every tool they name exists', 
   }
 });
 
-const { createWorkerRunner, createUtilityRunner, createQueue, childEnvironment, sharedQueue, CONCURRENCY } = require('../lib/documents/isolate.cjs');
+const { createWorkerRunner, createUtilityRunner, createQueue, childEnvironment, isAbortExit, sharedQueue, CONCURRENCY, QUEUE_LENGTH, MEMORY_LIMIT, MEMORY_POLL_MS } = require('../lib/documents/isolate.cjs');
 const { checkZip } = require('../lib/documents/zip.cjs');
 const { vendor } = require('../lib/documents/vendor.cjs');
 const { cleanMessage } = require('../lib/documents/common.cjs');
@@ -610,25 +610,38 @@ test('the utility-process runner: the job once spawned, the answer, a kill, and 
       child.pid = 4242;
       child.killed = false;
       child.kill = () => { child.killed = true; return true; };
-      child.postMessage = (job) => { child.job = job; if (child.answer) void handle(job).then((answer) => child.emit('message', answer)); else child.emit('exit', 134); };
+      child.postMessage = (job) => {
+        child.job = job;
+        if (child.answer) void handle(job).then((answer) => child.emit('message', answer));
+        else if (child.exitCode !== undefined) child.emit('exit', child.exitCode);
+        // Otherwise it never answers.
+      };
+      Object.assign(child, utilityProcess.next || {});
       forks.push({ file, args, options, child });
       setImmediate(() => child.emit('spawn'));
       return child;
     },
   };
-  const run = createUtilityRunner({ utilityProcess, heapMb: 256 });
+  const run = createUtilityRunner({ utilityProcess, heapMb: 256, processMemory: () => 1000, queue: createQueue() });
+  utilityProcess.next = {};
+  utilityProcess.next = { answer: true };
   const first = run({ op: 'read', bytes: makePdf(['From a helper']), extension: '.pdf', options: {} });
-  forks[0].child.answer = true;
   const result = await first;
   assert.match(result.text, /From a helper/);
   assert.equal(forks[0].child.killed, true, 'stopped after its answer');
   assert.ok(forks[0].child.job.bytes instanceof Uint8Array);
   assert.deepEqual(forks[0].options.execArgv, ['--max-old-space-size=256']);
   assert.match(forks[0].file, /parse-child\.cjs$/);
-  assert.equal(forks[0].options.env.SCALEMAX_DOCUMENTS_MEMORY_LIMIT, String(1024 * 1024 * 1024));
+  assert.equal(forks[0].options.env.SCALEMAX_DOCUMENTS_MEMORY_LIMIT, String(MEMORY_LIMIT));
   assert.equal(Object.keys(forks[0].options.env).some((key) => /KEY|TOKEN|SECRET/i.test(key)), false);
-  // A crash is a crash; the child's own memory exit code is "too much memory".
-  await assert.rejects(run({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }), /stopped unexpectedly/);
+  // A crash is a crash; the child's own memory exit code, and V8's abort when the heap is full,
+  // are "too much memory".
+  utilityProcess.next = { exitCode: 1 };
+  await assert.rejects(run({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }), (error) => error.code === 'CRASHED' && /stopped unexpectedly/.test(error.message));
+  for (const exitCode of [134, 6, 90]) {
+    utilityProcess.next = { exitCode };
+    await assert.rejects(run({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }), (error) => error.code === 'TOO_LARGE', String(exitCode));
+  }
 });
 
 test('a zip part that unpacks to more than it declares is refused before any library sees it', async (t) => {
@@ -822,6 +835,104 @@ test('a zip part renamed by a Unicode Path extra field, or named differently in 
   const field = Buffer.alloc(4 + 5);
   field.writeUInt16LE(0x7075, 0); field.writeUInt16LE(5 + unicodeName.length, 2); field.writeUInt8(1, 4);
   const extra = Buffer.concat([field, unicodeName]);
-  assert.throws(() => checkZip(storedZip('xl/workbook.xml', '<w/>', { centralExtra: extra })), /renames a part/);
-  assert.throws(() => checkZip(storedZip('xl/workbook.xml', '<w/>', { localName: 'xl/charts/chart.xml' })), /differently in two places/);
+  assert.throws(() => checkZip(storedZip('xl/workbook.xml', '<w/>', { centralExtra: extra })), /internal names do not agree; it may have been tampered with/);
+  assert.throws(() => checkZip(storedZip('xl/workbook.xml', '<w/>', { localName: 'xl/charts/chart.xml' })), /internal names do not agree/);
+  // The same name again (what Info-ZIP's zip writes) is fine.
+  const same = Buffer.from('xl/workbook.xml');
+  const sameField = Buffer.alloc(9);
+  sameField.writeUInt16LE(0x7075, 0); sameField.writeUInt16LE(5 + same.length, 2); sameField.writeUInt8(1, 4);
+  assert.equal(checkZip(storedZip('xl/workbook.xml', '<w/>', { centralExtra: Buffer.concat([sameField, same]) })).length, 1);
+});
+
+// A stand-in utilityProcess whose helpers never answer (the memory watch decides).
+function silentUtility() {
+  const { EventEmitter } = require('node:events');
+  const forks = [];
+  return {
+    forks,
+    fork() {
+      const child = new EventEmitter();
+      child.pid = 5151;
+      child.killed = false;
+      child.kill = () => { child.killed = true; return true; };
+      child.postMessage = () => {};
+      forks.push(child);
+      setImmediate(() => child.emit('spawn'));
+      return child;
+    },
+  };
+}
+
+test('memory nobody can read ends the job: unknown is never zero', async () => {
+  assert.equal(MEMORY_LIMIT, 600 * 1024 * 1024);
+  assert.equal(MEMORY_POLL_MS, 50);
+  const utilityProcess = silentUtility();
+  const run = createUtilityRunner({ utilityProcess, processMemory: async () => null, timeoutMs: 20_000, queue: createQueue() });
+  const started = Date.now();
+  await assert.rejects(run({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }), (error) => error.code === 'NO_MEMORY_WATCH');
+  assert.ok(Date.now() - started < 3000, 'within about a second, not the time limit');
+  assert.equal(utilityProcess.forks[0].killed, true);
+  // A size that is known and too large ends it as memory.
+  const big = createUtilityRunner({ utilityProcess: silentUtility(), processMemory: async () => 700 * 1024 * 1024, timeoutMs: 20_000, queue: createQueue() });
+  await assert.rejects(big({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }), (error) => error.code === 'TOO_LARGE');
+});
+
+test('the operating system is asked by pid when Electron\'s list has no entry, and each reader parses its output', async () => {
+  const { createProcessMemory, parseProcStatus, parsePs, parseTasklist } = require('../lib/documents/process-memory.cjs');
+  assert.equal(parseProcStatus('Name:\tnode\nVmPeak:\t  999 kB\nVmRSS:\t  204800 kB\nVmData: 1 kB\n'), 204800 * 1024);
+  assert.equal(parseProcStatus('Name: x\n'), null);
+  assert.equal(parsePs('  51200\n'), 51200 * 1024);
+  assert.equal(parsePs(''), null);
+  assert.equal(parseTasklist('"ScaleMax IDE.exe","5151","Console","1","123,456 K"\r\n', 5151), 123456 * 1024);
+  assert.equal(parseTasklist('"x.exe","5151","Console","1","123.456 K"', 5151), 123456 * 1024);
+  assert.equal(parseTasklist('INFO: No tasks are running which match the specified criteria.', 5151), null);
+  const calls = [];
+  const fromList = createProcessMemory({ getAppMetrics: () => [{ pid: 5151, memory: { workingSetSize: 2048 } }], platform: 'linux', readFile: async () => { calls.push('read'); return ''; } });
+  assert.equal(await fromList(5151), 2048 * 1024);
+  assert.deepEqual(calls, [], 'Electron\'s list first');
+  const linux = createProcessMemory({ getAppMetrics: () => [{ pid: 1, memory: { workingSetSize: 10 } }], platform: 'linux', readFile: async (file) => { calls.push(file); return 'VmRSS:\t 300 kB\n'; } });
+  assert.equal(await linux(5151), 300 * 1024);
+  assert.deepEqual(calls, ['/proc/5151/status']);
+  const commands = [];
+  const execFile = (file, args, options, callback) => { commands.push([file, args, options.shell]); callback(null, file === 'ps' ? '777\n' : '"a.exe","5151","Console","1","1 024 K"'); };
+  assert.equal(await createProcessMemory({ platform: 'darwin', execFile })(5151), 777 * 1024);
+  assert.equal(await createProcessMemory({ platform: 'win32', execFile })(5151), 1024 * 1024);
+  assert.deepEqual(commands, [['ps', ['-o', 'rss=', '-p', '5151'], false], ['tasklist', ['/FI', 'PID eq 5151', '/FO', 'CSV', '/NH'], false]]);
+  assert.equal(await createProcessMemory({ platform: 'linux', readFile: async () => { throw new Error('gone'); } })(5151), null);
+  assert.equal(await createProcessMemory({ platform: 'darwin', execFile: (f, a, o, cb) => cb(new Error('no ps')) })(5151), null);
+  // In the runner: no entry in the list, the system's answer keeps the job going.
+  const utilityProcess = silentUtility();
+  const run = createUtilityRunner({ utilityProcess, processMemory: createProcessMemory({ getAppMetrics: () => [], platform: 'linux', readFile: async () => 'VmRSS: 900000 kB\n' }), timeoutMs: 20_000, queue: createQueue() });
+  await assert.rejects(run({ op: 'read', bytes: Buffer.from('x'), extension: '.pdf' }), (error) => error.code === 'TOO_LARGE');
+});
+
+test('an aborted child is out of memory, on every platform', () => {
+  for (const code of [134, 6, -6, 'SIGABRT']) assert.equal(isAbortExit(code, 'linux'), true, String(code));
+  for (const code of [3, 0xc0000409, -1073740791, 134]) assert.equal(isAbortExit(code, 'win32'), true, String(code));
+  for (const code of [0, 1, 3, 139, null]) assert.equal(isAbortExit(code, 'darwin'), false, String(code));
+});
+
+test('the queue holds at most 16 waiting jobs; more are refused at once', async () => {
+  assert.equal(QUEUE_LENGTH, 16);
+  const queue = createQueue({ concurrency: 1, maxWaiting: 2, maxWaitMs: 5000 });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const first = queue.run(() => gate);
+  const waiting = [queue.run(async () => 'a'), queue.run(async () => 'b')];
+  const started = Date.now();
+  await assert.rejects(queue.run(async () => 'c'), (error) => error.code === 'BUSY');
+  assert.ok(Date.now() - started < 100, 'refused at once');
+  release('done');
+  assert.deepEqual(await Promise.all([first, ...waiting]), ['done', 'a', 'b']);
+});
+
+test('the text cache keys on the exact sheet name', async (t) => {
+  const { root, workspace } = await setup(t);
+  fs.writeFileSync(path.join(root, 'book.xlsx'), Buffer.from('PK fake'));
+  const asked = [];
+  const tools = createDocumentTools({ getWorkspace: () => workspace, textCache: createTextCache(), runParse: async (job) => { asked.push(job.options.sheet); return { kind: 'Excel workbook', text: `sheet ${job.options.sheet}`, complete: true, details: {} }; } });
+  assert.match((await tools.call('read', { path: 'book.xlsx', sheet: 'A' })).text, /sheet A/);
+  assert.match((await tools.call('read', { path: 'book.xlsx', sheet: 'a' })).text, /sheet a/);
+  await tools.call('read', { path: 'book.xlsx', sheet: 'A' });
+  assert.deepEqual(asked, ['A', 'a']);
 });
