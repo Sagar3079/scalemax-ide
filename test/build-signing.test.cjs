@@ -84,5 +84,6 @@ test('the entitlements file exists and package.json points the hardened runtime 
   const plist = fs.readFileSync(path.join(root, pkg.build.mac.entitlements), 'utf8');
   assert.match(plist, /com\.apple\.security\.cs\.allow-jit/);
   assert.doesNotMatch(plist, /disable-library-validation<\/key>/);
+  assert.doesNotMatch(plist, /allow-unsigned-executable-memory<\/key>/, 'allow-jit is enough for current Electron');
   assert.ok(pkg.build.mac.target.includes('zip'), 'the -mac.zip is what Update now installs in place');
 });

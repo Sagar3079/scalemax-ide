@@ -120,15 +120,39 @@ test('a zip that does not match GitHub\'s checksum is never handed to Squirrel',
   assert.equal(calls.restarted, 0);
 });
 
-test('a failed in-place install says why and does not restart; other errors stay generic', async (t) => {
-  const failing = makeUpdater(t, { installInPlace: async () => { throw new MacUpdateError('macOS could not install the update in place.'); } });
+test('a failed in-place install falls back to the checked .dmg, opens it and stays on that path', async (t) => {
+  let attempts = 0;
+  const failing = makeUpdater(t, { installInPlace: async () => { attempts += 1; throw new MacUpdateError('macOS could not install the update in place.'); } });
+  assert.equal((await failing.updater.check()).method, 'in-place');
   const result = await failing.updater.install();
-  assert.equal(result.status, 'error');
-  assert.equal(result.error, 'macOS could not install the update in place.');
+  assert.equal(result.status, 'opened');
+  assert.equal(result.note, 'macOS could not install the update in place. The .dmg was opened instead.');
+  assert.equal(result.method, 'open');
   assert.equal(failing.calls.restarted, 0);
+  assert.deepEqual(failing.calls.opened, [path.join(failing.dir, 'ScaleMax-IDE-1.0.0-beta.8-arm64.dmg')]);
+  assert.deepEqual(fs.readFileSync(failing.calls.opened[0]), FILE, 'the .dmg was downloaded and checked like any file');
+  assert.deepEqual(fs.readdirSync(failing.dir), ['ScaleMax-IDE-1.0.0-beta.8-arm64.dmg']);
+  // Trying again goes straight to the .dmg; Squirrel is not run a second time.
+  assert.equal((await failing.updater.install()).status, 'opened');
+  assert.equal(attempts, 1);
+  assert.equal(failing.calls.opened.length, 2);
+  assert.equal((await failing.updater.check()).method, 'open');
   assert.ok(new MacUpdateError('x') instanceof UpdateError);
+
+  // Any other error falls back too, without its text.
   const odd = makeUpdater(t, { installInPlace: async () => { throw new Error('/Users/someone/secret/path EACCES'); } });
-  assert.equal((await odd.updater.install()).error, 'The update could not be installed. Try again.');
+  const oddResult = await odd.updater.install();
+  assert.equal(oddResult.status, 'opened');
+  assert.equal(oddResult.note.includes('/Users/someone'), false);
+});
+
+test('a failed in-place install of a release without a .dmg says so and points to its page', async (t) => {
+  const { updater, calls } = makeUpdater(t, { names: [assetName('1.0.0-beta.8', { platform: 'darwin', arch: 'arm64', inPlace: true })], installInPlace: async () => { throw new MacUpdateError('macOS could not install the update in place.'); } });
+  const result = await updater.install();
+  assert.equal(result.status, 'error');
+  assert.match(result.error, /no \.dmg for this computer; open its release page/);
+  assert.equal(calls.opened.length, 0);
+  assert.equal(calls.restarted, 0);
 });
 
 async function startFeed(t, { bytes = FILE, sha256 = SHA, size = bytes.length } = {}) {
@@ -154,6 +178,12 @@ test('the loopback feed serves only the verified file, to its own address', asyn
   assert.equal(zip.headers['content-length'], String(FILE.length));
   assert.equal((await request(urls.fileUrl, { method: 'HEAD' })).status, 200);
   // Served from the descriptor opened and checked at start: a later swap is not what goes out.
+  // Only a private copy checked at start is served: neither rewriting the original in place (same
+  // inode) nor swapping in another file changes what goes out.
+  const fd = fs.openSync(file, 'r+');
+  fs.writeSync(fd, Buffer.alloc(FILE.length, 0x41), 0, FILE.length, 0);
+  fs.closeSync(fd);
+  assert.deepEqual((await request(urls.fileUrl)).body, FILE);
   fs.rmSync(file);
   fs.writeFileSync(file, Buffer.from('swapped in after the check!!!!!!!!!!!!!'));
   assert.deepEqual((await request(urls.fileUrl)).body, FILE);
@@ -169,6 +199,25 @@ test('the loopback feed serves only the verified file, to its own address', asyn
 
   feed.close();
   await assert.rejects(request(urls.feedUrl), /ECONNREFUSED|ECONNRESET|socket hang up/);
+});
+
+test('the private copy is 0600 in a 0700 folder and is removed when the feed closes', async (t) => {
+  const tmp = tempDir(t);
+  const file = path.join(tempDir(t), 'ScaleMax-IDE-1.0.0-beta.8-arm64-mac.zip');
+  fs.writeFileSync(file, FILE);
+  const feed = createUpdateFeed({ file, size: FILE.length, sha256: SHA, version: '1.0.0-beta.8', tmpDir: tmp });
+  t.after(() => feed.close());
+  await feed.start();
+  const [folder] = fs.readdirSync(tmp);
+  assert.match(folder, /^scalemax-update-/);
+  const copy = path.join(tmp, folder, path.basename(file));
+  assert.deepEqual(fs.readFileSync(copy), FILE);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(tmp, folder)).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(copy).mode & 0o777, 0o600);
+  }
+  feed.close();
+  assert.deepEqual(fs.readdirSync(tmp), []);
 });
 
 test('the feed refuses to start when the file no longer matches its checksum or size', async (t) => {
@@ -221,10 +270,21 @@ test('a Squirrel.Mac error or refusal becomes a plain message; details go to the
   const logged = [];
   await assert.rejects(
     installWithSquirrel({ autoUpdater: fakeAutoUpdater({ outcome: 'error' }), file, size: FILE.length, sha256: SHA, version: '1.0.0-beta.8', log: (line) => logged.push(line) }),
-    (error) => error instanceof MacUpdateError && /\.dmg instead/.test(error.message) && !error.message.includes('file:///'),
+    (error) => error instanceof MacUpdateError && error.message === 'macOS could not install the update in place.' && !error.message.includes('file:///'),
   );
   assert.match(logged[0], /did not pass validation/);
   await assert.rejects(installWithSquirrel({ autoUpdater: fakeAutoUpdater({ outcome: 'none' }), file, size: FILE.length, sha256: SHA, version: '1.0.0-beta.8' }), /did not accept/);
+  // An app Squirrel.Mac cannot update throws from setFeedURL at once: the same plain error.
+  const unsigned = new EventEmitter();
+  unsigned.setFeedURL = () => { throw new Error('Could not get code signature for running application'); };
+  unsigned.checkForUpdates = () => { throw new Error('not reached'); };
+  const unsignedLog = [];
+  await assert.rejects(
+    installWithSquirrel({ autoUpdater: unsigned, file, size: FILE.length, sha256: SHA, version: '1.0.0-beta.8', log: (line) => unsignedLog.push(line) }),
+    (error) => error instanceof MacUpdateError && error.message === 'macOS could not install the update in place.',
+  );
+  assert.match(unsignedLog[0], /code signature/);
+  assert.equal(unsigned.listenerCount('error'), 0);
   const silent = new EventEmitter();
   silent.setFeedURL = () => {};
   silent.checkForUpdates = () => {};

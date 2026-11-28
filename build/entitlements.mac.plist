@@ -3,7 +3,8 @@
 <!--
   Hardened-runtime entitlements for Developer ID builds (docs/signing.md); used for the app and,
   through build.mac.entitlementsInherit, for its helper apps. Ad-hoc builds are not signed with it.
-  - allow-jit / allow-unsigned-executable-memory: V8 compiles JavaScript at run time.
+  - allow-jit: V8 compiles JavaScript at run time (enough for current Electron; no
+    allow-unsigned-executable-memory).
   - automation.apple-events: commands the user runs from the app (osascript and similar) may
     control other apps after macOS asks, as they would from Terminal
     (Info.plist NSAppleEventsUsageDescription).
@@ -12,8 +13,6 @@
 <plist version="1.0">
 <dict>
   <key>com.apple.security.cs.allow-jit</key>
-  <true/>
-  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
   <true/>
   <key>com.apple.security.automation.apple-events</key>
   <true/>

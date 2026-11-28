@@ -34,7 +34,8 @@ export function updateStatusText(updates) {
     case 'installing':
       return `Installing version ${release?.version}. ScaleMax IDE closes and opens again by itself.`;
     case 'opened':
-      return `Version ${release?.version} is open in a Finder window. Quit ScaleMax IDE, drag the new ScaleMax IDE onto Applications and choose Replace, then open it again.`;
+      // note: the in-place install failed and the .dmg was opened instead (lib/updates.cjs).
+      return `${updates.note ? `${updates.note} ` : ''}Version ${release?.version} is open in a Finder window. Quit ScaleMax IDE, drag the new ScaleMax IDE onto Applications and choose Replace, then open it again.`;
     case 'error':
       return updates.error || 'The update could not be checked.';
     default:

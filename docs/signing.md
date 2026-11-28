@@ -95,7 +95,10 @@ A build that records `developer-id` installs updates in place: Update now downlo
 (as for every download), and hands it to Electron's `autoUpdater` (Squirrel.Mac) through a
 loopback server on `127.0.0.1` that serves only that file, behind a random path (`lib/mac-updates.cjs`).
 Squirrel.Mac accepts it only if it is signed by the same Developer ID team, installs it when the
-app quits, and starts the new version. A release without a `-mac.zip` falls back to its `.dmg`.
+app quits, and starts the new version. A release without a `-mac.zip` falls back to its `.dmg`,
+and so does a failed in-place install (for example a copy running from a read-only or translocated
+location, or an `/Applications` copy the user cannot write to): the `.dmg` is downloaded, checked
+the same way and opened, and Update now keeps using the `.dmg` for the rest of that run.
 An ad-hoc build keeps opening the `.dmg`.
 
 The first signed release is the turning point: users of ad-hoc builds update to it through the
