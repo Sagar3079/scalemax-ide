@@ -28,6 +28,8 @@ const { createComputerTools } = require('./lib/computer-tools.cjs');
 const { normalizeMode, modeFamilies, modeInstructions, modeMaxRounds, planInstructions } = require('./lib/modes.cjs');
 const { createSpecStore, createSpecTools, DOCS: SPEC_DOCS } = require('./lib/specs.cjs');
 const { createTodoTools, todoLines } = require('./lib/todo-tools.cjs');
+const { createDocumentTools } = require('./lib/document-tools.cjs');
+const { createPdfRenderer } = require('./lib/documents/pdf-window.cjs');
 const { createFileFinder } = require('./lib/file-find.cjs');
 const { collectNames, restoreNames, modelNames } = require('./lib/reply-names.cjs');
 const { createProjectNotes, prepareChatRequest } = require('./lib/project-notes.cjs');
@@ -261,6 +263,7 @@ function mcpServerName(serverId) {
   if (serverId === workspaceTools.SERVER_ID) return 'Workspace';
   if (serverId === webTools.SERVER_ID) return 'Web';
   if (serverId === computerTools.SERVER_ID) return 'Computer';
+  if (serverId === documentTools.SERVER_ID) return 'Documents';
   try {
     return mcp.list().find((server) => server.id === serverId)?.name || serverId;
   } catch {
@@ -387,7 +390,11 @@ const computerTools = createComputerTools({ getWorkspace: () => getWorkspace(), 
 // Skills (lib/skills.cjs): the window's own tool source offers none; a chat reply gets the skills
 // of its folder (openChatSession, chatExtras).
 const skillsLib = require('./lib/skills.cjs');
-const BUILTIN_TOOLS = { workspace: workspaceTools, web: webTools, computer: computerTools, skills: skillsLib.createSkillTools() };
+// Documents (lib/document-tools.cjs): PDFs are printed in a hidden window without scripts or
+// network (lib/documents/pdf-window.cjs), made on the first PDF.
+const renderPdf = createPdfRenderer({ BrowserWindow, session: electronSession });
+const documentTools = createDocumentTools({ getWorkspace: () => getWorkspace(), renderPdf });
+const BUILTIN_TOOLS = { workspace: workspaceTools, web: webTools, computer: computerTools, skills: skillsLib.createSkillTools(), documents: documentTools };
 const builtinsFor = (mode) => modeFamilies(mode).map((family) => BUILTIN_TOOLS[family]).filter(Boolean);
 // The ScaleMax API replaces the word "kiro" in reply text with the model's name, which turned a
 // folder called "kiro-scalemax-ide" into "DeepSeek V4 Flash-scalemax-ide" (lib/reply-names.cjs).
@@ -676,6 +683,8 @@ async function openChatSession(input) {
     // Specs are project files, so they are recorded with the reply's changes like any other edit.
     specs: createSpecTools({ getWorkspace: getSession, onChange }),
     todos,
+    // Documents are recorded with the reply's changes too (as binary files).
+    documents: createDocumentTools({ getWorkspace: getSession, onChange, renderPdf }),
     // Subagents work through this reply's tools (see "--- Subagents ---" above).
     agents: subagents,
     skills,
