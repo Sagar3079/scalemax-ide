@@ -13,6 +13,7 @@ const { createWorkspace } = require('./lib/workspace.cjs');
 const { createStore } = require('./lib/state.cjs');
 const { createLocalSecrets } = require('./lib/local-secrets.cjs');
 const { createUpdater } = require('./lib/updates.cjs');
+const { installWithSquirrel } = require('./lib/mac-updates.cjs');
 const { createReporter } = require('./lib/bug-report.cjs');
 const { createMcpManager } = require('./lib/mcp.cjs');
 const { createToolLoop } = require('./lib/tool-loop.cjs');
@@ -941,7 +942,8 @@ ipcMain.handle('app:quit', async (event) => {
 // ---------------------------------------------------------------------------
 // Updates (lib/updates.cjs): newer releases on GitHub, checked 20 seconds after launch and then
 // every six hours while Preferences > "Check for updates automatically" is on. Update now
-// installs one on Windows and opens its .dmg on macOS.
+// installs one on Windows and on a Developer ID signed Mac (in place, through Squirrel.Mac), and
+// opens its .dmg on an ad-hoc signed Mac.
 // ---------------------------------------------------------------------------
 const UPDATE_FIRST_CHECK_MS = 20_000;
 const UPDATE_CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
@@ -951,12 +953,22 @@ const UPDATE_TEST = app.isPackaged ? {} : {
   ...(process.env.SCALEMAX_UPDATE_FEED ? { feedUrl: process.env.SCALEMAX_UPDATE_FEED } : {}),
   ...(process.env.SCALEMAX_UPDATE_CURRENT ? { current: process.env.SCALEMAX_UPDATE_CURRENT } : {}),
 };
+// build/build.cjs records a Developer ID build in the packaged package.json.
+const MAC_SIGNED = process.platform === 'darwin' && app.isPackaged && require('./package.json').scalemaxSigning === 'developer-id';
 const updater = createUpdater({
   current: app.getVersion(),
   dir: path.join(app.getPath('userData'), 'updates'),
   openPath: (file) => shell.openPath(file),
   spawnImpl: spawn,
   quit: () => app.quit(),
+  signed: MAC_SIGNED,
+  ...(MAC_SIGNED ? {
+    installInPlace: (file, asset, version) => installWithSquirrel({
+      autoUpdater: require('electron').autoUpdater, file, size: asset.size, sha256: asset.sha256, version,
+      log: (message) => console.error(`[ScaleMax] ${message}`),
+    }),
+    restart: () => require('electron').autoUpdater.quitAndInstall(),
+  } : {}),
   onChange: (state) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('updates:changed', state);
   },
