@@ -17,7 +17,7 @@
     "build:win": "node build/build.cjs --win"
   },
   "devDependencies": {
-    "electron": "^33.0.0",
+    "electron": "^45.5.0",
     "electron-builder": "^26.18.0"
   },
   "build": {
@@ -31,12 +31,15 @@
       ],
       "category": "public.app-category.developer-tools",
       "icon": "assets/icons/icon.icns",
-      "identity": null,
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
       "artifactName": "ScaleMax-IDE-${version}-${arch}-mac.${ext}",
       "extendInfo": {
         "NSDesktopFolderUsageDescription": "ScaleMax IDE opens the project folders you choose on your Desktop.",
         "NSDocumentsFolderUsageDescription": "ScaleMax IDE opens the project folders you choose in Documents.",
-        "NSDownloadsFolderUsageDescription": "ScaleMax IDE opens the project folders you choose in Downloads."
+        "NSDownloadsFolderUsageDescription": "ScaleMax IDE opens the project folders you choose in Downloads.",
+        "NSAppleEventsUsageDescription": "Commands you run from ScaleMax IDE can control other apps."
       }
     },
     "dmg": {
@@ -72,6 +75,6 @@
     "publish": null
   },
   "allowScripts": {
-    "electron@33.4.11": true
+    "electron@45.5.0": true
   }
 }

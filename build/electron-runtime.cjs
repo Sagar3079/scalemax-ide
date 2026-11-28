@@ -4,6 +4,11 @@
 // A successful installer exit is not proof of a complete Electron runtime.
 // This wrapper never downloads on startup, fabricates path.txt, deletes the
 // dependency tree, or disables package approval / host file protections.
+//
+// Since Electron 42 the npm package has no postinstall step: `npm install` / `npm ci` leave
+// dist/ and path.txt missing, and Electron's own bin script would download them on first run.
+// `npm run repair:electron` runs that same downloader (install.js, also published as the
+// `install-electron` bin) once, for the version approved in package.json allowScripts.
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -40,7 +45,7 @@ function inspectRuntime(root = ROOT, io = fs, platform = process.platform) {
 }
 
 function requireComplete(result) {
-  if (!result.ready) throw new Error(`Electron runtime is incomplete:\n${result.issues.map((s) => `  - ${s}`).join('\n')}\nRun npm run repair:electron from macOS Terminal. Do not create path.txt manually.`);
+  if (!result.ready) throw new Error(`Electron runtime is incomplete:\n${result.issues.map((s) => `  - ${s}`).join('\n')}\nRun npm run repair:electron (it downloads the runtime for the approved version). Do not create path.txt manually.`);
   return result;
 }
 
@@ -60,7 +65,7 @@ function repair() {
   if (installed.ready) return installed;
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   if (pkg.allowScripts?.[`electron@${installed.version}`] !== true) {
-    throw new Error(`Electron ${installed.version} needs version-specific install-script approval. Review its install.js, then run npm install-scripts approve electron.`);
+    throw new Error(`Electron ${installed.version} is not approved here. Review node_modules/electron/install.js, then set allowScripts["electron@${installed.version}"] to true in package.json.`);
   }
   const electronDir = path.join(ROOT, 'node_modules', 'electron');
   const cache = path.join(ROOT, '.cache', 'electron');

@@ -60,3 +60,15 @@ test('computer_open refuses apps, programs and launchers (they would run outside
   assert.match(open.description, /Apps, programs and scripts are not opened/);
   assert.ok(open.description.length <= 1024);
 });
+
+test('the clipboard tools wait for Electron 44\'s asynchronous clipboard', async () => {
+  let stored = 'copied earlier';
+  const clipboard = {
+    readText: async () => stored,
+    writeText: (text) => new Promise((resolve) => { setTimeout(() => { stored = text; resolve(); }, 5); }),
+  };
+  const tools = createComputerTools({ getWorkspace: () => null, clipboard, shell: { openPath: async () => '', openExternal: async () => {}, showItemInFolder: () => {} } });
+  assert.match((await tools.call('read_clipboard', {})).text, /The clipboard holds:\ncopied earlier/);
+  assert.match((await tools.call('write_clipboard', { text: 'two\nlines' })).text, /Put 9 characters on the clipboard \(2 lines\)/);
+  assert.equal(stored, 'two\nlines', 'the write finished before the tool answered');
+});

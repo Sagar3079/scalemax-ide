@@ -1690,11 +1690,19 @@ ipcMain.handle('mention:resolve', wrap((_event, input) => resolveMention(input),
 const DIALOG_FALLBACK = { code: 'DIALOG_ERROR', message: 'Dialog request failed.' };
 const WORKSPACE_FALLBACK = { code: 'WORKSPACE_ERROR', message: 'Workspace request failed.' };
 
-/** Opens a native picker, attached to the main window when one exists. */
-function showOpenDialog(options) {
-  return mainWindow
-    ? dialog.showOpenDialog(mainWindow, options)
-    : dialog.showOpenDialog(options);
+/**
+ * Opens a native picker, attached to the main window when one exists. Since Electron 43 a picker
+ * without defaultPath opens in Downloads and the system no longer remembers the last folder, so
+ * the app remembers it (this run only), starting from the home folder.
+ */
+let lastPickerFolder = '';
+async function showOpenDialog(options) {
+  const withFolder = { defaultPath: lastPickerFolder || os.homedir(), ...options };
+  const result = mainWindow
+    ? await dialog.showOpenDialog(mainWindow, withFolder)
+    : await dialog.showOpenDialog(withFolder);
+  if (!result.canceled && result.filePaths?.[0]) lastPickerFolder = path.dirname(result.filePaths[0]);
+  return result;
 }
 
 ipcMain.handle('dialog:open-folder', wrap(async () => {

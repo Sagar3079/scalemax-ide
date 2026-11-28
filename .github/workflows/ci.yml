@@ -36,6 +36,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Download the Electron runtime
+        # Electron 42+ has no postinstall download; the smoke check needs the runtime.
+        run: npm run repair:electron
       - name: Unit tests
         run: node --test --test-reporter=spec "test/*.test.cjs" "test/*.test.mjs"
       - name: Smoke check (the real app)
