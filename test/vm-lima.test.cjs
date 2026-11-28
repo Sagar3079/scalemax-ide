@@ -75,10 +75,10 @@ test('limactl arguments are arrays; a command reaches the guest as one argument'
   assert.deepEqual(lima.args.remove(), ['delete', '--force', 'cowork']);
   const driver = lima.createLimaDriver({ userData: '/data', platform: 'darwin', arch: 'arm64', translated: false });
   const share = guestMount('/Users/me/p');
-  const line = driver.commandLine({ share, command: 'npm test; echo "$HOME"', mode: 'closed', network: false, protect: ['.git'] });
+  const line = driver.commandLine({ share, command: 'npm test; echo "$HOME"', mode: 'closed', network: false });
   assert.equal(line.file, '/data/tools/lima/2.3.0/bin/limactl');
   // Item 1: Lima's user only starts the root wrapper (sudo -n), which drops to cowork itself.
-  assert.deepEqual(line.args, ['shell', '--workdir=/', 'cowork', 'sudo', '-n', '--', guest.RUN_PATH, share, 'npm test; echo "$HOME"', 'closed', 'off', '.git']);
+  assert.deepEqual(line.args, ['shell', '--workdir=/', 'cowork', 'sudo', '-n', '--', guest.RUN_PATH, share, 'npm test; echo "$HOME"', 'closed', 'off']);
   assert.equal(line.env.LIMA_HOME, '/data/vm/lima');
   assert.throws(() => driver.commandLine({ share: '/Users/me/p', command: 'ls' }), { code: 'VM_BAD_FOLDER' });
 });

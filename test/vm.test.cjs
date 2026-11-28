@@ -49,7 +49,7 @@ test('set up: downloading with progress, then stopped and ready; a failure is sh
   assert.match(broken.vm.status().error, /checksum/);
 });
 
-test('a command boots the machine with its folder shared; the command keeps its Git folders read-only', async () => {
+test('a command boots the machine with its folder shared; the guest, not the host, finds what to keep read-only', async () => {
   const root = '/Users/me/proj';
   const { vm, driver } = machine({}, { scans: { [root]: { entries: [{ path: `${root}/.git`, type: 'dir' }, { path: `${root}/vendor/x/.git`, type: 'dir' }, { path: `${root}/sub/.git`, type: 'file' }], stamps: new Map(), complete: true } } });
   const found = await vm.prepare(root);
@@ -58,7 +58,8 @@ test('a command boots the machine with its folder shared; the command keeps its 
   assert.equal(vm.status().state, 'running');
   assert.deepEqual(vm.status().folders, ['proj']);
   const line = vm.commandLine('npm test', { root, stdin: 'pipe' });
-  assert.deepEqual(line.args.slice(2), [guestMount(root), 'npm test', 'pipe', 'on', '.git', 'vendor/x/.git']);
+  assert.deepEqual(line.args.slice(2), [guestMount(root), 'npm test', 'pipe', 'on'], 'no list of Git folders from the host (it left out .git files)');
+  assert.deepEqual(line.placeholders, [`${root}/.git`, `${root}/.scalemax`], 'what the guest may make there, for the guard');
   assert.equal(vm.status().busy, 1);
   line.release();
   line.release();
@@ -175,7 +176,8 @@ test('commandLine hands a box with the machine to it, as a sandboxed command for
   const line = commandLine('make', { box: { project: '/p/a', network: true, appData: '/data', vm: vm.seat(), scan }, stdin: 'pipe', platform: 'darwin' });
   assert.equal(line.file, 'fake-vm');
   assert.equal(line.vm, true);
-  assert.deepEqual(line.placeholders, [], 'lib/sandbox-guard.cjs begin/end run for it');
+  assert.ok(Array.isArray(line.placeholders), 'lib/sandbox-guard.cjs begin/end run for it');
+  assert.deepEqual(line.placeholders, ['/p/a/.git', '/p/a/.scalemax'], 'with the placeholders the guest may make');
   assert.equal(line.scan, scan);
   assert.equal(line.stdinPipe, true);
   assert.equal(line.windowsVerbatimArguments, false);
@@ -424,4 +426,48 @@ test('item 5: the guard applies only to folders where a VM command ran, not to e
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
   const line = main.split('\n').find((text) => text.startsWith('sandboxGuard.setInUse('));
   assert.equal(line, "sandboxGuard.setInUse(() => process.platform === 'linux' && commandPolicy().sandbox);");
+});
+
+test('E: what the run tool tells the model is what each driver enforces', () => {
+  const workspace = { current: () => ({ name: 'a', path: '/p/a' }), run: async () => ({ stdout: '', stderr: '', exitCode: 0 }) };
+  const text = (name, network) => {
+    const { vm } = machine({ name });
+    const tools = createWorkspaceTools({ getWorkspace: () => workspace, commandPolicy: () => ({ available: true, sandbox: true, network, appData: '/data', vm: vm.seat({ network }) }) });
+    return tools.definitions().find((d) => d.function.name === 'workspace_run').function.description;
+  };
+  for (const name of ['lima', 'wsl']) {
+    for (const network of [true, false]) {
+      const said = text(name, network);
+      assert.match(said, /unprivileged user without sudo/);
+      assert.match(said, /Only this task's folder is there/);
+      assert.match(said, /nor other tasks' folders/);
+      assert.match(said, /home folder and \/tmp of its own, kept between its commands/);
+      assert.match(said, /Every \.git folder and \.git file in it, the Git folders they name, and \.scalemax\/settings\.json are read-only/);
+      assert.match(said, /cannot be made at its top/);
+      if (!network) assert.match(said, /no network at all \(only its own loopback, and no name lookups\)/);
+    }
+  }
+  assert.match(text('lima', true), /not this computer's own services \(localhost here\)/);
+  assert.doesNotMatch(text('lima', true), /WSL/);
+  const wslOn = text('wsl', true);
+  assert.match(wslOn, /Linux distribution of WSL 2/);
+  assert.match(wslOn, /cannot start Windows programs/);
+  assert.match(wslOn, /other WSL distributions: servers running in those \(on their localhost too\) and services Windows offers to the network may be reachable/);
+  assert.match(wslOn, /Windows' own localhost is not/);
+  assert.doesNotMatch(wslOn, /not this computer's own services|servers it starts are not reachable/, 'not true on WSL');
+  assert.equal(machine({ name: 'wsl' }).vm.seat().driver, 'wsl');
+});
+
+test('D: a machine that cannot isolate here (WSL mirrored networking) is not used: Cowork commands run as without it', async () => {
+  const { vm, driver } = machine({ name: 'wsl', blocked: 'WSL is set to mirrored networking.' });
+  const service = createVmService({ userData: '/data', store: store({ vmSettings: { coworkVm: true } }), vm });
+  const base = { available: false, sandbox: false };
+  assert.equal(service.policy(base, 'working'), base, 'every command asks, as without the machine');
+  assert.equal(service.inUse(), false);
+  assert.equal(service.approvalSandbox(undefined, 'working', 'off'), 'off');
+  assert.deepEqual(await vm.available(), { ok: false, reason: 'WSL is set to mirrored networking.' });
+  await assert.rejects(vm.prepare('/p/a'), { code: 'VM_UNAVAILABLE' });
+  assert.ok(!driver.calls.some((c) => c[0] === 'start'), 'never started');
+  driver.state.blocked = '';
+  assert.ok(service.policy(base, 'working').vm, 'used again once WSL is back to NAT');
 });

@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const common = require('../lib/vm/common.cjs');
 
-const { guestMount, toGuest, toHost, mountPlan, protectList, gitDirsOf, mountsDiffer, mountChange, evictions, beforeBoot, connectionLost, transition, explain } = common;
+const { guestMount, toGuest, toHost, mountPlan, placeholderPaths, mountsDiffer, mountChange, evictions, beforeBoot, connectionLost, transition, explain } = common;
 
 test('a host folder appears under /mnt/scalemax with a stable, collision-free name', () => {
   const a = guestMount('/Users/me/Projects/My App');
@@ -44,12 +44,19 @@ test('the mount list: task folders writable at their own guest paths, nothing el
   assert.equal(mountPlan(many).at(-1).location, '/p/f11');
 });
 
-test('the Git folders a command keeps read-only: relative, inside its folder only, capped', () => {
-  assert.deepEqual(protectList('/p/one', ['/p/one/.git', '/p/one/vendor/lib/.git', '/elsewhere/.git', '/p/one']), ['.git', 'vendor/lib/.git']);
-  assert.deepEqual(protectList('C:\\p\\one', ['C:\\p\\one\\sub\\.git']), ['sub/.git']);
-  assert.throws(() => protectList('/p/x', Array.from({ length: 20 }, (_, i) => `/p/x/m${i}/.git`)), { code: 'VM_TOO_MANY_GIT' });
-  assert.deepEqual(gitDirsOf({ entries: [{ path: '/p/.git', type: 'dir' }, { path: '/p/w/.git', type: 'file' }, { path: '/p/l/.git', type: 'link' }] }), ['/p/.git'], 'only real Git folders: a .git file points outside');
-  assert.deepEqual(gitDirsOf(null), []);
+test('B: the placeholders the guest may make for a command: the top .git, .scalemax or its settings, where missing', () => {
+  const lstatOf = (present) => (file) => {
+    if (!(file in present)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+    return { isDirectory: () => present[file] === 'dir' };
+  };
+  assert.deepEqual(placeholderPaths('/p/one', { lstat: lstatOf({}) }), ['/p/one/.git', '/p/one/.scalemax']);
+  assert.deepEqual(placeholderPaths('/p/one', { lstat: lstatOf({ '/p/one/.git': 'file', '/p/one/.scalemax': 'dir' }) }), ['/p/one/.scalemax/settings.json'], 'a .git file is a .git');
+  assert.deepEqual(placeholderPaths('/p/one', { lstat: lstatOf({ '/p/one/.git': 'dir', '/p/one/.scalemax': 'dir', '/p/one/.scalemax/settings.json': 'file' }) }), []);
+  assert.deepEqual(placeholderPaths('/p/one', { lstat: lstatOf({ '/p/one/.git': 'dir', '/p/one/.scalemax': 'file' }) }), [], 'a .scalemax file is kept read-only, not replaced');
+  assert.deepEqual(placeholderPaths('C:\\p\\one', { lstat: lstatOf({ 'C:\\p\\one\\.git': 'dir' }) }), ['C:\\p\\one\\.scalemax']);
+  const unreadable = () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); };
+  assert.deepEqual(placeholderPaths('/p/one', { lstat: unreadable }), [], 'only what is surely missing');
+  assert.deepEqual(placeholderPaths('relative', { lstat: lstatOf({}) }), []);
 });
 
 test('WSL keeps at most MAX_FOLDERS shared and unmounts idle folders (item 2)', () => {

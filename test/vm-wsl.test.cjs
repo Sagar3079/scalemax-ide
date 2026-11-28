@@ -89,8 +89,8 @@ test('mounts: task folders by drvfs (root), each once, and idle ones unmounted; 
   const plan = mountPlan([root]);
   await driver.start({ mounts: plan });
   const programs = calls.map((c) => c.argv[c.argv.indexOf('--exec') + 1]);
-  assert.deepEqual(programs, ['/bin/true', '/bin/bash', '/bin/mkdir', '/usr/bin/mountpoint', '/bin/mount']);
-  assert.equal(calls[1].input, guest.provisionScript({ driver: 'wsl' }), 'the set-up runs at every start, from stdin');
+  assert.deepEqual(programs, ['/bin/true', '/usr/bin/wslinfo', '/bin/bash', '/bin/mkdir', '/usr/bin/mountpoint', '/bin/mount']);
+  assert.equal(calls[2].input, guest.provisionScript({ driver: 'wsl' }), 'the set-up runs at every start, from stdin');
   assert.ok(calls.every((c) => c.env.WSLENV === ''));
   assert.ok(calls.slice(1).every((c) => c.argv.includes('root')), 'mounts are made by root, never by the command user');
   calls.length = 0;
@@ -104,4 +104,63 @@ test('mounts: task folders by drvfs (root), each once, and idle ones unmounted; 
   assert.equal(line.file, 'C:\\Windows\\System32\\wsl.exe');
   assert.deepEqual(line.args, ['-d', wsl.DISTRO, '-u', 'root', '--cd', '/', '--exec', guest.RUN_PATH, guestMount(root), 'dir & del *', 'pipe', 'on']);
   assert.equal(line.env.WSLENV, '');
+});
+
+// ---- D: networking modes and the firewall --------------------------------------------------
+
+test('D: the networking mode is read from .wslconfig (read only): NAT unless it says otherwise', () => {
+  assert.equal(wsl.networkingMode(''), 'nat');
+  assert.equal(wsl.networkingMode('[wsl2]\nmemory=4GB\n'), 'nat');
+  assert.equal(wsl.networkingMode('[wsl2]\r\nnetworkingMode=Mirrored\r\n'), 'mirrored');
+  assert.equal(wsl.networkingMode('[WSL2]\n  NetworkingMode = "mirrored"  # mine\n'), 'mirrored');
+  assert.equal(wsl.networkingMode('[experimental]\nnetworkingMode=mirrored\n'), 'mirrored', 'the older place');
+  assert.equal(wsl.networkingMode('[experimental]\nnetworkingMode=mirrored\n[wsl2]\nnetworkingMode=nat\n'), 'nat', '[wsl2] wins');
+  assert.equal(wsl.networkingMode('[wsl2]\n# networkingMode=mirrored\n;networkingMode=mirrored\n'), 'nat', 'comments');
+  assert.equal(wsl.networkingMode('[other]\nnetworkingMode=mirrored\n'), 'nat');
+  assert.equal(wsl.networkingMode('\uFEFF[wsl2]\nnetworkingMode=mirrored\n'.split('').join('\0')), 'mirrored', 'UTF-16 and a BOM');
+  assert.equal(wsl.isolationProblem('nat'), '');
+  assert.equal(wsl.isolationProblem('none'), '');
+  assert.match(wsl.isolationProblem('mirrored'), /mirrored networking.*could reach this computer's own services on localhost.*each one asks first/);
+  assert.match(wsl.isolationProblem('virtioproxy'), /"virtioproxy" networking mode/, 'any other mode: not available either');
+});
+
+const verified = () => ({ [`${userData}\\vm\\wsl\\.scalemax-verified`]: JSON.stringify({ sha256: require('../lib/vm/pins.cjs').wslPin('x64').sha256 }) });
+const profile = { ...env, USERPROFILE: 'C:\\Users\\me' };
+
+test('D: in mirrored networking the driver says it is not available, with the reason, and never writes .wslconfig', async () => {
+  const files = { ...verified(), 'C:\\Users\\me\\.wslconfig': '[wsl2]\nnetworkingMode=mirrored\n' };
+  const io = stubIo(files);
+  const writes = [];
+  const write = io.writeFileSync;
+  io.writeFileSync = (file, text) => { writes.push(file); write(file, text); };
+  const calls = [];
+  const driver = wsl.createWslDriver({ userData, env: profile, arch: 'x64', run: fakeRun(calls), io });
+  assert.match(driver.blocked(), /mirrored networking/);
+  const result = await driver.available();
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /mirrored networking/);
+  assert.deepEqual(calls, [], 'not even wsl --version is needed to say so');
+  files['C:\\Users\\me\\.wslconfig'] = '[wsl2]\nnetworkingMode=nat\n';
+  assert.equal(driver.blocked(), '');
+  assert.equal((await driver.available()).ok, true);
+  assert.ok(!writes.some((file) => /wslconfig/i.test(file)), '.wslconfig is only read');
+});
+
+test('D: WSL\'s own word (wslinfo) on mirrored networking stops the start; no firewall rule goes into the shared network', async () => {
+  const calls = [];
+  const driver = wsl.createWslDriver({ userData, env: profile, arch: 'x64', io: stubIo(verified()), run: fakeRun(calls, { '/usr/bin/wslinfo': { code: 0, stdout: 'mirrored\n', stderr: '' } }) });
+  await assert.rejects(driver.start({ mounts: [] }), { code: 'VM_UNAVAILABLE', message: /mirrored networking/ });
+  assert.ok(calls.some((c) => c.argv.includes('--terminate')), 'stopped again');
+  assert.ok(!calls.some((c) => c.argv.includes('/bin/bash')), 'not prepared');
+  assert.match(driver.blocked(), /mirrored/, 'and remembered');
+  const okCalls = [];
+  const ok = wsl.createWslDriver({ userData, env: profile, arch: 'x64', io: stubIo(verified()), run: fakeRun(okCalls, { '/usr/bin/wslinfo': { code: 0, stdout: 'nat\n', stderr: '' } }) });
+  await ok.start({ mounts: [] });
+  const setup = okCalls.find((c) => c.argv.includes('/bin/bash')).input;
+  assert.doesNotMatch(setup, /nft -f|iptables -A|iptables -I/, 'no rule that would reach the user\'s other distributions');
+  assert.match(setup, /nft delete table inet scalemax/, 'round 1\'s rule is taken out');
+  // wslinfo missing (older WSL): .wslconfig decides.
+  const old = wsl.createWslDriver({ userData, env: profile, arch: 'x64', io: stubIo(verified()), run: fakeRun([], { '/usr/bin/wslinfo': { code: 1, stdout: '', stderr: 'not found' } }) });
+  await old.start({ mounts: [] });
+  assert.equal(old.blocked(), '');
 });
