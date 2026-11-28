@@ -633,6 +633,25 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     resolve: (input) => ipcRenderer.invoke('mention:resolve', input)
   },
 
+  /**
+   * The ScaleMax Browser (lib/browser.cjs): the window the assistant drives. State:
+   * { enabled, tabs, open }. Nothing about the pages themselves crosses the bridge.
+   */
+  browser: {
+    get: () => ipcRenderer.invoke('browser:get'),
+    show: () => ipcRenderer.invoke('browser:show'),
+    /** @param {boolean} enabled "Let the assistant use the browser" */
+    setEnabled: (enabled) => ipcRenderer.invoke('browser:set-enabled', enabled),
+    /** Sign-ins, cookies, site data and the cache of the browser's own session. */
+    clearData: () => ipcRenderer.invoke('browser:clear-data'),
+    onChanged: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event, state) => callback(state);
+      ipcRenderer.on('browser:changed', listener);
+      return () => ipcRenderer.removeListener('browser:changed', listener);
+    }
+  },
+
   /** @returns {string} e.g. 'darwin' | 'win32' | 'linux' */
   getPlatform: () => process.platform
 });

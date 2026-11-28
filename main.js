@@ -260,6 +260,7 @@ function mcpServerName(serverId) {
   if (serverId === workspaceTools.SERVER_ID) return 'Workspace';
   if (serverId === webTools.SERVER_ID) return 'Web';
   if (serverId === computerTools.SERVER_ID) return 'Computer';
+  if (serverId === BROWSER_SERVER_ID) return 'ScaleMax Browser';
   try {
     return mcp.list().find((server) => server.id === serverId)?.name || serverId;
   } catch {
@@ -381,7 +382,56 @@ const workspaceTools = createWorkspaceTools({ getWorkspace: () => getWorkspace()
 // three families, Coding the project and the web (lib/modes.cjs).
 const webTools = createWebTools();
 const computerTools = createComputerTools({ getWorkspace: () => getWorkspace(), clipboard, shell });
-const BUILTIN_TOOLS = { workspace: workspaceTools, web: webTools, computer: computerTools };
+// The ScaleMax Browser (lib/browser.cjs, lib/browser-tools.cjs): a window of its own that the
+// assistant drives in both modes and the user can watch and use. Each reply works on its own task's
+// tabs (openChatSession). Preferences > "Let the assistant use the browser" is the main-only state
+// key `browserSettings` ({ enabled }, on unless turned off); the window talks to it over browser:*.
+const { BaseWindow, WebContentsView } = require('electron');
+const { createBrowser, ownerOf: browserOwner } = require('./lib/browser.cjs');
+const { createBrowserTools, SERVER_ID: BROWSER_SERVER_ID } = require('./lib/browser-tools.cjs');
+function browserEnabled() {
+  try {
+    return stateStore.readAll().browserSettings?.enabled !== false;
+  } catch {
+    return true;
+  }
+}
+/** Asks before a page's download is saved in its task's folder (a modal question over the browser). */
+function confirmBrowserDownload({ fileName, size, host, folderName }, parent) {
+  if (process.env.SCALEMAX_SMOKE === '1') return false;
+  const megabytes = size > 0 ? ` (${size >= 1024 * 1024 ? `${(size / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(size / 1024))} KB`})` : '';
+  const options = {
+    type: 'question',
+    buttons: ['Save', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    message: `Save ${fileName}${megabytes}${host ? ` from ${host}` : ''}?`,
+    detail: `It goes into the task's folder "${folderName}". Open a downloaded file only if you trust the site it came from.`,
+  };
+  return (parent ? dialog.showMessageBoxSync(parent, options) : dialog.showMessageBoxSync(options)) === 0;
+}
+let browserNotifyTimer = null;
+function notifyBrowser() {
+  if (browserNotifyTimer) return;
+  browserNotifyTimer = setTimeout(() => {
+    browserNotifyTimer = null;
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('browser:changed', browserState());
+  }, 250);
+  browserNotifyTimer.unref?.();
+}
+const agentBrowser = createBrowser({
+  electron: { BaseWindow, WebContentsView, session: electronSession },
+  icon: ICON_PATH,
+  onChange: notifyBrowser,
+  confirmDownload: confirmBrowserDownload,
+});
+function browserState() {
+  return { enabled: browserEnabled(), ...agentBrowser.state() };
+}
+const BUILTIN_TOOLS = {
+  workspace: workspaceTools, web: webTools, computer: computerTools,
+  browser: createBrowserTools({ browser: agentBrowser, owner: 'window', enabled: browserEnabled }),
+};
 const builtinsFor = (mode) => modeFamilies(mode).map((family) => BUILTIN_TOOLS[family]).filter(Boolean);
 // The ScaleMax API replaces the word "kiro" in reply text with the model's name, which turned a
 // folder called "kiro-scalemax-ide" into "DeepSeek V4 Flash-scalemax-ide" (lib/reply-names.cjs).
@@ -659,6 +709,10 @@ async function openChatSession(input) {
     workspace: tools,
     web: webTools,
     computer: createComputerTools({ getWorkspace: getSession, clipboard, shell }),
+    // The task's own browser tabs; a page's downloads go into this reply's folder.
+    browser: createBrowserTools({
+      browser: agentBrowser, owner: browserOwner(requestId), folder: () => session.current()?.path || null, enabled: browserEnabled,
+    }),
     // Specs are project files, so they are recorded with the reply's changes like any other edit.
     specs: createSpecTools({ getWorkspace: getSession, onChange }),
     todos,
@@ -1850,6 +1904,34 @@ app.whenReady().then(() => {
   console.error('[ScaleMax] Automations could not start:', error?.message);
 });
 app.on('will-quit', () => automations.stop());
+
+// --- The ScaleMax Browser (lib/browser.cjs): the window's Browser button and Preferences ---
+const BROWSER_FALLBACK = { code: 'BROWSER_FAILED', message: 'The ScaleMax Browser could not do that.' };
+const browserChannels = {
+  'browser:get': () => browserState(),
+  'browser:show': () => {
+    agentBrowser.showWindow();
+    return browserState();
+  },
+  // Off closes its tabs; the assistant gets no browser tools until it is on again.
+  'browser:set-enabled': (_event, enabled) => {
+    if (typeof enabled !== 'boolean') throw bridgeError('INVALID_BROWSER_SETTING', 'Choose on or off.');
+    stateStore.update((draft) => { draft.browserSettings = { enabled }; });
+    if (!enabled) agentBrowser.closeAll();
+    return browserState();
+  },
+  // Sign-ins, cookies, site data and the cache of the browser's own session (never the app's).
+  'browser:clear-data': async () => {
+    await agentBrowser.clearData();
+    return browserState();
+  },
+};
+for (const [channel, run] of Object.entries(browserChannels)) ipcMain.handle(channel, wrap(run, BROWSER_FALLBACK));
+// Its pages close with the app window: nobody is left to watch them or answer their prompts.
+app.on('browser-window-created', (_event, win) => {
+  win.once('closed', () => setImmediate(() => { if (!mainWindow) agentBrowser.closeAll(); }));
+});
+app.on('will-quit', () => agentBrowser.dispose());
 
 // --- MCP resources and prompts ---
 // A server's resources and prompts for its detail panel in the MCP view, and one prompt rendered
