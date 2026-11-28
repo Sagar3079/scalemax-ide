@@ -4859,7 +4859,8 @@ dialog::backdrop {
   margin: 4px 0 0;
   max-height: 160px;
   overflow-y: auto;
-  white-space: pre-line;
+  /* Spaces shown exactly as they are sent, never collapsed. */
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--sm-font-mono);
   font-size: 12px;

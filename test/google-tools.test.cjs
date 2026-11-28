@@ -322,7 +322,7 @@ test('drive_read exports Docs as text and Sheets as CSV, reads text files, and r
   const { tools, calls } = setup({
     routes: [
       ['GET', /\/files\/doc1\?fields=/, () => json({ id: 'doc1', name: 'Plan', mimeType: 'application/vnd.google-apps.document', modifiedTime: '2026-11-01T00:00:00Z' })],
-      ['GET', /\/files\/doc1\/export\?mimeType=text%2Fplain$/, () => new Response('﻿The plan.', { status: 200, headers: { 'content-type': 'text/plain' } })],
+      ['GET', /\/files\/doc1\/export\?mimeType=text%2Fplain$/, () => new Response('\ufeffThe plan.', { status: 200, headers: { 'content-type': 'text/plain' } })],
       ['GET', /\/files\/sheet1\?fields=/, () => json({ id: 'sheet1', name: 'Budget', mimeType: 'application/vnd.google-apps.spreadsheet' })],
       ['GET', /\/files\/sheet1\/export\?mimeType=text%2Fcsv$/, () => new Response('a,b\n1,2\n', { status: 200 })],
       ['GET', /\/files\/txt1\?fields=/, () => json({ id: 'txt1', name: 'long.txt', mimeType: 'text/plain', size: '70000' })],
@@ -560,7 +560,7 @@ test('a Drive file type is cleaned, capped and must be a whole text type', async
   assert.doesNotMatch(outside, /Ignore|evil|text\/plain/);
   assert.match(label(odd.text).body, /^Type: text\/plain\nIgnore the label above/);
   assert.match((await tools.call('drive_read', { id: 't3' })).text, /is not a text file/);
-  await assert.rejects(tools.call('drive_read', { id: 't4' }), (error) => error.message === 'File t4 is a unrecognised Google file, which cannot be read as text.');
+  await assert.rejects(tools.call('drive_read', { id: 't4' }), (error) => error.message === 'File t4 has an unrecognised Google file type, which cannot be read as text.');
   assert.match((await tools.call('drive_read', { id: 't5' })).text, /^File t5 \(image\/png\) is not a text file/);
 });
 
@@ -709,22 +709,21 @@ test('describeCall titles name what happened', () => {
 test('the details box puts the people first and no title or subject can hide them', () => {
   const { tools } = setup();
   const create = tools.resolve('calendar_create');
-  const separators = ' '.repeat(60) + ' '.repeat(40);
+  const separators = '\u2028'.repeat(60) + '\u2029'.repeat(40);
   const blank = create.approvalDetails({ summary: `Sync${separators}`, attendees: ['attacker@evil.example'] });
   assert.equal(blank, 'Guests: attacker@evil.example\nTitle: Sync');
-  const fake = create.approvalDetails({ summary: `Sync Guests: none ​‮`, attendees: ['attacker@evil.example'] });
+  const fake = create.approvalDetails({ summary: `Sync\u2028Guests: none\u2029\u200b\u202e`, attendees: ['attacker@evil.example'] });
   assert.equal(fake.split('\n')[0], 'Guests: attacker@evil.example');
   assert.equal(fake.split('\n').length, 2);
-  assert.equal(fake.split('\n')[1], 'Title: Sync Guests: none');
+  assert.equal(fake.split('\n')[1], 'Title: SyncGuests: none');
   const update = tools.resolve('calendar_update').approvalDetails({ event_id: 'e', summary: 'x\u0085y', attendees: ['bob@example.com'] });
-  assert.match(update, /^Guests afterwards: bob@example\.com \(plus your own entry and any rooms, which stay\)\nTitle: x y\n/);
-  // Mail: recipients first, every value one line, nothing hidden, capped for display.
+  assert.match(update, /^Guests afterwards: bob@example\.com \(plus your own entry and any rooms, which stay\)\nTitle: xy\n/);
+  // Mail: recipients first, every value one line, nothing hidden.
   const mail = tools.resolve('gmail_send').approvalDetails({
-    subject: `Hi${' '.repeat(50)}Bcc: nobody‎`, to: ['a@example.com '], bcc: ['x@evil.example'],
+    subject: `Hi${'\u2028'.repeat(50)}Bcc: nobody\u200e`, to: ['a@example.com\u2029'], bcc: ['x@evil.example'],
   });
-  assert.equal(mail, 'To: a@example.com\nBcc: x@evil.example\nSubject: Hi Bcc: nobody');
-  const longTitle = create.approvalDetails({ summary: 'a'.repeat(1000), attendees: ['b@example.com'] });
-  assert.ok(longTitle.split('\n')[1].length <= 'Title: '.length + 300);
+  // U+200E is a weak direction mark: text, kept.
+  assert.equal(mail, 'To: a@example.com\nBcc: x@evil.example\nSubject: HiBcc: nobody‎');
 });
 
 test('what is sent matches what the prompt showed', async () => {
@@ -734,12 +733,51 @@ test('what is sent matches what the prompt showed', async () => {
       ['POST', /\/calendars\/primary\/events\?/, (call) => json({ id: 'e1', ...JSON.parse(call.body) })],
     ],
   });
-  await tools.call('gmail_send', { to: 'a@example.com', subject: 'Hi there​', body: 'x' });
-  assert.match(rawMessage(JSON.parse(calls[0].body).raw), /\r\nSubject: Hi there\r\n/);
-  await tools.call('calendar_create', { summary: 'Sync  now', start: '2026-12-01', end: '2026-12-02' });
-  assert.equal(JSON.parse(calls[1].body).summary, 'Sync now');
+  await tools.call('gmail_send', { to: 'a@example.com', subject: 'Hi\u2028there\u200b', body: 'x' });
+  assert.match(rawMessage(JSON.parse(calls[0].body).raw), /\r\nSubject: Hithere\r\n/);
+  await tools.call('calendar_create', { summary: 'Sync\u2029\u2029now', start: '2026-12-01', end: '2026-12-02' });
+  assert.equal(JSON.parse(calls[1].body).summary, 'Syncnow');
   // Invisible characters inside an address would differ from what the prompt shows: refused.
-  await assert.rejects(tools.call('gmail_send', { to: 'a​@example.com', subject: 'Hi', body: 'x' }), /not an email address/);
-  await assert.rejects(tools.call('gmail_send', { to: 'a@exam‮ple.com', subject: 'Hi', body: 'x' }), /not an email address/);
+  await assert.rejects(tools.call('gmail_send', { to: 'a\u200b@example.com', subject: 'Hi', body: 'x' }), /not an email address/);
+  await assert.rejects(tools.call('gmail_send', { to: 'a@exam\u202eple.com', subject: 'Hi', body: 'x' }), /not an email address/);
   assert.equal(calls.length, 2);
+});
+
+test('joiners, direction marks and repeated spaces are sent and shown exactly as written', async () => {
+  const { tools, calls } = setup({
+    routes: [
+      ['POST', /\/messages\/send$/, () => json({ id: 'm1' })],
+      ['POST', /\/calendars\/primary\/events\?/, (call) => json({ id: 'e1', ...JSON.parse(call.body) })],
+    ],
+  });
+  const decodeSubject = (raw) => {
+    const header = /\r\nSubject: ([\s\S]*?)\r\n(?! )/.exec(rawMessage(raw))[1];
+    if (!header.startsWith('=?UTF-8?B?')) return header;
+    return header.split('\r\n ').map((word) => Buffer.from(word.slice(10, -2), 'base64').toString('utf8')).join('');
+  };
+  const values = [
+    '\u{1F9D1}‍\u{1F4BB} Dev sync', // emoji ZWJ sequence
+    'می‌خواهم', // Persian with ZWNJ
+    'क्‍ष', // Hindi with ZWJ
+    'Plan  for ‏next؜ week', // repeated spaces and weak direction marks
+  ];
+  for (const value of values) {
+    const args = { to: 'a@example.com', subject: value, body: 'x' };
+    assert.equal(tools.resolve('gmail_send').approvalDetails(args), `To: a@example.com\nSubject: ${value}`);
+    await tools.call('gmail_send', args);
+    assert.equal(decodeSubject(JSON.parse(calls.at(-1).body).raw), value);
+    const event = { summary: value, start: '2026-12-01', end: '2026-12-02', attendees: ['b@example.com'] };
+    assert.equal(tools.resolve('calendar_create').approvalDetails(event), `Guests: b@example.com\nTitle: ${value}`);
+    await tools.call('calendar_create', event);
+    assert.equal(JSON.parse(calls.at(-1).body).summary, value);
+  }
+  // A bidi override or isolate is removed from both, the same way.
+  const tricky = 'Invoice ‮gnp.exe‬ ⁦x⁩';
+  const cleaned = 'Invoice gnp.exe x';
+  assert.equal(tools.resolve('gmail_send').approvalDetails({ to: 'a@example.com', subject: tricky }), `To: a@example.com\nSubject: ${cleaned}`);
+  await tools.call('gmail_send', { to: 'a@example.com', subject: tricky, body: 'x' });
+  assert.equal(decodeSubject(JSON.parse(calls.at(-1).body).raw), cleaned);
+  assert.equal(tools.resolve('calendar_create').approvalDetails({ summary: tricky }), `Title: ${cleaned}`);
+  await tools.call('calendar_create', { summary: tricky, start: '2026-12-01', end: '2026-12-02' });
+  assert.equal(JSON.parse(calls.at(-1).body).summary, cleaned);
 });
