@@ -2,7 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const wsl = require('../lib/vm/wsl.cjs');
-const { GUEST_WRAPPER, guestMount, mountPlan } = require('../lib/vm/common.cjs');
+const { guestMount, mountPlan } = require('../lib/vm/common.cjs');
+const guest = require('../lib/vm/guest.cjs');
 
 const userData = 'C:\\Users\\me\\AppData\\Roaming\\ScaleMax IDE';
 const env = { SystemRoot: 'C:\\Windows', PATH: 'C:\\Windows\\System32', GITHUB_TOKEN: 'x', OPENAI_API_KEY: 'y', SSH_AUTH_SOCK: 'z', WSLENV: 'GITHUB_TOKEN/u' };
@@ -28,9 +29,17 @@ test('no Windows variable crosses into Linux: WSLENV is empty, tokens are not pa
 test('wsl.exe arguments are arrays: import as WSL 2, root only for set-up and mounts', () => {
   assert.deepEqual(wsl.args.import('C:\\d\\vm\\wsl', 'C:\\d\\vm\\images\\u.wsl'), ['--import', wsl.DISTRO, 'C:\\d\\vm\\wsl', 'C:\\d\\vm\\images\\u.wsl', '--version', '2']);
   assert.deepEqual(wsl.args.mount('C:\\Users\\me\\My Project', '/mnt/scalemax/p-1'), ['-d', wsl.DISTRO, '-u', 'root', '--exec', '/bin/mount', '-t', 'drvfs', '-o', 'uid=1000,gid=1000,metadata', '--', 'C:\\Users\\me\\My Project', '/mnt/scalemax/p-1']);
-  assert.deepEqual(wsl.args.readOnly('/mnt/scalemax/p-1/.git').slice(-4), ['-o', 'remount,bind,ro', '--', '/mnt/scalemax/p-1/.git']);
-  const line = wsl.args.shell('/mnt/scalemax/p-1', ['/bin/true']);
-  assert.deepEqual(line.slice(0, 7), ['-d', wsl.DISTRO, '-u', wsl.USER, '--cd', '/mnt/scalemax/p-1', '--exec']);
+  assert.deepEqual(wsl.args.unmount('/mnt/scalemax/p-1').slice(-4), ['/bin/umount', '--lazy', '--', '/mnt/scalemax/p-1']);
+  assert.deepEqual(wsl.args.provision(), ['-d', wsl.DISTRO, '-u', 'root', '--exec', '/bin/bash', '-s'], 'the script comes on stdin');
+  assert.deepEqual(wsl.args.listRunning(), ['--list', '--running', '--quiet']);
+});
+
+test('item 3: the real state from wsl --list --running / --list, canned', () => {
+  const utf16 = (text) => text.split('').join('\0');
+  assert.equal(wsl.realState(utf16('ScaleMax-Cowork\r\nUbuntu\r\n'), 'Ubuntu\nScaleMax-Cowork\n'), 'running');
+  assert.equal(wsl.realState('Ubuntu\n', utf16('Ubuntu\r\nScaleMax-Cowork\r\n')), 'stopped');
+  assert.equal(wsl.realState('', 'Ubuntu\n'), 'missing');
+  assert.equal(wsl.realState('ScaleMax-Cowork-old\n', 'ScaleMax-Cowork-old\n'), 'missing', 'the exact name only');
 });
 
 test('the distribution list is read in UTF-16 or UTF-8', () => {
@@ -66,24 +75,33 @@ test('WSL missing is explained in plain words', async () => {
   assert.match((await wsl.createWslDriver({ userData, env, arch: 'arm64', io: stubIo() }).available()).reason, /no pinned WSL image/);
 });
 
-test('mounts: the task folder by drvfs, then its Git folders read-only, each once', async () => {
+test('item 1: the default user is cowork, not root, and wsl.conf says so', () => {
+  assert.equal(wsl.USER, 'cowork');
+  assert.ok(wsl.WSL_CONF.includes('[user]\ndefault = cowork\n'));
+});
+
+test('mounts: task folders by drvfs (root), each once, and idle ones unmounted; commands start the root wrapper', async () => {
   const calls = [];
   const files = { [`${userData}\\vm\\wsl\\.scalemax-verified`]: JSON.stringify({ sha256: require('../lib/vm/pins.cjs').wslPin('x64').sha256 }) };
   const driver = wsl.createWslDriver({ userData, env, arch: 'x64', run: fakeRun(calls, { '/usr/bin/mountpoint': { code: 1, stdout: '', stderr: '' } }), io: stubIo(files) });
   assert.equal(driver.installed(), true);
   const root = 'C:\\Users\\me\\proj';
-  const plan = mountPlan([root], new Map([[root, ['C:\\Users\\me\\proj\\.git']]]));
+  const plan = mountPlan([root]);
   await driver.start({ mounts: plan });
   const programs = calls.map((c) => c.argv[c.argv.indexOf('--exec') + 1]);
-  assert.deepEqual(programs, ['/bin/true', '/bin/mkdir', '/usr/bin/mountpoint', '/bin/mount', '/bin/mount', '/bin/mount']);
+  assert.deepEqual(programs, ['/bin/true', '/bin/bash', '/bin/mkdir', '/usr/bin/mountpoint', '/bin/mount']);
+  assert.equal(calls[1].input, guest.provisionScript({ driver: 'wsl' }), 'the set-up runs at every start, from stdin');
   assert.ok(calls.every((c) => c.env.WSLENV === ''));
   assert.ok(calls.slice(1).every((c) => c.argv.includes('root')), 'mounts are made by root, never by the command user');
   calls.length = 0;
   await driver.addMounts(plan);
   assert.equal(calls.length, 0, 'already mounted');
-  const line = driver.commandLine({ guestCwd: guestMount(root), command: 'dir & del *', mode: 'pipe' });
+  await assert.rejects(driver.addMounts([{ location: root, mountPoint: `${guestMount(root)}/.git`, writable: false }]), { code: 'VM_BAD_FOLDER' }, 'no read-only sub-mounts any more');
+  calls.length = 0;
+  await driver.removeMounts(plan);
+  assert.deepEqual(calls.map((c) => c.argv.slice(-4)), [['/bin/umount', '--lazy', '--', guestMount(root)]]);
+  const line = driver.commandLine({ share: guestMount(root), command: 'dir & del *', mode: 'pipe', network: true });
   assert.equal(line.file, 'C:\\Windows\\System32\\wsl.exe');
-  assert.ok(line.args.includes(GUEST_WRAPPER));
-  assert.deepEqual(line.args.slice(-3), ['scalemax', 'dir & del *', 'pipe']);
+  assert.deepEqual(line.args, ['-d', wsl.DISTRO, '-u', 'root', '--cd', '/', '--exec', guest.RUN_PATH, guestMount(root), 'dir & del *', 'pipe', 'on']);
   assert.equal(line.env.WSLENV, '');
 });

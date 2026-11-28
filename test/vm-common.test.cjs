@@ -1,11 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const { spawn } = require('node:child_process');
 const common = require('../lib/vm/common.cjs');
 
-const { guestMount, toGuest, toHost, mountPlan, gitDirsOf, mountsDiffer, mountChange, guestArgv, transition, explain, GUEST_WRAPPER } = common;
+const { guestMount, toGuest, toHost, mountPlan, protectList, gitDirsOf, mountsDiffer, mountChange, evictions, beforeBoot, connectionLost, transition, explain } = common;
 
 test('a host folder appears under /mnt/scalemax with a stable, collision-free name', () => {
   const a = guestMount('/Users/me/Projects/My App');
@@ -14,6 +12,7 @@ test('a host folder appears under /mnt/scalemax with a stable, collision-free na
   assert.notEqual(guestMount('/Users/other/Projects/My App'), a, 'same name, other folder');
   assert.match(guestMount('C:\\Users\\me\\Report 2026'), /^\/mnt\/scalemax\/report-2026-[0-9a-f]{12}$/);
   assert.match(guestMount('/'), /^\/mnt\/scalemax\/folder-/);
+  assert.doesNotMatch(guestMount('/x/my..project'), /\.\./, 'never "..", which the guest wrapper refuses');
   assert.match(guestMount('/x/ünïcødé ✓'), /^\/mnt\/scalemax\/[a-z0-9._-]+-[0-9a-f]{12}$/);
   for (const bad of ['relative/path', '', '/x\ny', null, '/a\0b']) assert.throws(() => guestMount(bad), { code: 'VM_BAD_FOLDER' });
 });
@@ -35,23 +34,49 @@ test('paths translate between the host folder and its guest mount, never outside
   assert.equal(toGuest('D:\\elsewhere', win), null);
 });
 
-test('the mount list: task folders writable, their Git folders read-only over them, nothing else', () => {
-  const git = new Map([['/p/one', ['/p/one/.git', '/p/one/vendor/lib/.git', '/elsewhere/.git']]]);
-  const plan = mountPlan(['/p/one', '/p/two'], git);
-  assert.deepEqual(plan.map((m) => [m.location, m.writable]), [
-    ['/p/one', true], ['/p/one/.git', false], ['/p/one/vendor/lib/.git', false], ['/p/two', true],
-  ], 'a Git folder outside the task folder is never mounted');
-  assert.equal(plan[1].mountPoint, `${guestMount('/p/one')}/.git`);
-  assert.ok(plan.every((m) => m.mountPoint.startsWith('/mnt/scalemax/')));
-  assert.ok(!plan.some((m) => m.location === '/' || m.location.startsWith('/Users/me') && !m.location.startsWith('/p')), 'no home folder');
+test('the mount list: task folders writable at their own guest paths, nothing else', () => {
+  const plan = mountPlan(['/p/one', '/p/two', '/p/one']);
+  assert.deepEqual(plan.map((m) => [m.location, m.writable]), [['/p/one', true], ['/p/two', true]]);
+  assert.ok(plan.every((m) => /^\/mnt\/scalemax\/[a-z0-9._-]+$/.test(m.mountPoint)));
   assert.deepEqual(mountPlan([]), []);
   const many = Array.from({ length: 12 }, (_, i) => `/p/f${i}`);
   assert.equal(mountPlan(many).length, common.MAX_FOLDERS, 'at most MAX_FOLDERS, the most recent ones');
   assert.equal(mountPlan(many).at(-1).location, '/p/f11');
-  const lots = new Map([['/p/x', Array.from({ length: 20 }, (_, i) => `/p/x/m${i}/.git`)]]);
-  assert.throws(() => mountPlan(['/p/x'], lots), { code: 'VM_TOO_MANY_GIT' });
+});
+
+test('the Git folders a command keeps read-only: relative, inside its folder only, capped', () => {
+  assert.deepEqual(protectList('/p/one', ['/p/one/.git', '/p/one/vendor/lib/.git', '/elsewhere/.git', '/p/one']), ['.git', 'vendor/lib/.git']);
+  assert.deepEqual(protectList('C:\\p\\one', ['C:\\p\\one\\sub\\.git']), ['sub/.git']);
+  assert.throws(() => protectList('/p/x', Array.from({ length: 20 }, (_, i) => `/p/x/m${i}/.git`)), { code: 'VM_TOO_MANY_GIT' });
   assert.deepEqual(gitDirsOf({ entries: [{ path: '/p/.git', type: 'dir' }, { path: '/p/w/.git', type: 'file' }, { path: '/p/l/.git', type: 'link' }] }), ['/p/.git'], 'only real Git folders: a .git file points outside');
   assert.deepEqual(gitDirsOf(null), []);
+});
+
+test('WSL keeps at most MAX_FOLDERS shared and unmounts idle folders (item 2)', () => {
+  const now = 10_000_000;
+  const use = new Map([
+    ['/a', { busy: 0, last: now - 16 * 60 * 1000 }], // idle for 16 minutes
+    ['/b', { busy: 1, last: now - 60 * 60 * 1000 }], // old but running a command
+    ['/c', { busy: 0, last: now - 1000 }],
+  ]);
+  assert.deepEqual(evictions({ mounted: ['/a', '/b', '/c'], use, now }), ['/a'], 'idle ones go, busy ones stay');
+  const full = Array.from({ length: 8 }, (_, i) => `/f${i}`);
+  const recent = new Map(full.map((root, i) => [root, { busy: 0, last: now - (8 - i) * 1000 }]));
+  assert.deepEqual(evictions({ mounted: full, use: recent, now }), ['/f0'], 'the least recently used makes room');
+  const allBusy = new Map(full.map((root) => [root, { busy: 1, last: now }]));
+  assert.equal(evictions({ mounted: full, use: allBusy, now }), null, 'no room while all run commands');
+  assert.deepEqual(evictions({ mounted: ['/x'], use: new Map([['/x', { busy: 0, last: now }]]), now }), []);
+});
+
+test('a machine found running that this session did not start is force-stopped first (item 3)', () => {
+  assert.equal(beforeBoot({ real: 'running' }), 'force-stop');
+  assert.equal(beforeBoot({ real: 'unknown' }), 'force-stop', 'Broken or unreadable: stopped too');
+  assert.equal(beforeBoot({ real: 'stopped' }), 'boot');
+  assert.equal(beforeBoot({ real: 'missing' }), 'boot');
+  assert.equal(connectionLost(255), true, 'ssh could not reach the machine');
+  assert.equal(connectionLost(-1), true);
+  assert.equal(connectionLost(4294967295), true, 'wsl.exe');
+  for (const code of [0, 1, 2, 125, 127, 130, 137, 143, null]) assert.equal(connectionLost(code), false, String(code));
 });
 
 test('a changed folder list needs a restart only when nothing runs (Lima), never on WSL', () => {
@@ -59,6 +84,7 @@ test('a changed folder list needs a restart only when nothing runs (Lima), never
   assert.equal(mountChange({ mounted: ['/a'], root: '/b', busy: 0 }), 'restart');
   assert.equal(mountChange({ mounted: ['/a'], root: '/b', busy: 1 }), 'busy');
   assert.equal(mountChange({ mounted: ['/a'], root: '/b', busy: 3, live: true }), 'live');
+  assert.equal(transition('running', 'crashed'), 'stopped');
   const a = mountPlan(['/a']);
   assert.equal(mountsDiffer(a, mountPlan(['/a'])), false);
   assert.equal(mountsDiffer(a, mountPlan(['/a', '/b'])), true);
@@ -94,47 +120,3 @@ test('errors are explained in plain words, never as raw output', () => {
   assert.doesNotMatch(explain('something odd with token=abc123'), /abc123/);
 });
 
-test('the guest argv passes the command as one argument, never pasted into the wrapper', () => {
-  const hostile = `echo "$(id)"; rm -rf / ' \` ; exit`;
-  const argv = guestArgv(hostile, { mode: 'pipe', term: 'xterm-256color' });
-  assert.deepEqual(argv.slice(0, 6), ['/usr/bin/env', 'TERM=xterm-256color', 'LANG=C.UTF-8', '/bin/bash', '-c', GUEST_WRAPPER]);
-  assert.deepEqual(argv.slice(6), ['scalemax', hostile, 'pipe']);
-  assert.equal(guestArgv('ls', { term: 'x; rm' })[1], 'TERM=dumb');
-  assert.throws(() => guestArgv('ls', { mode: 'other' }), { code: 'INVALID_COMMAND' });
-  assert.throws(() => guestArgv(' '), { code: 'INVALID_COMMAND' });
-  assert.throws(() => guestArgv('a\0b'), { code: 'INVALID_COMMAND' });
-});
-
-// The wrapper is plain bash: it runs here too (the guest is Ubuntu, so bash 5 there).
-const bash = fs.existsSync('/bin/bash') && process.platform !== 'win32';
-function wrapped(command, mode, { input = '', closeAfter } = {}) {
-  return new Promise((resolve) => {
-    const started = Date.now();
-    const child = spawn('/bin/bash', ['-c', GUEST_WRAPPER, 'scalemax', command, mode], { stdio: ['pipe', 'pipe', 'pipe'] });
-    let out = '';
-    let err = '';
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { err += d; });
-    if (input) child.stdin.write(input);
-    if (closeAfter !== undefined) setTimeout(() => child.stdin.end(), closeAfter);
-    child.on('close', (code) => resolve({ code, out, err, ms: Date.now() - started }));
-  });
-}
-
-test('the guest wrapper: exit codes, stderr, input, and no messages of its own', { skip: !bash && 'needs bash' }, async () => {
-  assert.deepEqual(await wrapped('echo out; echo err >&2; exit 3', 'closed').then(({ code, out, err }) => ({ code, out, err })), { code: 3, out: 'out\n', err: 'err\n' });
-  assert.equal((await wrapped('read x; echo "got $x"', 'pipe', { input: 'abc\n' })).out, 'got abc\n');
-  assert.equal((await wrapped('cat; echo done', 'closed')).out, 'done\n', 'a foreground command reads nothing');
-  assert.equal((await wrapped('echo "$1-$0"', 'closed')).out, '-bash\n', 'the command gets no arguments of the wrapper');
-});
-
-test('the guest wrapper ends the command when the host side goes, and what it left behind', { skip: !bash && 'needs bash' }, async () => {
-  const gone = await wrapped('sleep 31', 'pipe', { closeAfter: 200 });
-  assert.equal(gone.code, 143);
-  assert.ok(gone.ms < 3000);
-  const stubborn = await wrapped('trap "" TERM; sleep 32', 'pipe', { closeAfter: 200 });
-  assert.equal(stubborn.code, 137, 'SIGKILL after the grace');
-  const quick = await wrapped('echo quick; (sleep 33 &); exit 0', 'pipe');
-  assert.equal(quick.out, 'quick\n');
-  assert.ok(quick.ms < 3000, 'a background leftover does not hold the output open');
-});

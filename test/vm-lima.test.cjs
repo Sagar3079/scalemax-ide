@@ -7,7 +7,8 @@ const os = require('node:os');
 const path = require('node:path');
 const lima = require('../lib/vm/lima.cjs');
 const pins = require('../lib/vm/pins.cjs');
-const { GUEST_WRAPPER, guestMount } = require('../lib/vm/common.cjs');
+const { guestMount } = require('../lib/vm/common.cjs');
+const guest = require('../lib/vm/guest.cjs');
 const { fakeFetch } = require('./fixtures/vm-fetch.cjs');
 
 const image = { file: '/data/vm/images/ubuntu.img', sha256: 'a'.repeat(64), limaArch: 'aarch64' };
@@ -29,6 +30,35 @@ test('the instance configuration: vz and virtiofs on macOS, no home, no agent, e
   assert.ok(linux.includes('vmType: "qemu"') && linux.includes('mountType: "9p"') && linux.includes('mounts: []'));
 });
 
+test('item 4: no guest port is forwarded to this computer', () => {
+  const text = lima.limaConfig({ platform: 'darwin', image });
+  const block = text.slice(text.indexOf('portForwards:'), text.indexOf('provision:'));
+  for (const ip of ['127.0.0.1', '0.0.0.0']) {
+    assert.ok(block.includes(`  - guestIP: "${ip}"\n    guestIPMustBeZero: false\n    guestPortRange: [1, 65535]\n    proto: "any"\n    ignore: true`), ip);
+  }
+  assert.doesNotMatch(block, /hostPort|hostIP/, 'no forwarding rule at all');
+});
+
+test('item 1: every boot provisions the command user and the wrapper as root', () => {
+  const text = lima.limaConfig({ platform: 'linux', image: { ...image, limaArch: 'x86_64' } });
+  assert.ok(text.includes('provision:\n  - mode: "system"\n    script: '));
+  assert.ok(text.includes(JSON.stringify(guest.provisionScript({ driver: 'lima' }))), 'the script, JSON-quoted');
+});
+
+test('item 12: an x64 ScaleMax under Rosetta gets the arm64 machine', (t) => {
+  assert.equal(lima.machineArch({ platform: 'darwin', arch: 'x64', translated: true }), 'arm64');
+  assert.equal(lima.machineArch({ platform: 'darwin', arch: 'x64', translated: false }), 'x64');
+  assert.equal(lima.machineArch({ platform: 'linux', arch: 'x64', translated: true }), 'x64');
+  const asked = [];
+  const original = pins.limaPin;
+  t.mock.method(pins, 'limaPin', (platform, arch) => { asked.push(arch); return original(platform, arch); });
+  lima.createLimaDriver({ userData: '/d', platform: 'darwin', arch: 'x64', translated: true });
+  assert.deepEqual(asked, ['arm64']);
+  assert.equal(lima.underRosetta({ platform: 'darwin', spawnSync: () => ({ stdout: '1\n' }) }), true);
+  assert.equal(lima.underRosetta({ platform: 'darwin', spawnSync: () => ({ stdout: '' }) }), false);
+  assert.equal(lima.underRosetta({ platform: 'linux' }), false);
+});
+
 test('a folder name cannot change the configuration', () => {
   const location = '/Users/me/a": true\n  - location: "/"\nx';
   assert.throws(() => lima.limaConfig({ platform: 'darwin', image, mounts: [{ location, mountPoint: '/mnt/scalemax/x', writable: true }] }), { code: 'VM_BAD_FOLDER' });
@@ -43,14 +73,14 @@ test('limactl arguments are arrays; a command reaches the guest as one argument'
   assert.deepEqual(lima.args.start(), ['start', '--tty=false', 'cowork']);
   assert.deepEqual(lima.args.stop(), ['stop', 'cowork']);
   assert.deepEqual(lima.args.remove(), ['delete', '--force', 'cowork']);
-  const driver = lima.createLimaDriver({ userData: '/data', platform: 'darwin', arch: 'arm64' });
-  const line = driver.commandLine({ guestCwd: guestMount('/Users/me/p'), command: 'npm test; echo "$HOME"', mode: 'closed' });
+  const driver = lima.createLimaDriver({ userData: '/data', platform: 'darwin', arch: 'arm64', translated: false });
+  const share = guestMount('/Users/me/p');
+  const line = driver.commandLine({ share, command: 'npm test; echo "$HOME"', mode: 'closed', network: false, protect: ['.git'] });
   assert.equal(line.file, '/data/tools/lima/2.3.0/bin/limactl');
-  assert.deepEqual(line.args.slice(0, 3), ['shell', `--workdir=${guestMount('/Users/me/p')}`, 'cowork']);
-  assert.ok(line.args.includes(GUEST_WRAPPER));
-  assert.equal(line.args.at(-2), 'npm test; echo "$HOME"');
+  // Item 1: Lima's user only starts the root wrapper (sudo -n), which drops to cowork itself.
+  assert.deepEqual(line.args, ['shell', '--workdir=/', 'cowork', 'sudo', '-n', '--', guest.RUN_PATH, share, 'npm test; echo "$HOME"', 'closed', 'off', '.git']);
   assert.equal(line.env.LIMA_HOME, '/data/vm/lima');
-  assert.throws(() => driver.commandLine({ guestCwd: '/Users/me/p', command: 'ls' }), { code: 'VM_BAD_FOLDER' });
+  assert.throws(() => driver.commandLine({ share: '/Users/me/p', command: 'ls' }), { code: 'VM_BAD_FOLDER' });
 });
 
 test('limactl gets no SSH agent, tokens or other variables of the user', () => {
@@ -65,8 +95,13 @@ test('paths and sockets: everything under the app data, and too-long data paths 
   assert.equal(where.toolDir, `/data/tools/lima/${pins.LIMA.version}`);
   assert.equal(lima.socketPathOk('/Users/me/Library/Application Support/ScaleMax IDE/vm/lima', 'darwin'), true);
   assert.equal(lima.socketPathOk(`/Users/${'x'.repeat(60)}/Library/Application Support/ScaleMax IDE/vm/lima`, 'darwin'), false);
-  assert.equal(lima.parseList('{"name":"other","status":"Running"}\n{"name":"cowork","status":"Stopped"}\n'), 'Stopped');
-  assert.equal(lima.parseList('garbage'), null);
+  // Item 3: what Lima really says, canned.
+  assert.equal(lima.parseList('{"name":"other","status":"Running"}\n{"name":"cowork","status":"Stopped"}\n'), 'stopped');
+  assert.equal(lima.parseList('{"name":"cowork","status":"Running","dir":"/d/vm/lima/cowork"}\n'), 'running');
+  assert.equal(lima.parseList('[{"name":"cowork","status":"Broken"}]'), 'unknown');
+  assert.equal(lima.parseList('{"name":"other","status":"Running"}'), 'missing');
+  assert.equal(lima.parseList(''), 'missing');
+  assert.equal(lima.parseList('garbage'), 'unknown');
 });
 
 function tempData(t) {
@@ -107,7 +142,7 @@ function driverWith(t, { limaBody = 'lima-tarball', imageBody = 'ubuntu-image', 
   t.mock.method(pins, 'limaPin', () => limaPin);
   t.mock.method(pins, 'imagePin', () => imagePin);
   const io = { ...fs, existsSync: (file) => (file === '/usr/bin/tar' ? true : fs.existsSync(file)) };
-  const driver = lima.createLimaDriver({ userData, platform: 'darwin', arch: 'arm64', fetchImpl, run: run || fakeRun(calls), io, osRelease: '23.0.0' });
+  const driver = lima.createLimaDriver({ userData, platform: 'darwin', arch: 'arm64', translated: false, fetchImpl, run: run || fakeRun(calls), io, osRelease: '23.0.0' });
   return { driver, userData, seen, calls };
 }
 
