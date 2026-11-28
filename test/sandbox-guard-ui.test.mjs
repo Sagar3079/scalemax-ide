@@ -8,5 +8,6 @@ test('the guard notice names the path, the folder and the command, and says Git 
   assert.match(text, /^vendor\/lib\/\.git in "app" appeared or changed while a sandboxed command \(npm run dev\) ran/);
   assert.match(text, /no Git or hooks there until you choose/);
   assert.match(guardItemText({ root: '/home/me/app', relative: 'libs/x/.git', kind: 'pending' }), /Git work in progress/);
-  assert.match(guardItemText({ root: '/home/me/app', relative: '', kind: 'incomplete' }), /could not finish checking "app"/);
+  assert.match(guardItemText({ root: '/home/me/app', relative: '', kind: 'incomplete' }), /could not finish checking "app".*Search again.*trust this folder as it is/);
+  assert.match(guardItemText({ root: '/home/me/app', relative: '', kind: 'decide' }), /lost its record of the Git folders in "app".*Trust this folder as it is/);
 });

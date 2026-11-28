@@ -476,7 +476,8 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
    */
   /**
    * Linux: what a sandboxed command may have made that runs code outside the sandbox
-   * (lib/sandbox-guard.cjs): list it, trust it, or set it aside. onChanged hears the list.
+   * (lib/sandbox-guard.cjs): list it, trust it, set it aside, search a folder again or trust it as
+   * it is. onChanged hears the list.
    */
   sandboxGuard: {
     list: () => ipcRenderer.invoke('sandboxGuard:list'),
@@ -484,6 +485,10 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     trust: (input) => ipcRenderer.invoke('sandboxGuard:trust', input),
     /** @param {{root: string, path: string}} input */
     setAside: (input) => ipcRenderer.invoke('sandboxGuard:setAside', input),
+    /** @param {{root: string}} input  a folder listed as not fully checked */
+    searchAgain: (input) => ipcRenderer.invoke('sandboxGuard:searchAgain', input),
+    /** @param {{root: string}} input  a folder listed as not fully checked, or without its record */
+    trustFolder: (input) => ipcRenderer.invoke('sandboxGuard:trustFolder', input),
     onChanged: (callback) => {
       if (typeof callback !== 'function') return () => {};
       const listener = (_event, list) => callback(list);

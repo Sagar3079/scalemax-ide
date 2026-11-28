@@ -1446,6 +1446,8 @@ for (const [channel, run] of Object.entries(jobChannels)) {
 // (lib/sandbox-guard.cjs). The window lists it at once; the user trusts it or sets it aside.
 sandboxGuard.setStore(path.join(app.getPath('userData'), 'sandbox-placeholders.json'));
 sandboxGuard.setAppData(app.getPath('userData'));
+// Active only while the bubblewrap sandbox is in use (available and switched on).
+sandboxGuard.setInUse(() => process.platform === 'linux' && commandPolicy().sandbox);
 sandboxGuard.onChange((list) => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('sandboxGuard:changed', list);
 });
@@ -1456,6 +1458,11 @@ const guardPath = (input) => {
   // Only what the guard itself listed.
   if (!sandboxGuard.view().some((item) => item.root === root && item.path === file)) throw Object.assign(new Error('That is no longer listed.'), { code: 'GUARD_UNKNOWN' });
   return { root, file };
+};
+const guardFolder = (input, kinds) => {
+  const root = typeof input?.root === 'string' ? input.root : '';
+  if (!sandboxGuard.view().some((item) => item.root === root && item.path === root && kinds.includes(item.kind))) throw Object.assign(new Error('That is no longer listed.'), { code: 'GUARD_UNKNOWN' });
+  return root;
 };
 const guardChannels = {
   'sandboxGuard:list': () => sandboxGuard.view(),
@@ -1469,6 +1476,9 @@ const guardChannels = {
     const renamed = sandboxGuard.setAside(root, file);
     return { renamed, list: sandboxGuard.view() };
   },
+  // A folder that could not be checked, or whose record was lost: only one the guard listed.
+  'sandboxGuard:searchAgain': (_event, input) => sandboxGuard.searchAgain(guardFolder(input, ['incomplete'])),
+  'sandboxGuard:trustFolder': (_event, input) => sandboxGuard.trustFolder(guardFolder(input, ['incomplete', 'decide'])),
 };
 for (const [channel, run] of Object.entries(guardChannels)) {
   ipcMain.handle(channel, wrap(run, GUARD_FALLBACK));

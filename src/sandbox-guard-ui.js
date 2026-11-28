@@ -1,7 +1,8 @@
 // Linux: what a sandboxed command may have made that runs code outside the sandbox (main's
 // lib/sandbox-guard.cjs through the bridge's `sandboxGuard`). Each item is shown at once above the
-// message box, with the two choices: Trust it, or Set aside. Until then ScaleMax runs no Git and
-// no hooks in that folder.
+// message box, with the two choices: Trust it, or Set aside. When the folder could not be checked
+// (or its record was lost), the choices are Search again and Trust this folder as it is. Until
+// then ScaleMax runs no Git and no hooks in that folder.
 
 const $ = (selector) => document.querySelector(selector);
 const state = { list: [], busy: false, message: '' };
@@ -17,9 +18,21 @@ function folderName(root) {
 /** The sentence for one item of the guard's list. */
 export function guardItemText(item) {
   const where = `"${folderName(item?.root)}"`;
-  if (item?.kind === 'incomplete') return `ScaleMax could not finish checking ${where} for Git folders a sandboxed command may have made, so it runs no Git or hooks there for now. Remove folders the commands made, or open a smaller folder.`;
+  if (item?.kind === 'incomplete') return `ScaleMax could not finish checking ${where} for Git folders a sandboxed command may have made (too many folders, or too slow), so it runs no Git or hooks there until you choose. Search again, for example after removing folders the commands made, or trust this folder as it is.`;
+  if (item?.kind === 'decide') return `ScaleMax lost its record of the Git folders in ${where} from before sandboxed commands ran there, so it runs no Git or hooks there until you choose. Trust this folder as it is if nothing in it is unexpected.`;
   if (item?.kind === 'pending') return `${item.relative} in ${where} is new or changed, with Git work in progress. ScaleMax looks again shortly and runs no Git or hooks there meanwhile.`;
   return `${item?.relative} in ${where} appeared or changed while ${item?.source || 'a sandboxed command'} ran. It could run code outside the sandbox, so ScaleMax runs no Git or hooks there until you choose.`;
+}
+
+function button(label, disabled, onClick, title = '') {
+  const element = document.createElement('button');
+  element.type = 'button';
+  element.className = 'button secondary compact';
+  element.textContent = label;
+  element.disabled = disabled;
+  if (title) element.title = title;
+  element.addEventListener('click', onClick);
+  return element;
 }
 
 function render() {
@@ -49,6 +62,10 @@ function render() {
       if (!item.canSetAside) aside.title = 'Stop the sandboxed commands of this folder first.';
       aside.addEventListener('click', () => void act('setAside', item));
       row.append(trust, aside);
+    } else if (item.kind === 'incomplete' || item.kind === 'decide') {
+      const running = item.canTrustFolder === false ? 'Stop the sandboxed commands of this folder first.' : '';
+      if (item.kind === 'incomplete') row.append(button('Search again', state.busy, () => void act('searchAgain', item)));
+      row.append(button('Trust this folder as it is', state.busy || Boolean(running), () => void act('trustFolder', item), running));
     }
     box.append(row);
   }
@@ -73,7 +90,7 @@ async function act(name, item) {
   state.message = '';
   render();
   try {
-    const result = await api[name]({ root: item.root, path: item.path });
+    const result = await api[name](name === 'trust' || name === 'setAside' ? { root: item.root, path: item.path } : { root: item.root });
     if (result?.ok) {
       const data = result.data;
       state.message = name === 'setAside' && data?.renamed ? `Set aside as ${data.renamed}.` : '';

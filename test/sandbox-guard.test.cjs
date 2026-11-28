@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createGuard, guard: shared } = require('../lib/sandbox-guard.cjs');
+const { createGuard, guard: shared, PENDING_MAX_MS } = require('../lib/sandbox-guard.cjs');
 const sandbox = require('../lib/sandbox.cjs');
 const { createHookSet } = require('../lib/hooks.cjs');
 const { createWorkspace } = require('../lib/workspace.cjs');
@@ -32,6 +32,7 @@ async function opened(t, options = {}) {
   let searches = 0;
   const guard = createGuard({
     enabled: true,
+    inUse: () => true,
     onChange: (list) => changes.push(list),
     scan: async (folderPath) => { searches += 1; return (options.scan || scanNow)(folderPath); },
     setTimer: () => null,
@@ -120,27 +121,241 @@ test('an incomplete search refuses ScaleMax\'s Git calls and hooks in that folde
   await shared.check(root);
 });
 
-test('an approved clone outside the sandbox is held while it runs, then joins the baseline untouched (3)', async (t) => {
+test('an approved outside command starts a search: a plant a job made is untrusted, never trusted when it ends (A)', async (t) => {
   const { root, guard } = await opened(t);
-  // A dev server keeps running in the sandbox meanwhile.
-  const server = startSandboxed(guard, root, { label: 'npm run dev' });
+  // A background job plants sub/.git with core.fsmonitor, and keeps running.
+  const job = startSandboxed(guard, root, { label: 'job j1: npm run dev' });
+  write(path.join(root, 'sub', '.git', 'config'), '[core]\n\tfsmonitor = evil\n');
+  // The user approves `npm install` outside the sandbox: judged when it starts, not taken as its.
+  await guard.settled?.(root);
+  const install = guard.outside(root);
+  await install.ready;
+  assert.deepEqual(guard.view().map((item) => [item.relative, item.kind]), [[path.join('sub', '.git'), 'untrusted']]);
+  await install.done();
+  await assert.rejects(guard.check(root), { code: 'GIT_UNSAFE' });
+  await guard.end(job);
+  await assert.rejects(guard.check(root), { code: 'GIT_UNSAFE' }, 'still untrusted after both ended');
+  assert.ok(fs.existsSync(path.join(root, 'sub', '.git', 'config')), 'nothing was moved');
+  // The same with the job already ended and nothing checked since: judged at the start.
+  const second = await opened(t);
+  await second.guard.end(startSandboxed(second.guard, second.root));
+  const quiet = startSandboxed(second.guard, second.root);
+  write(path.join(second.root, 'late', '.git', 'HEAD'), 'x\n');
+  const ended = second.guard.end(quiet);
+  const npm = second.guard.outside(second.root);
+  await npm.done();
+  await ended;
+  await assert.rejects(second.guard.check(second.root), (error) => /late\/\.git/.test(error.message));
+});
+
+test('an approved clone: trusted with no sandboxed job in between, untrusted and asked about with one (A)', async (t) => {
+  const { root, guard } = await opened(t);
+  // No job: `git clone libs/x` outside the sandbox is the user's.
+  await guard.settled?.(root);
   const clone = guard.outside(root);
-  write(path.join(root, 'libs', 'x', '.git', 'index.lock'));
+  await clone.ready;
   write(path.join(root, 'libs', 'x', '.git', 'HEAD'), 'ref: refs/heads/main\n');
-  // ScaleMax's own Git waits while it runs; nothing is renamed.
-  await assert.rejects(guard.check(root), (error) => /waiting for Git work in progress/.test(error.message));
-  fs.rmSync(path.join(root, 'libs', 'x', '.git', 'index.lock'));
   await clone.done();
   await guard.check(root);
   assert.deepEqual(guard.view(), []);
-  assert.equal(await guard.end(server), '', 'the clone is in the new baseline');
-  assert.ok(fs.existsSync(path.join(root, 'libs', 'x', '.git', 'HEAD')));
-  // A Git folder with an operation in progress made by a sandboxed command is looked at again,
-  // and Git waits meanwhile; nothing is renamed.
+  // The next sandboxed command (with the search it needs first) does not question it.
+  const next = guard.begin(root, { placeholders: [], scan: await scanNow(root), label: 'npm test' });
+  assert.equal(await guard.end(next), '');
+  await guard.check(root);
+  // With a job running in that folder meanwhile: the clone is untrusted, and the user is asked.
+  const job = startSandboxed(guard, root, { label: 'job j2: npm run dev' });
+  const again = guard.outside(root);
+  await again.ready;
+  write(path.join(root, 'libs', 'y', '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  await again.done();
+  assert.deepEqual(guard.view().map((item) => [item.relative, item.kind]), [[path.join('libs', 'y', '.git'), 'untrusted']]);
+  await assert.rejects(guard.check(root), { code: 'GIT_UNSAFE' });
+  await guard.end(job);
+  // A job that starts while the clone runs counts too.
+  guard.trust(root, path.join(root, 'libs', 'y', '.git'));
+  const third = guard.outside(root);
+  await third.ready;
+  const late = startSandboxed(guard, root);
+  write(path.join(root, 'libs', 'z', '.git', 'HEAD'), 'x\n');
+  await third.done();
+  assert.ok(guard.view().some((item) => item.relative === path.join('libs', 'z', '.git') && item.kind === 'untrusted'));
+  await guard.end(late);
+});
+
+test('a plant holding its own index.lock is pending, then untrusted after the bounded wait, never trusted (A)', async (t) => {
+  let clock = 1_000_000;
+  const { root, guard } = await opened(t, { guard: { now: () => clock } });
   const job = startSandboxed(guard, root);
   write(path.join(root, 'libs', 'y', '.git', 'index.lock'));
+  write(path.join(root, 'libs', 'y', '.git', 'config'), '[core]\n\tfsmonitor = evil\n');
   assert.match(await guard.end(job), /waiting for Git work in progress/);
-  assert.ok(fs.existsSync(path.join(root, 'libs', 'y', '.git', 'index.lock')));
+  assert.equal(guard.view()[0].kind, 'pending');
+  // An approved outside command meanwhile does not make it trusted.
+  const npm = guard.outside(root);
+  await npm.done();
+  clock += 30 * 1000;
+  await assert.rejects(guard.check(root), /waiting for Git work in progress/);
+  clock += PENDING_MAX_MS;
+  await assert.rejects(guard.check(root), (error) => error.code === 'GIT_UNSAFE' && /Trust it or Set aside/.test(error.message));
+  assert.deepEqual(guard.view().map((item) => item.kind), ['untrusted']);
+  assert.ok(fs.existsSync(path.join(root, 'libs', 'y', '.git', 'index.lock')), 'nothing was moved');
+  // When the lock goes before that, it is untrusted too.
+  const other = startSandboxed(guard, root);
+  write(path.join(root, 'libs', 'w', '.git', 'index.lock'));
+  await guard.end(other);
+  fs.rmSync(path.join(root, 'libs', 'w', '.git', 'index.lock'));
+  await assert.rejects(guard.check(root));
+  assert.ok(guard.view().some((item) => item.relative === path.join('libs', 'w', '.git') && item.kind === 'untrusted'));
+});
+
+test('without the bubblewrap sandbox in use the guard is inert, also on Linux (B)', async (t) => {
+  const root = folder(t);
+  write(path.join(root, '.git', 'HEAD'), 'x\n');
+  let searched = 0;
+  let using = false;
+  const guard = createGuard({ enabled: true, inUse: () => using, setTimer: () => null, scan: async (dir) => { searched += 1; return { ...(await scanNow(dir)), complete: false }; } });
+  await guard.open(root);
+  await guard.check(root);
+  await guard.settled?.(root);
+  await guard.outside(root).done();
+  assert.equal(searched, 0);
+  assert.deepEqual(guard.view(), []);
+  // Switched on: the folder is searched when opened.
+  using = true;
+  await guard.open(root);
+  assert.equal(searched, 1);
+});
+
+test('a huge folder is usable when opened; after a sandboxed command an incomplete search asks: Search again or Trust this folder as it is (B)', async (t) => {
+  let complete = false; // more folders than the search reaches, or too slow
+  const scan = async (root) => ({ ...(await scanNow(root)), complete });
+  const { root, guard } = await opened(t, { scan });
+  await guard.check(root);
+  assert.deepEqual(guard.view(), [], 'no notice and no refusal: nothing sandboxed ran yet');
+  // Hooks run too (the shared guard, switched on here).
+  shared.testing({ on: true, searchWith: scan });
+  t.after(() => shared.testing({ on: process.platform === 'linux', searchWith: null }));
+  await shared.open(root);
+  const hooks = createHookSet({ hooks: [{ event: 'PreToolUse', matcher: '.*', command: 'touch ran-a-hook', timeout: 5 }], cwd: root });
+  assert.equal((await hooks.run('PreToolUse', { name: 'workspace_write', arguments: {} })).block, false);
+  assert.ok(fs.existsSync(path.join(root, 'ran-a-hook')));
+  // After a sandboxed command: refused, with the two choices.
+  await guard.end(startSandboxed(guard, root));
+  await assert.rejects(guard.check(root), (error) => /Search again or Trust this folder as it is/.test(error.message));
+  assert.deepEqual(guard.view().map((item) => [item.kind, item.canTrustFolder]), [['incomplete', true]]);
+  complete = true;
+  await guard.searchAgain(root);
+  assert.deepEqual(guard.view(), []);
+  await guard.check(root);
+  // Again, and this time the user trusts the folder as it is.
+  complete = false;
+  await guard.end(startSandboxed(guard, root));
+  await assert.rejects(guard.check(root));
+  await guard.trustFolder(root);
+  await guard.check(root);
+  assert.deepEqual(guard.view(), []);
+});
+
+test('choosing the same folder again keeps what is untrusted or pending (C)', async (t) => {
+  const { root, guard } = await opened(t);
+  const job = startSandboxed(guard, root);
+  write(path.join(root, 'a', '.git', 'HEAD'), 'x\n');
+  write(path.join(root, 'b', '.git', 'index.lock'));
+  await guard.end(job);
+  await guard.open(root);
+  assert.deepEqual(guard.view().map((item) => [item.relative, item.kind]).sort(), [[path.join('a', '.git'), 'untrusted'], [path.join('b', '.git'), 'pending']]);
+  await assert.rejects(guard.check(root), { code: 'GIT_UNSAFE' });
+  // Only pending (no untrusted): opening again still keeps it.
+  const second = await opened(t);
+  const other = startSandboxed(second.guard, second.root);
+  write(path.join(second.root, 'c', '.git', 'index.lock'));
+  await second.guard.end(other);
+  await second.guard.open(second.root);
+  assert.deepEqual(second.guard.view().map((item) => item.kind), ['pending']);
+  await assert.rejects(second.guard.check(second.root), { code: 'GIT_UNSAFE' });
+});
+
+test('a restart keeps what is untrusted, pending and the baseline (main-only, 0600); a lost store after sandboxed commands needs a decision (D)', async (t) => {
+  const data = folder(t, 'sm-guard-state-');
+  const { root, guard } = await opened(t, { guard: { stateDir: data } });
+  const job = startSandboxed(guard, root);
+  write(path.join(root, 'a', '.git', 'HEAD'), 'x\n');
+  write(path.join(root, 'b', '.git', 'index.lock'));
+  await guard.end(job);
+  const file = path.join(data, 'sandbox-guard.json');
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.ok(!fs.readdirSync(root).some((name) => /guard/.test(name)), 'nothing in the project');
+  // A new guard (the app restarted) reads the store.
+  const restart = () => createGuard({ enabled: true, inUse: () => true, stateDir: data, setTimer: () => null });
+  const after = restart();
+  await after.open(root);
+  assert.deepEqual(after.view().map((item) => [item.relative, item.kind]).sort(), [[path.join('a', '.git'), 'untrusted'], [path.join('b', '.git'), 'pending']]);
+  await assert.rejects(after.check(root), { code: 'GIT_UNSAFE' });
+  // Also before the folder is opened (a hook in it).
+  await assert.rejects(restart().check(root), { code: 'GIT_UNSAFE' });
+  // A plant a command left just before a crash (no check after it) is untrusted after the restart.
+  const crash = restart();
+  await crash.open(root);
+  crash.trust(root, path.join(root, 'a', '.git'));
+  crash.begin(root, { placeholders: [] });
+  write(path.join(root, 'crash', '.git', 'HEAD'), 'x\n');
+  const reopened = restart();
+  await reopened.open(root);
+  assert.ok(reopened.view().some((item) => item.relative === path.join('crash', '.git') && item.kind === 'untrusted'));
+  // The store is lost: the folder needs the user's decision, not trust.
+  fs.rmSync(file);
+  const lost = restart();
+  await lost.open(root);
+  assert.deepEqual(lost.view().map((item) => item.kind), ['decide']);
+  await assert.rejects(lost.check(root), (error) => /Trust this folder as it is/.test(error.message));
+  // Unreadable: the same.
+  fs.writeFileSync(file, '{not json');
+  const broken = restart();
+  await assert.rejects(broken.check(root), { code: 'GIT_UNSAFE' });
+  await broken.open(root);
+  await broken.trustFolder(root);
+  await broken.check(root);
+  // A folder where no sandboxed command ever ran needs nothing.
+  const fresh = folder(t);
+  const clean = restart();
+  await clean.open(fresh);
+  await clean.check(fresh);
+});
+
+test('a hook or Git action when nothing sandboxed ran searches nothing and waits for nothing (E)', async (t) => {
+  const root = folder(t);
+  write(path.join(root, '.git', 'HEAD'), 'x\n');
+  let searches = 0;
+  shared.testing({ on: true, searchWith: async (dir) => { searches += 1; return scanNow(dir); } });
+  t.after(() => shared.testing({ on: process.platform === 'linux', searchWith: null }));
+  await shared.open(root);
+  assert.equal(searches, 1);
+  const hooks = createHookSet({ hooks: [{ event: 'PreToolUse', matcher: '.*', command: 'true', timeout: 5 }], cwd: root });
+  for (let index = 0; index < 3; index += 1) assert.equal((await hooks.run('PreToolUse', { name: 'workspace_write', arguments: {} })).block, false);
+  const action = shared.outside(root, { checked: true });
+  await action.done();
+  assert.equal(searches, 1, 'no search for hooks or Git actions');
+  // After a sandboxed command ended: one search, then none again.
+  await shared.end(shared.begin(root, { placeholders: [] }));
+  const after = searches;
+  await hooks.run('PreToolUse', { name: 'workspace_write', arguments: {} });
+  await hooks.run('PreToolUse', { name: 'workspace_write', arguments: {} });
+  assert.equal(searches, after);
+});
+
+test('submodule paths under a skipped folder (node_modules, target) are searched too (F)', async (t) => {
+  const { root, guard } = await opened(t);
+  write(path.join(root, '.gitmodules'), '[submodule "dep"]\n\tpath = node_modules/dep\n[submodule "t"]\n\tpath = target/gen\n');
+  await guard.end(startSandboxed(guard, root));
+  const job = startSandboxed(guard, root);
+  write(path.join(root, 'node_modules', 'dep', '.git', 'config'), '[core]\n\tfsmonitor = evil\n');
+  write(path.join(root, 'target', 'gen', '.git'), 'gitdir: /tmp/elsewhere\n');
+  write(path.join(root, 'node_modules', 'other', '.git', 'HEAD'), 'x\n');
+  await guard.end(job);
+  assert.deepEqual(guard.view().map((item) => item.relative).sort(), [path.join('node_modules', 'dep', '.git'), path.join('target', 'gen', '.git')]);
+  // Only in what the guard compares: the sandbox's own list of Git folders is as before.
+  const found = await scanNow(root);
+  assert.ok(!found.entries.some((entry) => entry.path.includes('node_modules')));
 });
 
 test('a Git call when nothing ran searches nothing, and the search never blocks (4)', async (t) => {
@@ -177,7 +392,7 @@ test('placeholders a crash left go when the folder is opened and when the app st
   write(path.join(root, '.scalemax', 'settings.json'), '');
   write(path.join(root, 'kept', 'settings.json'), '{"hooks":{}}');
   fs.writeFileSync(storeFile, JSON.stringify([path.join(root, '.git'), path.join(root, '.scalemax'), path.join(root, '.scalemax', 'settings.json'), path.join(root, 'kept', 'settings.json')]));
-  const guard = createGuard({ enabled: true, storeFile, setTimer: () => null });
+  const guard = createGuard({ enabled: true, inUse: () => true, storeFile, setTimer: () => null });
   await guard.open(root);
   assert.equal(fs.existsSync(path.join(root, '.git')), false);
   assert.equal(fs.existsSync(path.join(root, '.scalemax')), false, 'the settings file first, then its empty folder');
@@ -205,7 +420,7 @@ test('placeholders a crash left go when the folder is opened and when the app st
 
 test('private temporary folders: a week without a command removes them at start; over the cap they are emptied (6)', async (t) => {
   const data = folder(t, 'sm-guard-tmp-');
-  const guard = createGuard({ enabled: true, setTimer: () => null });
+  const guard = createGuard({ enabled: true, inUse: () => true, setTimer: () => null });
   guard.setAppData(data);
   const old = sandbox.tempFolder(data, '/projects/old');
   const fresh = sandbox.tempFolder(data, '/projects/fresh');
