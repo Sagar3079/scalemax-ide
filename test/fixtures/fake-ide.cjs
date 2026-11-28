@@ -79,6 +79,9 @@ if (scenario === 'simple') {
   say({ type: 'error', code: 'INVALID_MESSAGE', message: 'Each line must be one JSON object.' });
   clearInterval(keepAlive);
   process.stdout.write('', () => process.exit(3));
+} else if (scenario === 'line-error-then-exit-1') {
+  say({ type: 'error', code: 'INVALID_MESSAGE', message: 'Each line must be one JSON object.' });
+  exit(1);
 } else if (scenario === 'fatal') {
   say({ type: 'error', fatal: true, code: 'PROVIDER_NOT_CONFIGURED', message: 'No provider is set up.' });
   exit(1);

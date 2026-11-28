@@ -161,7 +161,12 @@ test('an error about one input line is not an answer: a crash after it is still 
   assert.deepEqual(messages.map((message) => message.code).filter(Boolean), ['INVALID_MESSAGE', 'APP_EXITED']);
 });
 
-test('a fatal error ends the run without a second APP_EXITED', async () => {
-  const messages = await collect(run({ prompt: 'x' }, 'fatal'));
-  assert.deepEqual(messages.filter((message) => message.type === 'error').map((message) => message.code), ['PROVIDER_NOT_CONFIGURED']);
+test('only a fatal error (or one of a turn) ends the run: after a line error the same exit is APP_EXITED', async () => {
+  // The same exit code 1 after a refused line and an exit 1 after a fatal error: only the
+  // second is an answer. An SDK that took any error as the end would miss the first; one that
+  // took only turn errors would add APP_EXITED to the second.
+  const afterLineError = await collect(run({ prompt: 'x' }, 'line-error-then-exit-1'));
+  assert.deepEqual(afterLineError.filter((message) => message.type === 'error').map((message) => message.code), ['INVALID_MESSAGE', 'APP_EXITED']);
+  const fatal = await collect(run({ prompt: 'x' }, 'fatal'));
+  assert.deepEqual(fatal.filter((message) => message.type === 'error').map((message) => message.code), ['PROVIDER_NOT_CONFIGURED']);
 });

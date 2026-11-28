@@ -5,9 +5,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { PassThrough } = require('node:stream');
+const { EventEmitter } = require('node:events');
 const {
   runHeadless, encodeMessage, createLineReader, parseInputMessage, createReadOnlyStore, readOnlySecrets, createApprover,
-  guardAppData, createMessageWriter,
+  guardAppData, createMessageWriter, createProcessIo,
 } = require('../lib/headless.cjs');
 const { parseHeadlessArgs } = require('../lib/headless-args.cjs');
 
@@ -514,4 +515,57 @@ test('a full stdout holds messages back and merges them while it waits', async (
   assert.deepEqual(written.map((message) => message.type), ['assistant_delta', 'assistant_delta', 'step', 'result']);
   assert.equal(written[1].text, 'bcd');
   assert.equal(written[2].text.length, 64 * 1024);
+});
+
+// Resolves with what `promise` gave, or with 'timed out' (a ref'd timer: Node 22 cancels a test
+// that waits only on an unref'd one).
+function within(promise, ms) {
+  let timer = null;
+  return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(() => resolve('timed out'), ms); })])
+    .finally(() => clearTimeout(timer));
+}
+
+test('an abandoned writer writes nothing more and is drained at once, even when the stream stays full', async () => {
+  const written = [];
+  const writer = createMessageWriter({ write: (text) => { written.push(text); return false; }, onDrain: () => {} });
+  writer.send({ type: 'assistant_delta', turn: 1, round: 0, kind: 'text', text: 'a' });
+  writer.send({ type: 'assistant_delta', turn: 1, round: 0, kind: 'text', text: 'b' });
+  writer.abandon();
+  writer.send({ type: 'result', turn: 1, text: 'late' });
+  assert.equal(await within(writer.drained().then(() => 'drained'), 1000), 'drained');
+  assert.equal(written.length, 1);
+  assert.equal(writer.abandoned, true);
+});
+
+test('the reader closing stdout mid-reply stops the run, and the run ends instead of waiting for a drain', async (t) => {
+  // A stdout like a pipe whose reader went away: after the EPIPE every write returns false and
+  // neither 'drain' nor another 'error' ever comes.
+  const stdout = new EventEmitter();
+  let destroyed = false;
+  const lines = [];
+  stdout.write = (text) => {
+    if (destroyed) return false;
+    lines.push(text);
+    return true;
+  };
+  const stderr = { write: () => true };
+  const stdin = new PassThrough();
+  const processIo = createProcessIo({ stdout, stderr, stdin });
+  let sawText = null;
+  const textArrived = new Promise((resolve) => { sawText = resolve; });
+  const hang = (_request, options) => {
+    options.onDelta?.({ type: 'text', text: 'Working on it' });
+    sawText();
+    return new Promise(() => {});
+  };
+  const h = setup(t, { replies: [hang] });
+  const options = parseHeadlessArgs(['--headless', '-p', 'long', '--cwd', h.project, '--output-format', 'stream-json', '--input-format', 'stream-json']);
+  const running = runHeadless({ options, services: { ...h.services, finalDrainMs: 60_000 }, io: processIo.io });
+  await textArrived;
+  // Let the forwarder send the text, then the reader goes away.
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  destroyed = true;
+  stdout.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+  assert.equal(await within(running, 4000), 1);
+  assert.ok(lines.some((line) => line.includes('"assistant_delta"')));
 });
