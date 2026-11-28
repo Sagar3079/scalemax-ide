@@ -160,6 +160,44 @@ test('selecting a task shows its product, also while another task\'s reply runs;
   assert.equal(sent[0].mode, 'working');
 });
 
+test('a task rewound to empty takes the product chosen for it, not the one it had', async () => {
+  const { setMode } = await import('../src/composer-ui.js');
+  const { task, sent } = setup();
+  app.settings.mode = 'working';
+  input.value = 'Research this';
+  assert.equal(await app.handleSend(), true);
+  assert.equal(task.mode, 'working');
+  // Rewound to its first message (src/sessions-ui.js): empty again, an old product still on it.
+  task.messages = [];
+  task.mode = 'working';
+  assert.equal(await setMode(app, 'coding'), 'coding', 'an empty task can change product');
+  assert.equal(app.settings.mode, 'coding');
+  input.value = 'Fix the bug instead';
+  assert.equal(await app.handleSend(), true);
+  assert.equal(task.mode, 'coding', 'its first message fixes the product on screen');
+  assert.equal(sent.at(-1).mode, 'coding');
+  assert.match(sent.at(-1).systemPrompt, /ScaleMax Code:/);
+});
+
+test('"New task in Code" reusing a rewound empty task shows and sends Code', async () => {
+  const { newTaskInMode, shownMode } = await import('../src/composer-ui.js');
+  const { sent } = setup();
+  const started = { id: 'task-cowork', title: 'Cowork task', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: 0, mode: 'working', folder: { name: 'project', path: ROOT } };
+  // The one empty task, rewound from a Cowork task: startTaskIn reuses it.
+  const rewound = { id: 'task-rewound', title: 'Old', messages: [], createdAt: 0, updatedAt: 0, mode: 'working', folder: { name: 'project', path: ROOT } };
+  app.tasks = [started, rewound];
+  app.currentTaskId = started.id;
+  app.settings.mode = 'working';
+  const fresh = await newTaskInMode(app, 'coding');
+  assert.equal(fresh, rewound, 'the empty task is reused');
+  assert.equal(Object.hasOwn(fresh, 'mode'), false, 'and loses the product it carried');
+  assert.equal(shownMode(app), 'coding');
+  input.value = 'Add tests';
+  assert.equal(await app.handleSend(), true);
+  assert.equal(fresh.mode, 'coding');
+  assert.equal(sent.at(-1).mode, 'coding');
+});
+
 test('an app-written send leaves the pictures waiting in the message box for the user', async () => {
   const { task } = setup();
   bindComposerContext(app);

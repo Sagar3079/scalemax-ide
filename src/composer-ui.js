@@ -633,12 +633,14 @@ function currentTask(app) {
 }
 
 /**
- * The product a task works in: the one stored with it; an automation's task without one, its
+ * The product a task works in: the one stored with it once it has messages; an automation's task without one, its
  * automation's; otherwise the one the window shows (an empty task, or one saved before tasks
  * had a product).
  */
 export function taskModeFor(app, task) {
-  const stored = storedTaskMode(task);
+  // Only a task with messages has a product of its own: an empty one (new, or rewound to its
+  // first message) takes the one on screen, whatever it still carries.
+  const stored = isTaskModeFixed(task) ? storedTaskMode(task) : null;
   if (stored) return stored;
   const automation = task?.automationId ? (app.automations || []).find((item) => item.id === task.automationId) : null;
   if (automation && MODE_IDS.includes(automation.mode)) return automation.mode;

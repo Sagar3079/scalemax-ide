@@ -2180,6 +2180,8 @@ const app = {
     if (task) {
       task.title = 'New Task';
       task.updatedAt = Date.now();
+      // An empty task has no product of its own (one rewound to empty may still carry one).
+      delete task.mode;
     } else {
       task = this.makeTask('New Task');
     }
@@ -2807,7 +2809,7 @@ const app = {
     if (role === 'user' && !task.folder && this.workspace.root && extra.bindFolder !== false) task.folder = this.rootFolder();
     // And to its product: the one on screen when the first message goes (a task saved before tasks
     // had one takes it with its next message). It never changes after that.
-    if (role === 'user' && !storedTaskMode(task)) task.mode = taskModeFor(this, task);
+    if (role === 'user' && (!storedTaskMode(task) || !task.messages.length)) task.mode = taskModeFor(this, task);
     const message = { role, text, time: Date.now() };
     const tools = normalizeToolSummaries(extra.tools);
     if (tools.length) message.tools = tools;

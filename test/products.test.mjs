@@ -136,6 +136,8 @@ test('selecting a task makes its product the window\'s; an empty one leaves it; 
   assert.equal(taskModeFor(app, legacy), 'coding', 'a task without a product takes the window\'s');
   app.settings.mode = 'working';
   assert.equal(taskModeFor(app, automationTask), 'coding', 'an automation\'s task takes its automation\'s');
+  // An empty task (rewound to its first message) carries no product of its own.
+  assert.equal(taskModeFor(app, { id: 'r', title: 'r', messages: [], mode: 'coding' }), 'working');
 });
 
 test('/mode code and /mode cowork switch the product; the old words still work; a started task opens the menu', async () => {
