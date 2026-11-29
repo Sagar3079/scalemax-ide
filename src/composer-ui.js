@@ -994,7 +994,11 @@ function googleSummary(request) {
       return `The model wants to send an email from your Gmail${count}${subject && !request.details ? ` with the subject "${cutText(subject, 200)}"` : ''}. A sent email cannot be taken back, so ScaleMax asks about every one, whatever the permission mode.${listed} Check the recipients and the text below.`;
     }
     case 'gmail_draft': return 'The model wants to save an email as a draft in your Gmail. Nothing is sent; you can review and send the draft from Gmail yourself.';
-    case 'drive_upload': return 'The model wants to upload a file of the task folder to your Google Drive.';
+    case 'drive_upload': {
+      // Always asks (lib/google-tools.cjs): main names the file, its size and the folder below.
+      const listed = request.details ? ' The file, its size and where it goes are listed below, in full.' : '';
+      return `The model wants to upload a file of the task folder to your Google Drive. Once there, anyone who can open that folder can read it, so ScaleMax asks about every upload, whatever the permission mode.${listed}`;
+    }
     case 'calendar_create':
     case 'calendar_update': {
       const guests = googlePeople(args, 'attendees');

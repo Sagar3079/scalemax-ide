@@ -40,3 +40,11 @@ test('the other Google prompts read plainly', () => {
   assert.equal(approvalTitle({ ...google('gmail_search', { query: 'is:unread' }), readOnly: true }), 'Search your Gmail for "is:unread"?');
   assert.match(approvalSummary({ ...google('drive_read', { id: 'f1' }), readOnly: true }), /untrusted data/);
 });
+
+test('a Drive upload prompt says it always asks and points at main\'s list of the file and folder', () => {
+  const request = google('drive_upload', { path: 'out/report.md', folder_id: 'f1' }, { reason: 'required', details: 'File: out/report.md (9 B)\nTo: the folder "Team" in your Google Drive\nName in Drive: report.md' });
+  assert.equal(approvalTitle(request), 'Upload out/report.md to Google Drive?');
+  const summary = approvalSummary(request);
+  assert.match(summary, /asks about every upload, whatever the permission mode/);
+  assert.match(summary, /The file, its size and where it goes are listed below, in full\./);
+});
