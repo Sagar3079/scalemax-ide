@@ -192,3 +192,87 @@ test('round 3 / 2, round 4 / B: a Git worktree folder is told apart by its top-l
   assert.match(common.taskTag('task-a'), /^[0-9a-f]{12}$/);
   assert.equal(common.taskTag(''), 'none');
 });
+
+// ---- final review F4 C2: private data inside a task folder ---------------------------------------
+
+// A real folder, seen through a disk that tells case apart (`blind` false) or does not.
+function privateDisk(t, blind) {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-vm-private-')));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const home = path.join(base, 'home');
+  const appData = path.join(home, '.config', 'ScaleMax IDE');
+  const put = (relative, text = 'x') => { fs.mkdirSync(path.dirname(path.join(home, relative)), { recursive: true }); fs.writeFileSync(path.join(home, relative), text); };
+  const named = (file) => {
+    const names = fs.readdirSync(path.dirname(file));
+    const name = path.basename(file);
+    const match = blind ? names.find((item) => item.toLowerCase() === name.toLowerCase()) : names.find((item) => item === name);
+    if (!match) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return path.join(path.dirname(file), match);
+  };
+  const io = { realpathSync: (file) => fs.realpathSync(file), lstatSync: (file) => fs.lstatSync(named(file)) };
+  return { fs, path, base, home, appData, put, io };
+}
+
+test('F4 C2: the private places inside a task folder are listed for the guest; none is left out', (t) => {
+  const { fs, path, home, appData, put, io } = privateDisk(t, false);
+  put('.ssh/id_ed25519');
+  put('.aws/credentials');
+  put('.bash_history');
+  put('.config/ScaleMax IDE/secrets.key');
+  put('.mozilla/firefox/cookies.sqlite');
+  put('code/app/README');
+  const at = (root) => common.privateInside(root, { home, appData, platform: 'linux', io });
+  // The home folder as the task folder: every private place there, and ScaleMax's own data.
+  assert.deepEqual(at(home), { paths: ['.aws', '.bash_history', '.config/ScaleMax IDE', '.mozilla', '.ssh'], reason: '' });
+  // A project folder holds none of them.
+  assert.deepEqual(at(path.join(home, 'code', 'app')), { paths: [], reason: '' });
+  // A folder above the home folder: the same places, under it.
+  assert.ok(at(path.dirname(home)).paths.includes('home/.ssh'));
+  // A folder inside one of them never uses the machine.
+  assert.match(at(path.join(home, '.ssh')).reason, /inside ~\/\.ssh/);
+  assert.match(at(path.join(appData)).reason, /inside ScaleMax's own data folder/);
+  // A private place that is a link to somewhere else in the folder: the real place is masked.
+  fs.mkdirSync(path.join(home, 'Dropbox', 'keys'), { recursive: true });
+  fs.rmSync(path.join(home, '.aws'), { recursive: true });
+  fs.symlinkSync('Dropbox/keys', path.join(home, '.aws'));
+  assert.ok(at(home).paths.includes('Dropbox/keys'));
+  assert.ok(!at(home).paths.includes('.aws'));
+  // Only what is there: a missing one is not listed.
+  assert.ok(!at(home).paths.includes('.gnupg'));
+  // Never one inside another (the outer mask covers it).
+  assert.ok(at(home).paths.every((item, _, list) => !list.some((other) => other !== item && item.startsWith(`${other}/`))));
+});
+
+test('F4 C2: a folder whose private places cannot be masked for sure does not use the machine', (t) => {
+  const blind = privateDisk(t, true);
+  blind.put('.ssh/id_ed25519');
+  // A disk that ignores case (macOS, Windows): .SSH would reach the same files around a mask.
+  assert.match(common.privateInside(blind.home, { home: blind.home, appData: blind.appData, platform: 'linux', io: blind.io }).reason, /does not tell upper from lower case/);
+  // ...but a folder without private data still uses it there.
+  blind.put('code/app/README');
+  assert.deepEqual(common.privateInside(blind.path.join(blind.home, 'code', 'app'), { home: blind.home, appData: blind.appData, platform: 'linux', io: blind.io }), { paths: [], reason: '' });
+  // A name the guest cannot be given.
+  const odd = privateDisk(t, false);
+  odd.put('real\\name/x');
+  odd.fs.symlinkSync('real\\name', odd.path.join(odd.home, '.ssh'));
+  assert.match(common.privateInside(odd.home, { home: odd.home, appData: odd.appData, platform: 'linux', io: odd.io }).reason, /cannot be given/);
+  // Windows: ScaleMax's data in the user profile (the same check, with Windows paths).
+  const io = { realpathSync: (file) => { if (file === 'C:\\Users\\me\\AppData\\Roaming\\ScaleMax IDE') return file; throw new Error('ENOENT'); }, lstatSync: () => ({ ino: 1, dev: 1 }) };
+  assert.match(common.privateInside('C:\\Users\\me', { home: 'C:\\Users\\me', appData: 'C:\\Users\\me\\AppData\\Roaming\\ScaleMax IDE', platform: 'win32', io }).reason, /upper from lower case/);
+  // The guest gets only names it can take.
+  assert.equal(common.privatePath('.ssh'), '.ssh');
+  for (const bad of ['', '/abs', 'a/../b', 'a//b', 'x\\y', 'a\nb', '.', '..']) assert.equal(common.privatePath(bad), null, bad);
+});
+
+test('F4 C2: the host sandbox and the machine share one list of private places', () => {
+  const sandbox = require('../lib/sandbox.cjs');
+  const shared = require('../lib/private-paths.cjs');
+  assert.equal(sandbox.HOME_SECRETS, shared.HOME_SECRETS);
+  assert.equal(sandbox.LINUX_HOME_SECRETS, shared.LINUX_HOME_SECRETS);
+  assert.equal(shared.homeSecrets('darwin'), shared.HOME_SECRETS);
+  assert.equal(shared.homeSecrets('linux'), shared.LINUX_HOME_SECRETS);
+  for (const relative of ['.ssh', '.aws', '.claude', '.bash_history']) assert.ok(shared.homeSecrets('win32').includes(relative));
+});

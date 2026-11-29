@@ -5,7 +5,9 @@
 // check that the host's ~/.ssh, home folder, SSH agent and environment are not visible inside,
 // that .git folders and files (also a submodule's and a worktree's) and hook settings are
 // read-only there and cannot be made where they are missing (leaving nothing behind), that tasks
-// have their own home and /tmp, that "network off" also means no name lookups, then stop and
+// have their own home and /tmp, that private data in a task folder (keys, ScaleMax's own data) is
+// hidden there or the folder is not run in the machine, that "network off" also means no name
+// lookups, then stop and
 // remove everything.
 //
 //   node build/probe-vm.cjs --yes          (downloads about 650 MB; 400 MB on Windows)
@@ -92,12 +94,23 @@ async function main() {
   fs.mkdirSync(plain, { recursive: true });
   const halfway = path.join(base, 'settings task');
   fs.mkdirSync(path.join(halfway, '.scalemax'), { recursive: true });
+  // Final review F4 C2: a task folder that holds private data (a home folder of its own, with a
+  // key and an app data folder), checked as if it were this computer's home.
+  const privateTask = path.join(base, 'private task');
+  fs.mkdirSync(path.join(privateTask, '.ssh'), { recursive: true });
+  fs.writeFileSync(path.join(privateTask, '.ssh', 'id_probe'), 'private-key-of-the-probe\n');
+  fs.mkdirSync(path.join(privateTask, 'data', 'ScaleMax IDE'), { recursive: true });
+  fs.writeFileSync(path.join(privateTask, 'data', 'ScaleMax IDE', 'secrets.key'), 'secrets-key-of-the-probe\n');
+  const { privateInside } = require('../lib/vm/common.cjs');
   console.log(`Profile: ${userData}`);
   console.log(`Task folder: ${task}`);
   let stage = '';
   const vm = createVm({
     driver: hostDriver({ userData }),
     scan: (root) => scanGitAsync(root, { budgetMs: 4000 }),
+    privateData: (root) => privateInside(root, root === privateTask
+      ? { home: privateTask, appData: path.join(privateTask, 'data', 'ScaleMax IDE') }
+      : { home: os.homedir(), appData: userData }),
     onChange: (status) => {
       const phase = status.progress?.phase || status.state;
       if (phase !== stage) {
@@ -177,6 +190,16 @@ async function main() {
     await check('a nested .git file naming a folder outside refuses the command there, naming the file; the folder stays in the machine', async () => {
       const result = await vm.exec({ cwd: outsideLink, command: 'touch ran', timeoutMs: 120_000 });
       return { ok: result.exitCode === 125 && /remove x\/\.git/.test(result.stderr) && !fs.existsSync(path.join(outsideLink, 'ran')), detail: `${result.exitCode} ${result.stderr}` };
+    });
+    await check('private data in a task folder is hidden from its commands, and cannot be moved out from under its cover (or the folder is not run in the machine)', async () => {
+      const where = vm.route(privateTask);
+      if (where.host) {
+        const error = await vm.exec({ cwd: privateTask, command: 'touch ran-in-the-vm', timeoutMs: 60_000 }).then(() => null, (failure) => failure);
+        return { ok: error?.code === 'VM_PRIVATE' && !fs.existsSync(path.join(privateTask, 'ran-in-the-vm')), detail: `not run in the machine: ${where.detail}` };
+      }
+      const result = await vm.exec({ cwd: privateTask, command: 'cat .ssh/id_probe "data/ScaleMax IDE/secrets.key" 2>&1; ls -a .ssh "data/ScaleMax IDE" 2>&1; mv data moved 2>&1; echo mv=$?; mv .ssh moved-ssh 2>&1; echo mvssh=$?; true', timeoutMs: 120_000 });
+      const kept = fs.existsSync(path.join(privateTask, 'data', 'ScaleMax IDE', 'secrets.key')) && fs.existsSync(path.join(privateTask, '.ssh', 'id_probe'));
+      return { ok: !/of-the-probe|id_probe|secrets\.key/.test(result.stdout) && !/mv=0|mvssh=0/.test(result.stdout) && kept, detail: result.stdout };
     });
     await check('a Git worktree folder is not run in the machine (it would be refused there)', async () => {
       const error = await vm.exec({ cwd: worktree, command: 'touch ran-in-the-vm', timeoutMs: 60_000 }).then(() => null, (failure) => failure);

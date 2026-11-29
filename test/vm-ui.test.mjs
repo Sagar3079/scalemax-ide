@@ -91,3 +91,14 @@ test('round 3 / 3: the Preferences description is per platform, and true there',
   const paragraph = /<p id="vm-enabled-desc"[^>]*>([^<]*)<\/p>/.exec(html)[1];
   assert.equal(paragraph.replace(/&quot;/g, '"'), unknown, 'the page starts with the text true on every platform');
 });
+
+test('F4 C2: Preferences says what happens to private data in a task folder, on every platform', () => {
+  for (const driver of ['', 'lima', 'wsl']) {
+    const text = descriptionText(driver);
+    assert.doesNotMatch(text, /not your home folder, your keys/, `${driver}: no longer claimed outright`);
+    assert.match(text, /private data/, driver);
+    assert.match(text, /ScaleMax's own data/, driver);
+  }
+  assert.match(descriptionText('lima'), /those places are hidden from the command, or, where the machine cannot be sure to hide them/);
+  assert.match(descriptionText('wsl'), /asks before each command instead/);
+});

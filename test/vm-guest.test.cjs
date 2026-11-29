@@ -63,7 +63,7 @@ test('item 2: each command has its own mount, PID and IPC namespace where only i
   }
   assert.match(RUNNER, /for d in \/home \/root \/run\/user \/run\/dbus; do/, 'other homes (the Lima user\'s start files) and buses are hidden');
   assert.match(RUNNER, /case "\$1" in \/mnt\/scalemax\/\*\/\*\|\*\.\.\*\) say/, 'only a top-level task folder');
-  assert.match(RUNNER, /\[ \$# -ge 5 \] && \[ \$# -le 69 \]/, 'the folder, command, mode, network, task tag and at most 64 submodule paths');
+  assert.match(RUNNER, /\[ \$# -ge 5 \] && \[ \$# -le 133 \]/, 'the folder, command, mode, network, task tag, at most 64 private paths and at most 64 submodule paths');
   assert.match(RUNNER, /\[\[ "\$5" =~ \^\(\[0-9a-f\]\{12\}\|none\)\$ \]\]/);
 });
 
@@ -134,7 +134,7 @@ test('B: placeholders where the top .git or the settings do not exist: empty rea
 
 test('B: the search, the binds, the placeholders and the check all happen before the privilege drop', () => {
   for (const text of [RUNNER, WSL_RUNNER]) {
-    const guard = text.indexOf('\ngit_guard "$@"\nsettings_guard\nverify_ro\n');
+    const guard = text.indexOf('\nprivate_guard ${priv[@]+"${priv[@]}"}\ngit_guard ${subs[@]+"${subs[@]}"}\nsettings_guard\nverify_ro\nverify_private\n');
     assert.ok(guard > text.indexOf('mount --move -- "$own" "$share"'), 'after the task folder is in place');
     assert.ok(guard > text.indexOf('mount --bind -- "$tmp" /tmp'), 'after the task\'s own folders');
     assert.ok(guard < text.indexOf('run=(setpriv'), 'before the identity is dropped');
@@ -256,7 +256,7 @@ test('round 3 / 1: the submodule paths the host passes get placeholders, after t
   assert.match(source, /The residual limit, as in\n\/\/\s+the Linux sandbox: renaming a parent folder of a submodule that is set up is not blocked/, 'the residual limit is stated');
   // The wrapper hands its extra arguments (the paths) to the inner part, and on to git_guard.
   assert.match(RUNNER, /--inner "\$1" "\$2" "\$3" on "\$\{@:5\}"/);
-  assert.match(RUNNER, /share=\$1 c=\$2 m=\$3 net=\$4 tag=\$5\n# What is left: the submodule paths, for git_guard\.\nshift 5/);
+  assert.match(RUNNER, /share=\$1 c=\$2 m=\$3 net=\$4 tag=\$5\n# What is left: the private paths \(each after a \/\), for private_guard, and the submodule paths,\n# for git_guard\.\nshift 5\npriv=\(\) subs=\(\)\nfor a in "\$@"; do case "\$a" in \/\*\) priv\+=\("\$\{a#\/\}"\) ;; \*\) subs\+=\("\$a"\) ;; esac; done\n/);
 });
 
 test('round 3 / 1 (run): an uninitialised submodule gets a read-only .git, a missing one a read-only folder; set-up ones are bound', { skip: runnable }, (t) => {
@@ -504,5 +504,87 @@ test('the wrapper and the set-up parse as bash', { skip: !fs.existsSync('/bin/ba
     const result = spawnSync('/bin/bash', ['-n', file], { encoding: 'utf8' });
     assert.equal(result.status, 0, `${name}: ${result.stderr}`);
   }
-  assert.ok(lines(RUNNER).includes('git_guard "$@"'));
+  assert.ok(lines(RUNNER).includes('git_guard ${subs[@]+"${subs[@]}"}'));
+});
+
+// ---- final review F4 C2: the host's private data inside a task folder ---------------------------
+
+test('F4 C2: private places are masked before the .git search, verified, and before the identity is dropped', () => {
+  for (const text of [RUNNER, WSL_RUNNER]) {
+    assert.ok(text.includes(guest.PRIVATE_GUARD));
+    const masks = text.indexOf('\nprivate_guard ');
+    assert.ok(masks > text.indexOf('mount --move -- "$own" "$share"'), 'after the task folder is in place');
+    assert.ok(masks < text.indexOf('\ngit_guard '), 'before the .git search, which then never looks inside them');
+    assert.ok(text.indexOf('\nverify_private\n') > text.indexOf('\nverify_ro\n'), 'checked as seen from inside');
+    assert.ok(text.indexOf('\nverify_private\n') < text.indexOf('run=(setpriv'), 'before the identity is dropped');
+  }
+  // Each one is a mount of an empty read-only folder or file; every folder on the way is held in place.
+  assert.match(guest.PRIVATE_GUARD, /ro_onto "\$work\/empty\.d" "\$p"/);
+  assert.match(guest.PRIVATE_GUARD, /ro_onto "\$work\/empty\.f" "\$p"/);
+  assert.match(guest.PRIVATE_GUARD, /pin_onto "\$d" \|\| refuse/);
+  assert.match(guest.MOUNT_HELPERS, /mount -c --rbind \/proc\/self\/fd\/3 \/proc\/self\/fd\/3/);
+  // The host hands them on after a /, apart from the submodule paths; none is ever left out.
+  const share = guestMount('/home/me');
+  assert.deepEqual(runArgs({ share, command: 'ls', privatePaths: ['.ssh', '.config/ScaleMax IDE'], submodules: ['vendor/lib'] }).slice(6),
+    ['/.ssh', '/.config/ScaleMax IDE', 'vendor/lib']);
+  assert.throws(() => runArgs({ share, command: 'ls', privatePaths: ['../x'] }), { code: 'VM_PRIVATE' });
+  assert.throws(() => runArgs({ share, command: 'ls', privatePaths: Array.from({ length: 65 }, (_, i) => `p${i}`) }), { code: 'VM_PRIVATE' });
+});
+
+function privateRun(t, setup, paths) {
+  const share = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-priv-')));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-priv-work-'));
+  t.after(() => { fs.rmSync(share, { recursive: true, force: true }); fs.rmSync(work, { recursive: true, force: true }); });
+  setup(share);
+  const script = `set -u
+share=${JSON.stringify(share)} work=${JSON.stringify(work)}
+refuse() { echo "REFUSE $1"; exit 125; }
+ro_onto() { echo "EMPTY \${1##*/} \${2#"$share"/}"; }
+pin_onto() { echo "PIN \${1#"$share"/}"; }
+pinned() { echo "PINNED \${1#"$share"/}"; }
+ro_mounted() { echo "CHECK $2 \${1#"$share"/}"; }
+find() { :; }
+${shims}${guest.PRIVATE_GUARD}
+private_guard ${paths.map((x) => JSON.stringify(x)).join(' ')}
+verify_private
+echo DONE`;
+  const result = spawnSync('/bin/bash', ['-c', script], { encoding: 'utf8' });
+  return { out: `${result.stdout}${result.stderr}`.trim().split('\n'), code: result.status };
+}
+
+test('F4 C2 (run): each private place gets an empty read-only cover, every folder on the way is held, then all are checked', { skip: runnable }, (t) => {
+  const made = (share, relative, file = false) => {
+    fs.mkdirSync(path.join(share, file ? path.dirname(relative) : relative), { recursive: true });
+    // Empty: the stand-in covers mount nothing, and the check looks for an empty cover.
+    if (file) fs.writeFileSync(path.join(share, relative), '');
+  };
+  const { out, code } = privateRun(t, (share) => {
+    made(share, '.ssh');
+    made(share, 'Library/Application Support/ScaleMax IDE');
+    made(share, 'Library/Keychains');
+    made(share, '.netrc', true);
+  }, ['.ssh', 'Library/Application Support/ScaleMax IDE', 'Library/Keychains', '.netrc']);
+  assert.equal(code, 0, out.join('\n'));
+  assert.equal(out.at(-1), 'DONE');
+  assert.ok(out.includes('EMPTY empty.d .ssh') && out.includes('EMPTY empty.d Library/Keychains') && out.includes('EMPTY empty.f .netrc'));
+  assert.ok(out.indexOf('PIN Library') < out.indexOf('PIN Library/Application Support'), 'from the top down');
+  assert.ok(out.indexOf('PIN Library/Application Support') < out.indexOf('EMPTY empty.d Library/Application Support/ScaleMax IDE'), 'held before it is covered');
+  assert.equal(out.filter((line) => line === 'PIN Library').length, 1, 'once');
+  for (const item of ['.ssh', 'Library/Application Support/ScaleMax IDE', 'Library/Keychains', '.netrc']) assert.ok(out.includes(`CHECK M ${item}`), item);
+  for (const item of ['Library', 'Library/Application Support']) assert.ok(out.includes(`PINNED ${item}`), item);
+  assert.ok(out.findIndex((line) => line.startsWith('CHECK') || line.startsWith('PINNED')) > out.findLastIndex((line) => line.startsWith('EMPTY')), 'checked after every cover');
+});
+
+test('F4 C2 (run): a private place moved, linked, hard-linked or reached through a link refuses the command', { skip: runnable }, (t) => {
+  const refused = (setup, paths) => {
+    const result = privateRun(t, setup, paths);
+    assert.equal(result.code, 125, result.out.join('\n'));
+    assert.ok(!result.out.includes('DONE'));
+    return result.out.find((line) => line.startsWith('REFUSE')) || '';
+  };
+  assert.match(refused(() => {}, ['.ssh']), /\.ssh is not where this computer found it/);
+  assert.match(refused((share) => { fs.mkdirSync(path.join(share, 'keys')); fs.symlinkSync('keys', path.join(share, '.ssh')); }, ['.ssh']), /reached through a link/);
+  assert.match(refused((share) => { fs.mkdirSync(path.join(share, 'real', 'Keychains'), { recursive: true }); fs.symlinkSync('real', path.join(share, 'Library')); }, ['Library/Keychains']), /reached through a link/);
+  assert.match(refused((share) => { fs.writeFileSync(path.join(share, '.netrc'), 'x'); fs.linkSync(path.join(share, '.netrc'), path.join(share, 'copy')); }, ['.netrc']), /other names/);
+  assert.match(refused(() => {}, ['../outside']), /is not a private path/);
 });
