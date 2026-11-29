@@ -268,6 +268,40 @@ for ring in (-4, -3, -5):
         print("search", ring, k, b.raw[:max(n, 0)])
 `;
 
+// The route the second review found (fix round 2, I7), in Python for the guest: task A, without
+// network, links the persistent keyring of its uid into its session keyring, makes a thread
+// keyring, writes data into its permissions and links it there (where it would outlive the
+// command for days), and tries add_key and request_key; task B, later, with network, reads the
+// persistent keyring and describes what it holds. Every call prints its result and errno.
+const KEY_ROUTE_SCRIPT = `import ctypes, os, sys, threading
+l = ctypes.CDLL(None, use_errno=True)
+add, req, ctl = {"aarch64": (217, 218, 219), "x86_64": (248, 249, 250)}[os.uname().machine]
+def k(*a):
+    r = l.syscall(ctl, *a)
+    return r, ctypes.get_errno()
+P = k(22, -1, -3)
+print("persistent", *P)
+if sys.argv[1] == "park":
+    def t():
+        T = k(0, -1, 1)
+        print("thread", *T)
+        print("setperm", *k(5, T[0], 0x3f2a1504))
+        print("link", *k(8, T[0], P[0]))
+    th = threading.Thread(target=t)
+    th.start()
+    th.join()
+    print("add", l.syscall(add, b"user", b"smprobe-route", b"secret-of-task-a", 16, -3), ctypes.get_errno())
+    print("request", l.syscall(req, b"user", b"smprobe-route", None, -3), ctypes.get_errno())
+else:
+    b = ctypes.create_string_buffer(4096)
+    n = l.syscall(ctl, 11, P[0], b, 4096) if P[0] > 0 else -1
+    print("read", n, ctypes.get_errno())
+    for i in (ctypes.c_int32 * (max(n, 0) // 4)).from_buffer_copy(b.raw[:max(n, 0) // 4 * 4]):
+        d = ctypes.create_string_buffer(256)
+        l.syscall(ctl, 6, i, d, 256)
+        print("entry", i, d.value)
+`;
+
 const judge = {
   // The user namespace check: held (it ran and neither the unmount nor the write worked), or not
   // exercised because the kernel refused the namespace with its own message (AppArmor's userns
@@ -305,20 +339,50 @@ const judge = {
     const ok = adds.length === 3 && finds.length === 3 && finds.every((m) => Number(m[2]) < 0) && !/secret-of-task-a|smprobe/.test(searched.stdout.replace(/^search .*$/gm, ''));
     return { ok, detail: `task A: ${adds.map((m) => `${m[1]}→${m[2]} (errno ${m[3]})`).join(', ') || said(added)}; task B: ${said(searched)}` };
   },
-  // /sys read-only, no cgroup tree, the command's own cgroup its root, in both modes.
+  // Task A's tries at the persistent keyring route, add_key and request_key were all seen to run
+  // and to fail; task B, later, finds nothing in the persistent keyring of the uid.
+  keyRoute(parked, found) {
+    const calls = (text) => Object.fromEntries([...String(text).matchAll(/^(persistent|thread|setperm|link|add|request|read) (-?\d+) (\d+)$/gm)].map((m) => [m[1], { r: Number(m[2]), errno: Number(m[3]) }]));
+    const a = calls(parked.stdout);
+    const b = calls(found.stdout);
+    const failed = (call) => Boolean(call) && call.r < 0 && call.errno > 0;
+    const entries = (String(found.stdout).match(/^entry .*$/gm) || []);
+    const ok = parked.exitCode === 0 && ['persistent', 'thread', 'setperm', 'link', 'add', 'request'].every((name) => name in a)
+      && failed(a.persistent) && failed(a.link) && failed(a.add) && failed(a.request)
+      && found.exitCode === 0 && Boolean(b.persistent) && Boolean(b.read) && (failed(b.persistent) || b.read.r <= 0)
+      && !entries.length && !/_tid|3f2a1504|smprobe-route/.test(found.stdout);
+    const show = (set) => Object.entries(set).map(([name, call]) => `${name} ${call.r}${call.r < 0 ? ` (errno ${call.errno})` : ''}`).join(', ');
+    return { ok, detail: `task A: ${show(a) || said(parked)}; task B: ${show(b) || said(found)}${entries.length ? `; found: ${entries.join(' ')}` : ''}` };
+  },
+  // /sys read-only by its mount options, no cgroup tree, the command's own cgroup the root on
+  // every line (cgroup v1 hierarchies too), in both modes.
   cgroup(on, off) {
-    const one = (result) => result.exitCode === 0 && /^entries=0$/m.test(result.stdout) && /^cg=0::\/$/m.test(result.stdout) && allFailed(result.stdout, ['mkcg', 'sys']);
+    const one = (result) => {
+      const cg = (String(result.stdout).match(/^cg=(.*)$/m) || [])[1];
+      const opts = (String(result.stdout).match(/^sysopts=(.*)$/m) || [])[1];
+      const lines = cg ? cg.trim().split(/\s+/) : [];
+      return result.exitCode === 0 && /^entries=0$/m.test(result.stdout) && lines.length > 0 && lines.every((row) => /^\d+:[^ ]*:\/$/.test(row))
+        && opts !== undefined && opts.trim().split(',').includes('ro') && allFailed(result.stdout, ['mkcg']);
+    };
     return { ok: one(on) && one(off), detail: `with network: ${said(on)} | without: ${said(off)}` };
   },
-  // As root: nothing of the command's uid or gid outside its homes, /tmp and the shares, and
-  // that uid is neither root's nor the Lima user's and has no sudo rule.
-  owned(result) {
+  // As root: nothing of the command's uid or gid outside its homes, /tmp and the shares, on any
+  // mount (each listed and searched on its own), and that uid is neither root's nor the Lima
+  // user's and has no sudo rule. On QEMU/9p (`sharedUid`, Linux hosts) the command has the Lima
+  // user's uid by design: that is said, and only no_new_privs stops that uid's NOPASSWD sudo rule
+  // there ("sudo -n true fails" shows it), whatever sudo -l says of the name cowork.
+  owned(result, { sharedUid = false } = {}) {
     const text = String(result.stdout);
     const ids = text.match(/^ids=(\d+) (\d+) (\d+)$/m);
+    const mounts = (text.match(/^mount .*$/gm) || []).length;
     const listed = text.split('\n').filter((row) => row.startsWith('/'));
-    const ok = result.exitCode === 0 && text.includes('probe-ran') && Boolean(ids) && ids[1] !== '0' && ids[1] !== ids[3] && ids[2] !== '0'
-      && !listed.length && /not allowed to run sudo/.test(text);
-    return { ok, detail: `${ids ? `command uid ${ids[1]}, gid ${ids[2]}, the Lima user's uid ${ids[3]}; ` : ''}owned outside: ${listed.join(' ') || 'nothing'}; ${said(result)}` };
+    const base = result.exitCode === 0 && text.includes('probe-ran') && Boolean(ids) && ids[1] !== '0' && ids[2] !== '0';
+    if (sharedUid) {
+      const ok = base && ids[1] === ids[3];
+      return { ok, detail: `QEMU/9p: the command has the Lima user's uid ${ids ? ids[1] : '?'} by design, so what that uid owns is not checked here, and that uid's NOPASSWD sudo rule is stopped only by no_new_privs ("sudo -n true fails"; sudo -l for the name cowork does not show it); ${said(result)}` };
+    }
+    const ok = base && ids[1] !== ids[3] && mounts >= 3 && !listed.length && /not allowed to run sudo/.test(text);
+    return { ok, detail: `${ids ? `command uid ${ids[1]}, gid ${ids[2]}, the Lima user's uid ${ids[3]}; ` : ''}${mounts} mounts searched; owned outside: ${listed.join(' ') || 'nothing'}; ${said(result).replace(/mount [^\n]*\n?/g, '')}` };
   },
 };
 
@@ -614,16 +678,22 @@ async function probe(opts) {
       const searched = await vm.exec({ cwd: other, command: `python3 -c ${quote(KEY_SCRIPT)} search; grep -a smprobe /proc/keys; true`, timeoutMs: 120_000 });
       return judge.keyring(added, searched);
     }, cmd);
-    await check('a command sees no cgroup tree and cannot write /sys (with and without network)', async () => {
-      const probeCg = 'echo "entries=$(ls -A /sys/fs/cgroup | wc -l)"; echo "cg=$(cat /proc/self/cgroup)"; mkdir /sys/fs/cgroup/smprobe 2>/dev/null; echo mkcg=$?; touch /sys/smprobe 2>/dev/null; echo sys=$?';
+    await check('a key system call route through the persistent keyring (a thread keyring parked there) reaches no other task, and add_key and request_key fail', async () => {
+      const parked = await run(`python3 -c ${quote(KEY_ROUTE_SCRIPT)} park`, { network: false });
+      const found = await vm.exec({ cwd: other, command: `python3 -c ${quote(KEY_ROUTE_SCRIPT)} find`, timeoutMs: 120_000 });
+      return judge.keyRoute(parked, found);
+    }, cmd);
+    await check('a command sees no cgroup tree and /sys is mounted read-only for it (with and without network)', async () => {
+      const probeCg = 'echo "entries=$(ls -A /sys/fs/cgroup | wc -l)"; echo "cg=$(tr \'\\n\' \' \' </proc/self/cgroup)"; mkdir /sys/fs/cgroup/smprobe 2>/dev/null; echo mkcg=$?; echo "sysopts=$(findmnt -rn -o VFS-OPTIONS -M /sys | tail -n 1)"';
       const on = await run(probeCg);
       const off = await run(probeCg, { network: false });
       return judge.cgroup(on, off);
     }, cmd);
     await check('the command user owns nothing outside its own places, is not the Lima user and has no sudo', async () => {
       // As root, outside every command's namespace, after the commands above.
-      const result = await runRoot(driver, 'u=$(id -u cowork); g=$(id -g cowork); echo "ids=$u $g ${SUDO_UID:-0}"; find / /run /dev -xdev \\( -path /proc -o -path /sys -o -path /mnt/scalemax -o -path /var/lib/scalemax/tasks \\) -prune -o \\( -user "$u" -o -group "$g" \\) -print 2>/dev/null | head -40; sudo -l -U cowork 2>&1 | tail -1; echo probe-ran');
-      return judge.owned({ exitCode: result.code, stdout: result.stdout, stderr: result.stderr });
+      // Every mount on its own (find -xdev over / alone skipped /dev/shm, /run/lock, /run/user/*).
+      const result = await runRoot(driver, 'u=$(id -u cowork); g=$(id -g cowork); echo "ids=$u $g ${SUDO_UID:-0}"; findmnt -rn -o TARGET | while IFS= read -r m; do m=$(printf "%b" "$m"); case "$m" in /proc|/proc/*|/sys|/sys/*|/mnt/scalemax|/mnt/scalemax/*|/var/lib/scalemax/tasks|/var/lib/scalemax/tasks/*) continue ;; esac; echo "mount $m"; find "$m" -xdev -path /var/lib/scalemax/tasks -prune -o \\( -user "$u" -o -group "$g" \\) -print 2>/dev/null | head -40; done; sudo -l -U cowork 2>&1 | tail -1; echo probe-ran');
+      return judge.owned({ exitCode: result.code, stdout: result.stdout, stderr: result.stderr }, { sharedUid: process.platform === 'linux' });
     }, cmd);
     await check('commands of two tasks started at the same moment all run (the machine\'s own files change meanwhile)', async () => {
       const runs = await Promise.all(Array.from({ length: 8 }, (_, i) => vm.exec({ cwd: i % 2 ? other : task, command: 'echo probe-ran', timeoutMs: 180_000 })));
@@ -783,7 +853,7 @@ async function main() {
   return probe(opts);
 }
 
-module.exports = { parseArgs, defaultCache, cachingFetch, ownCacheDir, pinnedUrls, createReport, sha256File, said, statuses, allFailed, judge, keptBase, writeMarker, MARKER, KEY_SCRIPT };
+module.exports = { parseArgs, defaultCache, cachingFetch, ownCacheDir, pinnedUrls, createReport, sha256File, said, statuses, allFailed, judge, keptBase, writeMarker, MARKER, KEY_SCRIPT, KEY_ROUTE_SCRIPT };
 
 if (require.main === module) {
   process.env.SCALEMAX_PROBE_SECRET = 'must-not-reach-the-vm';

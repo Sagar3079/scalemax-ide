@@ -105,6 +105,29 @@ test('the probe options', () => {
 const refused = { exitCode: 125, stdout: '', stderr: '[ScaleMax: the task folder belongs to root]' };
 const out = (stdout, exitCode = 0) => ({ exitCode, stdout, stderr: '' });
 
+test('probe judges: the persistent keyring route (fix round 2, I7), on outputs recorded on the real Mac', () => {
+  const { judge } = probe;
+  // Before the fix (6b95232): task A parked a thread keyring in the persistent keyring, task B read it.
+  const openA = out('persistent 734604862 0\nthread 582082697 0\nsetperm 0 0\nlink 0 0\nadd -1 122\nrequest -1 126\n');
+  const openB = out("persistent 734604862 0\nread 4 0\nentry 582082697 b'keyring;499;499;3f2a1504;_tid'\n");
+  assert.equal(judge.keyRoute(openA, openB).ok, false);
+  // After: every call refused (ENOSYS), nothing found.
+  const shutA = out('persistent -1 38\nthread -1 38\nsetperm -1 38\nlink -1 38\nadd -1 38\nrequest -1 38\n');
+  const shutB = out('persistent -1 38\nread -1 0\n');
+  const verdict = judge.keyRoute(shutA, shutB);
+  assert.equal(verdict.ok, true, verdict.detail);
+  assert.match(verdict.detail, /persistent -1 \(errno 38\)/);
+  // Task A's tries must be seen: a command that did not run, or printed nothing, fails.
+  assert.equal(judge.keyRoute(out(''), shutB).ok, false);
+  assert.equal(judge.keyRoute(out('persistent -1 38\n'), shutB).ok, false);
+  assert.equal(judge.keyRoute(shutA, out('')).ok, false, 'task B must have run');
+  assert.equal(judge.keyRoute(refused, refused).ok, false);
+  // The link refused but the persistent keyring reachable from B with something in it: fails.
+  assert.equal(judge.keyRoute(shutA, out("persistent 5 0\nread 4 0\nentry 7 b'keyring;499;499;3f2a1504;_tid'\n")).ok, false);
+  assert.match(probe.KEY_ROUTE_SCRIPT, /k\(22, -1, -3\)/, 'KEYCTL_GET_PERSISTENT into the session keyring');
+  assert.match(probe.KEY_ROUTE_SCRIPT, /k\(8, T\[0\], P\[0\]\)/, 'the thread keyring linked into it');
+});
+
 test('probe judges: the first run\'s false passes (no command ran) all fail now', () => {
   const { judge, allFailed } = probe;
   assert.equal(allFailed(refused.stdout, ['status']), false, 'sudo, umount, remount: no status printed');
@@ -153,16 +176,29 @@ test('probe judges: loopback, cross-task, keyring, cgroup and ownership', () => 
   assert.equal(judge.keyring(added, out("search -4 -1 b''\nsearch -3 -1 b''\nsearch -5 -1 b''\n")).ok, true);
   assert.equal(judge.keyring(out('add -4 158469243 0\nadd -3 1 0\nadd -5 1 0\n'), out("search -4 158469243 b'secret-of-task-a'\nsearch -3 -1 b''\nsearch -5 -1 b''\n")).ok, false);
   assert.equal(judge.keyring(added, out("search -4 -1 b''\nsearch -3 -1 b''\nsearch -5 -1 b''\n09720c7b I--Q--- 1 perm 3f010000 501 1000 user smprobe: 11\n")).ok, false, 'seen in /proc/keys');
-  // cgroup: both modes.
-  const cg = out('entries=0\ncg=0::/\nmkcg=1\nsys=1\n');
+  // cgroup: both modes; /sys read-only by its mount options (N5: touch failed on a writable
+  // sysfs too), every cgroup line the namespace root (N6: WSL's v1 hierarchies).
+  const cg = out('entries=0\ncg=0::/ \nmkcg=1\nsysopts=ro,nosuid,nodev,noexec,relatime\n');
   assert.equal(judge.cgroup(cg, cg).ok, true);
-  assert.equal(judge.cgroup(out('entries=14\ncg=0::/user.slice/user-501.slice/session-3.scope\nmkcg=0\nsys=1\n'), cg).ok, false, 'the real Mac before the fix');
-  // Ownership (as root).
-  const owned = 'ids=499 499 501\nUser cowork is not allowed to run sudo on lima-cowork.\nprobe-ran\n';
+  assert.equal(judge.cgroup(out('entries=0\ncg=12:cpu,cpuacct:/ 1:name=systemd:/ 0::/ \nmkcg=1\nsysopts=ro,relatime\n'), cg).ok, true, 'cgroup v1 hierarchies');
+  assert.equal(judge.cgroup(out('entries=14\ncg=0::/user.slice/user-501.slice/session-3.scope \nmkcg=0\nsysopts=rw,nosuid\n'), cg).ok, false, 'the real Mac before the fix');
+  assert.equal(judge.cgroup(out('entries=0\ncg=0::/ \nmkcg=1\nsysopts=rw,nosuid,nodev,noexec,relatime\nsys=1\n'), cg).ok, false, 'a writable /sys, though touch failed');
+  assert.equal(judge.cgroup(out('entries=0\ncg=0::/ \nmkcg=1\n'), cg).ok, false, 'no options read');
+  assert.equal(judge.cgroup(out('entries=0\ncg=12:cpu:/x 0::/ \nmkcg=1\nsysopts=ro\n'), cg).ok, false);
+  // Ownership (as root), every mount searched on its own (N5).
+  const mounts = 'mount /\nmount /run\nmount /dev/shm\nmount /run/lock\n';
+  const owned = `ids=499 499 501\n${mounts}User cowork is not allowed to run sudo on lima-cowork.\nprobe-ran\n`;
   assert.equal(judge.owned(out(owned)).ok, true);
-  assert.equal(judge.owned(out('ids=501 1000 501\nUser cowork is not allowed to run sudo on lima-cowork.\nprobe-ran\n')).ok, false, 'the Lima user\'s uid');
-  assert.equal(judge.owned(out('ids=499 499 501\n/run/host-services\nUser cowork is not allowed to run sudo on lima-cowork.\nprobe-ran\n')).ok, false, 'something of its uid outside');
-  assert.equal(judge.owned(out('ids=499 499 501\n(ALL) NOPASSWD: ALL\nprobe-ran\n')).ok, false, 'a sudo rule');
+  assert.equal(judge.owned(out('ids=499 499 501\nUser cowork is not allowed to run sudo on lima-cowork.\nprobe-ran\n')).ok, false, 'no mount was searched');
+  assert.equal(judge.owned(out(`ids=501 1000 501\n${mounts}User cowork is not allowed to run sudo on lima-cowork.\nprobe-ran\n`)).ok, false, 'the Lima user\'s uid');
+  assert.equal(judge.owned(out(`ids=499 499 501\n${mounts}/dev/shm/left-by-a-task\nUser cowork is not allowed to run sudo on lima-cowork.\nprobe-ran\n`)).ok, false, 'something of its uid on another mount');
+  assert.equal(judge.owned(out(`ids=499 499 501\n${mounts}(ALL) NOPASSWD: ALL\nprobe-ran\n`)).ok, false, 'a sudo rule');
+  // N4: on QEMU/9p the shared uid is by design, and the line says what stops its sudo rule.
+  const shared = judge.owned(out(`ids=1000 1000 1000\n${mounts}/home/me.guest\nUser cowork is not allowed to run sudo on lima-cowork.\nprobe-ran\n`), { sharedUid: true });
+  assert.equal(shared.ok, true);
+  assert.match(shared.detail, /NOPASSWD sudo rule is stopped only by no_new_privs/);
+  assert.equal(judge.owned(out(`ids=0 0 1000\n${mounts}probe-ran\n`), { sharedUid: true }).ok, false, 'never root');
+  assert.equal(judge.owned(out(owned), { sharedUid: true }).ok, false, 'on 9p the uid is the Lima user\'s, or something else is wrong');
 });
 
 // ---- review I6 and M9: the probe only touches what it made ---------------------------------------
