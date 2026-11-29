@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { orderedScopes, modeNote, SCOPE_TITLES } from '../src/skills-ui.js';
-import { serverLine, hookLine, contentsSummary } from '../src/plugins-ui.js';
+import { serverLine, hookLine, contentsSummary, focusSelectors, cssString } from '../src/plugins-ui.js';
 import { mergeCommands } from '../src/slash-ui.js';
 
 test('Preferences > Skills: scopes in order, empty project and user scopes kept, mode notes', () => {
@@ -54,4 +54,16 @@ test('the Skills and Plugins cards are in Preferences, built without HTML string
   }
   // Every hook and server is shown in the confirmation: nothing is approved unseen.
   assert.doesNotMatch(fs.readFileSync(new URL('../src/plugins-ui.js', import.meta.url), 'utf8'), /\.slice\(0, 12\)/);
+});
+
+// Final review F3 triage (Task 4): the Plugins panel lost the focus after every switch, Update or
+// Allow. The control is found again by its data attributes, then another of the same plugin.
+test('the Plugins panel gives the focus back to the same control after a redraw, or to its plugin', () => {
+  assert.deepEqual(focusSelectors({ pluginAction: 'toggle', plugin: 'lint' }), ['[data-plugin-action="toggle"][data-plugin="lint"]', '[data-plugin-action][data-plugin="lint"]']);
+  assert.deepEqual(focusSelectors({ marketAction: 'install', market: 'm1', plugin: 'x' }), [
+    '[data-plugin="x"][data-market-action="install"][data-market="m1"]', '[data-plugin-action][data-plugin="x"]', '[data-market-action][data-market="m1"]',
+  ]);
+  // A name with a quote or a bracket stays one CSS string (F3 M8).
+  assert.equal(cssString('a"b]c\\d'), '"a\\"b]c\\\\d"');
+  assert.deepEqual(focusSelectors({}), []);
 });

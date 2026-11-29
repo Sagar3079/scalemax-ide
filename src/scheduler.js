@@ -219,10 +219,24 @@ function updateStatus(app, state) {
 }
 
 // Preferences > Automations: whether main fires automations while no window is open.
+/**
+ * Preferences > Scheduled tasks, under its switch: on macOS ScaleMax stays in the Dock with no
+ * window and runs schedules; on Windows and Linux it quits with its last window (unless replies
+ * still work, main.js window-all-closed), so a schedule waits for the next start (F3 M3).
+ */
+export function scheduledTasksBackgroundText(platform) {
+  if (platform === 'darwin' || !platform) {
+    return 'ScaleMax keeps running in the Dock after you close its window and runs your schedules on time. Off: a schedule that comes due while no window is open waits, and runs once when you open ScaleMax again.';
+  }
+  return 'Your schedules run on time while ScaleMax is open. On Windows and Linux it quits when you close its window, unless replies are still working, so a schedule that comes due then runs once you open ScaleMax again. Off: a schedule never runs while no window is open.';
+}
+
 function renderBackgroundToggle(app) {
   if (typeof document === 'undefined') return;
   document.querySelector('#automations-background-toggle')
     ?.setAttribute('aria-checked', String(app.settings?.automationsInBackground !== false));
+  const desc = document.querySelector('#automations-background-desc');
+  if (desc) desc.textContent = scheduledTasksBackgroundText(globalThis.window?.scalemaxAPI?.getPlatform?.() || '');
 }
 
 export function startScheduler(app) {

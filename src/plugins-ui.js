@@ -22,6 +22,38 @@ function element(tag, className, text) {
 function bridge() {
   return window.scalemaxAPI?.plugins || null;
 }
+
+// ---- Focus kept across a redraw (keyboard users keep their place after a switch or Update) ----
+const FOCUS_KEYS = ['pluginAction', 'plugin', 'marketAction', 'market'];
+/** An attribute value as a CSS string, whatever it holds (a plugin name with a quote or bracket). */
+export function cssString(value) {
+  return `"${String(value).replace(/[\\"]/g, '\\$&').replace(/[\n\r\f]/g, ' ')}"`;
+}
+/**
+ * The selectors to give the focus back after a redraw, best first: the same control, then another
+ * control of the same plugin or marketplace (Allow → Revoke, a removed plugin's neighbour).
+ */
+export function focusSelectors(dataset) {
+  const data = dataset && typeof dataset === 'object' ? dataset : {};
+  const attr = (key) => `[data-${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}=${cssString(data[key])}]`;
+  const present = FOCUS_KEYS.filter((key) => typeof data[key] === 'string' && data[key]);
+  if (!present.length) return [];
+  const list = [present.map(attr).join('')];
+  if (data.plugin) list.push(`[data-plugin-action]${attr('plugin')}`);
+  if (data.market) list.push(`[data-market-action]${attr('market')}`);
+  return [...new Set(list)];
+}
+function restoreFocus(dataset, fallback) {
+  for (const selector of focusSelectors(dataset)) {
+    let node = null;
+    try { node = document.querySelector(selector); } catch { node = null; }
+    if (node) {
+      node.focus?.();
+      return;
+    }
+  }
+  fallback?.focus?.();
+}
 function toast(text) {
   state.app?.showToast?.(text);
 }
@@ -283,11 +315,17 @@ export function bindPluginsUi(app) {
   const api = () => bridge();
   $('#plugins-panel')?.addEventListener('click', (event) => {
     const button = event.target.closest?.('[data-plugin-action]');
-    if (button && api()) void busy(async () => { await onPluginAction(button); await renderPluginsPanel(); });
+    if (button && api()) {
+      const where = { ...button.dataset };
+      void busy(async () => { await onPluginAction(button); await renderPluginsPanel(); restoreFocus(where, $('#plugins-refresh')); });
+    }
   });
   $('#plugins-market')?.addEventListener('click', (event) => {
     const button = event.target.closest?.('[data-market-action]');
-    if (button && api()) void busy(async () => { await onMarketAction(button); await renderPluginsPanel(); });
+    if (button && api()) {
+      const where = { ...button.dataset };
+      void busy(async () => { await onMarketAction(button); await renderPluginsPanel(); restoreFocus(where, $('#plugins-market-url')); });
+    }
   });
   $('#plugins-add-folder')?.addEventListener('click', () => {
     if (!api()) return;
@@ -322,8 +360,9 @@ export function bindPluginsUi(app) {
     });
   });
   $('#plugins-refresh')?.addEventListener('click', () => void busy(() => renderPluginsPanel({ refresh: true })));
-  $('#sidebar-nav')?.addEventListener('click', (event) => {
-    if (event.target.closest?.('[data-view="more"]')) void renderPluginsPanel();
+  // Drawn again whenever Preferences opens (src/app.js switchView), by the sidebar or a shortcut.
+  document.addEventListener('scalemax:view', (event) => {
+    if (event.detail === 'more') void renderPluginsPanel();
   });
   void renderPluginsPanel();
 }

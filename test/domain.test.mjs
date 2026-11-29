@@ -74,12 +74,13 @@ test('the to-do list a reply left is picked up only while something on it is ope
 });
 
 test('modeSummary names the tool families the mode can use', () => {
-  assert.deepEqual([...MODE_TOOLS.working], ['Files', 'Web', 'Clipboard', 'Specs']);
-  assert.deepEqual([...MODE_TOOLS.coding], ['Files', 'Web', 'Specs']);
-  // Coding has no computer tools (lib/modes.cjs), so the clipboard is not offered there; writing a
-  // feature down before building it belongs to both.
-  assert.equal(modeSummary('working'), 'Files · Web · Clipboard · Specs');
-  assert.equal(modeSummary('coding'), 'Files · Web · Specs');
+  // Final review F3 I3: the line said "Files · Web · Clipboard · Specs" while main gave Cowork
+  // skills, Google, the browser and documents. It is made from the families now.
+  assert.deepEqual([...MODE_TOOLS.working], ['Files', 'Web', 'Clipboard', 'Specs', 'Subagents', 'Skills', 'Google', 'Browser', 'Documents']);
+  assert.deepEqual([...MODE_TOOLS.coding], ['Files', 'Web', 'Specs', 'Subagents', 'Skills', 'Browser', 'Documents']);
+  // Coding has no computer tools and no Google (lib/modes.cjs).
+  assert.equal(modeSummary('working'), 'Files · Web · Clipboard · Specs · Subagents · Skills · Google · Browser · Documents');
+  assert.equal(modeSummary('coding'), 'Files · Web · Specs · Subagents · Skills · Browser · Documents');
   assert.equal(modeSummary('nonsense'), modeSummary('working'));
 });
 
@@ -102,7 +103,7 @@ test('modeInfo gives each mode one short line for the pills and the menu', () =>
   // The returned lists are copies: a caller cannot edit the shared labels.
   const info = modeInfo('working');
   info.tools.push('Nope');
-  assert.deepEqual([...MODE_TOOLS.working], ['Files', 'Web', 'Clipboard', 'Specs']);
+  assert.equal(MODE_TOOLS.working.includes('Nope'), false);
 });
 
 test('the product names work as aliases of the mode ids', () => {
@@ -934,4 +935,61 @@ test('search lists an app action by its words, only when one is passed in', () =
   }
   assert.equal(searchItems('bug', []).some((item) => item.kind === 'action'), false);
   assert.equal(searchItems('zzz-nothing-matches', [], { actions: [action] }).length, 0);
+});
+
+// Final review F3 I1 and its triage: a scheduled task's task rewound to empty kept its schedule;
+// rewinding or "New task" also removed a running first run's placeholder.
+test('a rewound scheduled task leaves its schedule; a running placeholder stays, a leftover goes', async () => {
+  const { asUserDraft, withOneDraft, isUserDraft } = await import('../src/domain.mjs');
+  const rewound = asUserDraft({ id: 'a', title: 'Scheduled task · Daily', messages: [], automationId: 'daily', mode: 'working' });
+  assert.deepEqual(rewound, { id: 'a', title: 'New Task', messages: [] });
+  assert.equal(isUserDraft(rewound), true);
+  const other = { id: 'b', messages: [] };
+  const running = { id: 'c', messages: [], automationId: 'weekly', placeholder: true };
+  const leftover = { id: 'd', messages: [], automationId: 'monthly' };
+  const full = { id: 'e', messages: [{ role: 'user', text: 'x' }], automationId: 'daily' };
+  const kept = withOneDraft([rewound, other, running, leftover, full], rewound, (id) => id === 'c');
+  assert.deepEqual(kept.map((task) => task.id), ['a', 'c', 'e']);
+});
+
+// Final review F3 I2: steps of the Google, browser, documents and skills tools read wrong while
+// they wait or after they are refused ("Sent an email" while the send waits for approval), and
+// the status line showed raw tool ids ("Google · gmail_send").
+test('every built-in tool has plain step texts for waiting, running, done, refused and failed', async () => {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const { toolActivity, toolCallGroups, stepTitleForm } = await import('../src/domain.mjs');
+  const families = [
+    ['workspace-tools', (m) => m.TOOLS], ['web-tools', (m) => m.TOOLS], ['computer-tools', (m) => m.TOOLS], ['specs', (m) => m.TOOLS],
+    ['todo-tools', (m) => [m.TOOL]], ['subagents', (m) => [m.TOOL]], ['skills', (m) => Object.keys(m.TOOLS).map((toolName) => ({ toolName }))],
+    ['google-tools', (m) => m.TOOLS], ['browser-tools', (m) => m.TOOLS], ['document-tools', (m) => m.TOOLS],
+  ];
+  for (const [file, toolsOf] of families) {
+    const lib = require(`../lib/${file}.cjs`);
+    for (const tool of toolsOf(lib)) {
+      const toolName = tool.toolName || tool.name;
+      const activity = toolActivity(lib.SERVER_ID, toolName);
+      assert.equal(activity.friendly, true, `${lib.SERVER_ID} · ${toolName} has a plain running text`);
+      assert.doesNotMatch(activity.text, /_|·/, `${toolName}: "${activity.text}"`);
+      const [done] = toolCallGroups([{ server: lib.SERVER_ID, tool: toolName, ok: true }]);
+      const [failed] = toolCallGroups([{ server: lib.SERVER_ID, tool: toolName, ok: false }]);
+      const [denied] = toolCallGroups([{ server: lib.SERVER_ID, tool: toolName, ok: false, outcome: 'denied' }]);
+      for (const group of [done, failed, denied]) assert.doesNotMatch(group.label, /_|·.*·/, `${toolName}: "${group.label}"`);
+      assert.match(failed.label, /^Tried to /, `${toolName}: "${failed.label}"`);
+      assert.match(denied.label, / · denied$/);
+    }
+  }
+  // The step titles main writes (describeCall), in each state: the verb changes with the state.
+  const titles = [
+    'Sent an email to bob@x', 'Drafted an email', 'Uploaded a.pdf to Google Drive', 'Created the event "Standup"', 'Changed a calendar event',
+    'Clicked Sign in', 'Pressed Enter', 'Scrolled down', 'Went back', 'Closed tab t2', 'Switched to tab t3', 'Waited for "Saved"',
+    'Took a screenshot', 'Saved download d1', 'Loaded the skill pdf', 'Wrote report.docx', 'Updated budget.xlsx',
+  ];
+  for (const title of titles) {
+    const [verb] = title.split(' ');
+    assert.notEqual(stepTitleForm(title, 'intent').split(' ')[0], verb, `${title}: waiting or refused`);
+    assert.match(stepTitleForm(title, 'progressive').split(' ')[0], /ing$/, `${title}: running`);
+  }
+  assert.equal(stepTitleForm('Sent an email to bob@x', 'intent'), 'Send an email to bob@x');
+  assert.deepEqual(toolActivity('Google', 'gmail_send'), { text: 'Sending an email', friendly: true });
 });

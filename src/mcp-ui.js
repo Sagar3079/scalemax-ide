@@ -271,7 +271,7 @@ async function insertPrompt(app, server, button) {
   if (!draft.text) { app.showToast(`${server.name}: this prompt has no text`); return; }
   const seeded = seedComposer(app, draft.text);
   if (!seeded) return;
-  const where = seeded.moved ? ' of a new task (automation tasks only hold their runs)' : '';
+  const where = seeded.moved ? ' of a new task (a scheduled task\'s task only holds its runs)' : '';
   const quoted = draft.quoted ? ', with its other lines quoted as context' : '';
   app.showToast(`${title} is in the message box${where}${quoted}. Read it, then send it.`);
 }

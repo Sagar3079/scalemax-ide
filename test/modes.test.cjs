@@ -219,3 +219,12 @@ test('the tool loop asks the source for the mode and honours its round limit', a
   await createToolLoop({ provider, mcp: quick, maxRounds: 8 }).send({ requestId: 'r-big', messages: [{ role: 'user', content: 'hi' }] }, { permission: 'bypass', maxRounds: 5000 });
   assert.equal(rounds, 2001, 'the hard limit of 2,000 rounds plus the final answer');
 });
+
+// Final review F3 I3: the product menu's "can use" line is made from the window's family lists;
+// they must be the ones main gives the model, or the line drifts again.
+test('the window\'s family lists are main\'s, and every family has a name in the menu', async () => {
+  const { MODE_FAMILIES, FAMILY_NAMES } = await import('../src/domain.mjs');
+  const { FAMILIES } = require('../lib/modes.cjs');
+  for (const id of MODE_IDS) assert.deepEqual([...MODE_FAMILIES[id]], modeFamilies(id), id);
+  assert.deepEqual(Object.keys(FAMILY_NAMES).sort(), [...FAMILIES].sort());
+});

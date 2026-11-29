@@ -121,15 +121,17 @@ async function onPanelClick(event) {
   if (!result?.ok) state.app?.showToast?.(result?.error?.message || 'That skill could not be switched');
   await renderSkillsPanel(state.app);
   // Focus stays on the same switch after the panel is drawn again.
-  document.querySelector(`[data-skill-id="${toggle.dataset.skillId}"]`)?.focus?.();
+  // (The id as a CSS string: one with a quote or bracket would otherwise throw, F3 M8.)
+  document.querySelector(`[data-skill-id="${String(toggle.dataset.skillId).replace(/[\\"]/g, '\\$&').replace(/[\n\r\f]/g, ' ')}"]`)?.focus?.();
 }
 
 export function bindSkillsUi(app) {
   state.app = app;
   $('#skills-prefs-panel')?.addEventListener('click', (event) => void onPanelClick(event));
   $('#skills-prefs-refresh')?.addEventListener('click', () => void renderSkillsPanel(app));
-  $('#sidebar-nav')?.addEventListener('click', (event) => {
-    if (event.target.closest?.('[data-view="more"]')) void renderSkillsPanel(app);
+  // Drawn again whenever Preferences opens (src/app.js switchView), by the sidebar or a shortcut.
+  document.addEventListener('scalemax:view', (event) => {
+    if (event.detail === 'more') void renderSkillsPanel(app);
   });
   void renderSkillsPanel(app);
 }
