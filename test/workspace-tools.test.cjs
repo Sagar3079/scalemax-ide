@@ -167,7 +167,12 @@ test('combined tools put the workspace first and keep MCP within the request lim
   assert.equal(catalog.resolve('workspace_run').serverId, SERVER_ID);
   assert.deepEqual(catalog.resolve('mcp_srv_tool0'), { serverId: 'srv', toolName: 'tool0', readOnly: true });
   assert.equal(catalog.resolve('mcp_srv_tool129'), null); // dropped over the limit
-  assert.match(catalog.errors[0].message, /omitted/);
+  // Final review F1 (tool count): the server that lost tools is named, with how many, first.
+  assert.equal(catalog.errors[0].omitted, true);
+  assert.match(catalog.errors[0].message, /at most 128 tools, so 8 MCP tools were left out of this reply: srv lost 8 tools\./);
+  assert.deepEqual(catalog.errors[0].servers, [{ serverId: 'srv', name: 'srv', count: 8 }]);
+  const named = await combineToolSources({ workspaceTools: tools, mcp: fakeMcp(130), serverName: (id) => (id === 'srv' ? 'GitHub' : id) }).chatTools({});
+  assert.match(named.errors[0].message, /GitHub lost 8 tools/);
   assert.match((await combined.callTool({ id: SERVER_ID, name: 'list_files', arguments: {} })).text, /README\.md/);
   assert.equal((await combined.callTool({ id: 'srv', name: 'tool1', arguments: {} })).text, 'mcp:tool1');
   assert.equal(mcp.calls.length, 1);

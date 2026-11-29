@@ -1572,3 +1572,18 @@ test('a tool\'s approval subject and precheck see the reply\'s permission and su
   assert.match(vague, /could not be shown to the user for approval\. Gone\./);
   assert.equal(mcp.calls.callTool.length, 1);
 });
+
+// Final review F1 (tool count): MCP tools dropped at the 128-tool limit are told to the user once
+// in the reply (a step) and to the model (its instructions).
+test('tools left out at the tool limit are named once among the steps and told to the model', async () => {
+  const message = 'A chat request takes at most 128 tools, so 3 MCP tools were left out of this reply: GitHub lost 3 tools.';
+  const mcp = fakeMcp({ errors: [{ serverId: null, omitted: true, message }] });
+  const provider = fakeProvider([toolReply([toolCall('c1', 'mcp_fake_echo', '{}')]), textReply('done')]);
+  const result = await createToolLoop({ provider, mcp }).send({ ...INPUT }, BYPASS);
+  const notes = result.steps.filter((step) => step.type === 'note' && step.text === message);
+  assert.equal(notes.length, 1);
+  for (const request of provider.calls.complete) {
+    assert.match(request.messages[0].content, /GitHub lost 3 tools\. If this task needs one of those tools, tell the user/);
+  }
+  assert.equal(result.toolErrors[0].omitted, true);
+});
