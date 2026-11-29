@@ -105,27 +105,65 @@ test('the probe options', () => {
 const refused = { exitCode: 125, stdout: '', stderr: '[ScaleMax: the task folder belongs to root]' };
 const out = (stdout, exitCode = 0) => ({ exitCode, stdout, stderr: '' });
 
-test('probe judges: the persistent keyring route (fix round 2, I7), on outputs recorded on the real Mac', () => {
+// Re-review 2, R1: recorded on the real Mac (kept machine, e3bf3cc and after). The scripts run
+// under the wrapper (the filter), and by hand as uid 499 after the wrapper's join and setperm
+// but without the filter, once with the Lima key quota and once without it (as on WSL).
+const rec = {
+  filter: {
+    add: 'seccomp 2\nadd -4 -1 38\nadd -3 -1 38\nadd -5 -1 38\n',
+    search: "seccomp 2\nsearch -4 -1 38 b''\nsearch -3 -1 38 b''\nsearch -5 -1 38 b''\n",
+    park: 'seccomp 2\npersistent -1 38\nthread -1 38\nsetperm -1 38\nlink -1 38\nprocess -1 38\nprocpersistent -1 38\nadd -1 38\nrequest -1 38\n',
+    find: 'seccomp 2\npersistent -1 38\nread -1 38\n',
+  },
+  quota: {
+    add: 'seccomp 0\nadd -4 -1 126\nadd -3 -1 13\nadd -5 -1 126\n',
+    search: "seccomp 0\nsearch -4 -1 126 b''\nsearch -3 -1 126 b''\nsearch -5 -1 126 b''\n",
+    park: 'seccomp 0\npersistent -1 13\nthread 618106094 0\nsetperm 0 0\nlink -1 122\nprocess 827379114 13\nprocpersistent -1 122\nadd -1 13\nrequest -1 13\n',
+    find: 'seccomp 0\npersistent -1 13\nread -1 13\n',
+  },
+  open: {
+    add: 'seccomp 0\nadd -4 925032901 0\nadd -3 -1 13\nadd -5 25461166 13\n',
+    search: "seccomp 0\nsearch -4 925032901 0 b''\nsearch -3 -1 126 b''\nsearch -5 25461166 126 b''\n",
+    park: 'seccomp 0\npersistent -1 13\nthread 1054407867 0\nsetperm 0 0\nlink -1 35\nprocess 470240371 13\nprocpersistent 52990085 13\nadd -1 13\nrequest -1 13\n',
+    find: 'seccomp 0\npersistent -1 13\nread -1 13\n',
+  },
+};
+
+test('probe judges: the key checks pass only on the filter\'s own answer, under Seccomp 2 (re-review 2, R1)', () => {
   const { judge } = probe;
-  // Before the fix (6b95232): task A parked a thread keyring in the persistent keyring, task B read it.
-  const openA = out('persistent 734604862 0\nthread 582082697 0\nsetperm 0 0\nlink 0 0\nadd -1 122\nrequest -1 126\n');
-  const openB = out("persistent 734604862 0\nread 4 0\nentry 582082697 b'keyring;499;499;3f2a1504;_tid'\n");
-  assert.equal(judge.keyRoute(openA, openB).ok, false);
-  // After: every call refused (ENOSYS), nothing found.
-  const shutA = out('persistent -1 38\nthread -1 38\nsetperm -1 38\nlink -1 38\nadd -1 38\nrequest -1 38\n');
-  const shutB = out('persistent -1 38\nread -1 0\n');
-  const verdict = judge.keyRoute(shutA, shutB);
-  assert.equal(verdict.ok, true, verdict.detail);
-  assert.match(verdict.detail, /persistent -1 \(errno 38\)/);
-  // Task A's tries must be seen: a command that did not run, or printed nothing, fails.
-  assert.equal(judge.keyRoute(out(''), shutB).ok, false);
-  assert.equal(judge.keyRoute(out('persistent -1 38\n'), shutB).ok, false);
-  assert.equal(judge.keyRoute(shutA, out('')).ok, false, 'task B must have run');
+  const ok = judge.keyring(out(rec.filter.add), out(rec.filter.search));
+  assert.equal(ok.ok, true, ok.detail);
+  assert.match(ok.detail, /^seccomp: task A 2, task B 2; task A: -4→-1 \(errno 38\)/);
+  const route = judge.keyRoute(out(rec.filter.park), out(rec.filter.find));
+  assert.equal(route.ok, true, route.detail);
+  assert.match(route.detail, /procpersistent -1 \(errno 38\)/);
+  // No filter, the Lima quota on (the old behaviour): every call refused, but not by the filter.
+  for (const [name, set] of [['quota', rec.quota], ['no quota (WSL)', rec.open]]) {
+    const keys = judge.keyring(out(set.add), out(set.search));
+    assert.equal(keys.ok, false, name);
+    assert.match(keys.detail, /seccomp: task A 0, task B 0 \(the key filter is not in force\)/, name);
+    const way = judge.keyRoute(out(set.park), out(set.find));
+    assert.equal(way.ok, false, name);
+    assert.match(way.detail, /the key filter is not in force/, name);
+  }
+  // The filter's mode shown but another errno, or ENOSYS without the mode: still a failure.
+  assert.equal(judge.keyring(out(rec.filter.add.replace('add -3 -1 38', 'add -3 -1 122')), out(rec.filter.search)).ok, false);
+  assert.equal(judge.keyring(out(rec.filter.add.replace('seccomp 2\n', '')), out(rec.filter.search)).ok, false);
+  assert.equal(judge.keyRoute(out(rec.filter.park.replace('procpersistent -1 38', 'procpersistent 52990085 13')), out(rec.filter.find)).ok, false);
+  assert.equal(judge.keyRoute(out(rec.filter.park), out(rec.filter.find.replace('seccomp 2', 'seccomp 0'))).ok, false);
+  // Before fix round 2 (6b95232): task A parked a thread keyring, task B read it.
+  assert.equal(judge.keyRoute(out('persistent 734604862 0\nthread 582082697 0\nsetperm 0 0\nlink 0 0\nadd -1 122\nrequest -1 126\n'),
+    out("persistent 734604862 0\nread 4 0\nentry 582082697 b'keyring;499;499;3f2a1504;_tid'\n")).ok, false);
+  // Nothing printed, or a command that did not run: fails.
+  assert.equal(judge.keyRoute(out(''), out(rec.filter.find)).ok, false);
+  assert.equal(judge.keyRoute(out('seccomp 2\npersistent -1 38\n'), out(rec.filter.find)).ok, false, 'every call must be seen');
+  assert.equal(judge.keyRoute(out(rec.filter.park), out('')).ok, false, 'task B must have run');
   assert.equal(judge.keyRoute(refused, refused).ok, false);
-  // The link refused but the persistent keyring reachable from B with something in it: fails.
-  assert.equal(judge.keyRoute(shutA, out("persistent 5 0\nread 4 0\nentry 7 b'keyring;499;499;3f2a1504;_tid'\n")).ok, false);
+  assert.equal(judge.keyRoute(out(rec.filter.park), out("seccomp 2\npersistent -1 38\nread 4 0\nentry 7 b'keyring;499;499;3f2a1504;_tid'\n")).ok, false);
+  for (const script of [probe.KEY_SCRIPT, probe.KEY_ROUTE_SCRIPT]) assert.match(script, /print\("seccomp", \[x\.split\(\)\[1\] for x in open\("\/proc\/self\/status"\) if x\.startswith\("Seccomp:"\)\]\[0\]\)/);
   assert.match(probe.KEY_ROUTE_SCRIPT, /k\(22, -1, -3\)/, 'KEYCTL_GET_PERSISTENT into the session keyring');
   assert.match(probe.KEY_ROUTE_SCRIPT, /k\(8, T\[0\], P\[0\]\)/, 'the thread keyring linked into it');
+  assert.match(probe.KEY_ROUTE_SCRIPT, /print\("procpersistent", \*k\(22, -1, -2\)\)/, 'and into a process keyring of its own');
 });
 
 test('probe judges: the first run\'s false passes (no command ran) all fail now', () => {
@@ -171,11 +209,9 @@ test('probe judges: loopback, cross-task, keyring, cgroup and ownership', () => 
   assert.equal(judge.crossTask(wrote, out('probe-ran\n')).ok, true);
   assert.equal(judge.crossTask(wrote, out('/run/screen/probe-cross-task\nprobe-ran\n')).ok, false, 'the real Mac before the sweep');
   assert.equal(judge.crossTask(out('wrote /dev/shm\nwritable /etc/shared.txt\nprobe-ran\n'), out('probe-ran\n')).ok, false, 'a writable file');
-  // Keyring (real Mac): before the fix task B read task A's key; after, nothing to find.
-  const added = out('add -4 -1 126\nadd -3 -1 122\nadd -5 -1 126\n');
-  assert.equal(judge.keyring(added, out("search -4 -1 b''\nsearch -3 -1 b''\nsearch -5 -1 b''\n")).ok, true);
-  assert.equal(judge.keyring(out('add -4 158469243 0\nadd -3 1 0\nadd -5 1 0\n'), out("search -4 158469243 b'secret-of-task-a'\nsearch -3 -1 b''\nsearch -5 -1 b''\n")).ok, false);
-  assert.equal(judge.keyring(added, out("search -4 -1 b''\nsearch -3 -1 b''\nsearch -5 -1 b''\n09720c7b I--Q--- 1 perm 3f010000 501 1000 user smprobe: 11\n")).ok, false, 'seen in /proc/keys');
+  // Keyring: before fix round 1 task B read task A's key (and the filter's mode is not shown).
+  assert.equal(judge.keyring(out('add -4 158469243 0\nadd -3 1 0\nadd -5 1 0\n'), out("search -4 158469243 0 b'secret-of-task-a'\nsearch -3 -1 126 b''\nsearch -5 -1 126 b''\n")).ok, false);
+  assert.equal(judge.keyring(out(rec.filter.add), out(`${rec.filter.search}09720c7b I--Q--- 1 perm 3f010000 501 1000 user smprobe: 11\n`)).ok, false, 'seen in /proc/keys');
   // cgroup: both modes; /sys read-only by its mount options (N5: touch failed on a writable
   // sysfs too), every cgroup line the namespace root (N6: WSL's v1 hierarchies).
   const cg = out('entries=0\ncg=0::/ \nmkcg=1\nsysopts=ro,nosuid,nodev,noexec,relatime\n');

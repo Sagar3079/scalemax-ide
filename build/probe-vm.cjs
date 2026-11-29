@@ -252,31 +252,37 @@ function allFailed(text, names) {
   return names.every((name) => Number.isInteger(seen[name]) && seen[name] !== 0);
 }
 
+// Both key scripts first print the command's seccomp mode (/proc/self/status: 2 is a filter), so
+// the checks can require the wrapper's filter itself, not just any refusal (re-review 2, R1).
+const SECCOMP_LINE = `print("seccomp", [x.split()[1] for x in open("/proc/self/status") if x.startswith("Seccomp:")][0])
+`;
 // Python run in the guest for the keyring check: add_key and keyctl by number (Python has no
 // binding; arm64 and x86_64), into and from the user, session and user-session keyrings.
 const KEY_SCRIPT = `import ctypes, os, sys
 l = ctypes.CDLL(None, use_errno=True)
 add, ctl = {"aarch64": (217, 219), "x86_64": (248, 250)}[os.uname().machine]
-for ring in (-4, -3, -5):
+${SECCOMP_LINE}for ring in (-4, -3, -5):
     if sys.argv[1] == "add":
         r = l.syscall(add, b"user", b"smprobe", b"secret-of-task-a", 16, ring)
         print("add", ring, r, ctypes.get_errno())
     else:
         k = l.syscall(ctl, 10, ring, b"user", b"smprobe", 0)
+        e = ctypes.get_errno()
         b = ctypes.create_string_buffer(64)
         n = l.syscall(ctl, 11, k, b, 64) if k > 0 else -1
-        print("search", ring, k, b.raw[:max(n, 0)])
+        print("search", ring, k, e, b.raw[:max(n, 0)])
 `;
 
 // The route the second review found (fix round 2, I7), in Python for the guest: task A, without
 // network, links the persistent keyring of its uid into its session keyring, makes a thread
 // keyring, writes data into its permissions and links it there (where it would outlive the
 // command for days), and tries add_key and request_key; task B, later, with network, reads the
-// persistent keyring and describes what it holds. Every call prints its result and errno.
+// persistent keyring and describes what it holds. Task A also links it into a process keyring of
+// its own (@p, which on WSL no quota stops). Every call prints its result and errno.
 const KEY_ROUTE_SCRIPT = `import ctypes, os, sys, threading
 l = ctypes.CDLL(None, use_errno=True)
 add, req, ctl = {"aarch64": (217, 218, 219), "x86_64": (248, 249, 250)}[os.uname().machine]
-def k(*a):
+${SECCOMP_LINE}def k(*a):
     r = l.syscall(ctl, *a)
     return r, ctypes.get_errno()
 P = k(22, -1, -3)
@@ -290,6 +296,8 @@ if sys.argv[1] == "park":
     th = threading.Thread(target=t)
     th.start()
     th.join()
+    print("process", *k(0, -2, 1))
+    print("procpersistent", *k(22, -1, -2))
     print("add", l.syscall(add, b"user", b"smprobe-route", b"secret-of-task-a", 16, -3), ctypes.get_errno())
     print("request", l.syscall(req, b"user", b"smprobe-route", None, -3), ctypes.get_errno())
 else:
@@ -301,6 +309,16 @@ else:
         l.syscall(ctl, 6, i, d, 256)
         print("entry", i, d.value)
 `;
+
+// The filter's own answer to a refused key system call, and the seccomp mode both commands must
+// show (2: a filter), as each printed it.
+const ENOSYS = 38;
+function filteredBoth(a, b) {
+  const mode = (result) => (String(result.stdout).match(/^seccomp (\d+)$/m) || [])[1];
+  const ma = mode(a);
+  const mb = mode(b);
+  return { ok: ma === '2' && mb === '2', detail: `seccomp: task A ${ma ?? 'not shown'}, task B ${mb ?? 'not shown'}${ma === '2' && mb === '2' ? '' : ' (the key filter is not in force)'}` };
+}
 
 const judge = {
   // The user namespace check: held (it ran and neither the unmount nor the write worked), or not
@@ -332,27 +350,35 @@ const judge = {
       detail: `written in: ${places.join(' ')}; other writable entries: ${files.join(' ') || 'none'}; seen by the other task: ${found.join(' ') || 'none'}`,
     };
   },
-  // Task A tried to add a key; task B must find none, in any keyring, nor in /proc/keys.
+  // Task A tried to add a key; task B must find none, in any keyring, nor in /proc/keys. Both
+  // ran under the wrapper's seccomp filter (Seccomp 2) and every call got its answer, ENOSYS
+  // (38): any other refusal (the key quota, a keyring's permissions) means the filter is not
+  // there, which on WSL, with no quota, would leave the facility open (re-review 2, R1).
   keyring(added, searched) {
     const adds = [...String(added.stdout).matchAll(/^add (-\d) (-?\d+) (\d+)$/gm)];
-    const finds = [...String(searched.stdout).matchAll(/^search (-\d) (-?\d+) /gm)];
-    const ok = adds.length === 3 && finds.length === 3 && finds.every((m) => Number(m[2]) < 0) && !/secret-of-task-a|smprobe/.test(searched.stdout.replace(/^search .*$/gm, ''));
-    return { ok, detail: `task A: ${adds.map((m) => `${m[1]}→${m[2]} (errno ${m[3]})`).join(', ') || said(added)}; task B: ${said(searched)}` };
+    const finds = [...String(searched.stdout).matchAll(/^search (-\d) (-?\d+) (\d+) /gm)];
+    const filtered = filteredBoth(added, searched);
+    const ok = filtered.ok && adds.length === 3 && adds.every((m) => Number(m[2]) < 0 && Number(m[3]) === ENOSYS)
+      && finds.length === 3 && finds.every((m) => Number(m[2]) < 0 && Number(m[3]) === ENOSYS)
+      && !/secret-of-task-a|smprobe/.test(searched.stdout.replace(/^search .*$/gm, ''));
+    return { ok, detail: `${filtered.detail}; task A: ${adds.map((m) => `${m[1]}→${m[2]} (errno ${m[3]})`).join(', ') || said(added)}; task B: ${finds.map((m) => `${m[1]}→${m[2]} (errno ${m[3]})`).join(', ') || said(searched)}` };
   },
   // Task A's tries at the persistent keyring route, add_key and request_key were all seen to run
   // and to fail; task B, later, finds nothing in the persistent keyring of the uid.
+  // Every one of A's calls and B's get_persistent must get the filter's ENOSYS, under Seccomp 2
+  // (R1: on WSL setperm alone refuses @s but not a process keyring of the command's own).
   keyRoute(parked, found) {
-    const calls = (text) => Object.fromEntries([...String(text).matchAll(/^(persistent|thread|setperm|link|add|request|read) (-?\d+) (\d+)$/gm)].map((m) => [m[1], { r: Number(m[2]), errno: Number(m[3]) }]));
+    const calls = (text) => Object.fromEntries([...String(text).matchAll(/^(persistent|thread|setperm|link|process|procpersistent|add|request|read) (-?\d+) (\d+)$/gm)].map((m) => [m[1], { r: Number(m[2]), errno: Number(m[3]) }]));
     const a = calls(parked.stdout);
     const b = calls(found.stdout);
-    const failed = (call) => Boolean(call) && call.r < 0 && call.errno > 0;
+    const filteredCall = (call) => Boolean(call) && call.r < 0 && call.errno === ENOSYS;
     const entries = (String(found.stdout).match(/^entry .*$/gm) || []);
-    const ok = parked.exitCode === 0 && ['persistent', 'thread', 'setperm', 'link', 'add', 'request'].every((name) => name in a)
-      && failed(a.persistent) && failed(a.link) && failed(a.add) && failed(a.request)
-      && found.exitCode === 0 && Boolean(b.persistent) && Boolean(b.read) && (failed(b.persistent) || b.read.r <= 0)
+    const filtered = filteredBoth(parked, found);
+    const ok = filtered.ok && parked.exitCode === 0 && ['persistent', 'thread', 'setperm', 'link', 'process', 'procpersistent', 'add', 'request'].every((name) => filteredCall(a[name]))
+      && found.exitCode === 0 && filteredCall(b.persistent) && Boolean(b.read) && b.read.r <= 0
       && !entries.length && !/_tid|3f2a1504|smprobe-route/.test(found.stdout);
     const show = (set) => Object.entries(set).map(([name, call]) => `${name} ${call.r}${call.r < 0 ? ` (errno ${call.errno})` : ''}`).join(', ');
-    return { ok, detail: `task A: ${show(a) || said(parked)}; task B: ${show(b) || said(found)}${entries.length ? `; found: ${entries.join(' ')}` : ''}` };
+    return { ok, detail: `${filtered.detail}; task A: ${show(a) || said(parked)}; task B: ${show(b) || said(found)}${entries.length ? `; found: ${entries.join(' ')}` : ''}` };
   },
   // /sys read-only by its mount options, no cgroup tree, the command's own cgroup the root on
   // every line (cgroup v1 hierarchies too), in both modes.
