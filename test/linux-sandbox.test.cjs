@@ -560,9 +560,16 @@ test('a Linux terminal command gets a tty and reports its process group', { skip
   t.after(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* ended */ } });
   let output = '';
   let group = '';
+  let answered = false;
+  // Answered once: a later chunk must not write again into a terminal that may have ended
+  // (an EPIPE here failed the suite on a loaded box once bash started faster).
+  child.stdin.on('error', () => {});
   child.stdout.on('data', (chunk) => {
     output += chunk;
-    if (output.includes('ok?') && !child.stdin.writableEnded) child.stdin.write('yes\n');
+    if (!answered && output.includes('ok?') && !child.stdin.writableEnded) {
+      answered = true;
+      child.stdin.write('yes\n');
+    }
   });
   child.stdio[3].on('data', (chunk) => { group += chunk; });
   child.stdio[3].on('error', () => {});
