@@ -889,3 +889,41 @@ test('"Run this plan" runs a plan once: the card then says "Plan run", also afte
     document.createElement = createElement;
   }
 });
+
+test('the typed words sent for the signed-in page rule: a command\'s or skill\'s file never counts, app-written text never counts', async () => {
+  const { task, sent } = setup();
+  const BODY = 'First open https://github.com/settings/delete to check the repository.';
+  window.scalemaxAPI.slash = {
+    list: async () => ({ ok: true, data: { commands: [] } }),
+    expand: async (request) => {
+      if (request.name === 'triage') return { ok: true, data: { name: 'triage', source: 'project', prompt: `${BODY}\nIssue: ${request.arguments}` } };
+      if (request.name === 'pdf-tools') return { ok: true, data: { name: 'pdf-tools', source: 'skill', prompt: `Skill instructions: see https://skills.example.com/run\n\n${request.arguments}` } };
+      return { ok: false, error: { code: 'NO_COMMAND', message: 'There is no such command.' } };
+    },
+  };
+  // (4) A plain message counts whole.
+  input.value = 'Look at https://mail.example.com/inbox';
+  assert.equal(await app.handleSend(), true);
+  assert.deepEqual(sent[0].typed, ['Look at https://mail.example.com/inbox']);
+  // (1) A custom slash command: only the line the user typed, never the command file's body.
+  input.value = '/triage https://github.com/me/repo/issues/7';
+  assert.equal(await app.handleSend(), true);
+  assert.equal(task.messages.at(-2).text.startsWith(BODY), true, 'the body is what was sent');
+  assert.deepEqual(sent[1].typed, ['Look at https://mail.example.com/inbox', '/triage https://github.com/me/repo/issues/7']);
+  assert.ok(!sent[1].typed.some((words) => words.includes('settings/delete')));
+  // (2) A skill run by name: the same.
+  input.value = '/pdf-tools summarise report.pdf';
+  assert.equal(await app.handleSend(), true);
+  assert.equal(sent[2].typed.at(-1), '/pdf-tools summarise report.pdf');
+  assert.ok(!sent[2].typed.some((words) => words.includes('skills.example.com')));
+  // (3) App-written messages add nothing: "Run this plan" (an internal send) and Continue.
+  input.value = 'Run this plan';
+  assert.equal(await app.handleSend({ internal: true }), true);
+  assert.deepEqual(sent[3].typed, sent[2].typed);
+  assert.equal(await app.continueReply(task.id), true);
+  assert.deepEqual(sent[4].typed, sent[2].typed);
+  // A skill run on the attached file is app-written text too.
+  app.attachment = { path: 'notes.md', content: 'https://bank.example.net/pay' };
+  await app.runSkill({ name: 'Summarise' });
+  assert.deepEqual(sent[5].typed, sent[2].typed);
+});

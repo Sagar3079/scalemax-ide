@@ -19,14 +19,14 @@ ScaleMax IDE is a desktop workspace (macOS first, Windows since 1.0.0-beta.6, Li
 - **Friendly, not intimidating:** a tool that feels warm and calm over a long day; animated agent characters are part of the identity (see Brand Commitments).
 
 ## Operating Context
-- Long daily sessions on a Mac (macOS 13+ from Electron 45; macOS 11+ up to 1.0.0-beta.7), a Windows 10/11 PC or a Linux desktop, window from the 900x700 minimum up to full screen, light and dark system themes.
+- Long daily sessions on a Mac (macOS 13+ from 1.0.0-beta.8, which moves to Electron 45; macOS 11+ up to 1.0.0-beta.7), a Windows 10/11 PC or a Linux desktop, window from the 900x700 minimum up to full screen, light and dark system themes.
 - Typical loop: pick a project folder, describe a task, watch streamed steps (reads, edits, commands, subagents), answer approval prompts, review the changes card or inline diff, keep or undo, commit or open a PR.
 - Several tasks run at once in different folders; background jobs (dev servers, watchers) keep running; replies can work for hours and keep going with the window closed; scheduled tasks fire even with the window closed.
 - Users switch between Chat and the Workspace (file tree, CodeMirror editor, terminal, git panel) many times an hour.
 - Products: ScaleMax Cowork (research, files, documents, everyday work; mode id `working`) and ScaleMax Code (explore, change, run tests; mode id `coding`). Permissions: Plan, Manual, Basic, Bypass.
 
 ## Capabilities and Constraints
-- Electron 45 (33 up to 1.0.0-beta.7), vanilla ES modules, no build step, no runtime npm dependencies; CodeMirror 6 (`src/vendor/codemirror.js`) and the document libraries (`lib/vendor/documents.cjs`) are vendored as one bundle each.
+- Electron 45 from 1.0.0-beta.8 (33 up to 1.0.0-beta.7), vanilla ES modules, no build step, no runtime npm dependencies; CodeMirror 6 (`src/vendor/codemirror.js`) and the document libraries (`lib/vendor/documents.cjs`) are vendored as one bundle each.
 - Strict CSP: `script-src 'self'; style-src 'self'`, no inline styles in HTML, no innerHTML; styling through CSS files and CSSOM. Fonts must be bundled locally (assets/fonts); no web font CDNs.
 - Design tokens live in `src/sm-tokens.css` (light and dark); component styles in `src/*.css`.
 - Builds: macOS dmg/zip (arm64; ad hoc, or Developer ID and notarized once the certificates exist) and a Windows NSIS installer (x64; unsigned until a certificate exists), both from CI, and in the unreleased work Linux AppImage and .deb (x64, arm64); the version in package.json is per release and must match the release tag, which Update now compares against.

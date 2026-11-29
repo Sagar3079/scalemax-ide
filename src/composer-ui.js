@@ -994,7 +994,11 @@ function googleSummary(request) {
       return `The model wants to send an email from your Gmail${count}${subject && !request.details ? ` with the subject "${cutText(subject, 200)}"` : ''}. A sent email cannot be taken back, so ScaleMax asks about every one, whatever the permission mode.${listed} Check the recipients and the text below.`;
     }
     case 'gmail_draft': return 'The model wants to save an email as a draft in your Gmail. Nothing is sent; you can review and send the draft from Gmail yourself.';
-    case 'drive_upload': return 'The model wants to upload a file of the task folder to your Google Drive.';
+    case 'drive_upload': {
+      // Always asks (lib/google-tools.cjs): main names the file, its size and the folder below.
+      const listed = request.details ? ' The file, its size and where it goes are listed below, in full.' : '';
+      return `The model wants to upload a file of the task folder to your Google Drive. Once there, anyone who can open that folder can read it, so ScaleMax asks about every upload, whatever the permission mode.${listed}`;
+    }
     case 'calendar_create':
     case 'calendar_update': {
       const guests = googlePeople(args, 'attendees');
@@ -1064,8 +1068,23 @@ function documentSummary(request) {
   return `The model wants to create the ${kind}${path ? ` ${path}` : ''} in ${where}. It refuses to replace a file that is there unless it asked to.`;
 }
 
+// A page where the user is signed in, at an address they did not write (lib/tool-loop.cjs
+// signInCheckNeeded): main names the site (`subject.site`), and whether the model also made the
+// address up (reason 'egress' instead of 'signed-in'): one prompt says both.
+function signedInSite(request) {
+  if (request.subject?.signedIn !== true || !['signed-in', 'egress'].includes(request.reason)) return '';
+  return cutText(request.subject.site || request.subject.host || request.host || '') || 'this site';
+}
+function signedInSummary(request, site) {
+  const made = request.reason === 'egress'
+    ? ' The model also wrote this address itself, so it could carry text from this conversation to that site.' : '';
+  return `The model wants to open a page on ${site} in the ScaleMax Browser, where you are signed in, at an address you did not write in this conversation (it came from a mail, a page, a file or the model). A page opened with your sign-ins can act as you: a link can sign in, confirm, unsubscribe or delete something.${made} Check the address below.`;
+}
+
 /** The question the prompt asks, in words: "Edit src/app.js?", "Use echo on fake-tools?". */
 export function approvalTitle(request) {
+  const site = signedInSite(request);
+  if (site) return `Open ${site} while you are signed in there?`;
   if (request.reason === 'unsandboxed-input') return 'Type into this command outside the sandbox?';
   if (request.reason === 'unsandboxed') return 'Run this command outside the sandbox?';
   if (request.reason === 'no-sandbox') return 'Run this command?';
@@ -1342,6 +1361,8 @@ export function approvalSummary(request) {
     const background = argumentReader(request).flag('background') === true;
     return summary(where, { background }) + (request.toolName === 'run_command' ? SANDBOX_NOTES[request.sandbox] || '' : '');
   }
+  const site = signedInSite(request);
+  if (site) return signedInSummary(request, site);
   // An address the model put together itself: it could carry what the reply read to that site.
   if (request.reason === 'egress') {
     const what = request.kind === 'computer' ? 'open an address in your browser' : 'open a page';
@@ -1442,7 +1463,9 @@ function renderApproval(request) {
   // A call that always asks (a command outside the sandbox, the clipboard) is allowed one at a
   // time; an address the model made up can be allowed for its site, for the rest of this reply.
   const egress = request.reason === 'egress' && Boolean(request.host);
-  const always = Boolean(request.reason) && !egress;
+  // A page where the user is signed in can be allowed for its site, for the rest of this reply.
+  const site = signedInSite(request);
+  const always = Boolean(request.reason) && !egress && !site;
   const outside = ['unsandboxed', 'unsandboxed-input', 'no-sandbox'].includes(request.reason);
   setText('#approval-title', approvalTitle(request));
   setText('#approval-summary', approvalSummary(request));
@@ -1450,7 +1473,8 @@ function renderApproval(request) {
   if (details) {
     details.textContent = request.details || '';
     details.hidden = !request.details;
-    details.setAttribute('aria-label', /^calendar_/.test(request.toolName) ? 'Guests and event, in full' : 'Recipients and subject, in full');
+    details.setAttribute('aria-label', /^calendar_/.test(request.toolName) ? 'Guests and event, in full'
+      : request.toolName === 'drive_upload' ? 'File and where it goes, in full' : 'Recipients and subject, in full');
     details.scrollTop = 0;
   }
   const preview = approvalPreview(request);
@@ -1465,7 +1489,7 @@ function renderApproval(request) {
   const all = $('#approval-all');
   if (all) {
     all.hidden = always;
-    all.textContent = egress ? `Allow ${request.host || 'this site'} in this reply` : 'Allow all in this reply';
+    all.textContent = site ? `Allow ${site} in this reply` : egress ? `Allow ${request.host || 'this site'} in this reply` : 'Allow all in this reply';
   }
   dialog.classList.toggle('is-unsandboxed', outside);
   renderApprovalCount();
@@ -1604,7 +1628,7 @@ export function queueApproval(request) {
     folderName: shownFolderName(app, request),
     // Why it always asks ('unsandboxed', 'egress', or another reason main gives), and how a command runs.
     reason: typeof request.reason === 'string' && request.reason
-      ? (['unsandboxed', 'unsandboxed-input', 'no-sandbox', 'egress', 'private', 'hooks-config'].includes(request.reason) ? request.reason : 'required') : '',
+      ? (['unsandboxed', 'unsandboxed-input', 'no-sandbox', 'egress', 'signed-in', 'private', 'hooks-config'].includes(request.reason) ? request.reason : 'required') : '',
     host: typeof request.host === 'string' ? request.host.slice(0, 255) : '',
     claimsReadOnly: request.claimsReadOnly === true,
     sandbox: ['on', 'offline', 'off', 'vm', 'vm-offline'].includes(request.sandbox) ? request.sandbox : '',
