@@ -645,3 +645,31 @@ test('inside the Linux sandbox: a terminal command runs, and stopping bwrap ends
   while (left() && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(left(), 0, 'nothing in the sandbox outlived it');
 });
+
+// Final review F4 I1: a folder whose submodules cannot be told is decided before the call (it
+// asks first, saying why), not refused command by command.
+test('F4 I1: a repository the submodule reader cannot handle asks before each command, with the reason, on Linux only', (t) => {
+  const { writeRepo } = require('./fixtures/git-index.cjs');
+  const { createWorkspaceTools } = require('../lib/workspace-tools.cjs');
+  const root = folder(t, 'sm-bwrap-split-');
+  writeRepo(root, ['vendor/lib'], { extensions: [{ signature: 'link', data: Buffer.alloc(20) }] });
+  const plain = folder(t, 'sm-bwrap-plain-');
+  writeRepo(plain, ['vendor/lib']);
+  const base = { available: true, sandbox: true, network: true, appData: '/data' };
+  const split = sandbox.folderPolicy(base, root, { platform: 'linux', memory: null });
+  assert.equal(split.sandbox, false);
+  assert.match(split.sandboxProblem, /cannot tell which folders here are Git submodules \(.*split index.*\)/);
+  assert.equal(sandbox.folderPolicy(base, plain, { platform: 'linux', memory: null }), base, 'a readable index: unchanged');
+  assert.equal(sandbox.folderPolicy(base, root, { platform: 'darwin', memory: null }), base, 'Linux only (Seatbelt does not read submodules)');
+  assert.equal(sandbox.folderPolicy({ ...base, sandbox: false }, root, { platform: 'linux' }).sandboxProblem, undefined, 'nothing to say when the sandbox is off anyway');
+  // The run tool: it asks (in every mode), the card says why, the model is told, and it runs outside.
+  let ran = null;
+  const workspace = { current: () => ({ name: 'split', path: root }), run: async (request) => { ran = request; return { stdout: '', stderr: '', exitCode: 0 }; } };
+  const tools = createWorkspaceTools({ getWorkspace: () => workspace, commandPolicy: () => split });
+  const target = tools.resolve('workspace_run');
+  assert.equal(target.alwaysAsk({ command: 'ls' }), 'unsandboxed');
+  assert.match(target.approvalDetails({ command: 'ls' }), /The sandbox cannot be used in this folder: .*split index/);
+  const said = tools.definitions().find((d) => d.function.name === 'workspace_run').function.description;
+  assert.match(said, /The sandbox cannot be used in this folder \(.*split index.*\): commands here run outside it/);
+  return tools.call('run_command', { command: 'ls' }).then(() => assert.equal(ran.sandbox, null, 'outside the sandbox, as asked'));
+});

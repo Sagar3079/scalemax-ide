@@ -450,7 +450,9 @@ function commandSandbox(reason) {
 }
 // Workspace tools on the Workspace tab's service (getWorkspace below): the folder open in the
 // window. Chat replies get tools of their own, bound to their task's folder (openChatSession).
-const workspaceTools = createWorkspaceTools({ getWorkspace: () => modelWorkspace(), jobs, commandPolicy });
+// Linux: a folder whose Git submodules cannot be told runs its commands outside the sandbox,
+// asking first (lib/sandbox.cjs folderPolicy), rather than having every one refused.
+const workspaceTools = createWorkspaceTools({ getWorkspace: () => modelWorkspace(), jobs, commandPolicy: () => sandbox.folderPolicy(commandPolicy(), modelWorkspace()?.current?.()?.path || '') });
 // Web and computer tools belong to the mode the user picked above the message box: Working gets all
 // three families, Coding the project and the web (lib/modes.cjs).
 const webTools = createWebTools();
@@ -829,7 +831,7 @@ async function openChatSession(input) {
   } : null;
   // The reply's mode is known once the request was read (provider:send sets chat.mode).
   // Cowork's machine policy knows the folder (a Git worktree runs on this computer) and the task.
-  const tools = createWorkspaceTools({ getWorkspace: getSession, onChange, jobs, commandPolicy: () => coworkVm.policy(commandPolicy(), chat.mode, { root: getSession()?.current?.()?.path || '', task: hooksLib.taskIdOf(input?.requestId) }) });
+  const tools = createWorkspaceTools({ getWorkspace: getSession, onChange, jobs, commandPolicy: () => coworkVm.policy(sandbox.folderPolicy(commandPolicy(), getSession()?.current?.()?.path || ''), chat.mode, { root: getSession()?.current?.()?.path || '', task: hooksLib.taskIdOf(input?.requestId) }) });
   // The to-do list the previous reply left (the window sends it with the request), so this one
   // picks up where that stopped.
   const todos = createTodoTools({ initial: input && typeof input === 'object' ? input.todos : [] });
