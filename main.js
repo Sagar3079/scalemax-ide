@@ -2027,6 +2027,9 @@ for (const [channel, run] of Object.entries(jobChannels)) {
 // (lib/sandbox-guard.cjs). The window lists it at once; the user trusts it or sets it aside.
 sandboxGuard.setStore(path.join(app.getPath('userData'), 'sandbox-placeholders.json'));
 sandboxGuard.setAppData(app.getPath('userData'));
+// With its records in place: on (also on macOS and Windows) for the folders a sandboxed or VM
+// command ran in, whatever the VM setting is now (final review F4 I3).
+coworkVm.startGuard();
 // Active only while the bubblewrap sandbox is in use (available and switched on).
 // Cowork's virtual machine scopes it to the folders VM commands ran in (lib/vm/service.cjs).
 sandboxGuard.setInUse(() => process.platform === 'linux' && commandPolicy().sandbox);
@@ -2067,6 +2070,7 @@ for (const [channel, run] of Object.entries(guardChannels)) {
 }
 app.whenReady().then(() => {
   // Placeholders a crash left, and private /tmp folders no command used for a week.
+  sandboxGuard.trimRuns();
   sandboxGuard.cleanPlaceholders();
   void sandboxGuard.cleanTemps().catch(() => {});
 }).catch(() => {});

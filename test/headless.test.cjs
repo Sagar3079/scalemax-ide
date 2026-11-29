@@ -228,7 +228,8 @@ test('text output: prints the answer, exits 0, keeps its record under headless/ 
   assert.equal(await h.run(), 0);
   assert.equal(h.out.join(''), 'Hello there\n');
   assert.equal(fs.readFileSync(h.stateFile, 'utf8'), before);
-  assert.deepEqual(fs.readdirSync(h.userData).sort(), ['headless', 'scalemax-state.json']);
+  // Besides its own records, only the sandbox guard's, which the window shares (final review F4 I2).
+  assert.deepEqual(fs.readdirSync(h.userData).filter((name) => !/^sandbox-(guard|placeholders)/.test(name)).sort(), ['headless', 'scalemax-state.json']);
   const saved = JSON.parse(fs.readFileSync(path.join(h.userData, 'headless', 'sessions', 'headlesstest.json'), 'utf8'));
   assert.deepEqual(saved.messages, [{ role: 'user', content: 'Say hello' }, { role: 'assistant', content: 'Hello there' }]);
   assert.equal(saved.turns[0].status, 'success');
@@ -724,4 +725,16 @@ test('what the stop deadline runs ends the background jobs and the reply\'s comm
   assert.equal(stopped, 1, 'jobs.stopAll ran while the reply was still running');
   processIo.stop();
   assert.equal(await within(running, 4000), 1);
+});
+
+test('F4 I2: a headless run keeps the sandbox guard\'s record in the app data, as the window does', async (t) => {
+  const h = setup(t, { replies: [textReply('Hello')], args: ['-p', 'hi'] });
+  const calls = [];
+  const guard = { setAppData: (dir) => calls.push(['setAppData', dir]), setStore: (file) => calls.push(['setStore', file]), enable: () => calls.push(['enable']) };
+  h.services.sandboxGuard = guard;
+  assert.equal(await h.run(), 0);
+  assert.deepEqual(calls, [['setAppData', h.userData], ['setStore', path.join(h.userData, 'sandbox-placeholders.json')], ['enable']]);
+  // The default is the guard lib/workspace.cjs and lib/jobs.cjs use.
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'headless.cjs'), 'utf8');
+  assert.match(source, /services\.sandboxGuard \|\| require\('\.\/sandbox-guard\.cjs'\)\.guard/);
 });

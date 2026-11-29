@@ -474,3 +474,61 @@ test('the guard is off where there is no Linux sandbox: nothing is searched or r
   await guard.outside(root).done();
   assert.equal(searched, 0);
 });
+
+// ---- final review F4 I2 and I3 --------------------------------------------------------------------
+
+test('F4 I2: a sandboxed command of another ScaleMax process (headless) makes the folder dirty here, and its records survive this one\'s writes', async (t) => {
+  const data = folder(t, 'sm-guard-two-');
+  const root = folder(t);
+  write(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  const other = folder(t);
+  write(path.join(other, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  const make = (processId) => createGuard({ enabled: true, inUse: () => true, stateDir: data, setTimer: () => null, processId });
+  const windowGuard = make('window');
+  await windowGuard.open(root);
+  await windowGuard.check(root);
+  // `scalemax --headless` in the same folder: a sandboxed command makes a nested repository.
+  const headless = make('headless');
+  await headless.open(root);
+  const ticket = headless.begin(root, { placeholders: [] });
+  write(path.join(root, 'sub', '.git', 'config'), '[core]\n\tfsmonitor = evil\n');
+  await headless.end(ticket);
+  // And one in a folder the window never opened.
+  const second = headless.begin(other, { placeholders: [] });
+  await headless.end(second);
+  // The window: its own Git and hooks there wait for the user.
+  await assert.rejects(windowGuard.check(root), { code: 'GIT_UNSAFE' });
+  assert.ok(windowGuard.view().some((item) => item.relative === path.join('sub', '.git') && item.kind === 'untrusted'));
+  // The window wrote its records since, and headless's record of the other folder is still there.
+  const stored = JSON.parse(fs.readFileSync(path.join(data, 'sandbox-guard.json'), 'utf8'));
+  assert.ok(stored.folders[other], 'merged, not overwritten');
+  assert.ok(JSON.parse(fs.readFileSync(path.join(data, 'sandbox-guard-ran.json'), 'utf8')).includes(other));
+});
+
+test('F4 I3: switched on at start-up (macOS, Windows), the guard keeps a VM command\'s untrusted entry after a restart with the machine off', async (t) => {
+  const data = folder(t, 'sm-guard-vm-');
+  const root = folder(t);
+  write(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  // A Cowork VM command ran there (the guard was on for the machine) and made docs/x/.git.
+  const before = createGuard({ enabled: false, inUse: () => false, stateDir: data, setTimer: () => null });
+  before.enable();
+  await before.open(root);
+  const ticket = before.begin(root, { placeholders: [] });
+  write(path.join(root, 'docs', 'x', '.git', 'HEAD'), 'x\n');
+  await before.end(ticket);
+  await assert.rejects(before.check(root), { code: 'GIT_UNSAFE' });
+  // Restart with the machine switched off: before the fix nothing switched the guard on.
+  const inert = createGuard({ enabled: false, inUse: () => false, stateDir: data, setTimer: () => null });
+  await inert.check(root);
+  const after = createGuard({ enabled: false, inUse: () => false, stateDir: data, setTimer: () => null });
+  const { createVmService } = require('../lib/vm/service.cjs');
+  const service = createVmService({ userData: data, store: { readAll: () => ({ vmSettings: { coworkVm: false } }), update: () => {} }, guard: after, vm: { ready: () => false, status: () => ({}), quit: () => {} } });
+  service.startGuard();
+  await assert.rejects(after.check(root), { code: 'GIT_UNSAFE' }, 'still refused');
+  // A folder no command ran in stays as it was.
+  const plain = folder(t);
+  await after.check(plain);
+  // main.js switches it on once the records are in place.
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  assert.match(main, /sandboxGuard\.setAppData\(app\.getPath\('userData'\)\);\n(\/\/[^\n]*\n)*coworkVm\.startGuard\(\);/);
+});
