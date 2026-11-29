@@ -874,24 +874,39 @@ function bpf(program, { nr, arch }) {
 }
 
 test('fix round 2, I7 (run): the filter refuses add_key, request_key and keyctl (ENOSYS) on every table, allows the rest, kills other architectures', () => {
+  // Re-review 2, R2: the expected numbers are written here, not taken from the module.
+  //   AUDIT_ARCH_*: include/uapi/linux/audit.h (EM_* | __AUDIT_ARCH_64BIT 0x80000000 |
+  //     __AUDIT_ARCH_LE 0x40000000): X86_64 EM 62, I386 EM 3, AARCH64 EM 183, ARM EM 40 (LE).
+  //   add_key, request_key, keyctl:
+  //     x86_64  arch/x86/entry/syscalls/syscall_64.tbl   248 249 250 (x32: the same | 0x40000000)
+  //     i386    arch/x86/entry/syscalls/syscall_32.tbl   286 287 288
+  //     arm64   include/uapi/asm-generic/unistd.h        217 218 219
+  //     arm     arch/arm/tools/syscall.tbl (EABI)        309 310 311
+  const ARCH = { x86_64: 0xC000003E, i386: 0x40000003, aarch64: 0xC00000B7, arm: 0x40000028 };
+  const KEYS = { x86_64: [248, 249, 250], i386: [286, 287, 288], aarch64: [217, 218, 219], arm: [309, 310, 311] };
+  assert.deepEqual({ ...guest.AUDIT_ARCH }, ARCH);
+  assert.deepEqual(Object.fromEntries(Object.entries(guest.KEY_SYSCALLS).map(([k, v]) => [k, [...v]])), KEYS);
+  assert.equal(guest.ENOSYS, 38, 'include/uapi/asm-generic/errno.h');
+  assert.equal(guest.X32_BIT, 0x40000000, '__X32_SYSCALL_BIT, arch/x86/include/uapi/asm/unistd.h');
+  assert.deepEqual({ ...guest.SECCOMP_RET }, { KILL_PROCESS: 0x80000000, ERRNO: 0x00050000, ALLOW: 0x7FFF0000 }, 'include/uapi/linux/seccomp.h');
   const program = guest.keyFilterProgram();
-  const deny = (guest.SECCOMP_RET.ERRNO | guest.ENOSYS) >>> 0;
-  const allow = guest.SECCOMP_RET.ALLOW >>> 0;
-  for (const [name, arch] of Object.entries(guest.AUDIT_ARCH)) {
-    for (const nr of guest.KEY_SYSCALLS[name]) assert.equal(bpf(program, { nr, arch }), deny, `${name} ${nr}`);
+  const deny = (0x00050000 | 38) >>> 0;
+  const allow = 0x7FFF0000;
+  for (const [name, arch] of Object.entries(ARCH)) {
+    for (const nr of KEYS[name]) assert.equal(bpf(program, { nr, arch }), deny, `${name} ${nr}`);
     // Everything else runs: read, write, openat, execve, clone, the neighbours of the key calls.
-    for (const nr of [0, 1, 3, 56, 59, 63, 64, 221, 222, 435, ...guest.KEY_SYSCALLS[name].map((n) => n - 1), guest.KEY_SYSCALLS[name][2] + 1]) {
-      if (Object.values(guest.KEY_SYSCALLS).some((set) => set === guest.KEY_SYSCALLS[name] && set.includes(nr))) continue;
+    for (const nr of [0, 1, 3, 56, 59, 63, 64, 221, 222, 435, ...KEYS[name].map((n) => n - 1), KEYS[name][2] + 1]) {
+      if (KEYS[name].includes(nr)) continue;
       assert.equal(bpf(program, { nr, arch }), allow, `${name} ${nr}`);
     }
   }
   // x32 (x86_64 numbers with bit 30): refused whatever the number.
-  for (const nr of [0, 248, 250, 512]) assert.equal(bpf(program, { nr: guest.X32_BIT + nr, arch: guest.AUDIT_ARCH.x86_64 }), deny);
+  for (const nr of [0, 248, 250, 512]) assert.equal(bpf(program, { nr: 0x40000000 + nr, arch: ARCH.x86_64 }), deny);
   // On arm64 the x86_64 numbers are other calls (248 is not a key call there), and the reverse.
-  assert.equal(bpf(program, { nr: 248, arch: guest.AUDIT_ARCH.aarch64 }), allow);
-  assert.equal(bpf(program, { nr: 219, arch: guest.AUDIT_ARCH.x86_64 }), allow);
+  assert.equal(bpf(program, { nr: 248, arch: ARCH.aarch64 }), allow);
+  assert.equal(bpf(program, { nr: 219, arch: ARCH.x86_64 }), allow);
   // An architecture the filter does not know: the process is killed, never let through.
-  for (const arch of [0, 0xC00000F3, 0x8000003E]) assert.equal(bpf(program, { nr: 250, arch }), guest.SECCOMP_RET.KILL_PROCESS >>> 0);
+  for (const arch of [0, 0xC00000F3, 0x8000003E]) assert.equal(bpf(program, { nr: 250, arch }), 0x80000000);
   // The bytes the wrapper hands to the kernel are this program.
   assert.equal(guest.KEY_FILTER.length, program.length * 16);
   assert.match(RUNNER, new RegExp(`\\nkfilter=${guest.KEY_FILTER}\\n`));
@@ -1020,17 +1035,26 @@ test('fix round 2, I8: on WSL the command user has its own ids, drvfs gives them
   const wslProvision = provisionScript({ driver: 'wsl' });
   assert.match(wslProvision, /uid=499; gid=499; unique=1\n# Ids of their own: refused when another account has them\./);
   assert.equal(require('../lib/vm/wsl.cjs').UID, guest.COWORK_ID);
-  assert.deepEqual(require('../lib/vm/wsl.cjs').args.mount('C:\\p', '/mnt/scalemax/p-1').slice(-4), ['uid=499,gid=499,metadata', '--', 'C:\\p', '/mnt/scalemax/p-1']);
-  const line = WSL_RUNNER.slice(WSL_RUNNER.indexOf('o=$(findmnt -rn -o OPTIONS -M "$share"'), WSL_RUNNER.indexOf('install -d -m 0700 /run/scalemax/tasks'));
-  assert.ok(line.length > 0 && !RUNNER.includes('o=$(findmnt -rn -o OPTIONS'), 'WSL only');
+  // Re-review 2, R4: nosuid and nodev too.
+  assert.deepEqual(require('../lib/vm/wsl.cjs').args.mount('C:\\p', '/mnt/scalemax/p-1').slice(-4), ['uid=499,gid=499,metadata,nosuid,nodev', '--', 'C:\\p', '/mnt/scalemax/p-1']);
+  const line = WSL_RUNNER.slice(WSL_RUNNER.indexOf('o=$(findmnt -rn -o FS-OPTIONS -M "$share"'), WSL_RUNNER.indexOf('install -d -m 0700 /run/scalemax/tasks'));
+  assert.ok(line.length > 0 && !RUNNER.includes('o=$(findmnt -rn -o FS-OPTIONS'), 'WSL only');
   assert.ok(WSL_RUNNER.indexOf(line) > WSL_RUNNER.indexOf('uid=$(id -u cowork'), 'after the ids are known');
-  const run = (options) => spawnSync('/bin/bash', ['-c', `set -u\nshare=/mnt/scalemax/p-1 uid=499 gid=499\nsay() { echo "SAY $1"; }\nfindmnt() { printf '%s\\n' "$OPTS"; }\n${line}echo RAN`], { encoding: 'utf8', env: { OPTS: options, PATH: process.env.PATH } });
+  const run = (fsOpts, vfsOpts = 'rw,nosuid,nodev,noatime') => spawnSync('/bin/bash', ['-c', `set -u\nshare=/mnt/scalemax/p-1 uid=499 gid=499\nsay() { echo "SAY $1"; }\nfindmnt() { case "$*" in *VFS-OPTIONS*) printf '%s\\n' "$VFS" ;; *FS-OPTIONS*) printf '%s\\n' "$FSO" ;; esac; }\n${line}echo RAN`], { encoding: 'utf8', env: { FSO: fsOpts, VFS: vfsOpts, PATH: process.env.PATH } });
   // WSL 2 shows drvfs as 9p, its own options after aname=drvfs; older ones with commas.
-  assert.match(run('rw,noatime,dirsync,aname=drvfs;path=C:\\p;uid=499;gid=499;metadata;symlinkroot=/mnt/,mmap,access=client,msize=65536,trans=fd,rfd=5,wfd=5').stdout, /RAN/);
-  assert.match(run('rw,relatime,uid=499,gid=499,metadata').stdout, /RAN/);
-  for (const bad of ['rw,noatime,aname=drvfs;path=C:\\p;uid=1000;gid=1000;metadata', 'rw,uid=4990,gid=4990', 'rw,uid=499', 'rw,gid=499', '']) {
-    const result = run(bad);
-    assert.equal(result.status, 125, bad);
-    assert.match(result.stdout, /SAY the task folder is shared with the virtual machine under another owner/);
-  }
+  assert.match(run('rw,dirsync,aname=drvfs;path=C:\\p;uid=499;gid=499;metadata;symlinkroot=/mnt/,mmap,access=client,msize=65536,trans=fd,rfd=5,wfd=5').stdout, /RAN/);
+  assert.match(run('rw,uid=499,gid=499,metadata').stdout, /RAN/);
+  const refusedWith = (fsOpts, vfsOpts, why) => {
+    const result = run(fsOpts, vfsOpts);
+    assert.equal(result.status, 125, why);
+    assert.match(result.stdout, /SAY the task folder is shared with the virtual machine under another owner or with other options/, why);
+  };
+  for (const bad of ['rw,aname=drvfs;path=C:\\p;uid=1000;gid=1000;metadata', 'rw,uid=4990,gid=4990', 'rw,uid=499', 'rw,gid=499', '']) refusedWith(bad, undefined, bad);
+  // R3: a Windows folder name holding the right text does not stand in for the real options.
+  refusedWith('rw,aname=drvfs;path=C:\\x;uid=499;gid=499;y;uid=1000;gid=1000;metadata', undefined, 'forged in the path');
+  refusedWith('rw,aname=drvfs;path=C:\\uid=499,gid=499;uid=1000;gid=1000', undefined, 'forged with commas');
+  // R4: without nosuid or nodev on the mount itself (a path holding the words does not count).
+  refusedWith('rw,uid=499,gid=499,metadata', 'rw,noatime', 'no nosuid, no nodev');
+  refusedWith('rw,uid=499,gid=499,metadata', 'rw,nosuid,noatime', 'no nodev');
+  refusedWith('rw,aname=drvfs;path=C:\\nosuid,nodev;uid=499;gid=499', 'rw,noatime', 'the words only in the path');
 });
