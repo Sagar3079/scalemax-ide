@@ -42,7 +42,12 @@ test('item 4: no guest port is forwarded to this computer', () => {
 test('item 1: every boot provisions the command user and the wrapper as root', () => {
   const text = lima.limaConfig({ platform: 'linux', image: { ...image, limaArch: 'x86_64' } });
   assert.ok(text.includes('provision:\n  - mode: "system"\n    script: '));
-  assert.ok(text.includes(JSON.stringify(guest.provisionScript({ driver: 'lima' }))), 'the script, JSON-quoted');
+  // Fix round 1, I4: QEMU/9p shows real ownership, so the command user keeps the host uid there;
+  // on vz (virtiofs: any uid can use the share) it gets an account of its own.
+  assert.ok(text.includes(JSON.stringify(guest.provisionScript({ driver: 'lima', uidMode: 'host' }))), 'the script, JSON-quoted');
+  const vz = lima.limaConfig({ platform: 'darwin', image });
+  assert.ok(vz.includes(JSON.stringify(guest.provisionScript({ driver: 'lima', uidMode: 'own' }))));
+  assert.ok(!vz.includes('{{'), 'no template on vz');
 });
 
 test('item 12: an x64 ScaleMax under Rosetta gets the arm64 machine', (t) => {
