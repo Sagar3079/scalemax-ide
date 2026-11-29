@@ -724,7 +724,7 @@
               <div class="preference-row">
                 <div class="form-group preference-text">
                   <label id="sandbox-label" for="sandbox-toggle">Run the model's commands in a sandbox</label>
-                  <p id="sandbox-desc" class="status-text">They can change files only in the task's folder, temporary folders and package caches, cannot change .git/hooks or .git/config, and cannot read credential folders such as ~/.ssh. A command that must do more asks you first, every time. Commands you run in the Workspace terminal are not sandboxed.</p>
+                  <p id="sandbox-desc" class="status-text">They can change files only in the task's folder, temporary folders and package caches, cannot change .git/hooks or .git/config, and cannot read credential folders such as ~/.ssh. A command that must do more asks you first, every time. Commands you run in the Workspace terminal are not sandboxed. Off: the model's commands can read and change everything your user can, ScaleMax's own data included, and in Bypass they run without asking.</p>
                 </div>
                 <button id="sandbox-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="sandbox-label" aria-describedby="sandbox-desc"><span class="switch-thumb"></span></button>
               </div>
