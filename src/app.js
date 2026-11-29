@@ -8,6 +8,7 @@ import {
   automaticCompactionPlan, compactionBoundary, compactionMessages, compactionInput, taskMetrics, taskMetricsLabel, metricsLabel, formatUsd, COMPACTION_TAIL_MESSAGES,
   INTERRUPTIONS, normalizeChanges, DEFAULT_SETTINGS, normalizeElapsed, durationText, contextShareLabel, taskContextShare,
   retryableReply, plainPreview, taskTitleParts, storedTaskMode, modeInfo, metricCalls, normalizeLimit, picturesNotice,
+  isUserDraft, isLeftoverScheduledTask, withOneDraft,
 } from './domain.mjs';
 import {
   createReply, applyProgress, patchReply, renderLiveReply, tickReply, partialReply, renderMessageSteps, renderTodoList,
@@ -516,7 +517,9 @@ const app = {
         const worktree = normalizeWorktree(task.worktree);
         return worktree ? { worktree } : {};
       })(),
-    })) : [];
+    })).filter((task) => !isLeftoverScheduledTask(task)) : [];
+    // (An empty task a scheduled task left when the app quit during its first run is gone: no
+    // reply works in it yet, and its schedule makes its task again.)
     const rawSettings = isRecord(settings) ? settings : {};
     this.settings = normalizeSettings(rawSettings);
     // normalizeSettings only knows built-in catalog ids; keep custom expert and
@@ -2043,6 +2046,9 @@ const app = {
       else item.removeAttribute('aria-current');
     });
     $$('.view').forEach((section) => section.classList.toggle('active', section.id === `view-${view}`));
+    // Panels that draw on show (Preferences > Skills and Plugins) hear it, however the view was
+    // opened: the sidebar, a shortcut or the menu (F3 M14).
+    if (typeof CustomEvent === 'function') document.dispatchEvent?.(new CustomEvent('scalemax:view', { detail: view }));
   },
 
   // ---- Keyboard shortcuts --------------------------------------------------
@@ -2188,10 +2194,11 @@ const app = {
   },
 
   // Makes the empty task current with `folder` as its draft folder. There is never more than one
-  // empty task: the existing one is reused and moves to the top.
+  // empty task of the user's: the existing one is reused and moves to the top. A scheduled task's
+  // empty task is never taken (it keeps its schedule); one no reply works in any more goes.
   startTaskIn(folder, { show = true } = {}) {
-    let task = this.tasks.find((item) => !item.messages.length);
-    this.tasks = this.tasks.filter((item) => item.messages.length || item === task);
+    let task = this.tasks.find((item) => isUserDraft(item));
+    this.tasks = withOneDraft(this.tasks, task, (id) => this.replies.has(id));
     if (task) {
       task.title = 'New Task';
       task.updatedAt = Date.now();
@@ -2348,9 +2355,11 @@ const app = {
     const current = task.id === this.currentTaskId;
     row.classList.toggle('active', current);
     if (current) row.setAttribute('aria-current', 'true');
-    // The current empty task is the new task in its folder.
-    const title = task.messages.length ? task.title : 'New task';
-    row.classList.toggle('is-draft', !task.messages.length);
+    // The current empty task is the new task in its folder; a scheduled task's first run, still
+    // empty, keeps its own title.
+    const draft = isUserDraft(task);
+    const title = draft ? 'New task' : task.title;
+    row.classList.toggle('is-draft', draft);
     row.title = title;
     // A fork says so before its title: at the end, "(fork)" was the first thing the row cut off.
     const parts = taskTitleParts(title);

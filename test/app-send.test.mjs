@@ -198,6 +198,36 @@ test('"New task in Code" reusing a rewound empty task shows and sends Code', asy
   assert.equal(sent.at(-1).mode, 'coding');
 });
 
+// Final review F3 I1: "New task" took over a scheduled task's empty task and kept its schedule
+// link, so the schedule's next runs wrote into the user's conversation.
+test('"New task" never takes a scheduled task\'s empty task, and a leftover one goes', async () => {
+  setup();
+  const { isUserDraft, isLeftoverScheduledTask } = await import('../src/domain.mjs');
+  const running = { id: 'task-run', title: 'Scheduled task · Daily', messages: [], createdAt: 0, updatedAt: 0, automationId: 'daily', placeholder: true };
+  const leftover = { id: 'task-left', title: 'Scheduled task · Weekly', messages: [], createdAt: 0, updatedAt: 0, automationId: 'weekly' };
+  const done = { id: 'task-done', title: 'Done', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: 0, mode: 'working' };
+  app.tasks = [running, leftover, done];
+  app.currentTaskId = done.id;
+  // The first run of "Daily" is streaming into its placeholder.
+  app.replies.set(running.id, { taskId: running.id, requestId: 'automation-daily-1' });
+  try {
+    const fresh = app.startTaskIn(null, { show: false });
+    assert.notEqual(fresh, running);
+    assert.notEqual(fresh, leftover);
+    assert.equal(Object.hasOwn(fresh, 'automationId'), false, 'a user\'s new task never has a schedule');
+    assert.ok(app.tasks.includes(running), 'the running placeholder stays');
+    assert.ok(!app.tasks.includes(leftover), 'the leftover empty one is cleaned up');
+    assert.equal(app.startTaskIn(null, { show: false }), fresh, 'the user\'s own empty task is reused');
+  } finally {
+    app.replies.delete(running.id);
+  }
+  assert.equal(isUserDraft(running), false);
+  assert.equal(isUserDraft({ messages: [] }), true);
+  assert.equal(isLeftoverScheduledTask(running, true), false, 'a reply works in it');
+  assert.equal(isLeftoverScheduledTask(running, false), true);
+  assert.equal(isLeftoverScheduledTask(done), false);
+});
+
 test('an app-written send leaves the pictures waiting in the message box for the user', async () => {
   const { task } = setup();
   bindComposerContext(app);
