@@ -62,9 +62,12 @@ test('the probe cache: a cached file that no longer matches is deleted and downl
 });
 
 test('the probe cache lives outside the repository, in the system cache folder', () => {
-  assert.equal(probe.defaultCache({ platform: 'darwin', home: '/Users/me' }), '/Users/me/Library/Caches/scalemax-probe-vm');
-  assert.equal(probe.defaultCache({ platform: 'linux', home: '/home/me', env: {} }), '/home/me/.cache/scalemax-probe-vm');
-  assert.equal(probe.defaultCache({ platform: 'linux', home: '/home/me', env: { XDG_CACHE_HOME: '/c' } }), '/c/scalemax-probe-vm');
+  // The folder is built with the host's path.join, so the expected paths are too (the separator is
+  // a backslash when this test runs on Windows).
+  assert.equal(probe.defaultCache({ platform: 'darwin', home: '/Users/me' }), path.join('/Users/me', 'Library', 'Caches', 'scalemax-probe-vm'));
+  assert.equal(probe.defaultCache({ platform: 'linux', home: '/home/me', env: {} }), path.join('/home/me', '.cache', 'scalemax-probe-vm'));
+  assert.equal(probe.defaultCache({ platform: 'linux', home: '/home/me', env: { XDG_CACHE_HOME: '/c' } }), path.join('/c', 'scalemax-probe-vm'));
+  assert.equal(probe.defaultCache({ platform: 'win32', home: 'C:\\Users\\me', env: { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' } }), path.join('C:\\Users\\me\\AppData\\Local', 'scalemax-probe-vm'));
   // Every pinned address is known to it, with real checksums only.
   const urls = probe.pinnedUrls();
   assert.ok(urls.size >= 3);
@@ -239,7 +242,9 @@ test('probe judges: loopback, cross-task, keyring, cgroup and ownership', () => 
 
 // ---- review I6 and M9: the probe only touches what it made ---------------------------------------
 
-test('--shell and --clean act only on a smvm-… folder of the temporary folder that holds the probe\'s marker', (t) => {
+// A kept machine is Lima's (macOS and Linux): the test needs the real /tmp, and on Windows keptBase
+// refuses before it reads anything (the test after this one, which runs everywhere).
+test('--shell and --clean act only on a smvm-… folder of the temporary folder that holds the probe\'s marker', { skip: process.platform === 'win32' && 'a kept machine is Lima only; Windows refuses (next test)' }, (t) => {
   const tmp = fs.realpathSync('/tmp');
   const base = fs.mkdtempSync(path.join(tmp, 'smvm-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -260,6 +265,15 @@ test('--shell and --clean act only on a smvm-… folder of the temporary folder 
   assert.throws(() => probe.keptBase(project), /not a folder the probe made/, 'the review\'s example: a project with a d folder');
   // Windows: the WSL machine's name is ScaleMax's own, so never.
   assert.throws(() => probe.keptBase(base, { platform: 'win32' }), /not available on Windows/);
+});
+
+test('on Windows --shell and --clean are refused before anything is read, whatever the folder', (t) => {
+  const real = fs.mkdtempSync(path.join(os.tmpdir(), 'smvm-'));
+  t.after(() => fs.rmSync(real, { recursive: true, force: true }));
+  for (const base of [real, path.join(real, 'missing'), os.homedir()]) {
+    assert.throws(() => probe.keptBase(base, { platform: 'win32' }), /not available on Windows/, base);
+  }
+  assert.deepEqual(fs.readdirSync(real), [], 'nothing was written');
 });
 
 test('the cache folder must be this user\'s and writable by no one else; a planted link is never written through', { skip: typeof process.getuid !== 'function' && 'POSIX only' }, async (t) => {

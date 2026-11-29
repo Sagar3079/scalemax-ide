@@ -17,6 +17,7 @@
 const { spawn, spawnSync, execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const { PORT, evaluate, pageState, launch } = require('./ci-launch.cjs');
 
@@ -68,6 +69,17 @@ function installedVersion() {
     if (value('DisplayName')?.startsWith('ScaleMax IDE')) return value('DisplayVersion') || null;
   }
   return null;
+}
+
+const LAUNCH_ATTEMPTS = 3;
+
+/** Whether nothing listens on 127.0.0.1:`port` (the DevTools port of a copy that is going away). */
+function portFree(port) {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once('error', () => resolve(false));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
+  });
 }
 
 function appRunning() {
@@ -186,10 +198,26 @@ async function main({ from, to, expect, baseVersion = '' }) {
   if (!fs.existsSync(MARKER)) throw new Error(`The update removed the user's files in ${USER_DATA}`);
   log(`the user's files in ${USER_DATA} are still there`);
 
-  try { execFileSync('taskkill', ['/F', '/T', '/IM', 'ScaleMax IDE.exe'], { stdio: 'ignore' }); } catch { /* already gone */ }
-  await until(() => !appRunning(), 30_000, 'the updated app to stop');
-  // The updated copy starts and loads its page (on a throwaway profile).
-  await launch(APP_EXE);
+  // The updated copy starts and loads its page (on a throwaway profile). The copy the installer
+  // started can still hold the DevTools port for a moment after it is stopped (seen on CI:
+  // "bind() returned an error: Only one usage of each socket address", then no page): every copy
+  // is stopped and the port is free before each start, and a start that loads no page is tried
+  // again. Three starts that load no page fail the check.
+  let failed = null;
+  for (let attempt = 1; attempt <= LAUNCH_ATTEMPTS; attempt += 1) {
+    try { execFileSync('taskkill', ['/F', '/T', '/IM', 'ScaleMax IDE.exe'], { stdio: 'ignore' }); } catch { /* already gone */ }
+    await until(() => !appRunning(), 30_000, 'the updated app to stop');
+    await until(() => portFree(PORT), 30_000, `port ${PORT} to be free`);
+    try {
+      await launch(APP_EXE);
+      failed = null;
+      break;
+    } catch (error) {
+      failed = error;
+      log(`the updated app did not load its page (start ${attempt} of ${LAUNCH_ATTEMPTS}): ${error.message}`);
+    }
+  }
+  if (failed) throw failed;
   return `${before.version} → ${expect}`;
 }
 
