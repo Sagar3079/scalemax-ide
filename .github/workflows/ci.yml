@@ -9,7 +9,15 @@
 # - Signing (docs/signing.md): the macOS build gets the Developer ID and notarization secrets and
 #   the Windows build its signing secrets, never on pull requests; the Linux build gets none.
 # - A tag v*: the same, then the files are attached to that version's GitHub release (a draft
-#   pre-release is made when there is none yet, to be written up and published by hand).
+#   pre-release is made when there is none yet, to be written up and published by hand). The
+#   tag must be "v" plus package.json's version, or the build and the release stop at once
+#   (build/release-version.cjs); the draft's notes start with the macOS the build needs, a line
+#   lib/updates.cjs reads (keep it when writing the notes).
+# - The packaged app (not only the source tree) is checked on all three systems: the documents
+#   helper process and worker load their script from inside app.asar, the vendored bundle loads,
+#   the built-in skills are listed and the browser's blank page loads (build/ci-launch.cjs
+#   --packaged, lib/packaged-check.cjs). On Linux the .deb is installed with AppArmor's
+#   user-namespace restriction back on, and the installed app is started.
 name: CI
 
 on:
@@ -87,6 +95,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: The tag names this version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node build/release-version.cjs "$GITHUB_REF_NAME"
       - name: Linux display
         if: runner.os == 'Linux'
         run: |
@@ -143,9 +154,14 @@ jobs:
           if (-not $app) { throw 'The installer did not install ScaleMax IDE.exe' }
           Write-Host "Installed: $($app.FullName)"
           node build/ci-launch.cjs $app.FullName
+          node build/ci-launch.cjs --packaged $app.FullName
       - name: Start the macOS app
         if: runner.os == 'macOS'
-        run: node build/ci-launch.cjs "dist/mac-arm64/ScaleMax IDE.app/Contents/MacOS/ScaleMax IDE"
+        run: |
+          node build/ci-launch.cjs "dist/mac-arm64/ScaleMax IDE.app/Contents/MacOS/ScaleMax IDE"
+          node build/ci-launch.cjs --packaged "dist/mac-arm64/ScaleMax IDE.app/Contents/MacOS/ScaleMax IDE"
+          # The minimum macOS the build records (package.json build.mac.minimumSystemVersion).
+          /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "dist/mac-arm64/ScaleMax IDE.app/Contents/Info.plist"
       - name: Check and start the Linux app
         if: runner.os == 'Linux'
         run: |
@@ -156,7 +172,23 @@ jobs:
             test -f "dist/$file" || { echo "::error::dist/$file is missing"; exit 1; }
           done
           dpkg-deb --field "dist/ScaleMax-IDE-$version-amd64.deb" Package Version Depends
+          # The post-install script got its names filled in (build/linux/after-install.sh).
+          dpkg-deb --ctrl-tarfile "dist/ScaleMax-IDE-$version-amd64.deb" | tar -xO ./postinst | grep -F "APP_DIR='/opt/ScaleMax IDE'"
           xvfb-run -a node build/ci-launch.cjs dist/linux-unpacked/scalemax-ide
+          xvfb-run -a node build/ci-launch.cjs --packaged dist/linux-unpacked/scalemax-ide
+      - name: Install the .deb with AppArmor's restriction on, and start it
+        if: runner.os == 'Linux'
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          fi
+          sudo apt-get install -y "./dist/ScaleMax-IDE-$version-amd64.deb"
+          ls -l "/opt/ScaleMax IDE/chrome-sandbox" /usr/bin/scalemax-ide
+          if [ -e /etc/apparmor.d/scalemax-ide ]; then cat /etc/apparmor.d/scalemax-ide; else echo 'no AppArmor profile installed'; fi
+          xvfb-run -a node build/ci-launch.cjs /usr/bin/scalemax-ide
+          sudo apt-get remove -y scalemax-ide
+          test ! -e /etc/apparmor.d/scalemax-ide || { echo '::error::the AppArmor profile was left behind'; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: scalemax-ide-${{ runner.os }}
@@ -177,6 +209,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The tag names this version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node build/release-version.cjs "$GITHUB_REF_NAME"
       - uses: actions/download-artifact@v4
         with:
           path: files
@@ -188,7 +227,11 @@ jobs:
         run: |
           ls -l files
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            # The requirement lines first: lib/updates.cjs reads "Requires macOS … or later."
+            notes="$(node build/release-version.cjs --notes)"
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --prerelease \
-              --title "ScaleMax IDE ${TAG#v}" --notes "Release notes to come."
+              --title "ScaleMax IDE ${TAG#v}" --notes "$notes
+
+          Release notes to come."
           fi
           gh release upload "$TAG" files/* --repo "$GITHUB_REPOSITORY" --clobber

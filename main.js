@@ -70,6 +70,9 @@ if (process.env.SCALEMAX_SMOKE === '1') {
 // lib/local-secrets.cjs, and Chromium, which encrypts its own cookie store with a keychain item
 // too, gets its mock keychain instead.
 app.commandLine.appendSwitch('use-mock-keychain');
+// Windows shows a reply's notifications (Notification, below) only for an app whose identity
+// matches its Start menu shortcut, which the installer gives package.json's build.appId.
+if (process.platform === 'win32') app.setAppUserModelId('com.scalemax.ide');
 
 // `--headless`: one conversation on stdout, no window (lib/headless.cjs). It hands over here,
 // before the state store below is opened, so it never writes the app's state file, fires no
@@ -1174,6 +1177,8 @@ const UPDATE_TEST = app.isPackaged ? {} : {
 const MAC_SIGNED = process.platform === 'darwin' && app.isPackaged && require('./package.json').scalemaxSigning === 'developer-id';
 const updater = createUpdater({
   current: app.getVersion(),
+  // A release whose notes say it needs a newer macOS is not offered (lib/updates.cjs).
+  systemVersion: process.platform === 'darwin' ? process.getSystemVersion() : '',
   dir: path.join(app.getPath('userData'), 'updates'),
   openPath: (file) => shell.openPath(file),
   // Linux: the AppImage is saved in Downloads and shown there.
@@ -3027,6 +3032,10 @@ app.whenReady().then(() => {
 
   createWindow();
   scheduleUpdateChecks();
+  // CI only: the paths that exist only inside the packaged app (lib/packaged-check.cjs, started
+  // by build/ci-launch.cjs --packaged); it writes its results and quits.
+  const packagedCheck = require('./lib/packaged-check.cjs').wanted({ isPackaged: app.isPackaged });
+  if (packagedCheck) void require('./lib/packaged-check.cjs').runAndQuit({ electron: require('electron'), appRoot: __dirname, file: packagedCheck });
 
   if (process.env.SCALEMAX_SMOKE === '1') {
     // Development-only renderer/IPC verification; see build/smoke-check.cjs.
