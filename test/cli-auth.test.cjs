@@ -108,9 +108,12 @@ test('an existing gh login connects at once and feeds GitHub MCP', async (t) => 
   const { spawnImpl, calls } = fakeSpawn((args, _env, child) => child.finish(0, `${EXISTING}\n`));
   const stores = fakeStores();
   const opened = [];
+  // A PATH folder with no gh in it: a gh installed on this machine (/usr/bin/gh on CI) is never
+  // found instead of the fake one, which `locations` names.
+  const noGh = tempDir(t, 'scalemax-no-gh-');
   const cli = createCliConnect({
     ...stores, spawnImpl, locations: [gh], platform: 'darwin', toolsDir: tempDir(t, 'scalemax-tools-'),
-    env: { PATH: '/usr/bin', GH_TOKEN: 'env-token-should-not-leak', HOME: '/Users/you' },
+    env: { PATH: noGh, GH_TOKEN: 'env-token-should-not-leak', HOME: '/Users/you' },
   });
   assert.deepEqual(cli.available(), { github: { installed: true, installable: true } });
   const result = await cli.start({ id: 'github' }, { openExternal: (url) => opened.push(url) });
@@ -120,6 +123,7 @@ test('an existing gh login connects at once and feeds GitHub MCP', async (t) => 
   assert.equal(calls[0].command, gh);
   assert.deepEqual(calls[0].args, ['auth', 'token', '--hostname', 'github.com']);
   assert.equal(calls[0].env.GH_TOKEN, undefined);
+  assert.ok(calls[0].env.PATH.startsWith(`${noGh}:`), 'the inherited PATH first');
   assert.match(calls[0].env.PATH, /\/opt\/homebrew\/bin/);
   assert.deepEqual(stores.state.saved, [{ id: 'github', token: EXISTING }]);
   assert.deepEqual(stores.state.mcpSaved, [{
@@ -129,6 +133,18 @@ test('an existing gh login connects at once and feeds GitHub MCP', async (t) => 
   // The token never appears in what the renderer receives.
   assert.equal(JSON.stringify(result).includes(EXISTING), false);
   assert.deepEqual(cli.status({ id: 'github' }), { phase: 'idle' });
+});
+
+// `locations` is the fallback for an app opened from the Finder with a short PATH; a gh on the
+// PATH is the one the user's terminal runs, so it comes first (lib/cli-auth.cjs findGh).
+test('a gh on PATH comes before the fixed locations, which are the fallback', { skip: process.platform === 'win32' && 'gh is looked up in a ":" separated PATH' }, (t) => {
+  const onPath = fakeGhBinary(t);
+  const fallback = fakeGhBinary(t);
+  const stores = fakeStores();
+  const withPath = createCliConnect({ ...stores, locations: [fallback], env: { PATH: path.dirname(onPath) } });
+  assert.equal(withPath.ghPath(), onPath);
+  const without = createCliConnect({ ...stores, locations: [fallback], env: { PATH: tempDir(t, 'scalemax-no-gh-') } });
+  assert.equal(without.ghPath(), fallback);
 });
 
 test('without a gh login, the CLI itself is logged in and the code is shown', async (t) => {

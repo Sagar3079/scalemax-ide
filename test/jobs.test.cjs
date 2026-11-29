@@ -48,9 +48,34 @@ test('terminal output is cleaned for the model: colours, CRLF, redrawn lines', (
   assert.equal(cleanOutput('bell\x07 and nul\x00 gone'), 'bell and nul gone');
 });
 
+// CI run 1 (Linux): bash -c with a socket as its input (Node's pipes) read ~/.bashrc. Commands,
+// jobs, hooks and the terminal wrapper start bash with no start-up file at all, and the
+// environments they get never carry BASH_ENV or ENV (which bash and sh would run first).
+test('on Linux bash starts with no start-up files, for commands, terminals and hooks', () => {
+  const { LINUX_BASH_FLAGS, LINUX_TTY_WRAPPER } = require('../lib/commands.cjs');
+  const { hookEnvironment } = require('../lib/hooks.cjs');
+  assert.deepEqual([...LINUX_BASH_FLAGS], ['--noprofile', '--norc']);
+  const yes = () => true;
+  for (const tty of [false, true]) {
+    const argv = shellArgv('ls', { platform: 'linux', tty, exists: yes });
+    assert.equal(argv[0], '/bin/bash');
+    assert.deepEqual(argv.slice(1, 4), ['--noprofile', '--norc', '-c'], `tty: ${tty}`);
+    assert.equal(argv.at(-1), 'ls');
+  }
+  assert.deepEqual(shellArgv('ls', { platform: 'linux', tty: true, exists: yes }).slice(4, 6), [LINUX_TTY_WRAPPER, '/bin/bash']);
+  // In the sandbox the same line runs last (test/linux-sandbox.test.cjs, Linux command lines).
+  // sh (no bash) has no such options and reads no file for -c.
+  assert.deepEqual(shellArgv('ls', { platform: 'linux', tty: true, exists: (file) => file !== '/bin/bash' }).slice(0, 2), ['/bin/sh', '-c']);
+  // macOS: zsh -f, as before.
+  assert.deepEqual(shellArgv('ls', { platform: 'darwin' }).slice(0, 3), ['/bin/zsh', '-f', '-c']);
+  const env = hookEnvironment({ env: { PATH: '/usr/bin', HOME: '/home/u', BASH_ENV: '/home/u/.evil', ENV: '/home/u/.evil' }, folder: '/home/u/p', home: '/home/u' });
+  assert.equal('BASH_ENV' in env, false);
+  assert.equal('ENV' in env, false);
+});
+
 test('command lines: the shell, a terminal on request, the sandbox around it', () => {
   assert.deepEqual(shellArgv('ls', { platform: 'darwin' }), ['/bin/zsh', '-f', '-c', 'ls']);
-  assert.deepEqual(shellArgv('ls', { platform: 'linux', exists: () => true }), ['/bin/bash', '-c', 'ls']);
+  assert.deepEqual(shellArgv('ls', { platform: 'linux', exists: () => true }), ['/bin/bash', '--noprofile', '--norc', '-c', 'ls']);
   assert.deepEqual(shellArgv('ls', { platform: 'linux', exists: () => false }), ['/bin/sh', '-c', 'ls'], 'sh where there is no bash');
   assert.deepEqual(shellArgv('ls', { platform: 'freebsd' }), ['/bin/sh', '-c', 'ls']);
   const tty = shellArgv('ls', { platform: 'darwin', tty: true });
