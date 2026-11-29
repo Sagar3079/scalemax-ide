@@ -17,7 +17,7 @@ The screenshots were taken before the two products, the ScaleMax Browser and the
 ## Install the app
 
 Download the newest version from [Releases](https://github.com/Sagar3079/scalemax-ide/releases):
-- **Mac:** the `.dmg`, for Macs with Apple silicon (M1 or later). This version needs **macOS 13 (Ventura) or later**; up to 1.0.0 beta 7, macOS 11 was enough.
+- **Mac:** the `.dmg`, for Macs with Apple silicon (M1 or later). From 1.0.0 beta 8 (the version this branch is set to, not yet released) it needs **macOS 13 (Ventura) or later**; up to 1.0.0 beta 7, macOS 11 was enough.
 - **Windows:** `ScaleMax-IDE-Setup-<version>-x64.exe`, for 64-bit Windows 10 or 11. See [Windows](#windows) for what differs there.
 - **Linux (new in this version, not yet released):** `ScaleMax-IDE-<version>-x86_64.AppImage` or `-arm64.AppImage`, or the `.deb` for your architecture. See [Linux](#linux).
 
@@ -65,7 +65,7 @@ Settings, tasks and encrypted keys live in `~/.config/scalemax-ide`. In the sand
 
 ScaleMax IDE checks GitHub for a newer version when it starts and every six hours. A beta is offered newer betas; a stable version only stable releases. When one is out, the status bar says **Update to …**. **Update now** is in **Preferences & about → Updates**, and **Check for updates** asks right away.
 - **Windows:** **Update now** downloads the installer, closes ScaleMax IDE, installs the update and opens the new version. The installer starts only once ScaleMax IDE has really closed: if you cancel the close (to keep unsaved changes or a running reply), nothing is installed, the download stays, and Preferences says the update is ready; it installs the next time ScaleMax IDE quits, or when you choose **Update now** again.
-- **Mac:** a release whose notes say it needs a newer macOS than this Mac has is not offered: the status says which macOS it needs. (Copies of 1.0.0 beta 7 and earlier do not know this yet: on macOS 11 or 12 they offer the next version anyway, and it will not open there.)
+- **Mac:** a release whose notes say it needs a newer macOS than this Mac has is not offered: the status says which macOS it needs. (Copies of 1.0.0 beta 7 and earlier do not know this yet: on macOS 11 or 12 they offer beta 8 anyway, and it will not open there. Stay on beta 7 on those Macs.)
 - **Mac:** **Update now** downloads the `.dmg` and opens it. Quit ScaleMax IDE, drag the new copy onto Applications, choose **Replace** and open it again. Apple only lets an app install its own updates when it is signed with a paid Developer ID; a build signed that way is set up to install the update itself and open again (and to open the `.dmg` if that fails); this has not been tried yet. Released versions are not signed that way yet.
 - **Linux:** **Update now** saves the new AppImage in Downloads and shows it. Make it executable, quit ScaleMax IDE and open the new file. An installed .deb updates with your system's package tools.
 - **Integrity:** a download is used only if its size and SHA-256 checksum match what GitHub publishes for that release file.
@@ -242,7 +242,7 @@ The same workflow checks updates (`build/ci-update-check.cjs`):
 
 After publishing a release, run the workflow by hand to try the real Update now against it.
 
-To release, push a tag such as `v1.0.0-beta.8` that matches `package.json` (CI stops otherwise). CI then attaches every system's files to that version's GitHub release, making a draft pre-release if there is none, whose notes start with the line `Requires macOS 13.0 or later.` Write the notes, **keep that line** (Update now reads it and does not offer the release to an older Mac), and publish it. Update now offers a release once it is published, and only a file whose SHA-256 GitHub lists.
+`package.json` says `1.0.0-beta.8`; nothing of it is released yet. To release, push the tag `v1.0.0-beta.8`, which matches `package.json` (CI stops on a tag that does not). CI then attaches every system's files to that version's GitHub release, making a draft pre-release if there is none, whose notes start with the line `Requires macOS 13.0 or later.` Write the notes, **keep that line** (Update now reads it and does not offer the release to an older Mac), say at the top that a Mac on macOS 11 or 12 must stay on beta 7 (beta 7's own updater offers beta 8 there anyway, and beta 8 does not open on them), and publish it. Update now offers a release once it is published, and only a file whose SHA-256 GitHub lists.
 
 ## SDK
 
