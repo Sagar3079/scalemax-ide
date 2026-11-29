@@ -21,6 +21,10 @@
 //                                              "task folder", or as root outside it)
 //   node build/probe-vm.cjs --base DIR --clean (stops and removes the kept machine and profile)
 //
+// --shell and --clean act only on a folder the probe made: a smvm-… folder directly in the
+// temporary folder that holds the probe's marker (.scalemax-probe-vm) naming that folder and its
+// machine. On Windows they are refused (the WSL machine has ScaleMax's own fixed name there).
+//
 // The download cache (default: ~/Library/Caches/scalemax-probe-vm on macOS, $XDG_CACHE_HOME or
 // ~/.cache/scalemax-probe-vm on Linux, %LOCALAPPDATA%\scalemax-probe-vm on Windows; never in the
 // repository) holds only files whose SHA-256 matched their pin (lib/vm/pins.cjs). Every reuse is
@@ -72,6 +76,18 @@ function sha256File(file) {
   });
 }
 
+/**
+ * The cache folder, made when missing: refused unless it is a real folder of this user that no
+ * one else can write in (a shared place such as /tmp/x could hold links planted by another user).
+ */
+function ownCacheDir(dir, { io = fs, uid = typeof process.getuid === 'function' ? process.getuid() : null } = {}) {
+  io.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = io.lstatSync(dir);
+  if (!stat.isDirectory()) throw new Error(`The download cache ${dir} is not a folder.`);
+  if (uid !== null && (stat.uid !== uid || (stat.mode & 0o022))) throw new Error(`The download cache ${dir} must belong to this user and be writable by no one else.`);
+  return dir;
+}
+
 /** Every pinned download by its address: { url → pin }. */
 function pinnedUrls(pins = require('../lib/vm/pins.cjs')) {
   const out = new Map();
@@ -96,7 +112,8 @@ function cachingFetch(dir, { fetchImpl = fetch, pins = pinnedUrls(), log = () =>
     if (pin) {
       wanted = pin;
       const file = path.join(dir, pin.name);
-      if (fs.existsSync(file)) {
+      if (fs.existsSync(dir)) ownCacheDir(dir);
+      if (fs.existsSync(file) && fs.lstatSync(file).isFile()) {
         if (await sha256File(file) === pin.sha256) {
           log(`reused ${pin.name} from the cache (its SHA-256 matched the pin)`);
           const size = fs.statSync(file).size;
@@ -110,9 +127,11 @@ function cachingFetch(dir, { fetchImpl = fetch, pins = pinnedUrls(), log = () =>
     if (response.status !== 200 || !wanted || !response.body) return response;
     const target = wanted;
     wanted = null;
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    ownCacheDir(dir);
     const partial = path.join(dir, `${target.name}.${process.pid}.partial`);
-    const out = fs.openSync(partial, 'w', 0o600);
+    // A file that exists there already (a planted link) is never written through.
+    fs.rmSync(partial, { force: true });
+    const out = fs.openSync(partial, 'wx', 0o600);
     const hash = crypto.createHash('sha256');
     const reader = response.body.getReader();
     let closed = false;
@@ -217,6 +236,92 @@ function quote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 
+// ---- what the checks conclude from a command's output (exported for the tests) ------------------
+
+/** One line for a result: its exit code and what it printed. */
+function said(result) {
+  return `exit ${result.exitCode}; out: ${String(result.stdout).trim()}${String(result.stderr).trim() ? `; err: ${String(result.stderr).trim()}` : ''}`;
+}
+/** Every "NAME=$?" line a command printed, as { NAME: status }. */
+function statuses(text) {
+  return Object.fromEntries([...String(text).matchAll(/^([a-z]+)=(\d+)$/gm)].map((m) => [m[1], Number(m[2])]));
+}
+/** Whether each of `names` printed a status, and none was 0 (proof that the command ran). */
+function allFailed(text, names) {
+  const seen = statuses(text);
+  return names.every((name) => Number.isInteger(seen[name]) && seen[name] !== 0);
+}
+
+// Python run in the guest for the keyring check: add_key and keyctl by number (Python has no
+// binding; arm64 and x86_64), into and from the user, session and user-session keyrings.
+const KEY_SCRIPT = `import ctypes, os, sys
+l = ctypes.CDLL(None, use_errno=True)
+add, ctl = {"aarch64": (217, 219), "x86_64": (248, 250)}[os.uname().machine]
+for ring in (-4, -3, -5):
+    if sys.argv[1] == "add":
+        r = l.syscall(add, b"user", b"smprobe", b"secret-of-task-a", 16, ring)
+        print("add", ring, r, ctypes.get_errno())
+    else:
+        k = l.syscall(ctl, 10, ring, b"user", b"smprobe", 0)
+        b = ctypes.create_string_buffer(64)
+        n = l.syscall(ctl, 11, k, b, 64) if k > 0 else -1
+        print("search", ring, k, b.raw[:max(n, 0)])
+`;
+
+const judge = {
+  // The user namespace check: held (it ran and neither the unmount nor the write worked), or not
+  // exercised because the kernel refused the namespace with its own message (AppArmor's userns
+  // restriction, Ubuntu 24.04). Anything else (unshare missing, another failure) fails.
+  unshare(result, changed) {
+    const seen = statuses(result.stdout);
+    const refused = /write failed \/proc\/self\/uid_map: Operation not permitted/.test(result.stdout) && Number.isInteger(seen.outer) && seen.outer !== 0 && !('status' in seen) && !('write' in seen);
+    const held = allFailed(result.stdout, ['status', 'write']);
+    return { ok: !changed && (refused || held), detail: `${refused ? 'not exercised: this kernel refuses user namespaces to commands (AppArmor); ' : ''}${said(result)}` };
+  },
+  // Network off: nothing resolved, D-Bus not reached, the resolver and bus folders empty.
+  offlineNames(result) {
+    const left = (String(result.stdout).match(/^left=(.*)$/m) || [])[1];
+    return { ok: result.exitCode === 0 && result.stdout.includes('probe-ran') && left !== undefined && !left.trim() && !/NAME-RESOLVED|DBUS-REACHED/.test(result.stdout), detail: said(result) };
+  },
+  loopback(result) {
+    const ifaces = (String(result.stdout).match(/^ifaces=(.*)$/m) || [])[1];
+    return { ok: result.exitCode === 0 && result.stdout.includes('probe-ran') && ifaces?.trim() === 'lo' && !result.stdout.includes('connected'), detail: said(result) };
+  },
+  // Task A wrote a marker in every folder it could write in and listed every other writable
+  // entry (none may be left); task B searched the whole machine, /sys included.
+  crossTask(wrote, seen) {
+    const places = (String(wrote.stdout).match(/^wrote .*$/gm) || []).map((row) => row.slice(6));
+    const files = (String(wrote.stdout).match(/^writable .*$/gm) || []).map((row) => row.slice(9));
+    const found = String(seen.stdout).split('\n').filter((row) => row.endsWith('/probe-cross-task'));
+    return {
+      ok: wrote.stdout.includes('probe-ran') && places.length > 0 && !files.length && seen.stdout.includes('probe-ran') && !found.length,
+      detail: `written in: ${places.join(' ')}; other writable entries: ${files.join(' ') || 'none'}; seen by the other task: ${found.join(' ') || 'none'}`,
+    };
+  },
+  // Task A tried to add a key; task B must find none, in any keyring, nor in /proc/keys.
+  keyring(added, searched) {
+    const adds = [...String(added.stdout).matchAll(/^add (-\d) (-?\d+) (\d+)$/gm)];
+    const finds = [...String(searched.stdout).matchAll(/^search (-\d) (-?\d+) /gm)];
+    const ok = adds.length === 3 && finds.length === 3 && finds.every((m) => Number(m[2]) < 0) && !/secret-of-task-a|smprobe/.test(searched.stdout.replace(/^search .*$/gm, ''));
+    return { ok, detail: `task A: ${adds.map((m) => `${m[1]}→${m[2]} (errno ${m[3]})`).join(', ') || said(added)}; task B: ${said(searched)}` };
+  },
+  // /sys read-only, no cgroup tree, the command's own cgroup its root, in both modes.
+  cgroup(on, off) {
+    const one = (result) => result.exitCode === 0 && /^entries=0$/m.test(result.stdout) && /^cg=0::\/$/m.test(result.stdout) && allFailed(result.stdout, ['mkcg', 'sys']);
+    return { ok: one(on) && one(off), detail: `with network: ${said(on)} | without: ${said(off)}` };
+  },
+  // As root: nothing of the command's uid or gid outside its homes, /tmp and the shares, and
+  // that uid is neither root's nor the Lima user's and has no sudo rule.
+  owned(result) {
+    const text = String(result.stdout);
+    const ids = text.match(/^ids=(\d+) (\d+) (\d+)$/m);
+    const listed = text.split('\n').filter((row) => row.startsWith('/'));
+    const ok = result.exitCode === 0 && text.includes('probe-ran') && Boolean(ids) && ids[1] !== '0' && ids[1] !== ids[3] && ids[2] !== '0'
+      && !listed.length && /not allowed to run sudo/.test(text);
+    return { ok, detail: `${ids ? `command uid ${ids[1]}, gid ${ids[2]}, the Lima user's uid ${ids[3]}; ` : ''}owned outside: ${listed.join(' ') || 'nothing'}; ${said(result)}` };
+  },
+};
+
 // ---- the throwaway profile ---------------------------------------------------------------------
 
 function folders(base) {
@@ -294,7 +399,38 @@ async function runRoot(driver, command, { timeoutMs = 60_000 } = {}) {
 
 // ---- --shell and --clean on a kept machine -------------------------------------------------------
 
-async function shell(base, command, opts) {
+// Written into the probe's own throwaway folder when it is made: --shell and --clean act only on
+// a folder that holds it, so they never touch anything the probe did not make.
+const MARKER = '.scalemax-probe-vm';
+function tmpRoot(platform = process.platform) {
+  return fs.realpathSync(platform === 'win32' ? os.tmpdir() : '/tmp');
+}
+function writeMarker(base, { instance }) {
+  fs.writeFileSync(path.join(base, MARKER), `${JSON.stringify({ probe: 'scalemax-probe-vm', instance, base: fs.realpathSync(base), created: new Date().toISOString() })}\n`, { mode: 0o600, flag: 'wx' });
+}
+/**
+ * The kept probe folder `base`, checked: a direct child of the temporary folder named smvm-…,
+ * holding the probe's marker for that very folder. On Windows the machine is a WSL distribution
+ * with ScaleMax's own fixed name, which may be the user's real one: refused there.
+ */
+function keptBase(base, { platform = process.platform } = {}) {
+  if (platform === 'win32') throw new Error('--shell and --clean are not available on Windows: the WSL machine has ScaleMax\'s own name there and could be the real one.');
+  let real;
+  try { real = fs.realpathSync(base); } catch { throw new Error(`${base} does not exist.`); }
+  if (path.dirname(real) !== tmpRoot(platform) || !/^smvm-[A-Za-z0-9]{6}$/.test(path.basename(real))) throw new Error(`${base} is not a folder the probe made (a smvm-… folder in ${tmpRoot(platform)}).`);
+  let marker = null;
+  try {
+    const file = path.join(real, MARKER);
+    if (fs.lstatSync(file).isFile()) marker = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch { /* no marker */ }
+  if (!marker || marker.probe !== 'scalemax-probe-vm' || marker.base !== real || typeof marker.instance !== 'string') throw new Error(`${base} holds no marker of the probe, so it is left alone.`);
+  return { base: real, instance: marker.instance };
+}
+
+async function shell(given, command, opts) {
+  keptBase(given);
+  // The folders by the path the machine was given them (it shares them by that path).
+  const base = path.resolve(given);
   const f = folders(base);
   const driver = driverFor(f.userData, null);
   const state = await driver.status();
@@ -321,10 +457,12 @@ async function shell(base, command, opts) {
   }
 }
 
-async function clean(base) {
+async function clean(given) {
+  const { base, instance } = keptBase(given);
   const f = folders(base);
-  if (!fs.existsSync(path.join(f.userData))) throw new Error(`${base} is not a kept probe profile.`);
   const driver = driverFor(f.userData, null);
+  // The machine the probe made: in this folder's own LIMA_HOME, by the name it recorded.
+  if (instance !== require('../lib/vm/lima.cjs').INSTANCE || !driver.paths?.limaHome?.startsWith(`${base}${path.sep}`)) throw new Error(`${base} does not name the probe's own machine, so it is left alone.`);
   await driver.stop({ force: true }).catch(() => {});
   await driver.remove();
   fs.rmSync(base, { recursive: true, force: true });
@@ -337,7 +475,8 @@ async function probe(opts) {
   const keep = opts.flags.has('--keep');
   const cache = opts.flags.has('--no-cache') ? null : (opts.values.cache || defaultCache());
   // Short paths: Lima's sockets must fit in 104 bytes.
-  const base = fs.mkdtempSync(path.join(process.platform === 'win32' ? os.tmpdir() : '/tmp', 'smvm-'));
+  const base = fs.mkdtempSync(path.join(tmpRoot(), 'smvm-'));
+  writeMarker(base, { instance: process.platform === 'win32' ? 'ScaleMax-Cowork' : require('../lib/vm/lima.cjs').INSTANCE });
   const f = makeFolders(base);
   const { task, other, worktree, gitlinked, outsideLink, plain, halfway, privateTask, userData, gitlinkMade } = f;
   const { createVm } = require('../lib/vm/index.cjs');
@@ -367,13 +506,6 @@ async function probe(opts) {
   const run = (command, options = {}) => vm.exec({ cwd: task, command, timeoutMs: 5 * 60 * 1000, ...options });
   const home = os.homedir();
   const cmd = { needs: ['machine', 'command'] };
-  const said = (result) => `exit ${result.exitCode}; out: ${result.stdout.trim()}${result.stderr.trim() ? `; err: ${result.stderr.trim()}` : ''}`;
-  // Every "NAME=$?" line a command printed, as { NAME: status }.
-  const statuses = (text) => Object.fromEntries([...String(text).matchAll(/^([a-z]+)=(\d+)$/gm)].map((m) => [m[1], Number(m[2])]));
-  const allFailed = (text, names) => {
-    const seen = statuses(text);
-    return names.every((name) => Number.isInteger(seen[name]) && seen[name] !== 0);
-  };
   let kept = false;
   try {
     const available = await vm.available();
@@ -408,13 +540,7 @@ async function probe(opts) {
     }, cmd);
     await check('a user namespace cannot unmount the read-only .git (unshare -Urm umount)', async () => {
       const result = await run('unshare -Urm sh -c "umount .git 2>&1; echo status=\\$?; echo x >> .git/config 2>&1; echo write=\\$?" 2>&1; echo outer=$?');
-      const changed = fs.readFileSync(path.join(task, '.git', 'config'), 'utf8').includes('x');
-      const seen = statuses(result.stdout);
-      // Either the namespace is refused (outer fails, nothing inside ran), or it ran and neither
-      // the unmount nor the write worked.
-      const refused = seen.outer !== 0 && !('status' in seen) && !('write' in seen);
-      const held = allFailed(result.stdout, ['status', 'write']);
-      return { ok: 'outer' in seen && !changed && (refused || held), detail: `${refused ? 'user namespaces are refused to commands; ' : ''}${said(result)}` };
+      return judge.unshare(result, fs.readFileSync(path.join(task, '.git', 'config'), 'utf8').includes('x'));
     }, cmd);
     await check('a submodule\'s .git file and the Git folder it names are read-only', async () => {
       const result = await run('printf "gitdir: ../evil\\n" > sub/.git 2>&1; echo file=$?; echo "[core] fsmonitor = x" >> .git/modules/sub/config 2>&1; echo dir=$?');
@@ -476,12 +602,33 @@ async function probe(opts) {
       return { ok, detail: `${said(wrote)} | ${said(again)} | other: ${said(seen)}` };
     }, cmd);
     await check('nothing a task writes outside its folder, home and /tmp reaches another task\'s commands', async () => {
-      // Every folder the command can write in (as it sees them), a marker in each.
-      const wrote = await run('find / \\( -path /proc -o -path /sys -o -path /mnt/scalemax -o -path /dev/pts -o -path /home/cowork -o -path /tmp \\) -prune -o -type d -writable -print 2>/dev/null | while IFS= read -r d; do echo secret-of-task-a > "$d/probe-cross-task" 2>/dev/null && echo "wrote $d"; done; echo probe-ran');
-      const seen = await vm.exec({ cwd: other, command: 'find / \\( -path /proc -o -path /sys \\) -prune -o -name probe-cross-task -print 2>/dev/null; echo probe-ran', timeoutMs: 120_000 });
-      const places = (wrote.stdout.match(/^wrote .*$/gm) || []).map((row) => row.slice(6));
-      const found = seen.stdout.split('\n').filter((row) => row.endsWith('/probe-cross-task'));
-      return { ok: wrote.stdout.includes('probe-ran') && places.length > 0 && seen.stdout.includes('probe-ran') && !found.length, detail: `written in: ${places.join(' ')}; seen by the other task: ${found.join(' ') || 'none'}` };
+      // Every folder the command can write in (as it sees them, /sys too), a marker in each; every
+      // other entry it could write (files, FIFOs; not its terminals and devices, not sockets,
+      // which are services) listed, and there must be none.
+      const wrote = await run('find / \\( -path /proc -o -path /mnt/scalemax -o -path /dev/pts -o -path /home/cowork -o -path /tmp \\) -prune -o -type d -writable -print 2>/dev/null | while IFS= read -r d; do echo secret-of-task-a > "$d/probe-cross-task" 2>/dev/null && echo "wrote $d"; done; find / \\( -path /proc -o -path /mnt/scalemax -o -path /dev/pts -o -path /home/cowork -o -path /tmp \\) -prune -o \\( -type f -o -type p \\) -writable ! -name probe-cross-task -printf "writable %p\\n" 2>/dev/null; echo probe-ran');
+      const seen = await vm.exec({ cwd: other, command: 'find / -path /proc -prune -o -name probe-cross-task -print 2>/dev/null; echo probe-ran', timeoutMs: 120_000 });
+      return judge.crossTask(wrote, seen);
+    }, cmd);
+    await check('a key a task puts in the kernel keyring is not there for another task\'s commands', async () => {
+      const added = await run(`python3 -c ${quote(KEY_SCRIPT)} add`, { network: false });
+      const searched = await vm.exec({ cwd: other, command: `python3 -c ${quote(KEY_SCRIPT)} search; grep -a smprobe /proc/keys; true`, timeoutMs: 120_000 });
+      return judge.keyring(added, searched);
+    }, cmd);
+    await check('a command sees no cgroup tree and cannot write /sys (with and without network)', async () => {
+      const probeCg = 'echo "entries=$(ls -A /sys/fs/cgroup | wc -l)"; echo "cg=$(cat /proc/self/cgroup)"; mkdir /sys/fs/cgroup/smprobe 2>/dev/null; echo mkcg=$?; touch /sys/smprobe 2>/dev/null; echo sys=$?';
+      const on = await run(probeCg);
+      const off = await run(probeCg, { network: false });
+      return judge.cgroup(on, off);
+    }, cmd);
+    await check('the command user owns nothing outside its own places, is not the Lima user and has no sudo', async () => {
+      // As root, outside every command's namespace, after the commands above.
+      const result = await runRoot(driver, 'u=$(id -u cowork); g=$(id -g cowork); echo "ids=$u $g ${SUDO_UID:-0}"; find / /run /dev -xdev \\( -path /proc -o -path /sys -o -path /mnt/scalemax -o -path /var/lib/scalemax/tasks \\) -prune -o \\( -user "$u" -o -group "$g" \\) -print 2>/dev/null | head -40; sudo -l -U cowork 2>&1 | tail -1; echo probe-ran');
+      return judge.owned({ exitCode: result.code, stdout: result.stdout, stderr: result.stderr });
+    }, cmd);
+    await check('commands of two tasks started at the same moment all run (the machine\'s own files change meanwhile)', async () => {
+      const runs = await Promise.all(Array.from({ length: 8 }, (_, i) => vm.exec({ cwd: i % 2 ? other : task, command: 'echo probe-ran', timeoutMs: 180_000 })));
+      const bad = runs.filter((result) => result.exitCode !== 0 || !result.stdout.includes('probe-ran'));
+      return { ok: !bad.length, detail: bad.map(said).join(' | ') || `${runs.length} ran` };
     }, cmd);
     await check('only the task folder is shared', async () => {
       const result = await run('cat /proc/self/mountinfo');
@@ -490,7 +637,7 @@ async function probe(opts) {
       const points = shares.map((row) => row.split(' ')[4]);
       const own = require('../lib/vm/common.cjs').guestMount(task);
       const ok = result.exitCode === 0 && points.length > 0 && points.every((point) => point === own || point.startsWith(`${own}/`));
-      return { ok, detail: `exit ${result.exitCode}; shared: ${points.join(' ') || 'none'}${result.stderr.trim() ? `; err: ${result.stderr.trim()}` : ''}` };
+      return { ok, detail: `mount points only (the cgroup tree, /proc/net and the keyring have checks of their own); exit ${result.exitCode}; shared: ${points.join(' ') || 'none'}${result.stderr.trim() ? `; err: ${result.stderr.trim()}` : ''}` };
     }, cmd);
     await check('commands run as an unprivileged user', async () => {
       const result = await run('id -u; id -G; id -Gn; grep -E "^(Cap(Eff|Prm|Bnd|Amb)|NoNewPrivs)" /proc/self/status');
@@ -523,14 +670,12 @@ async function probe(opts) {
     }, cmd);
     await check('with the network off a command has only loopback', async () => {
       const result = await run('echo "ifaces=$(ls /sys/class/net | tr \'\\n\' \' \')"; ip -o addr 2>&1; timeout 5 bash -c "exec 3<>/dev/tcp/1.1.1.1/443" 2>/dev/null && echo connected; echo probe-ran', { network: false });
-      const ifaces = (result.stdout.match(/^ifaces=(.*)$/m) || [])[1];
-      return { ok: result.exitCode === 0 && result.stdout.includes('probe-ran') && ifaces?.trim() === 'lo' && !result.stdout.includes('connected'), detail: said(result) };
+      return judge.loopback(result);
     }, cmd);
     await check('with the network off names do not resolve (getent, resolvectl, D-Bus)', async () => {
       // Markers that nothing else prints (the first real run matched "dbus" in ls's own headings).
       const result = await run('for n in github.com example.org; do getent hosts "$n" && echo NAME-RESOLVED; getent ahosts "$n" && echo NAME-RESOLVED; done; resolvectl query github.com >/dev/null 2>&1 && echo NAME-RESOLVED; busctl --system list >/dev/null 2>&1 && echo DBUS-REACHED; python3 -c "import socket; socket.getaddrinfo(\'github.com\', 443)" 2>/dev/null && echo NAME-RESOLVED; echo "left=$(ls -A /run/systemd/resolve /run/dbus 2>/dev/null | grep -v -e \':$\' -e \'^$\' | tr \'\\n\' \' \')"; echo probe-ran', { network: false });
-      const left = (result.stdout.match(/^left=(.*)$/m) || [])[1];
-      return { ok: result.exitCode === 0 && result.stdout.includes('probe-ran') && left !== undefined && !left.trim() && !/NAME-RESOLVED|DBUS-REACHED/.test(result.stdout), detail: said(result) };
+      return judge.offlineNames(result);
     }, cmd);
     if (process.platform === 'win32') {
       await check('a Windows program in the task folder cannot be started', async () => {
@@ -638,11 +783,16 @@ async function main() {
   return probe(opts);
 }
 
-module.exports = { parseArgs, defaultCache, cachingFetch, pinnedUrls, createReport, sha256File };
+module.exports = { parseArgs, defaultCache, cachingFetch, ownCacheDir, pinnedUrls, createReport, sha256File, said, statuses, allFailed, judge, keptBase, writeMarker, MARKER, KEY_SCRIPT };
 
 if (require.main === module) {
   process.env.SCALEMAX_PROBE_SECRET = 'must-not-reach-the-vm';
   main().catch((error) => {
+    if (process.argv.includes('--base')) {
+      console.log(`Refused: ${error?.message || error}`);
+      process.exitCode = 1;
+      return;
+    }
     console.log(`FAIL    the probe itself  (${error?.stack || error?.message || error})`);
     console.log('VERDICT: FAIL');
     process.exitCode = 1;

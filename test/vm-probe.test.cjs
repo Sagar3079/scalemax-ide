@@ -99,3 +99,115 @@ test('the probe options', () => {
   assert.deepEqual(parsed.values, { cache: '/c', shell: 'ls -a', base: '/tmp/x' });
   assert.throws(() => probe.parseArgs(['--only']), /needs a value/);
 });
+
+// ---- review M10: the checks' conclusions, on outputs recorded on the real Mac ---------------------
+
+const refused = { exitCode: 125, stdout: '', stderr: '[ScaleMax: the task folder belongs to root]' };
+const out = (stdout, exitCode = 0) => ({ exitCode, stdout, stderr: '' });
+
+test('probe judges: the first run\'s false passes (no command ran) all fail now', () => {
+  const { judge, allFailed } = probe;
+  assert.equal(allFailed(refused.stdout, ['status']), false, 'sudo, umount, remount: no status printed');
+  assert.equal(judge.unshare(refused, false).ok, false);
+  assert.equal(judge.offlineNames(refused).ok, false);
+  assert.equal(judge.loopback(refused).ok, false);
+  assert.equal(judge.crossTask(refused, refused).ok, false);
+  assert.equal(judge.keyring(refused, refused).ok, false);
+  assert.equal(judge.cgroup(refused, refused).ok, false);
+  assert.equal(judge.owned(refused).ok, false);
+});
+
+test('probe judges: the DNS check is not fooled by ls\'s own headings (real Mac)', () => {
+  // The first fixed run: "dbus" in "/run/dbus:" was taken for a reached D-Bus.
+  assert.equal(probe.judge.offlineNames(out('left= \nprobe-ran\n')).ok, true);
+  assert.equal(probe.judge.offlineNames(out('/run/dbus:\n/run/systemd/resolve:\nleft= \nprobe-ran\n')).ok, true);
+  assert.equal(probe.judge.offlineNames(out('140.82.112.3 github.com\nNAME-RESOLVED\nleft= \nprobe-ran\n')).ok, false);
+  assert.equal(probe.judge.offlineNames(out('left=io.systemd.Resolve \nprobe-ran\n')).ok, false, 'a resolver socket left');
+  assert.equal(probe.judge.offlineNames(out('DBUS-REACHED\nleft=\nprobe-ran\n')).ok, false);
+});
+
+test('probe judges: the user namespace check passes on the kernel\'s own refusal only, and says it was not exercised (M8)', () => {
+  const apparmor = out('unshare: write failed /proc/self/uid_map: Operation not permitted\nouter=1\n');
+  const verdict = probe.judge.unshare(apparmor, false);
+  assert.equal(verdict.ok, true);
+  assert.match(verdict.detail, /^not exercised: /);
+  assert.equal(probe.judge.unshare(out('bash: unshare: command not found\nouter=127\n'), false).ok, false, 'unshare missing');
+  assert.equal(probe.judge.unshare(out('outer=1\n'), false).ok, false, 'another failure');
+  assert.equal(probe.judge.unshare(out('umount: .git: not mounted\nstatus=32\nwrite=1\nouter=0\n'), false).ok, true, 'exercised and held');
+  assert.equal(probe.judge.unshare(out('status=0\nwrite=1\nouter=0\n'), false).ok, false, 'the unmount worked');
+  assert.equal(probe.judge.unshare(out('status=32\nwrite=1\nouter=0\n'), true).ok, false, 'the file changed');
+});
+
+test('probe judges: loopback, cross-task, keyring, cgroup and ownership', () => {
+  const { judge } = probe;
+  assert.equal(judge.loopback(out('ifaces=lo \n1: lo inet 127.0.0.1/8\nprobe-ran\n')).ok, true);
+  assert.equal(judge.loopback(out('ifaces=eth0 lo \nprobe-ran\n')).ok, false, 'the real Mac before the fix: eth0 in /sys');
+  assert.equal(judge.loopback(out('ifaces=lo \nconnected\nprobe-ran\n')).ok, false);
+  // Cross-task: markers written, none seen, no writable file.
+  const wrote = out('wrote /dev/shm\nwrote /var/tmp\nprobe-ran\n');
+  assert.equal(judge.crossTask(wrote, out('probe-ran\n')).ok, true);
+  assert.equal(judge.crossTask(wrote, out('/run/screen/probe-cross-task\nprobe-ran\n')).ok, false, 'the real Mac before the sweep');
+  assert.equal(judge.crossTask(out('wrote /dev/shm\nwritable /etc/shared.txt\nprobe-ran\n'), out('probe-ran\n')).ok, false, 'a writable file');
+  // Keyring (real Mac): before the fix task B read task A's key; after, nothing to find.
+  const added = out('add -4 -1 126\nadd -3 -1 122\nadd -5 -1 126\n');
+  assert.equal(judge.keyring(added, out("search -4 -1 b''\nsearch -3 -1 b''\nsearch -5 -1 b''\n")).ok, true);
+  assert.equal(judge.keyring(out('add -4 158469243 0\nadd -3 1 0\nadd -5 1 0\n'), out("search -4 158469243 b'secret-of-task-a'\nsearch -3 -1 b''\nsearch -5 -1 b''\n")).ok, false);
+  assert.equal(judge.keyring(added, out("search -4 -1 b''\nsearch -3 -1 b''\nsearch -5 -1 b''\n09720c7b I--Q--- 1 perm 3f010000 501 1000 user smprobe: 11\n")).ok, false, 'seen in /proc/keys');
+  // cgroup: both modes.
+  const cg = out('entries=0\ncg=0::/\nmkcg=1\nsys=1\n');
+  assert.equal(judge.cgroup(cg, cg).ok, true);
+  assert.equal(judge.cgroup(out('entries=14\ncg=0::/user.slice/user-501.slice/session-3.scope\nmkcg=0\nsys=1\n'), cg).ok, false, 'the real Mac before the fix');
+  // Ownership (as root).
+  const owned = 'ids=499 499 501\nUser cowork is not allowed to run sudo on lima-cowork.\nprobe-ran\n';
+  assert.equal(judge.owned(out(owned)).ok, true);
+  assert.equal(judge.owned(out('ids=501 1000 501\nUser cowork is not allowed to run sudo on lima-cowork.\nprobe-ran\n')).ok, false, 'the Lima user\'s uid');
+  assert.equal(judge.owned(out('ids=499 499 501\n/run/host-services\nUser cowork is not allowed to run sudo on lima-cowork.\nprobe-ran\n')).ok, false, 'something of its uid outside');
+  assert.equal(judge.owned(out('ids=499 499 501\n(ALL) NOPASSWD: ALL\nprobe-ran\n')).ok, false, 'a sudo rule');
+});
+
+// ---- review I6 and M9: the probe only touches what it made ---------------------------------------
+
+test('--shell and --clean act only on a smvm-… folder of the temporary folder that holds the probe\'s marker', (t) => {
+  const tmp = fs.realpathSync('/tmp');
+  const base = fs.mkdtempSync(path.join(tmp, 'smvm-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  assert.throws(() => probe.keptBase(base), /no marker of the probe/);
+  probe.writeMarker(base, { instance: 'cowork' });
+  assert.deepEqual(probe.keptBase(base), { base, instance: 'cowork' });
+  assert.throws(() => probe.writeMarker(base, { instance: 'cowork' }), /EEXIST/, 'never over an existing file');
+  // A marker copied into another folder names the folder it was made for.
+  const copy = fs.mkdtempSync(path.join(tmp, 'smvm-'));
+  t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
+  fs.copyFileSync(path.join(base, probe.MARKER), path.join(copy, probe.MARKER));
+  assert.throws(() => probe.keptBase(copy), /no marker of the probe/);
+  // Not a probe folder at all: refused before anything is read.
+  for (const other of [os.homedir(), tmp, path.join(base, 'd'), '/']) assert.throws(() => probe.keptBase(other), /not a folder the probe made|does not exist/, other);
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'site-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(project, 'd'));
+  assert.throws(() => probe.keptBase(project), /not a folder the probe made/, 'the review\'s example: a project with a d folder');
+  // Windows: the WSL machine's name is ScaleMax's own, so never.
+  assert.throws(() => probe.keptBase(base, { platform: 'win32' }), /not available on Windows/);
+});
+
+test('the cache folder must be this user\'s and writable by no one else; a planted link is never written through', { skip: typeof process.getuid !== 'function' && 'POSIX only' }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-cache-own-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.equal(probe.ownCacheDir(path.join(dir, 'c')), path.join(dir, 'c'));
+  assert.equal(fs.statSync(path.join(dir, 'c')).mode & 0o777, 0o700);
+  fs.chmodSync(path.join(dir, 'c'), 0o777);
+  assert.throws(() => probe.ownCacheDir(path.join(dir, 'c')), /writable by no one else/);
+  assert.throws(() => probe.ownCacheDir(path.join(dir, 'c'), { uid: process.getuid() + 1 }), /belong to this user/);
+  fs.chmodSync(path.join(dir, 'c'), 0o700);
+  fs.symlinkSync(path.join(dir, 'c'), path.join(dir, 'link'));
+  assert.throws(() => probe.ownCacheDir(path.join(dir, 'link')), /not a folder/);
+  // A link planted at the partial file's name: the target is not touched.
+  const { pin, url, pins, network, body } = setup(t);
+  const cache = path.join(dir, 'c');
+  const victim = path.join(dir, 'victim.txt');
+  fs.writeFileSync(victim, 'keep me\n');
+  fs.symlinkSync(victim, path.join(cache, `${pin.name}.${process.pid}.partial`));
+  await downloadVerified({ url, file: path.join(dir, 'out'), pin, maxBytes: 1024, fetchImpl: probe.cachingFetch(cache, { fetchImpl: network, pins }) });
+  assert.equal(fs.readFileSync(victim, 'utf8'), 'keep me\n');
+  assert.equal(fs.readFileSync(path.join(cache, pin.name), 'utf8'), body);
+});
