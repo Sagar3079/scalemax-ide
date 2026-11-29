@@ -22,9 +22,8 @@ test('item 1: the command runs as the command user with no groups, no new privil
   const setpriv = RUNNER.slice(RUNNER.indexOf('run=('), RUNNER.indexOf('PATH=/usr/local/sbin'));
   // Fix round 1, I2 (real Mac): the command gets an empty session keyring of its own first (it
   // inherited the Lima login's, which held the Lima user's keys), by perl, before the drop.
-  assert.match(setpriv, /^run=\(perl -e "\$keyjoin" -- "\$knr" setpriv /);
-  assert.match(RUNNER, /keyjoin='my \$n = shift; syscall\(\$n, 1, 0\) >= 0 or die "no session keyring of its own: \$!\\n"; exec \{ \$ARGV\[0\] \} @ARGV or die/);
-  assert.match(RUNNER, /case "\$\(uname -m\)" in aarch64\) knr=219 ;; x86_64\) knr=250 ;; \*\) refuse/);
+  assert.match(setpriv, /^run=\(perl -e "\$keyjoin" -- "\$knr" "\$snr" "\$kfilter" setpriv /);
+  assert.match(RUNNER, /case "\$\(uname -m\)" in aarch64\) knr=219 snr=277 ;; x86_64\) knr=250 snr=317 ;; \*\) refuse/);
   for (const flag of ['--reuid="$uid"', '--regid="$gid"', '--clear-groups', '--no-new-privs', '--inh-caps=-all', '--ambient-caps=-all', '--bounding-set=-all']) {
     assert.ok(setpriv.includes(flag), flag);
   }
@@ -58,10 +57,14 @@ test('item 1: provisioning makes "cowork" without sudo, login or admin groups, a
     // Fix round 1 (real Mac): a left-over account with other ids goes (usermod refused while the
     // Lima user's processes ran under its uid), and so do the tasks' files (M7 b).
     assert.match(text, /if getent passwd cowork >\/dev\/null && \{ \[ "\$\(id -u cowork\)" != "\$uid" \] \|\| \[ "\$\(id -g cowork\)" != "\$gid" \]; \}; then\n  userdel -f cowork >\/dev\/null 2>&1 \|\| true\n  rm -rf --one-file-system \/var\/lib\/scalemax\/tasks\nfi/);
-    assert.match(text, /\[ "\$\(id -u cowork\)" = "\$uid" \] && \[ "\$\(id -g cowork\)" = "\$gid" \] \|\| \{ echo 'scalemax: the command user could not be set up' >&2; exit 1; \}/);
+    assert.match(text, /\[ "\$\(id -u cowork\)" = "\$uid" \] && \[ "\$\(id -g cowork\)" = "\$gid" \] \|\| \{ echo 'scalemax: the command user could not be set up' >&2; echo [^\n]* >\/run\/scalemax\/failed; exit 1; \}/);
     assert.ok(text.indexOf('userdel -f cowork') < text.indexOf('useradd'), 'removed before it is made again');
   }
-  assert.match(provisionScript({ driver: 'wsl' }), /uid=1000; gid=1000; unique=\n/);
+  // Fix round 2, I8: WSL too has ids of its own, not 1000 (the user's account in their other
+  // distributions, on the same kernel).
+  assert.match(provisionScript({ driver: 'wsl' }), /uid=499; gid=499; unique=1\n/);
+  assert.doesNotMatch(provisionScript({ driver: 'wsl' }), /\b1000\b/);
+  assert.throws(() => provisionScript({ driver: 'wsl', uidMode: 'host' }), TypeError);
   // Fix round 1, I4: on vz an account of its own, refused when another account has the ids.
   const own = provisionScript({ driver: 'lima', uidMode: 'own' });
   assert.equal(guest.COWORK_ID, 499, 'in the system range: journald keeps its messages in the system journal');
@@ -74,7 +77,7 @@ test('item 1: provisioning makes "cowork" without sudo, login or admin groups, a
   // before use (M7 a); a host user named cowork is refused (M7 c).
   const host = provisionScript({ driver: 'lima', uidMode: 'host' });
   assert.doesNotMatch(host, /LIMA_CIDATA|\{\{\.User\}\}/);
-  assert.match(host, /host='\{\{\.UID\}\}'\n\[\[ "\$host" =~ \^\[1-9\]\[0-9\]\*\$ \]\] \|\| \{ echo 'scalemax: no user for commands' >&2; exit 1; \}\nuid=\$host; unique=\n/);
+  assert.match(host, /host='\{\{\.UID\}\}'\n\[\[ "\$host" =~ \^\[1-9\]\[0-9\]\*\$ \]\] \|\| \{ echo 'scalemax: no user for commands' >&2; echo [^\n]* >\/run\/scalemax\/failed; exit 1; \}\nuid=\$host; unique=\n/);
   assert.match(host, /\[ "\$\(getent passwd "\$uid" \| cut -d: -f1\)" != cowork \] \|\| \{ echo 'scalemax: the user of the virtual machine is named cowork/);
   // Lima reads the whole script as a Go template: nothing else in it may look like one.
   assert.equal((host.match(/\{\{/g) || []).length, 1);
@@ -179,10 +182,9 @@ test('B: placeholders where the top .git or the settings do not exist: empty rea
   const finish = RUNNER.slice(RUNNER.indexOf('finish() {'), RUNNER.indexOf('trap finish EXIT'));
   assert.match(finish, /kill -KILL -1/);
   assert.match(finish, /flock -u 9\n(\s+#[^\n]*\n)*\s+if flock -xn 9 && \[ -s "\$madefile" \]; then/);
-  assert.match(finish, /umount -l -- "\$p"/);
-  assert.match(finish, /rmdir -- "\$p"/);
-  assert.match(finish, /\[ ! -s "\$p" \]; then rm -f -- "\$p"/);
-  assert.match(finish, /done < <\(sort -z -r -u -- "\$madefile"\)/, 'deepest first (real Mac: .scalemax stayed behind)');
+  assert.match(finish, /if flock -xn 9 && \[ -s "\$madefile" \]; then\n\s+remove_made\n/);
+  assert.ok(RUNNER.indexOf(guest.REMOVE_MADE) > 0 && RUNNER.indexOf(guest.REMOVE_MADE) < RUNNER.indexOf('trap finish EXIT'));
+  assert.match(guest.REMOVE_MADE, /done < <\(LC_ALL=C sort -z -r -u -- "\$madefile"\)/, 'deepest first (real Mac: .scalemax stayed behind), whatever the locale (N1)');
   assert.match(RUNNER, /exec 9>"\/run\/scalemax\/tasks\/\$key\.users" \|\| exit 125\nlk=1\nflock -w 60 -s 9/, 'every command of the task holds the lock while it lives');
 });
 
@@ -455,7 +457,7 @@ test('fix round 1, I3: /sys read-only and without the cgroup tree in both modes,
     assert.match(block, /awk '\$5 ~ "\^\/sys\/" \{ print \$5 \}' \/proc\/self\/mountinfo \| sort -r -u >"\$work\/sysmounts" \|\| exit 125\nwhile IFS= read -r d; do umount -l -- "\$d" 2>\/dev\/null \|\| refuse '[^']+'; done <"\$work\/sysmounts"\n! awk '\$5 ~ "\^\/sys\/" \{ found = 1 \} END \{ exit !found \}' \/proc\/self\/mountinfo \|\| refuse/);
     assert.ok(block.indexOf('sysmounts') < block.indexOf('if [ "$net" = off ]'));
     assert.match(block, /\[ -z "\$\(ls -A \/sys\/fs\/cgroup 2>\/dev\/null\)" \] \|\| refuse 'the cgroup tree could not be hidden'/);
-    assert.match(block, /\[ "\$\(cat \/proc\/self\/cgroup 2>\/dev\/null\)" = '0::\/' \] \|\| refuse/);
+    assert.ok(block.includes(`${guest.CGROUP_ROOT}cgroup_root "$(cat /proc/self/cgroup 2>/dev/null)" || refuse`));
   }
 });
 
@@ -464,14 +466,16 @@ test('fix round 1, I3: /sys read-only and without the cgroup tree in both modes,
 // own feeder for input, and end_all swapped for one that ends only the command (the real one
 // ends every process of the namespace, which here would be this user's).
 const sq = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
-const waitRun = (command, input, { mode = 'closed', slow = false } = {}) => {
+const waitRun = (command, input, { mode = 'closed', slow = false, limit = 0 } = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-wait-'));
   let tail = guest.WAIT_COMMAND;
   // PID 1 still busy when the connection closes (the wrapper's set-up takes seconds).
   if (slow) tail = tail.replace('wait "$p"\n', 'sleep 1\nwait "$p"\n');
   const feeder = RUNNER.slice(RUNNER.indexOf('# The command\'s input (pipe, tty)'), RUNNER.indexOf('case "$m" in\n  tty)'));
+  if (limit) tail = tail.replaceAll(String(guest.INPUT_LIMIT + 1), String(limit + 1)).replaceAll(String(guest.INPUT_LIMIT), String(limit));
   const script = `set -u
 m=${mode} work=${JSON.stringify(dir)} f=${JSON.stringify(path.join(dir, 'in'))}
+say() { printf '[ScaleMax: %s]\\n' "$1" >&2; }
 mkfifo "$f"
 end_all() { kill -"$1" "$p" 2>/dev/null; }
 ${feeder}if [ "$m" = closed ]; then bash -c ${sq(command)} </dev/null & else bash -c ${sq(command)} <"$f" & fi
@@ -480,9 +484,11 @@ ${tail}`;
   try {
     fs.writeFileSync(path.join(dir, 'wait.sh'), script);
     const started = Date.now();
-    const result = spawnSync('/bin/bash', ['-c', `/bin/bash "$0" < <(${input} 2>/dev/null)`, path.join(dir, 'wait.sh')], { stdio: 'ignore', timeout: 25_000 });
+    const result = spawnSync('/bin/bash', ['-c', `/bin/bash "$0" < <(${input} 2>/dev/null) 2>"$1"`, path.join(dir, 'wait.sh'), path.join(dir, 'err')], { stdio: 'ignore', timeout: 25_000 });
     const out = fs.existsSync(path.join(dir, 'out')) ? fs.readFileSync(path.join(dir, 'out'), 'utf8') : '';
-    return { code: result.status, ms: Date.now() - started, out, dir };
+    const stderr = fs.existsSync(path.join(dir, 'err')) ? fs.readFileSync(path.join(dir, 'err'), 'utf8') : '';
+    const stored = fs.existsSync(path.join(dir, 'input')) ? fs.statSync(path.join(dir, 'input')).size : 0;
+    return { code: result.status, ms: Date.now() - started, out, dir, stderr, stored };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -845,4 +851,186 @@ echo DONE`;
   const stays = run('umount() { return 0; }');
   assert.equal(stays.code, 125);
   assert.match(stays.out.join('\n'), /REFUSE the other folders shared with the virtual machine could not be hidden/);
+});
+
+// ---- fix round 2 ---------------------------------------------------------------------------------
+
+// The seccomp filter run by a small classic-BPF interpreter: what the kernel would answer for a
+// system call `nr` of a process of architecture `arch`.
+function bpf(program, { nr, arch }) {
+  const data = Buffer.alloc(16);
+  data.writeUInt32LE(nr >>> 0, 0);
+  data.writeUInt32LE(arch >>> 0, 4);
+  let a = 0;
+  for (let pc = 0; pc < program.length; pc += 1) {
+    const [code, jt, jf, k] = program[pc];
+    if (code === 0x20) a = data.readUInt32LE(k);
+    else if (code === 0x15) pc += a === k ? jt : jf;
+    else if (code === 0x35) pc += a >= k ? jt : jf;
+    else if (code === 0x06) return k >>> 0;
+    else throw new Error(`unknown BPF op ${code}`);
+  }
+  throw new Error('fell off the end');
+}
+
+test('fix round 2, I7 (run): the filter refuses add_key, request_key and keyctl (ENOSYS) on every table, allows the rest, kills other architectures', () => {
+  const program = guest.keyFilterProgram();
+  const deny = (guest.SECCOMP_RET.ERRNO | guest.ENOSYS) >>> 0;
+  const allow = guest.SECCOMP_RET.ALLOW >>> 0;
+  for (const [name, arch] of Object.entries(guest.AUDIT_ARCH)) {
+    for (const nr of guest.KEY_SYSCALLS[name]) assert.equal(bpf(program, { nr, arch }), deny, `${name} ${nr}`);
+    // Everything else runs: read, write, openat, execve, clone, the neighbours of the key calls.
+    for (const nr of [0, 1, 3, 56, 59, 63, 64, 221, 222, 435, ...guest.KEY_SYSCALLS[name].map((n) => n - 1), guest.KEY_SYSCALLS[name][2] + 1]) {
+      if (Object.values(guest.KEY_SYSCALLS).some((set) => set === guest.KEY_SYSCALLS[name] && set.includes(nr))) continue;
+      assert.equal(bpf(program, { nr, arch }), allow, `${name} ${nr}`);
+    }
+  }
+  // x32 (x86_64 numbers with bit 30): refused whatever the number.
+  for (const nr of [0, 248, 250, 512]) assert.equal(bpf(program, { nr: guest.X32_BIT + nr, arch: guest.AUDIT_ARCH.x86_64 }), deny);
+  // On arm64 the x86_64 numbers are other calls (248 is not a key call there), and the reverse.
+  assert.equal(bpf(program, { nr: 248, arch: guest.AUDIT_ARCH.aarch64 }), allow);
+  assert.equal(bpf(program, { nr: 219, arch: guest.AUDIT_ARCH.x86_64 }), allow);
+  // An architecture the filter does not know: the process is killed, never let through.
+  for (const arch of [0, 0xC00000F3, 0x8000003E]) assert.equal(bpf(program, { nr: 250, arch }), guest.SECCOMP_RET.KILL_PROCESS >>> 0);
+  // The bytes the wrapper hands to the kernel are this program.
+  assert.equal(guest.KEY_FILTER.length, program.length * 16);
+  assert.match(RUNNER, new RegExp(`\\nkfilter=${guest.KEY_FILTER}\\n`));
+});
+
+test('fix round 2, I7: as root the wrapper joins an empty session keyring, closes it to the command, installs the filter, checks it, then drops', () => {
+  for (const text of [RUNNER, WSL_RUNNER]) {
+    const join = text.slice(text.indexOf("keyjoin='"), text.indexOf('kfilter='));
+    const steps = ['syscall($k, 1, 0) >= 0 or refuse(', 'syscall($k, 5, -3, 0x0b000000) == 0 or refuse(', 'syscall($s, 1, 0, $prog) == 0 or refuse(',
+      `syscall($k, 0, -3, 0) == -1 && $! + 0 == ${guest.ENOSYS} or refuse(`, 'exec { $ARGV[0] } @ARGV or refuse('];
+    let at = 0;
+    for (const step of steps) {
+      const index = join.indexOf(step, at);
+      assert.ok(index >= at, step);
+      at = index;
+    }
+    assert.match(join, /sub refuse \{ print STDERR "\[ScaleMax: \$_\[0\], so the command did not run\]\\n"; exit 125; \}/, 'any failure refuses the command');
+    assert.doesNotMatch(join, /'[^']*'[^']*'/, 'one shell word');
+    // Both before setpriv, so everything the command starts has them; the sweep (as the command
+    // user, root-side work) comes before.
+    assert.ok(text.indexOf('run=(perl -e "$keyjoin"') > text.indexOf('setpriv --reuid="$uid" --regid="$gid" --clear-groups -- timeout'));
+  }
+});
+
+test('fix round 2, I7 (run): the wrapper\'s perl parses and packs the filter as struct sock_fprog', { skip: spawnSync('perl', ['-e', '1']).status !== 0 && 'needs perl' }, () => {
+  const join = RUNNER.slice(RUNNER.indexOf("keyjoin='") + 9, RUNNER.indexOf("'\nkfilter="));
+  assert.equal(spawnSync('perl', ['-c', '-e', join], { encoding: 'utf8' }).status, 0);
+  const pack = join.split('\n').filter((line) => /^my \$(code|prog) =/.test(line)).join('\n');
+  const result = spawnSync('perl', ['-e', `my $f = shift; ${pack} print length($prog), " ", unpack("S", $prog), " ", length($code), "\\n";`, guest.KEY_FILTER], { encoding: 'utf8' });
+  assert.equal(result.stdout.trim(), `16 ${guest.keyFilterProgram().length} ${guest.keyFilterProgram().length * 8}`);
+});
+
+test('fix round 2, N1 (run): placeholders are removed only at their own path in the task folder, never through a link on the way', { skip: runnable }, (t) => {
+  const share = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-made-')));
+  const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-made-out-')));
+  t.after(() => { fs.rmSync(share, { recursive: true, force: true }); fs.rmSync(outside, { recursive: true, force: true }); });
+  // Made by the task's commands: .scalemax (and settings.json in it), a submodule's .git, a
+  // folder whose parent a command renamed and replaced by a link to elsewhere.
+  for (const dir of ['.scalemax', 'vendor/lib/.git', 'moved']) fs.mkdirSync(path.join(share, dir), { recursive: true });
+  fs.writeFileSync(path.join(share, '.scalemax', 'settings.json'), '');
+  fs.mkdirSync(path.join(outside, 'victim'));
+  fs.writeFileSync(path.join(outside, 'settings.json'), '');
+  fs.symlinkSync(outside, path.join(share, 'sub'));
+  const made = ['.scalemax', '.scalemax/settings.json', 'vendor/lib/.git', 'sub/victim', 'sub/settings.json', 'moved', '../escape'].map((rel) => `${share}/${rel}`);
+  const madefile = path.join(outside, '..', `sm-made-${process.pid}`);
+  fs.writeFileSync(madefile, `${made.join('\0')}\0`);
+  t.after(() => fs.rmSync(madefile, { force: true }));
+  fs.mkdirSync(path.join(share, '..', path.basename(share) + '-escape'), { recursive: true });
+  const script = `set -u
+share=${JSON.stringify(share)} madefile=${JSON.stringify(madefile)}
+umount() { echo "UMOUNT \${@: -1}"; }
+${shims}${guest.REMOVE_MADE}
+remove_made
+echo DONE`;
+  const result = spawnSync('/bin/bash', ['-c', script], { encoding: 'utf8', env: { PATH: process.env.PATH, LANG: 'en_US.UTF-8' } });
+  assert.equal(result.status, 0, result.stderr);
+  for (const rel of ['.scalemax', 'vendor/lib/.git', 'moved']) assert.ok(!fs.existsSync(path.join(share, rel)), `removed: ${rel}`);
+  assert.ok(fs.existsSync(path.join(share, 'vendor', 'lib')), 'only what was made');
+  assert.ok(fs.existsSync(path.join(outside, 'victim')) && fs.existsSync(path.join(outside, 'settings.json')), 'nothing through the link');
+  assert.doesNotMatch(result.stdout, /UMOUNT .*\/sub\//, 'not even an unmount through it');
+  assert.ok(result.stdout.indexOf('UMOUNT ' + share + '/.scalemax/settings.json') < result.stdout.indexOf('UMOUNT ' + share + '/.scalemax\n'), 'deepest first');
+});
+
+test('fix round 2, N2 (run): input beyond the limit stops the command with a message instead of filling the machine\'s memory', { skip: !fs.existsSync('/bin/bash') && 'needs bash' }, () => {
+  const over = waitRun('sleep 30', 'head -c 5000 /dev/zero; sleep 5', { mode: 'pipe', limit: 1000 });
+  assert.equal(over.code, 143);
+  assert.ok(over.ms < 10_000, `stopped (${over.ms} ms)`);
+  assert.match(over.stderr, /\[ScaleMax: the command was sent more than [\d.]+ MB of input, more than the virtual machine keeps for it, so it was stopped\]/);
+  // Up to the limit it is the command's input as before.
+  const fed = waitRun('head -c 1000 >/dev/null; exit 4', 'head -c 1000 /dev/zero; sleep 3', { mode: 'pipe', limit: 1000 });
+  assert.equal(fed.code, 4);
+  assert.equal(fed.stderr, '');
+  assert.ok(over.stored <= 1001, `at most the limit kept (${over.stored} bytes)`);
+  assert.match(guest.WAIT_COMMAND, new RegExp(`head -c ${guest.INPUT_LIMIT + 1} >>"\\$work/input"`));
+  assert.doesNotMatch(guest.WAIT_COMMAND, /cat >>/);
+});
+
+test('fix round 2, N3 (run): Git\'s ownership check is off only on virtiofs, where the files\' owner says nothing', { skip: !fs.existsSync('/bin/bash') && 'needs bash' }, () => {
+  for (const text of [RUNNER, WSL_RUNNER]) {
+    const line = text.split('\n').find((row) => row.startsWith('[ "$(findmnt -rn -o FSTYPE -M "$share"'));
+    assert.ok(line);
+    const env = (fstype) => spawnSync('/bin/bash', ['-c', `set -u\nshare=/mnt/scalemax/p-1\nfindmnt() { printf '%s\\n' ${fstype}; }\ngitsafe=()\n${line}\nprintf '%s\\n' \${gitsafe[@]+"\${gitsafe[@]}"}`], { encoding: 'utf8' }).stdout.trim();
+    assert.equal(env('virtiofs'), 'GIT_CONFIG_COUNT=1\nGIT_CONFIG_KEY_0=safe.directory\nGIT_CONFIG_VALUE_0=*');
+    for (const other of ['9p', 'drvfs', 'ext4']) assert.equal(env(other), '', other);
+    assert.ok(text.includes('PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin ${gitsafe[@]+"${gitsafe[@]}"})'));
+  }
+});
+
+test('fix round 2, N6 (run): the cgroup namespace\'s root is accepted on every line (cgroup v1 hierarchies too), anything else refused', { skip: !fs.existsSync('/bin/bash') && 'needs bash' }, () => {
+  const ok = (cg) => spawnSync('/bin/bash', ['-c', `${guest.CGROUP_ROOT}cgroup_root "$1"`, 'x', cg]).status === 0;
+  assert.equal(ok('0::/'), true);
+  assert.equal(ok('12:cpu,cpuacct:/\n11:memory:/\n1:name=systemd:/\n0::/'), true, 'WSL\'s hybrid set-up');
+  assert.equal(ok(''), false);
+  assert.equal(ok('0::/user.slice/user-501.slice/session-3.scope'), false);
+  assert.equal(ok('12:cpu:/\n0::/init.scope'), false);
+  assert.equal(ok('12:cpu:/x\n0::/'), false);
+});
+
+test('fix round 2, N7 (run): when the set-up stops on purpose it says why, and every command\'s refusal shows the reason', { skip: !fs.existsSync('/bin/bash') && 'needs bash' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-failed-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const driver of ['lima', 'wsl']) {
+    const text = provisionScript({ driver }).replaceAll(guest.STATE_DIR, dir);
+    const part = text.slice(text.indexOf('uid=499; gid=499; unique=1'), text.indexOf('\n', text.indexOf('[[ "$uid" =~')));
+    // uid 499 belongs to another account.
+    const result = spawnSync('/bin/bash', ['-c', `set -eu\ngetent() { [ "$1" = passwd ] && echo 'lxd:x:499:499::/:/bin/false'; return 0; }\n${part}\necho REACHED`], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.doesNotMatch(result.stdout, /REACHED/);
+    assert.equal(fs.readFileSync(path.join(dir, 'failed'), 'utf8'), 'uid 499 belongs to another account, so commands cannot run\n');
+    assert.ok(text.indexOf(`rm -f ${dir}/ready ${dir}/firewall ${dir}/failed`) < text.indexOf('uid=499'), 'an old reason goes first');
+  }
+  // The wrapper: the reason, never "try again"; without one, the old words.
+  const runner = RUNNER.replaceAll(guest.STATE_DIR, dir);
+  const block = runner.slice(runner.indexOf(`  if [ ! -e ${dir}/ready ]; then`), runner.indexOf('  mountpoint -q'));
+  const say = (cmd) => spawnSync('/bin/bash', ['-c', `say() { printf '[ScaleMax: %s]\\n' "$1" >&2; }\n${cmd}\n${block}echo RAN`], { encoding: 'utf8' });
+  const told = say('');
+  assert.equal(told.status, 125);
+  assert.equal(told.stderr, '[ScaleMax: the virtual machine could not be prepared: uid 499 belongs to another account, so commands cannot run]\n');
+  fs.rmSync(path.join(dir, 'failed'));
+  assert.match(say('').stderr, /not prepared; stop it and try again/);
+  fs.writeFileSync(path.join(dir, 'ready'), '');
+  assert.match(say('').stdout, /RAN/);
+});
+
+test('fix round 2, I8: on WSL the command user has its own ids, drvfs gives them to the share, and a share with others refuses', { skip: !fs.existsSync('/bin/bash') && 'needs bash' }, () => {
+  const wslProvision = provisionScript({ driver: 'wsl' });
+  assert.match(wslProvision, /uid=499; gid=499; unique=1\n# Ids of their own: refused when another account has them\./);
+  assert.equal(require('../lib/vm/wsl.cjs').UID, guest.COWORK_ID);
+  assert.deepEqual(require('../lib/vm/wsl.cjs').args.mount('C:\\p', '/mnt/scalemax/p-1').slice(-4), ['uid=499,gid=499,metadata', '--', 'C:\\p', '/mnt/scalemax/p-1']);
+  const line = WSL_RUNNER.slice(WSL_RUNNER.indexOf('o=$(findmnt -rn -o OPTIONS -M "$share"'), WSL_RUNNER.indexOf('install -d -m 0700 /run/scalemax/tasks'));
+  assert.ok(line.length > 0 && !RUNNER.includes('o=$(findmnt -rn -o OPTIONS'), 'WSL only');
+  assert.ok(WSL_RUNNER.indexOf(line) > WSL_RUNNER.indexOf('uid=$(id -u cowork'), 'after the ids are known');
+  const run = (options) => spawnSync('/bin/bash', ['-c', `set -u\nshare=/mnt/scalemax/p-1 uid=499 gid=499\nsay() { echo "SAY $1"; }\nfindmnt() { printf '%s\\n' "$OPTS"; }\n${line}echo RAN`], { encoding: 'utf8', env: { OPTS: options, PATH: process.env.PATH } });
+  // WSL 2 shows drvfs as 9p, its own options after aname=drvfs; older ones with commas.
+  assert.match(run('rw,noatime,dirsync,aname=drvfs;path=C:\\p;uid=499;gid=499;metadata;symlinkroot=/mnt/,mmap,access=client,msize=65536,trans=fd,rfd=5,wfd=5').stdout, /RAN/);
+  assert.match(run('rw,relatime,uid=499,gid=499,metadata').stdout, /RAN/);
+  for (const bad of ['rw,noatime,aname=drvfs;path=C:\\p;uid=1000;gid=1000;metadata', 'rw,uid=4990,gid=4990', 'rw,uid=499', 'rw,gid=499', '']) {
+    const result = run(bad);
+    assert.equal(result.status, 125, bad);
+    assert.match(result.stdout, /SAY the task folder is shared with the virtual machine under another owner/);
+  }
 });
