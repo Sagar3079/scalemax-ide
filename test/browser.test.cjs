@@ -635,7 +635,7 @@ test('a page\'s download is held outside the project, refused in Plan, and saved
     FakeView.page = standardPage();
     const electron = fakeElectron();
     const asked = [];
-    const browser = createBrowser({ electron, lookup, platform: 'darwin', proxy: fakeProxy(), heldDownloads: held, confirmDownload: async (request) => { asked.push(request); return true; } });
+    const browser = createBrowser({ electron, lookup, platform: 'darwin', proxy: fakeProxy(), heldDownloadsRoot: held, confirmDownload: async (request) => { asked.push(request); return true; } });
     const session = () => electron.sessions.get(PARTITION);
     const writes = [];
     const changes = [];
@@ -1141,4 +1141,78 @@ test('the prompt of a click, typing or a key says the site, the element and the 
   assert.match(click.precheck({ ref: 's1e0' }, context), /earlier snapshot/);
   assert.match(click.precheck({ ref: 's2e9' }, context), /no element s2e9/);
   browser.dispose();
+});
+
+// Follow-up to the re-review: the held-download folder had a predictable name in the shared temp
+// folder, and browser_download could save .scalemax/settings.json or a launcher without asking.
+test('held downloads live in a fresh 0700 folder of a random name; a swapped folder is refused; leftovers go', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'scalemax-held-root-'));
+  try {
+    FakeView.page = standardPage();
+    const electron = fakeElectron();
+    const browser = createBrowser({ electron, lookup, platform: 'darwin', proxy: fakeProxy(), heldDownloadsRoot: root });
+    const tools = createBrowserTools({ browser, owner: 'task:a', getWorkspace: () => ({ current: () => ({ path: root }), writeBinary: async () => ({ path: 'x', revision: 'r' }) }) });
+    // Someone else made the old predictable name first: it is never used.
+    const planted = path.join(root, `scalemax-browser-held-${process.pid}`);
+    fs.mkdirSync(planted, { mode: 0o777 });
+    await tools.call('navigate', { url: 'https://example.com/' }, { permission: 'basic' });
+    const item = downloadItem('report.pdf');
+    electron.sessions.get(PARTITION).emit('will-download', { preventDefault() {} }, item, FakeView.created.at(-1).webContents);
+    const folder = path.dirname(item.saved);
+    assert.notEqual(folder, planted);
+    assert.match(path.basename(folder), new RegExp(`^scalemax-browser-held-${process.pid}-[A-Za-z0-9]{6}$`));
+    if (process.platform !== 'win32') assert.equal(fs.statSync(folder).mode & 0o777, 0o700);
+    fs.writeFileSync(item.saved, 'pdf');
+    item.emit('done', {}, 'completed');
+    const id = /(d\d+) · report\.pdf/.exec((await tools.call('snapshot', {}, { permission: 'basic' })).text)[1];
+    // The folder swapped for another one (same name, not the one ScaleMax made): refused.
+    fs.rmSync(folder, { recursive: true });
+    fs.mkdirSync(folder, { mode: 0o700 });
+    fs.writeFileSync(item.saved, 'swapped');
+    assert.throws(() => browser.downloadBytes('task:a', id), (error) => error.code === 'DOWNLOAD_GONE');
+    browser.dispose();
+    // Leftovers: only the app's own prefix, a gone process, this user's; never a live one's.
+    const dead = path.join(root, 'scalemax-browser-held-999999-abcDEF');
+    const live = path.join(root, 'scalemax-browser-held-424242-abcDEF');
+    const other = path.join(root, 'something-else-1');
+    for (const dir of [dead, live, other]) fs.mkdirSync(dir);
+    assert.equal(browserLib.removeLeftoverHeld(root, { alive: (pid) => pid === 424242 }), 1);
+    assert.equal(fs.existsSync(dead), false);
+    assert.ok(fs.existsSync(live) && fs.existsSync(other) && fs.existsSync(planted));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('browser_download always asks before saving the hooks settings, and refuses launchers', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'scalemax-held-root-'));
+  try {
+    FakeView.page = standardPage();
+    const electron = fakeElectron();
+    const browser = createBrowser({ electron, lookup, platform: 'darwin', proxy: fakeProxy(), heldDownloadsRoot: root });
+    const tools = createBrowserTools({ browser, owner: 'task:a', getWorkspace: () => ({ current: () => ({ path: root }), writeBinary: async (request) => ({ path: request.path, revision: 'r' }) }) });
+    const target = tools.resolve('browser_download');
+    assert.equal(target.alwaysAsk({ download: 'd1', path: '.scalemax/settings.json' }), 'hooks-config');
+    assert.equal(target.alwaysAsk({ download: 'd1', path: './.SCALEMAX/Settings.JSON' }), 'hooks-config');
+    assert.equal(target.alwaysAsk({ download: 'd1', path: 'docs/report.pdf' }), '');
+    assert.equal(target.alwaysAsk({ download: 'd1' }), '');
+    await tools.call('navigate', { url: 'https://example.com/' }, { permission: 'bypass' });
+    const contents = FakeView.created.at(-1).webContents;
+    const held = async (name) => {
+      const item = downloadItem(name);
+      electron.sessions.get(PARTITION).emit('will-download', { preventDefault() {} }, item, contents);
+      fs.writeFileSync(item.saved, 'x');
+      item.emit('done', {}, 'completed');
+      return new RegExp(`(d\\d+) · ${name.replace('.', '\\.')}`).exec((await tools.call('snapshot', {}, { permission: 'bypass' })).text)[1];
+    };
+    const setup = await held('setup.exe');
+    assert.match(target.precheck({ download: setup }, {}), /app, a program or a launcher/);
+    await assert.rejects(tools.call('download', { download: setup, path: 'setup.txt' }, { permission: 'bypass' }), (error) => error.code === 'LAUNCHER_REFUSED');
+    const notes = await held('notes.txt');
+    assert.match(target.precheck({ download: notes, path: 'run.sh' }, {}), /launcher/);
+    assert.equal(target.precheck({ download: notes, path: 'notes.txt' }, {}), '');
+    browser.dispose();
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -1040,7 +1040,7 @@ function browserSummary(request) {
       return `The model wants to type ${typed ? `"${cutText(typed, 300)}"` : 'nothing (it empties the field)'} into ${quotedName(subject)} on ${site}${then ? `; ${then}` : ''}. ScaleMax never types passwords, card numbers or one-time codes.`;
     }
     case 'key': return `The model wants to press ${subject.key ? cutText(subject.key, 20) : 'a key'} in the page on ${site}, where the focus is. A key can send a form or confirm a dialog.`;
-    case 'download': return `The model wants to save a file a web page downloaded${subject.file ? `, ${cutPath(subject.file)}${subject.size ? ` (${subject.size})` : ''}${subject.host ? ` from ${site}` : ''},` : ''} in ${where}${subject.path ? ` as ${cutPath(subject.path)}` : ''}. It is a new file (nothing is replaced) and shows in this reply's changes. Open it only if you trust the site.`;
+    case 'download': return `${request.reason === 'hooks-config' ? 'It would be saved as .scalemax/settings.json, where hooks are set up: commands ScaleMax runs on this computer, outside the sandbox. ScaleMax asks about this every time, whatever the permission mode. ' : ''}The model wants to save a file a web page downloaded${subject.file ? `, ${cutPath(subject.file)}${subject.size ? ` (${subject.size})` : ''}${subject.host ? ` from ${site}` : ''},` : ''} in ${where}${subject.path ? ` as ${cutPath(subject.path)}` : ''}. It is a new file (nothing is replaced) and shows in this reply's changes. Open it only if you trust the site.`;
     default: return 'The model wants to use the ScaleMax Browser. Pages there use the sign-ins you made.';
   }
 }

@@ -482,7 +482,7 @@ const googleTools = createGoogleTools({ connectors, getWorkspace: () => modelWor
 // tabs (openChatSession). Preferences > "Let the assistant use the browser" is the main-only state
 // key `browserSettings` ({ enabled }, on unless turned off); the window talks to it over browser:*.
 const { BaseWindow, WebContentsView } = require('electron');
-const { createBrowser, ownerOf: browserOwner, agentOwner: browserAgentOwner } = require('./lib/browser.cjs');
+const { createBrowser, ownerOf: browserOwner, agentOwner: browserAgentOwner, removeLeftoverHeld } = require('./lib/browser.cjs');
 const { createBrowserTools, SERVER_ID: BROWSER_SERVER_ID } = require('./lib/browser-tools.cjs');
 function browserEnabled() {
   try {
@@ -527,9 +527,12 @@ const agentBrowser = createBrowser({
   onChange: notifyBrowser,
   confirmDownload: confirmBrowserDownload,
   userDownloads: app.getPath('downloads'),
-  // Downloads held for a reply until browser_download saves one into the project (or the tab closes).
-  heldDownloads: path.join(app.getPath('temp'), `scalemax-browser-held-${process.pid}`),
+  // Downloads held for a reply until browser_download saves one into the project (or the tab closes),
+  // in a fresh 0700 folder with a random name made there (lib/browser.cjs heldFolderIn).
+  heldDownloadsRoot: app.getPath('temp'),
 });
+// Held-download folders an earlier run left (a crash): only the app's own, this user's, process gone.
+setImmediate(() => { try { removeLeftoverHeld(app.getPath('temp')); } catch { /* best effort */ } });
 function browserState() {
   return { enabled: browserEnabled(), ...agentBrowser.state() };
 }
