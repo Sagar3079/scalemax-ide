@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const guest = require('../lib/vm/guest.cjs');
-const { guestMount } = require('../lib/vm/common.cjs');
+const { guestMount, MAX_PRIVATE } = require('../lib/vm/common.cjs');
 
 const { RUNNER, provisionScript, runArgs, runnerScript, RUN_PATH } = guest;
 const lines = (text) => text.split('\n').map((line) => line.trim());
@@ -63,7 +63,8 @@ test('item 2: each command has its own mount, PID and IPC namespace where only i
   }
   assert.match(RUNNER, /for d in \/home \/root \/run\/user \/run\/dbus; do/, 'other homes (the Lima user\'s start files) and buses are hidden');
   assert.match(RUNNER, /case "\$1" in \/mnt\/scalemax\/\*\/\*\|\*\.\.\*\) say/, 'only a top-level task folder');
-  assert.match(RUNNER, /\[ \$# -ge 5 \] && \[ \$# -le 133 \]/, 'the folder, command, mode, network, task tag, at most 64 private paths and at most 64 submodule paths');
+  assert.ok(RUNNER.includes(`[ $# -ge 5 ] && [ $# -le ${5 + MAX_PRIVATE + 64} ]`), `the folder, command, mode, network, task tag, at most ${MAX_PRIVATE} private paths and at most 64 submodule paths`);
+  assert.ok(MAX_PRIVATE >= require('../lib/private-paths.cjs').LINUX_HOME_SECRETS.length + 1);
   assert.match(RUNNER, /\[\[ "\$5" =~ \^\(\[0-9a-f\]\{12\}\|none\)\$ \]\]/);
 });
 
@@ -528,7 +529,8 @@ test('F4 C2: private places are masked before the .git search, verified, and bef
   assert.deepEqual(runArgs({ share, command: 'ls', privatePaths: ['.ssh', '.config/ScaleMax IDE'], submodules: ['vendor/lib'] }).slice(6),
     ['/.ssh', '/.config/ScaleMax IDE', 'vendor/lib']);
   assert.throws(() => runArgs({ share, command: 'ls', privatePaths: ['../x'] }), { code: 'VM_PRIVATE' });
-  assert.throws(() => runArgs({ share, command: 'ls', privatePaths: Array.from({ length: 65 }, (_, i) => `p${i}`) }), { code: 'VM_PRIVATE' });
+  assert.throws(() => runArgs({ share, command: 'ls', privatePaths: Array.from({ length: MAX_PRIVATE + 1 }, (_, i) => `p${i}`) }), { code: 'VM_PRIVATE' });
+  assert.equal(runArgs({ share, command: 'ls', privatePaths: Array.from({ length: MAX_PRIVATE }, (_, i) => `p${i}`) }).length, 6 + MAX_PRIVATE, 'the whole cap is handed on');
 });
 
 function privateRun(t, setup, paths) {

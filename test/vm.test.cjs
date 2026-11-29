@@ -724,21 +724,111 @@ test('F4 C2: private data the machine cannot be sure to hide sends the folder to
   assert.equal(asking.vm, undefined);
   await assert.rejects(vm.seat().prepare(home), { code: 'VM_PRIVATE', message: /This one did not run/ });
   assert.ok(!driver.calls.some((c) => c[0] === 'start' || c[0] === 'commandLine'));
+  // Decided once for the session: what is in it later does not bring it into the machine.
+  answers.set(home, { paths: ['.ssh'], reason: '' });
+  assert.equal(vm.route(home).host, true, 'a folder decided as this computer stays there');
+  assert.equal(service.policy(base, 'working', { root: home }).vm, undefined);
   // ...and one it can: the machine, with each place handed to the guest to mask.
-  answers.set(home, { paths: ['.ssh', '.config/ScaleMax IDE'], reason: '' });
-  assert.deepEqual(vm.route(home), { host: false });
-  await vm.prepare(home);
-  const line = vm.commandLine('ls', { root: home });
+  const other = path.join(home, 'other');
+  answers.set(other, { paths: ['.ssh', '.config/ScaleMax IDE'], reason: '' });
+  assert.deepEqual(vm.route(other), { host: false });
+  await vm.prepare(other);
+  const line = vm.commandLine('ls', { root: other });
   assert.deepEqual(line.args.slice(7, 9), ['/.ssh', '/.config/ScaleMax IDE']);
   line.release(0);
-  // It changes between the decision and the command (an index: the next command is told): refused.
-  await vm.prepare(home);
-  answers.set(home, { paths: [], reason: 'the folder is inside ~/.ssh' });
-  assert.throws(() => vm.commandLine('ls', { root: home }), { code: 'VM_PRIVATE' });
+  // It changes between the decision and the command: refused, naming it, and it stays in the machine.
+  await vm.prepare(other);
+  answers.set(other, { paths: [], reason: 'the folder is inside ~/.ssh' });
+  assert.throws(() => vm.commandLine('ls', { root: other }), { code: 'VM_PRIVATE', message: /inside ~\/\.ssh.*stay in the virtual machine/ });
   assert.equal(vm.status().busy, 0, 'nothing held');
+  assert.deepEqual(vm.route(other), { host: false }, 'never moved to this computer');
   // The service hands ScaleMax's data folder and the home folder to the check (main.js gives userData).
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'vm', 'service.cjs'), 'utf8');
   assert.match(source, /appData: userData/);
+});
+
+// ---- final follow-up 1: the private-data decision is made once and kept ------------------------
+
+// A real home folder used as the task folder, seen through a disk that tells case apart (so the
+// test runs the same on macOS's usual disk), with the host's real check on it (privateInside).
+function privateHome(t) {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { privateInside } = require('../lib/vm/common.cjs');
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-vm-keep-')));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const appData = path.join(home, '.config', 'ScaleMax IDE');
+  const exact = (file) => {
+    if (!fs.readdirSync(path.dirname(file)).includes(path.basename(file))) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return file;
+  };
+  const io = { realpathSync: (file) => fs.realpathSync(file), lstatSync: (file) => fs.lstatSync(exact(file)) };
+  const privateData = (root) => privateInside(root, { home, appData, platform: 'linux', io });
+  fs.mkdirSync(path.join(home, '.ssh'));
+  fs.mkdirSync(appData, { recursive: true });
+  return { fs, path, home, appData, privateData };
+}
+
+test('final follow-up 1: a command in the machine that makes every missing private name leaves the folder in the machine, all of them masked', async (t) => {
+  const { fs, path, home, privateData } = privateHome(t);
+  const { vm, driver } = machine({}, { privateData });
+  const service = createVmService({ userData: '/data', store: store({ vmSettings: { coworkVm: true } }), vm });
+  const base = { available: true, sandbox: true, network: true, appData: '/data' };
+  assert.equal(service.policy(base, 'working', { root: home }).vm.kind, 'vm', 'the machine, decided before any command');
+  await vm.prepare(home);
+  vm.commandLine('true', { root: home }).release(0);
+  // The command (in the machine) makes every name of the Linux list that is missing.
+  const list = require('../lib/private-paths.cjs').homeSecrets('linux');
+  for (const relative of list) fs.mkdirSync(path.join(home, ...relative.split('/')), { recursive: true });
+  assert.equal(service.policy(base, 'working', { root: home }).vm.kind, 'vm', 'never sent to the host sandbox');
+  assert.equal(service.approvalSandbox(undefined, 'working', 'on', home), 'vm');
+  await vm.prepare(home);
+  const line = vm.commandLine('ls', { root: home });
+  const masked = line.args.filter((arg) => arg.startsWith('/') && !arg.startsWith('/mnt/'));
+  assert.ok(masked.length >= list.length, `every one masked (${masked.length})`);
+  assert.ok(masked.includes('/.config/ScaleMax IDE'));
+  line.release(0);
+  assert.ok(driver.calls.some((c) => c[0] === 'commandLine'));
+});
+
+test('final follow-up 1: too many private places after the decision refuses the command; the folder never leaves the machine', async (t) => {
+  const answers = new Map();
+  const { vm, driver } = machine({}, { privateData: (root) => answers.get(root) || { paths: [], reason: '' } });
+  const root = '/home/me';
+  answers.set(root, { paths: ['.ssh'], reason: '' });
+  assert.deepEqual(vm.route(root), { host: false });
+  await vm.prepare(root);
+  vm.commandLine('true', { root }).release(0);
+  answers.set(root, { paths: [], reason: 'it holds more than 70 private folders and files to hide (one more: .zz)' });
+  await assert.rejects(vm.prepare(root), { code: 'VM_PRIVATE', message: /more than 70 .*\.zz.*stay in the virtual machine/ });
+  assert.deepEqual(vm.route(root), { host: false });
+  assert.equal(vm.note(root), '', 'no note: nothing moved');
+  assert.equal(vm.status().busy, 0, 'nothing held');
+  assert.equal(driver.calls.filter((c) => c[0] === 'commandLine').length, 1, 'only the first command ran');
+});
+
+test('final follow-up 1: a missing private name linked to a folder with a backslash refuses the command, naming it; never the host route', async (t) => {
+  const { fs, path, home, privateData } = privateHome(t);
+  const { vm } = machine({}, { privateData });
+  const service = createVmService({ userData: '/data', store: store({ vmSettings: { coworkVm: true } }), vm });
+  const base = { available: true, sandbox: true, network: true, appData: '/data' };
+  assert.equal(service.policy(base, 'working', { root: home }).vm.kind, 'vm');
+  await vm.prepare(home);
+  vm.commandLine('true', { root: home }).release(0);
+  // The command (in the machine) links ~/.aws, missing until now, to a folder named a\\b.
+  fs.mkdirSync(path.join(home, 'a\\b'));
+  fs.symlinkSync('a\\b', path.join(home, '.aws'));
+  await assert.rejects(vm.prepare(home), { code: 'VM_PRIVATE', message: /~\/\.aws in it has a name the virtual machine cannot be given.*did not run/ });
+  assert.deepEqual(vm.route(home), { host: false }, 'still the machine');
+  const policy = service.policy(base, 'working', { root: home });
+  assert.equal(policy.vm.kind, 'vm', 'the next reply is told the machine, where it is refused');
+  assert.equal(policy.vmNote(), '');
+  assert.equal(service.approvalSandbox(undefined, 'working', 'on', home), 'vm');
+  // Gone again: the next command runs in the machine.
+  fs.rmSync(path.join(home, '.aws'));
+  await vm.prepare(home);
+  vm.commandLine('ls', { root: home }).release(0);
 });
 
 test('F4 M1: a second will-quit pass does not start a second stop', async () => {

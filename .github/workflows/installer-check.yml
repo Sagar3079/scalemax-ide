@@ -8,7 +8,10 @@
 # - Updates (build/ci-update-check.cjs): the previous release's own Update now installs the newest
 #   release, the way users get it, and the newest release is updated to this build with Update
 #   now's arguments. Both fail if the new version isn't installed, the user's files are gone or
-#   the updated app doesn't start.
+#   the updated app doesn't start. "This build's version must differ from the newest release's"
+#   applies only on a tag, or when the pull request itself changes package.json's version;
+#   otherwise the update runs without it and a notice says "version unchanged: the
+#   version-change check is skipped".
 name: Installer check
 
 on:
@@ -127,6 +130,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the pull request's base, for its package.json version
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -149,4 +154,12 @@ jobs:
         run: |
           $older = Get-ChildItem older -Filter 'ScaleMax-IDE-Setup-*.exe' | Select-Object -First 1
           $new = Get-ChildItem new -Filter 'ScaleMax-IDE-Setup-*.exe' | Select-Object -First 1
-          node build/ci-update-check.cjs --from $older.FullName --to $new.FullName --expect (node -p "require('./package.json').version")
+          $version = node -p "require('./package.json').version"
+          $checkArgs = @('--from', $older.FullName, '--to', $new.FullName, '--expect', $version)
+          if ($env:GITHUB_BASE_REF) {
+            # The base's version: the version-change check applies only when this pull request changes it.
+            $base = ''
+            try { $base = ((git show "origin/$($env:GITHUB_BASE_REF):package.json") -join "`n" | ConvertFrom-Json).version } catch { $base = '' }
+            if ($base) { $checkArgs += @('--base-version', $base) }
+          }
+          node build/ci-update-check.cjs @checkArgs
