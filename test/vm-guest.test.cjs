@@ -472,7 +472,7 @@ const waitRun = (command, input, { mode = 'closed', slow = false, limit = 0 } = 
   // PID 1 still busy when the connection closes (the wrapper's set-up takes seconds).
   if (slow) tail = tail.replace('wait "$p"\n', 'sleep 1\nwait "$p"\n');
   const feeder = RUNNER.slice(RUNNER.indexOf('# The command\'s input (pipe, tty)'), RUNNER.indexOf('case "$m" in\n  tty)'));
-  if (limit) tail = tail.replaceAll(String(guest.INPUT_LIMIT + 1), String(limit + 1)).replaceAll(String(guest.INPUT_LIMIT), String(limit));
+  if (limit) tail = tail.replace(`ulimit -f ${guest.INPUT_LIMIT / 1024};`, `ulimit -f ${limit / 1024};`).replaceAll(String(guest.INPUT_LIMIT), String(limit));
   const script = `set -u
 m=${mode} work=${JSON.stringify(dir)} f=${JSON.stringify(path.join(dir, 'in'))}
 say() { printf '[ScaleMax: %s]\\n' "$1" >&2; }
@@ -515,7 +515,7 @@ test('fix round 1, I1: a connection closed before PID 1 waits still stops the co
   // M6: closed at the same moment the command ends: 143, never 138 or the like.
   const same = waitRun('sleep 0.3', 'sleep 0.3');
   assert.ok([0, 143].includes(same.code), `the command's own status or 143 (${same.code})`);
-  assert.doesNotMatch(guest.WAIT_COMMAND, /trap|USR1|wait -n/);
+  assert.doesNotMatch(guest.WAIT_COMMAND, /trap (?!'' XFSZ;)|USR1|wait -n/, 'no signal handling in PID 1 (only the watcher\'s cat ignores SIGXFSZ, N2)');
   assert.match(guest.WAIT_COMMAND, /\{ cat >\/dev\/null; : >"\$work\/gone"; end_all TERM; sleep 2; end_all KILL; \} <&0 2>\/dev\/null 9>&- &/);
   assert.match(guest.WAIT_COMMAND, /\[ ! -e "\$work\/gone" \] \|\| exit 143/);
 });
@@ -956,17 +956,17 @@ echo DONE`;
 });
 
 test('fix round 2, N2 (run): input beyond the limit stops the command with a message instead of filling the machine\'s memory', { skip: !fs.existsSync('/bin/bash') && 'needs bash' }, () => {
-  const over = waitRun('sleep 30', 'head -c 5000 /dev/zero; sleep 5', { mode: 'pipe', limit: 1000 });
+  const over = waitRun('sleep 30', 'head -c 5000 /dev/zero; sleep 5', { mode: 'pipe', limit: 1024 });
   assert.equal(over.code, 143);
   assert.ok(over.ms < 10_000, `stopped (${over.ms} ms)`);
   assert.match(over.stderr, /\[ScaleMax: the command was sent more than [\d.]+ MB of input, more than the virtual machine keeps for it, so it was stopped\]/);
   // Up to the limit it is the command's input as before.
-  const fed = waitRun('head -c 1000 >/dev/null; exit 4', 'head -c 1000 /dev/zero; sleep 3', { mode: 'pipe', limit: 1000 });
+  const fed = waitRun('head -c 1000 >/dev/null; exit 4', 'head -c 1000 /dev/zero; sleep 3', { mode: 'pipe', limit: 1024 });
   assert.equal(fed.code, 4);
   assert.equal(fed.stderr, '');
-  assert.ok(over.stored <= 1001, `at most the limit kept (${over.stored} bytes)`);
-  assert.match(guest.WAIT_COMMAND, new RegExp(`head -c ${guest.INPUT_LIMIT + 1} >>"\\$work/input"`));
-  assert.doesNotMatch(guest.WAIT_COMMAND, /cat >>/);
+  assert.ok(over.stored <= 1024, `at most the limit kept (${over.stored} bytes)`);
+  assert.ok(guest.WAIT_COMMAND.includes(`( trap '' XFSZ; ulimit -f ${guest.INPUT_LIMIT / 1024}; exec cat >>"$work/input" )`));
+  assert.equal(guest.INPUT_LIMIT % 1024, 0, 'ulimit -f counts in KiB');
 });
 
 test('fix round 2, N3 (run): Git\'s ownership check is off only on virtiofs, where the files\' owner says nothing', { skip: !fs.existsSync('/bin/bash') && 'needs bash' }, () => {
