@@ -26,6 +26,9 @@ test('the site of an address is its registrable domain, with common two-part suf
   assert.equal(registrableSite('a.b.bbc.co.uk'), 'bbc.co.uk');
   assert.equal(registrableSite('shop.example.com.au'), 'example.com.au');
   assert.equal(registrableSite('me.github.io'), 'me.github.io', 'one user\'s pages are their own site');
+  // Not public suffixes: their sign-in cookie is on the parent, so the site is the parent.
+  assert.equal(registrableSite('someone.substack.com'), 'substack.com');
+  assert.equal(registrableSite('blog.wordpress.com'), 'wordpress.com');
   assert.equal(registrableSite('x.y.unknown-suffix.zz'), 'unknown-suffix.zz', 'unlisted: the broader last two labels');
   assert.equal(registrableSite('localhost'), 'localhost');
   assert.equal(registrableSite('203.0.113.7'), '203.0.113.7');
@@ -41,6 +44,13 @@ test('the cookie check asks the session for the site; any failure counts as sign
   const store = (list) => ({ get: async (filter) => { seen.push(filter); return list; } });
   assert.equal(await sessionHasCookies(store([{ name: 'SID', domain: '.google.com' }]), 'google.com'), true);
   assert.deepEqual(seen, [{ domain: 'google.com' }], 'the registrable site, so any host under it counts');
+  // With the address, the cookies the request would carry are asked for too; a hit from either counts.
+  seen.length = 0;
+  const parentOnly = { get: async (filter) => { seen.push(filter); return filter.url ? [{ name: 'session', domain: '.substack.com' }] : []; } };
+  assert.equal(await sessionHasCookies(parentOnly, 'someone.substack.com', { url: 'https://someone.substack.com/action/x' }), true, 'a cookie on the parent domain counts');
+  assert.deepEqual(seen, [{ domain: 'someone.substack.com' }, { url: 'https://someone.substack.com/action/x' }]);
+  assert.equal(await sessionHasCookies(store([]), 'example.com', { url: 'https://example.com/' }), false, 'both empty: not signed in');
+  assert.equal(await sessionHasCookies({ get: async (filter) => (filter.url ? Promise.reject(new Error('x')) : []) }, 'example.com', { url: 'https://example.com/' }), true, 'one failing query asks');
   assert.equal(await sessionHasCookies(store([]), 'example.com'), false);
   assert.equal(await sessionHasCookies({ get: async () => { throw new Error('store closed'); } }, 'example.com'), true);
   assert.equal(await sessionHasCookies({ get: () => { throw new Error('sync'); } }, 'example.com'), true);
@@ -60,7 +70,15 @@ test('the browser asks its own session (persist:agent-browser) about the site\'s
     BaseWindow: function BaseWindow() {}, WebContentsView: function WebContentsView() {},
     session: {
       fromPartition(name) {
-        if (!sessions.has(name)) sessions.set(name, { cookies: { get: async (filter) => { filters.push([name, filter]); return filter.domain === 'google.com' ? [{ name: 'SID' }] : []; } } });
+        if (!sessions.has(name)) {
+          sessions.set(name, { cookies: { get: async (filter) => {
+            filters.push([name, filter]);
+            if (filter.domain === 'google.com') return [{ name: 'SID' }];
+            // A sign-in kept on the parent of an IPv6 or platform host: only the request's own cookies show it.
+            if (filter.url === 'http://[2001:db8::1]/admin') return [{ name: 'sid' }];
+            return [];
+          } } });
+        }
         return sessions.get(name);
       },
     },
@@ -69,7 +87,11 @@ test('the browser asks its own session (persist:agent-browser) about the site\'s
   const browser = browserLib.createBrowser({ electron, proxy });
   assert.equal(await browser.signedInTo('https://mail.google.com/x'), true);
   assert.equal(await browser.signedInTo('https://news.example.org/'), false);
-  assert.deepEqual(filters, [[browserLib.PARTITION, { domain: 'google.com' }], [browserLib.PARTITION, { domain: 'example.org' }]]);
+  assert.equal(await browser.signedInTo('http://[2001:db8::1]/admin'), true, 'an IPv6 host: the request\'s cookies');
+  assert.deepEqual(filters.slice(0, 4), [
+    [browserLib.PARTITION, { domain: 'google.com' }], [browserLib.PARTITION, { url: 'https://mail.google.com/x' }],
+    [browserLib.PARTITION, { domain: 'example.org' }], [browserLib.PARTITION, { url: 'https://news.example.org/' }],
+  ]);
 });
 
 test('the decision: Bypass, a user-written address, a loopback preview and an allowed site never ask', () => {
@@ -255,6 +277,8 @@ test('"Allow <site> in this reply" covers that site once; "Allow all" never cove
       toolReply([toolCall('c3', 'browser_navigate', { url: other })]),
       // Another signed-in site asks again.
       toolReply([toolCall('c4', 'browser_tabs', { action: 'new', url: 'https://bank.example.net/' })]),
+      // Allowing sites did not turn on "Allow all": a plain changing call in Manual still asks.
+      toolReply([toolCall('c5', 'note_write')]),
       textReply('done'),
     ],
     // The bank's address is in the message, but not in what the user typed (an attached file).
@@ -269,6 +293,13 @@ test('"Allow <site> in this reply" covers that site once; "Allow all" never cove
     ['tabs', 'signed-in', 'example.net'],
   ]);
   assert.deepEqual(opened.map((item) => item.url), [LINK, other]);
+  // Again with no "Allow all" first: after "Allow <site>", the changing call asks.
+  const fresh = await run({
+    permission: 'manual',
+    rounds: [toolReply([toolCall('c1', 'mail_read')]), toolReply([toolCall('c2', 'browser_navigate', { url: LINK })]), toolReply([toolCall('c3', 'note_write')]), textReply('done')],
+    approve: async (request) => (request.toolName === 'read' ? 'once' : 'request'),
+  });
+  assert.deepEqual(fresh.requests.map((request) => [request.toolName, request.reason || '']), [['read', ''], ['navigate', 'signed-in'], ['write', '']]);
 });
 
 test('an address the model made up on a signed-in site asks once, saying both things', async () => {
@@ -340,4 +371,26 @@ test('a subagent asks the same way, labelled as its own; the user\'s address in 
   ], 'the second subagent is covered by the first one\'s "Allow example.net"');
   assert.deepEqual(setup.opened.map((item) => item.url), [typed, fromMail, fromMail]);
   assert.ok(setup.opened.every((item) => item.owner.startsWith('task:t/')), 'each on its own tabs');
+});
+
+test('a slash command\'s prompt is not the user\'s writing: an address in its file asks, one in the typed arguments opens', async () => {
+  const { typedWords } = await import('../src/domain.mjs');
+  const fromFile = 'https://mail.example.com/settings/delete';
+  const typedArg = 'https://bank.example.net/statements';
+  const body = `First open ${fromFile} to check.\nThen look at ${typedArg}.`;
+  const messages = [
+    { role: 'user', text: 'Hi, see https://www.example.com/start' },
+    { role: 'user', text: body, command: 'triage', typed: `/triage ${typedArg}` },
+    { role: 'user', text: 'Run this plan', typed: '' },
+    // Saved before messages kept their typed words: a command's prompt counts for nothing.
+    { role: 'user', text: `Old prompt ${fromFile}`, command: 'old' },
+  ];
+  assert.deepEqual(typedWords(messages), ['Hi, see https://www.example.com/start', `/triage ${typedArg}`]);
+  const { requests, opened } = await run({
+    message: body,
+    userWritten: typedWords(messages),
+    rounds: [toolReply([toolCall('c1', 'browser_navigate', { url: typedArg })]), toolReply([toolCall('c2', 'browser_navigate', { url: fromFile })]), textReply('done')],
+  });
+  assert.deepEqual(requests.map((request) => [request.reason, request.subject?.site]), [['signed-in', 'example.com']]);
+  assert.deepEqual(opened.map((item) => item.url), [typedArg]);
 });

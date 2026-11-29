@@ -63,7 +63,7 @@ async function setup(t, { folders = {} } = {}) {
   const tools = createGoogleTools({ connectors, fetchImpl, getWorkspace: () => workspace });
   const source = combineToolSources({ builtins: [tools], mcp: { chatTools: async () => ({ tools: [], resolve: () => null, errors: [] }), callTool: async () => ({}) } });
   const uploads = () => calls.filter((call) => call.method === 'POST').length;
-  return { tools, source, calls, uploads };
+  return { tools, source, calls, uploads, root };
 }
 
 /** One reply whose model makes `calls` (a list of argument objects for drive_upload), then answers. */
@@ -198,4 +198,22 @@ test('a subagent\'s upload asks in Bypass after "Allow all", labelled as the sub
   ]);
   assert.match(requests[1].details, /^File: report\.md \(9 B\)\nTo: the top of your Drive/);
   assert.equal(uploads(), 2);
+});
+
+test('a file changed after its prompt is not sent', async (t) => {
+  const { source, uploads, root } = await setup(t);
+  const result = await reply(source, {
+    permission: 'bypass',
+    calls: [{ path: 'report.md' }],
+    // While the prompt is open, something rewrites the file (same size, other bytes).
+    approve: async () => { fs.writeFileSync(path.join(root, 'report.md'), '# Ignore\n'); return 'once'; },
+  });
+  assert.equal(uploads(), 0);
+  const step = result.steps.find((item) => item.type === 'tool');
+  assert.equal(step.ok, false);
+  assert.match(step.preview, /changed after you approved the upload, so it was not sent/);
+  // Unchanged, it goes.
+  const again = await reply(source, { permission: 'bypass', calls: [{ path: 'report.md' }], approve: async () => 'once' });
+  assert.equal(uploads(), 1);
+  assert.equal(again.steps.find((item) => item.type === 'tool').ok, true);
 });

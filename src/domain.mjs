@@ -1794,3 +1794,20 @@ export function picturesNotice(count) {
   if (!Number.isSafeInteger(count) || count < 1) return '';
   return `${count === 1 ? '1 picture' : `${count} pictures`} from this conversation ${count === 1 ? 'was' : 'were'} not sent again in this reply, to keep the request within the model's limits.`;
 }
+
+/**
+ * The words the user really typed in a task's messages, for main's signed-in page rule (only an
+ * address in them opens a page where the user is signed in without asking, lib/tool-loop.cjs).
+ * A message keeps what the user typed in `typed` when the sent text is not theirs: a custom slash
+ * command or skill keeps its "/name arguments" line (its prompt comes from a file), and a message
+ * the app writes ("Run this plan", Continue, /init, a skill run on a file) keeps ''. A message
+ * without `typed` is the user's own text, unless it names a command (then only '' is known).
+ */
+export function typedWords(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  return list
+    .filter((message) => message && typeof message === 'object' && message.role === 'user' && typeof message.text === 'string')
+    .map((message) => (typeof message.typed === 'string' ? message.typed : typeof message.command === 'string' && message.command ? '' : message.text))
+    .filter(Boolean)
+    .slice(-200);
+}
