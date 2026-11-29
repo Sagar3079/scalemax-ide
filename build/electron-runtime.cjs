@@ -15,14 +15,30 @@ const { spawnSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const ROOT = path.resolve(__dirname, '..');
 
-function inspectRuntime(root = ROOT, io = fs, platform = process.platform) {
+// What Electron's own installer (node_modules/electron/install.js, getPlatformPath) writes to
+// path.txt, per platform, as read in the electron 45.5.0 npm package on 2026-11-29 (final review
+// F2 I5): exactly these strings, no newline; 'mas' is a Mac App Store build. install.js also
+// takes the platform from ELECTRON_INSTALL_PLATFORM or npm_config_platform before the system's,
+// and so does this check. test/electron-runtime.test.cjs compares this with the installed
+// install.js whenever node_modules has Electron 45 or later (the first CI run).
+const PLATFORM_PATHS = Object.freeze({
+  darwin: 'Electron.app/Contents/MacOS/Electron', mas: 'Electron.app/Contents/MacOS/Electron',
+  win32: 'electron.exe', linux: 'electron', freebsd: 'electron', openbsd: 'electron',
+});
+function installPlatform(env = process.env, platform = process.platform) {
+  return env.ELECTRON_INSTALL_PLATFORM || env.npm_config_platform || platform;
+}
+function executableFor(platform) {
+  return PLATFORM_PATHS[platform] || PLATFORM_PATHS.linux;
+}
+
+function inspectRuntime(root = ROOT, io = fs, platform = installPlatform()) {
   const dir = path.join(root, 'node_modules', 'electron');
   const issues = [];
   let version;
   try { version = JSON.parse(io.readFileSync(path.join(dir, 'package.json'), 'utf8')).version; }
   catch { return { ready: false, issues: ['Electron npm package is missing or unreadable. Run npm install first.'] }; }
-  const executable = platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron'
-    : platform === 'win32' ? 'electron.exe' : 'electron';
+  const executable = executableFor(platform);
   function checkText(relative, expected, normalize = (s) => s.trim()) {
     try {
       if (normalize(io.readFileSync(path.join(dir, relative), 'utf8')) !== expected) issues.push(`${relative} does not match Electron ${version}.`);
@@ -31,7 +47,7 @@ function inspectRuntime(root = ROOT, io = fs, platform = process.platform) {
   checkText('path.txt', executable, (s) => s);
   checkText('dist/version', version, (s) => s.trim().replace(/^v/, ''));
   const required = [`dist/${executable}`];
-  if (platform === 'darwin') required.push(
+  if (platform === 'darwin' || platform === 'mas') required.push(
     'dist/Electron.app/Contents/Info.plist',
     'dist/Electron.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework',
   );
@@ -80,8 +96,10 @@ function repair() {
     if (env[name]) console.log(`[ScaleMax] Ignoring ${name} for this repair only.`);
     delete env[name];
   }
-  for (const name of ['npm_config_platform', 'npm_config_arch']) {
-    if (env[name]) throw new Error(`Unset ${name} in your Terminal before repairing a native macOS runtime.`);
+  // install.js would download another system's runtime for these (Electron 45's installer reads
+  // the ELECTRON_INSTALL_* pair before npm's).
+  for (const name of ['npm_config_platform', 'npm_config_arch', 'ELECTRON_INSTALL_PLATFORM', 'ELECTRON_INSTALL_ARCH']) {
+    if (env[name]) throw new Error(`Unset ${name} in your Terminal before repairing the runtime for this computer.`);
   }
   // Retry into a clean destination: interrupted macOS archives can contain
   // symlinks which extract-zip refuses to overwrite. Preserve, never delete,
@@ -104,7 +122,7 @@ function repair() {
     cwd: electronDir, env, stdio: 'inherit', timeout: 10 * 60 * 1000,
   });
   if (child.error) throw child.error;
-  if (child.status !== 0) throw new Error(`Electron installer failed (${child.signal || `exit ${child.status}`}). See its error above; file protections were not bypassed.`);
+  if (child.status !== 0) throw new Error(`Electron installer failed (${child.signal || `exit ${child.status}`}). See its error above; file protections were not bypassed. (Electron 45's installer unpacks with a native module, @electron-internal/extract-zip, which a system policy can block from loading.)`);
   const result = inspectRuntime();
   if (!result.ready) console.error('[ScaleMax] Installer exited 0 but extraction did not finish. Success has NOT been recorded.');
   return requireComplete(result);
@@ -123,4 +141,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { inspectRuntime, requireComplete };
+module.exports = { inspectRuntime, requireComplete, executableFor, installPlatform, PLATFORM_PATHS };

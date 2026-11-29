@@ -701,3 +701,50 @@ test('round 4 / B: a nested .git file naming a folder outside leaves the destina
   const tools = createWorkspaceTools({ getWorkspace: () => ({ current: () => ({ name: 'p', path: root }) }), commandPolicy: () => service.policy(base, 'working', { root }) });
   assert.match(tools.definitions().find((d) => d.function.name === 'workspace_run').function.description, /virtual machine/);
 });
+
+// ---- final review F4 C2: a task folder that holds the host's private data -----------------------
+
+test('F4 C2: private data the machine cannot be sure to hide sends the folder to this computer before any card; what it can hide is masked per command', async (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-vm-home-')));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  // The host's answer, as common.cjs privateInside gives it: a folder it cannot guarantee...
+  const answers = new Map([[home, { paths: [], reason: 'this disk does not tell upper from lower case, so ~/.ssh in the folder cannot be hidden by its name' }]]);
+  const { vm, driver } = machine({}, { privateData: (root) => answers.get(root) || { paths: [], reason: '' } });
+  assert.deepEqual(vm.route(home), { host: true, reason: 'private', detail: answers.get(home).reason });
+  const service = createVmService({ userData: '/data', store: store({ vmSettings: { coworkVm: true } }), vm });
+  const base = { available: true, sandbox: true, network: true, appData: '/data' };
+  const policy = service.policy(base, 'working', { root: home, task: 'task-1' });
+  assert.equal(policy.vm, undefined, 'not the machine: the host sandbox, which hides these');
+  assert.equal(service.approvalSandbox(undefined, 'working', 'on', home), 'on', 'the card says the sandbox');
+  assert.match(policy.vmNote(), /holds private data that the virtual machine cannot be sure to hide \(this disk does not tell upper from lower case.*\), so its commands run in the sandbox on this computer/);
+  const asking = service.policy({ available: false, sandbox: false, network: true }, 'working', { root: home });
+  assert.equal(asking.vm, undefined);
+  await assert.rejects(vm.seat().prepare(home), { code: 'VM_PRIVATE', message: /This one did not run/ });
+  assert.ok(!driver.calls.some((c) => c[0] === 'start' || c[0] === 'commandLine'));
+  // ...and one it can: the machine, with each place handed to the guest to mask.
+  answers.set(home, { paths: ['.ssh', '.config/ScaleMax IDE'], reason: '' });
+  assert.deepEqual(vm.route(home), { host: false });
+  await vm.prepare(home);
+  const line = vm.commandLine('ls', { root: home });
+  assert.deepEqual(line.args.slice(7, 9), ['/.ssh', '/.config/ScaleMax IDE']);
+  line.release(0);
+  // It changes between the decision and the command (an index: the next command is told): refused.
+  await vm.prepare(home);
+  answers.set(home, { paths: [], reason: 'the folder is inside ~/.ssh' });
+  assert.throws(() => vm.commandLine('ls', { root: home }), { code: 'VM_PRIVATE' });
+  assert.equal(vm.status().busy, 0, 'nothing held');
+  // The service hands ScaleMax's data folder and the home folder to the check (main.js gives userData).
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'vm', 'service.cjs'), 'utf8');
+  assert.match(source, /appData: userData/);
+});
+
+test('F4 M1: a second will-quit pass does not start a second stop', async () => {
+  const { vm, driver } = machine();
+  await vm.prepare('/Users/me/proj');
+  vm.quit();
+  vm.quit();
+  assert.equal(driver.calls.filter((c) => c[0] === 'stop').length, 1);
+});

@@ -32,6 +32,7 @@
         "zip"
       ],
       "category": "public.app-category.developer-tools",
+      "minimumSystemVersion": "13.0",
       "icon": "assets/icons/icon.icns",
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
@@ -86,7 +87,9 @@
     "deb": {
       "recommends": [
         "bubblewrap"
-      ]
+      ],
+      "afterInstall": "build/linux/after-install.sh",
+      "afterRemove": "build/linux/after-remove.sh"
     },
     "nsis": {
       "oneClick": true,

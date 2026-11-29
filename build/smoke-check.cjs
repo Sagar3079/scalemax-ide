@@ -1022,6 +1022,10 @@ async function run(win) {
         pluginsMethods: ['list','install','update','remove','setEnabled','approveHooks','addMcp','addMarketplace','removeMarketplace','browse'].filter((m) => typeof api.plugins?.[m] === 'function'),
         browserMethods: ['get','show','setEnabled','clearData','onChanged'].filter((m) => typeof api.browser?.[m] === 'function'),
         backgroundMethods: ['attach','detached','shown','retaken','onDetach','onUndetach','onFinished','onStarted','onFocus'].filter((m) => typeof api.background?.[m] === 'function'),
+        // Cowork's virtual machine (merged after the checks above were written): presence only.
+        vmMethods: ['status','setEnabled','setup','cancel','stop','remove','onChanged','onNeeded'].filter((m) => typeof api.vm?.[m] === 'function'),
+        vmSize: Object.keys(api.vm || {}).length,
+        vmControls: ['#vm-card', '#vm-enabled-toggle', '#vm-enabled-desc', '#vm-state', '#vm-setup-btn', '#vm-stop-btn', '#vm-remove-btn'].every((selector) => Boolean(document.querySelector(selector))),
         // Each namespace has exactly these: a method added without a check here shows up.
         newNamespaceSizes: ['updates','google','sandboxGuard','skills','plugins','browser','background'].map((name) => name + ':' + Object.keys(api[name] || {}).length).join(','),
         extensionControls: ['#skills-prefs-panel', '#skills-prefs-refresh', '#plugins-panel', '#plugins-add-folder', '#plugins-git-form', '#plugins-market-form', '#plugins-market']
@@ -2412,6 +2416,9 @@ async function run(win) {
     browserApi: probe.browserMethods.length === 5 && probe.browserControls === true,
     backgroundApi: probe.backgroundMethods.length === 9 && probe.longTaskControls === true,
     newNamespacesExact: probe.newNamespaceSizes === 'updates:5,google:1,sandboxGuard:6,skills:2,plugins:10,browser:5,background:9',
+    // Present only: the Cowork virtual machine's bridge namespace (exactly its 8 methods) and its
+    // Preferences section exist. Nothing here starts, sets up or uses a machine.
+    vmPresent: probe.vmMethods.length === 8 && probe.vmSize === 8 && probe.vmControls === true,
     // Every feature section ran to its end (a section that threw is named in features.values.sections).
     featureSectionsRan: Boolean(features && !features.error && features.values && Object.keys(features.values.sections || {}).length === 0),
     // The two products: Code picked on an empty task shows on the pills, the chip and the status bar.

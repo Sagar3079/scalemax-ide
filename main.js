@@ -70,6 +70,9 @@ if (process.env.SCALEMAX_SMOKE === '1') {
 // lib/local-secrets.cjs, and Chromium, which encrypts its own cookie store with a keychain item
 // too, gets its mock keychain instead.
 app.commandLine.appendSwitch('use-mock-keychain');
+// Windows shows a reply's notifications (Notification, below) only for an app whose identity
+// matches its Start menu shortcut, which the installer gives package.json's build.appId.
+if (process.platform === 'win32') app.setAppUserModelId('com.scalemax.ide');
 
 // `--headless`: one conversation on stdout, no window (lib/headless.cjs). It hands over here,
 // before the state store below is opened, so it never writes the app's state file, fires no
@@ -467,7 +470,9 @@ function commandSandbox(reason) {
 }
 // Workspace tools on the Workspace tab's service (getWorkspace below): the folder open in the
 // window. Chat replies get tools of their own, bound to their task's folder (openChatSession).
-const workspaceTools = createWorkspaceTools({ getWorkspace: () => modelWorkspace(), jobs, commandPolicy });
+// Linux: a folder whose Git submodules cannot be told runs its commands outside the sandbox,
+// asking first (lib/sandbox.cjs folderPolicy), rather than having every one refused.
+const workspaceTools = createWorkspaceTools({ getWorkspace: () => modelWorkspace(), jobs, commandPolicy: () => sandbox.folderPolicy(commandPolicy(), modelWorkspace()?.current?.()?.path || '') });
 // Web and computer tools belong to the mode the user picked above the message box: Working gets all
 // three families, Coding the project and the web (lib/modes.cjs).
 const webTools = createWebTools();
@@ -856,7 +861,7 @@ async function openChatSession(input) {
   } : null;
   // The reply's mode is known once the request was read (provider:send sets chat.mode).
   // Cowork's machine policy knows the folder (a Git worktree runs on this computer) and the task.
-  const tools = createWorkspaceTools({ getWorkspace: getSession, onChange, jobs, commandPolicy: () => coworkVm.policy(commandPolicy(), chat.mode, { root: getSession()?.current?.()?.path || '', task: hooksLib.taskIdOf(input?.requestId) }) });
+  const tools = createWorkspaceTools({ getWorkspace: getSession, onChange, jobs, commandPolicy: () => coworkVm.policy(sandbox.folderPolicy(commandPolicy(), getSession()?.current?.()?.path || ''), chat.mode, { root: getSession()?.current?.()?.path || '', task: hooksLib.taskIdOf(input?.requestId) }) });
   // The to-do list the previous reply left (the window sends it with the request), so this one
   // picks up where that stopped.
   const todos = createTodoTools({ initial: input && typeof input === 'object' ? input.todos : [] });
@@ -1200,6 +1205,8 @@ const UPDATE_TEST = app.isPackaged ? {} : {
 const MAC_SIGNED = process.platform === 'darwin' && app.isPackaged && require('./package.json').scalemaxSigning === 'developer-id';
 const updater = createUpdater({
   current: app.getVersion(),
+  // A release whose notes say it needs a newer macOS is not offered (lib/updates.cjs).
+  systemVersion: process.platform === 'darwin' ? process.getSystemVersion() : '',
   dir: path.join(app.getPath('userData'), 'updates'),
   openPath: (file) => shell.openPath(file),
   // Linux: the AppImage is saved in Downloads and shown there.
@@ -2053,6 +2060,9 @@ for (const [channel, run] of Object.entries(jobChannels)) {
 // (lib/sandbox-guard.cjs). The window lists it at once; the user trusts it or sets it aside.
 sandboxGuard.setStore(path.join(app.getPath('userData'), 'sandbox-placeholders.json'));
 sandboxGuard.setAppData(app.getPath('userData'));
+// With its records in place: on (also on macOS and Windows) for the folders a sandboxed or VM
+// command ran in, whatever the VM setting is now (final review F4 I3).
+coworkVm.startGuard();
 // Active only while the bubblewrap sandbox is in use (available and switched on).
 // Cowork's virtual machine scopes it to the folders VM commands ran in (lib/vm/service.cjs).
 sandboxGuard.setInUse(() => process.platform === 'linux' && commandPolicy().sandbox);
@@ -2093,6 +2103,7 @@ for (const [channel, run] of Object.entries(guardChannels)) {
 }
 app.whenReady().then(() => {
   // Placeholders a crash left, and private /tmp folders no command used for a week.
+  sandboxGuard.trimRuns();
   sandboxGuard.cleanPlaceholders();
   void sandboxGuard.cleanTemps().catch(() => {});
 }).catch(() => {});
@@ -3049,6 +3060,10 @@ app.whenReady().then(() => {
 
   createWindow();
   scheduleUpdateChecks();
+  // CI only: the paths that exist only inside the packaged app (lib/packaged-check.cjs, started
+  // by build/ci-launch.cjs --packaged); it writes its results and quits.
+  const packagedCheck = require('./lib/packaged-check.cjs').wanted({ isPackaged: app.isPackaged });
+  if (packagedCheck) void require('./lib/packaged-check.cjs').runAndQuit({ electron: require('electron'), appRoot: __dirname, file: packagedCheck });
 
   if (process.env.SCALEMAX_SMOKE === '1') {
     // Development-only renderer/IPC verification; see build/smoke-check.cjs.
