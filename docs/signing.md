@@ -13,10 +13,17 @@ repository changes, and no certificate, key or password is ever committed.
 | macOS | Apple Developer Program membership (organization or individual) | developer.apple.com/programs | US$99 a year |
 | macOS | A **Developer ID Application** certificate (made in the membership, not bought separately) | Certificates, Identifiers & Profiles → Certificates → + | included |
 | macOS | An **App Store Connect API key** with the Developer role, for notarization | App Store Connect → Users and Access → Integrations → App Store Connect API | included |
-| Windows (pick one) | **Azure Trusted Signing** (Microsoft's signing service; needs identity validation of the business) | Azure portal → Trusted Signing accounts | about US$10 a month (Basic) |
+| Windows (pick one) | **Azure Trusted Signing**, renamed **Artifact Signing** by Microsoft in 2026 (Microsoft's signing service; needs identity validation, and is offered only in some countries: see the note below) | Azure portal → Artifact Signing accounts (formerly Trusted Signing accounts) | about US$10 a month (Basic) |
 | Windows (or) | An OV or EV code-signing certificate as a `.pfx` file from a certificate authority | e.g. DigiCert, Sectigo, SSL.com | US$200–700 a year |
 
 Notes:
+- **Where Microsoft's service is offered (checked 2026-11-29).** Public Trust certificates are
+  issued to organizations in the USA, Canada, the European Union, the United Kingdom, Australia,
+  New Zealand, Japan, South Korea, Singapore, Switzerland, Norway and Israel, and to individual
+  developers only in the USA and Canada. A publisher based anywhere else (India, for one) cannot
+  pass identity validation, so paying for an account there buys nothing: use a certificate from a
+  certificate authority, or ship Windows builds unsigned. The secret names below keep the old
+  `AZURE_TRUSTED_SIGNING_*` spelling; the service behind them is the same.
 - Since 2023 most certificate authorities issue new OV/EV certificates only on hardware tokens or
   in a cloud HSM, which cannot be exported to a `.pfx` file. If yours can't be, use Azure Trusted
   Signing instead.
