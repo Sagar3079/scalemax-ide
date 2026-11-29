@@ -1357,6 +1357,12 @@ function compactInput(input) {
   return { requestId, messages };
 }
 
+/** The texts the user typed, as the request lists them (`typed`): at most 200, never anything else. */
+function typedTexts(input) {
+  const list = input && typeof input === 'object' && Array.isArray(input.typed) ? input.typed : [];
+  return list.filter((text) => typeof text === 'string').slice(-200);
+}
+
 const providerChannels = {
   'provider:get': () => provider.get(),
   'provider:save': (_event, input) => provider.save(input),
@@ -1454,6 +1460,9 @@ const providerChannels = {
           model: extras.model,
           // The carried to-do list was written by the model: its addresses are not "given".
           modelWritten: Array.isArray(chat.previousTodos) ? chat.previousTodos.map((item) => item.content) : [],
+          // What the user typed (the window's messages, an automation's prompt): only an address in
+          // it opens a page where the user is signed in without asking (lib/tool-loop.cjs).
+          userWritten: typedTexts(input),
         });
       } catch (error) {
         const metrics = createMetrics(error?.usageSnapshot);

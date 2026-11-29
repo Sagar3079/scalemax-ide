@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   APPROVAL_KEY_GUARD_MS, blocksApprovalKey, approvalPlace, pickApproval, approvalTitle, approvalContext, approvalPreview,
-  approvalNoticeText, lineDiff, looseString, menuKeyIndex, bindApprovals, syncApprovalPrompt,
+  approvalNoticeText, lineDiff, looseString, menuKeyIndex, bindApprovals, syncApprovalPrompt, approvalSummary,
 } from '../src/composer-ui.js';
 
 // ---- The pure parts ---------------------------------------------------------------------
@@ -389,7 +389,7 @@ test('a request no task owns asks at once; a background one queued meanwhile wai
 // Final review F1 I-5 / F3 I4: Browser and Documents prompts read "Use click on ScaleMax Browser?"
 // with "This tool can change data there.", and named nothing about the page or the file.
 test('browser and document prompts say in plain words what happens, and where', async () => {
-  const { approvalSummary } = await import('../src/composer-ui.js');
+  // approvalSummary is imported at the top.
   const browser = (toolName, subject, args = {}) => ({ kind: 'browser', serverId: 'Browser', serverName: 'ScaleMax Browser', toolName, arguments: json(args), subject, folderName: 'site' });
   const click = browser('click', { action: 'click', host: 'github.com', name: 'Delete repository', role: 'button' }, { ref: 's3e12' });
   assert.equal(approvalTitle(click), 'Click "Delete repository" (button) on github.com?');
@@ -409,4 +409,30 @@ test('browser and document prompts say in plain words what happens, and where', 
   assert.equal(approvalTitle(documents('write_pptx', { action: 'write', path: 'deck.pptx', kind: 'PowerPoint presentation', replace: true }, {})), 'Replace deck.pptx (PowerPoint presentation)?');
   assert.equal(approvalTitle(documents('update_xlsx', { action: 'update', path: 'budget.xlsx', kind: 'Excel workbook' }, {})), 'Change budget.xlsx (Excel workbook)?');
   assert.equal(approvalTitle(documents('read', null, { path: 'in.pdf' })), 'Read in.pdf?');
+});
+
+test('a page where the user is signed in: "Open <site> while you are signed in there?", allowed per site', async () => {
+  const request = {
+    approvalId: 's1', requestId: 'r-api', serverId: 'Browser', serverName: 'ScaleMax Browser', kind: 'browser', toolName: 'navigate',
+    readOnly: true, reason: 'signed-in', subject: { signedIn: true, site: 'example.com', host: 'mail.example.com' }, subagent: 'Browse mail',
+    arguments: json({ url: 'https://mail.example.com/confirm?unsubscribe=1' }),
+  };
+  emit(request);
+  assert.equal(dialog.open, true);
+  assert.equal(nodes['approval-title'].textContent, 'Open example.com while you are signed in there?');
+  assert.match(nodes['approval-summary'].textContent, /where you are signed in, at an address you did not write in this conversation/);
+  assert.match(nodes['approval-summary'].textContent, /can act as you/);
+  assert.doesNotMatch(nodes['approval-summary'].textContent, /wrote this address itself/);
+  assert.equal(nodes['approval-eyebrow'].textContent, 'Tool call · Subagent: Browse mail', 'a subagent\'s prompt says so');
+  assert.equal(nodes['approval-all'].hidden, false);
+  assert.equal(nodes['approval-all'].textContent, 'Allow example.com in this reply');
+  nodes['approval-all'].click();
+  await settle();
+  assert.deepEqual(responses.splice(0), [{ approvalId: 's1', decision: 'request' }]);
+  // A made-up address on such a site: one prompt that says both things.
+  const both = { ...request, reason: 'egress', host: 'mail.example.com', subagent: '' };
+  assert.equal(approvalTitle(both), 'Open example.com while you are signed in there?');
+  assert.match(approvalSummary(both), /The model also wrote this address itself/);
+  // Without the signed-in mark, a made-up address reads as before.
+  assert.equal(approvalTitle({ ...both, subject: null }), 'Open an address on mail.example.com?');
 });

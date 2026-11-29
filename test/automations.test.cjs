@@ -112,6 +112,8 @@ test('run now goes through the chat path once, records history and appends to th
     requestId: undefined,
     folder: null,
     messages: [{ role: 'user', content: 'Summarize' }],
+    // The prompt is the user's own writing (signed-in pages, lib/tool-loop.cjs).
+    typed: ['Summarize'],
     mode: 'coding',
     systemPrompt: CONTEXT.systemPrompts.coding,
     temperature: 0.3,
