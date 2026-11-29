@@ -661,3 +661,36 @@ test('the reply\'s PreToolUse and PostToolUse hooks cover a subagent\'s calls an
   const answers = toolMessages(requestsFor(provider, 'Push it.')[1]).map((message) => message.content);
   assert.match(answers[0], /PreToolUse hook the user set up blocked this call: No commands today\./);
 });
+
+// Final review F1 I-1: each subagent's browser calls carry its own id (lib/browser-tools.cjs gives
+// it tabs of its own); an explore subagent gets no browser tool at all.
+test('a general subagent\'s calls carry its own id to the tools; an explore one gets no browser', async () => {
+  const seen = [];
+  const browserSource = {
+    SERVER_ID: 'Browser',
+    definitions: () => ['browser_navigate', 'browser_click', 'browser_type'].map((name) => ({ type: 'function', function: { name, description: name, parameters: { type: 'object', properties: {} } } })),
+    resolve: (name) => ({ serverId: 'Browser', toolName: name.replace('browser_', ''), readOnly: name === 'browser_navigate', exclusive: true }),
+    async call(toolName, _args, context) {
+      seen.push({ toolName, agent: context.agent || '' });
+      return { text: 'ok' };
+    },
+  };
+  const provider = fakeProvider({
+    parent: [toolReply([agentCall('a1', 'Shop A', 'Shop A.', 'general'), agentCall('a2', 'Shop B', 'Shop B.', 'general'), agentCall('a3', 'Look', 'Look.', 'explore')]), toolReply([toolCall('p1', 'browser_click', {})]), textReply('done')],
+    agents: {
+      'Shop A.': [toolReply([toolCall('s1', 'browser_navigate', {})]), textReply('a')],
+      'Shop B.': [toolReply([toolCall('s1', 'browser_navigate', {})]), textReply('b')],
+      'Look.': [toolReply([toolCall('s1', 'browser_click', {})]), textReply('looked')],
+    },
+  });
+  const { loop } = setup({ provider, builtins: [browserSource] });
+  await loop.send({ ...INPUT }, { permission: 'bypass' });
+  const navigations = seen.filter((call) => call.toolName === 'navigate');
+  assert.equal(navigations.length, 2);
+  assert.ok(navigations.every((call) => /^agent-/.test(call.agent)));
+  assert.notEqual(navigations[0].agent, navigations[1].agent, 'two subagents, two owners');
+  // The reply's own click has no subagent id; the explore subagent's click never ran.
+  assert.deepEqual(seen.filter((call) => call.toolName === 'click'), [{ toolName: 'click', agent: '' }]);
+  // With no tool it may use, the explore subagent answered without tools.
+  assert.equal(requestsFor(provider, 'Look.').length, 0);
+});

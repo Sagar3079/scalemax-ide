@@ -251,7 +251,7 @@ function downloadItem(name) {
   const item = new EventEmitter();
   Object.assign(item, {
     saved: null, calls: [],
-    getFilename: () => name, getURL: () => 'https://example.com/files/x', getTotalBytes: () => 2048,
+    getFilename: () => name, getURL: () => 'https://example.com/files/x', getTotalBytes: () => 2048, getReceivedBytes: () => 0,
     setSavePath(target) { this.saved = target; },
     pause() { this.calls.push('pause'); },
     resume() { this.calls.push('resume'); },
@@ -625,43 +625,77 @@ test('closing the window closes the pages; Clear browser data clears the browser
 
 // ---- Downloads --------------------------------------------------------------------------------------
 
-test('downloads ask first and are saved only inside the task\'s folder', async () => {
+// Final review F1 I-4: a download was saved into the project by a read-only call (in Plan too),
+// past the workspace service. Now the assistant's downloads are held outside the project (none in
+// Plan) and only browser_download, a changing tool, saves one, through the workspace session.
+test('a page\'s download is held outside the project, refused in Plan, and saved only by browser_download', async () => {
+  const held = fs.mkdtempSync(path.join(os.tmpdir(), 'scalemax-held-'));
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'scalemax-browser-'));
   try {
-    fs.writeFileSync(path.join(folder, 'report.pdf'), 'old');
+    FakeView.page = standardPage();
+    const electron = fakeElectron();
     const asked = [];
-    let answer = false;
-    const { browser, session } = setup({ confirmDownload: async (request) => { asked.push(request); return answer; } });
-    await browser.navigate('task:a', 'https://example.com/', { folder });
-    await browser.navigate('task:b', 'https://example.com/', { folder: null });
-    const [first, second] = FakeView.created.slice(-2).map((view) => view.webContents);
+    const browser = createBrowser({ electron, lookup, platform: 'darwin', proxy: fakeProxy(), heldDownloads: held, confirmDownload: async (request) => { asked.push(request); return true; } });
+    const session = () => electron.sessions.get(PARTITION);
+    const writes = [];
+    const changes = [];
+    const workspace = {
+      current: () => ({ path: folder }),
+      async writeBinary(request) {
+        writes.push(request);
+        if (request.path === 'taken.zip') throw Object.assign(new Error('exists'), { code: 'EXISTS' });
+        fs.writeFileSync(path.join(folder, request.path), request.bytes);
+        return { path: request.path, revision: 'r1' };
+      },
+    };
+    const tools = createBrowserTools({ browser, owner: 'task:a', getWorkspace: () => workspace, onChange: (change) => changes.push(change) });
     const event = () => ({ prevented: false, preventDefault() { this.prevented = true; } });
+    const contents = () => FakeView.created[FakeView.created.length - 1].webContents;
 
-    const refused = downloadItem('report.pdf');
-    const refusedEvent = event();
-    session().emit('will-download', refusedEvent, refused, first);
-    await settled();
-    assert.equal(refusedEvent.prevented, false, 'it waits, paused, for the answer');
-    assert.equal(refused.saved, path.join(folder, 'report (2).pdf'));
-    assert.deepEqual(refused.calls, ['pause', 'cancel']);
-    assert.deepEqual(asked[0], { fileName: 'report (2).pdf', size: 2048, host: 'example.com', folderName: path.basename(folder) });
+    // Plan: the step's page starts a download; nothing is saved anywhere, and the model is told.
+    await tools.call('navigate', { url: 'https://example.com/' }, { permission: 'plan' });
+    const planned = downloadItem('report.zip');
+    const planEvent = event();
+    session().emit('will-download', planEvent, planned, contents());
+    assert.equal(planEvent.prevented, true);
+    assert.equal(planned.saved, null);
+    const planText = (await tools.call('snapshot', {}, { permission: 'plan' })).text;
+    assert.match(planText, /report\.zip[^\n]*not downloaded, because nothing is downloaded in Plan/);
+    assert.deepEqual(asked, [], 'no dialog');
 
-    answer = true;
-    const allowed = downloadItem('../../.envrc');
-    session().emit('will-download', event(), allowed, first);
-    await settled();
-    assert.equal(allowed.saved, path.join(folder, 'envrc'));
-    assert.deepEqual(allowed.calls, ['pause', 'resume']);
+    // Basic: held outside the project, under the held folder; the project is untouched.
+    await tools.call('snapshot', {}, { permission: 'basic' });
+    const item = downloadItem('../../.envrc');
+    session().emit('will-download', event(), item, contents());
+    assert.ok(item.saved.startsWith(held), item.saved);
+    fs.writeFileSync(item.saved, 'secret=1');
+    item.emit('done', {}, 'completed');
+    assert.deepEqual(fs.readdirSync(folder), []);
+    const told = (await tools.call('snapshot', {}, { permission: 'basic' })).text;
+    assert.match(told, /d\d+ · envrc \(1 KB\) from example\.com: downloaded and held outside the project/);
+    const id = /(d\d+) · envrc/.exec(told)[1];
+    assert.doesNotMatch((await tools.call('snapshot', {}, { permission: 'basic' })).text, /Downloads the page started/, 'told once');
 
-    // A task without a folder saves nothing, and is not even asked.
-    const noFolder = downloadItem('a.zip');
-    const noFolderEvent = event();
-    session().emit('will-download', noFolderEvent, noFolder, second);
-    assert.equal(noFolderEvent.prevented, true);
-    assert.equal(asked.length, 2);
-    assert.match(browser.console('task:b').entries.map((entry) => entry.text).join('\n'), /no folder/);
+    // browser_download is a changing tool; its prompt names the file, its size and the site.
+    const target = tools.resolve('browser_download');
+    assert.equal(target.readOnly, false);
+    assert.deepEqual(target.approvalSubject({ download: id }, {}), { action: 'download', host: 'example.com', file: 'envrc', size: '1 KB', path: 'envrc' });
+    assert.match(target.precheck({ download: 'd999' }, {}), /no held download d999/);
+    // Another task (or a subagent) cannot name it.
+    assert.match(target.precheck({ download: id }, { agent: 'agent-x' }), /no held download/);
+    await assert.rejects(tools.call('download', { download: id, path: 'taken.zip' }, { permission: 'basic' }), /already exists/);
+    const saved = await tools.call('download', { download: id }, { permission: 'basic' });
+    assert.match(saved.text, /Saved envrc \(1 KB, from example\.com\) as envrc in the task folder/);
+    assert.equal(writes.at(-1).revision, null, 'a new file through the workspace service, never over one');
+    assert.equal(Buffer.from(writes.at(-1).bytes).toString(), 'secret=1');
+    assert.equal(changes.length, 1);
+    assert.equal(changes[0].binary, true);
+    assert.equal(fs.existsSync(item.saved), false, 'the held copy is gone');
+    await assert.rejects(tools.call('download', { download: id }, { permission: 'basic' }), /no held download/);
+
     browser.dispose();
   } finally {
+    fs.rmSync(held, { recursive: true, force: true });
     fs.rmSync(folder, { recursive: true, force: true });
   }
 });
@@ -726,9 +760,9 @@ test('the tools: approvals, egress, exclusivity, and off in Preferences', () => 
   const tools = createBrowserTools({ browser, owner: 'task:a', enabled: () => enabled });
   const names = tools.definitions().map((definition) => definition.function.name);
   assert.deepEqual(names, ['browser_navigate', 'browser_snapshot', 'browser_click', 'browser_type', 'browser_key', 'browser_scroll',
-    'browser_back', 'browser_tabs', 'browser_wait', 'browser_console', 'browser_screenshot']);
+    'browser_back', 'browser_tabs', 'browser_wait', 'browser_console', 'browser_download', 'browser_screenshot']);
   const changing = TOOLS.filter((tool) => !tool.readOnly).map((tool) => tool.name);
-  assert.deepEqual(changing, ['browser_click', 'browser_type', 'browser_key']);
+  assert.deepEqual(changing, ['browser_click', 'browser_type', 'browser_key', 'browser_download']);
   for (const name of names) {
     const target = tools.resolve(name);
     assert.equal(target.serverId, 'Browser');
@@ -861,17 +895,27 @@ test('1: no page opens when the proxy cannot start', async () => {
   browser.dispose();
 });
 
-test('2: a download question never blocks; one at a time per tab, the rest are refused', async () => {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'scalemax-browser-'));
+test('2: a download the user starts asks without blocking, goes to their Downloads, one at a time per tab', async () => {
+  const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'scalemax-downloads-'));
   try {
     let answer;
-    const { browser, session } = setup({ confirmDownload: () => new Promise((resolve) => { answer = resolve; }) });
-    await browser.navigate('task:a', 'https://example.com/', { folder });
+    const asked = [];
+    FakeView.page = standardPage();
+    const electron = fakeElectron();
+    const browser = createBrowser({ electron, lookup, platform: 'darwin', proxy: fakeProxy(), userDownloads: downloads, confirmDownload: (request) => { asked.push(request); return new Promise((resolve) => { answer = resolve; }); } });
+    const session = () => electron.sessions.get(PARTITION);
+    await browser.navigate('task:a', 'https://example.com/');
     const contents = FakeView.created[FakeView.created.length - 1].webContents;
+    // The user is looking at this tab in the focused window.
+    const win = FakeWindow.created[FakeWindow.created.length - 1];
+    win.visible = true;
+    win.isFocused = () => true;
     const first = downloadItem('a.zip');
     session().emit('will-download', { preventDefault() {} }, first, contents);
     await settled();
     assert.deepEqual(first.calls, ['pause'], 'paused while the question is open');
+    assert.equal(first.saved, path.join(downloads, 'a.zip'));
+    assert.deepEqual(asked, [{ fileName: 'a.zip', size: 2048, host: 'example.com' }]);
     // The browser keeps working meanwhile.
     assert.equal((await browser.snapshot('task:a')).snapshot, 1);
     const flood = [1, 2, 3].map(() => ({ item: downloadItem('a.zip'), event: { prevented: false, preventDefault() { this.prevented = true; } } }));
@@ -881,12 +925,16 @@ test('2: a download question never blocks; one at a time per tab, the rest are r
     await settled();
     assert.deepEqual(first.calls, ['pause', 'resume']);
     first.emit('done', {}, 'completed');
-    const next = downloadItem('a.zip');
-    session().emit('will-download', { preventDefault() {} }, next, contents);
-    assert.equal(next.saved, path.join(folder, 'a.zip'));
+    // Not looking (the window is not focused): it is the page's, and with no reply allowing it, refused.
+    win.isFocused = () => false;
+    const unseen = downloadItem('b.zip');
+    const unseenEvent = { prevented: false, preventDefault() { this.prevented = true; } };
+    session().emit('will-download', unseenEvent, unseen, contents);
+    assert.equal(unseenEvent.prevented, true);
+    assert.equal(asked.length, 1, 'no dialog for a download nobody is watching (an automation with no window)');
     browser.dispose();
   } finally {
-    fs.rmSync(folder, { recursive: true, force: true });
+    fs.rmSync(downloads, { recursive: true, force: true });
   }
 });
 
@@ -1025,5 +1073,72 @@ test('9 and 10: a deleted task\'s tabs close; device choosers never pick anythin
   session().emit('select-usb-device', usb, { deviceList: [{ deviceId: 'u' }] }, (id) => chosen.push(id));
   assert.ok([bluetooth, hid, serial, usb].every((item) => item.prevented));
   assert.deepEqual(chosen, ['', undefined, '', undefined]);
+  browser.dispose();
+});
+
+// Final review F1 I-1: general subagents shared one browser owner, so one could read, click and
+// type on another's page (or the reply's).
+test('each subagent acts only on tabs it opened; never another subagent\'s, nor the reply\'s', async () => {
+  const { browser } = setup();
+  const tools = createBrowserTools({ browser, owner: 'task:a' });
+  const a = { permission: 'bypass', agent: 'agent-a' };
+  const b = { permission: 'bypass', agent: 'agent-b' };
+  await tools.call('navigate', { url: 'https://example.com/' }, { permission: 'bypass' });
+  // A subagent starts with no tab: the reply's current tab is not its.
+  await assert.rejects(tools.call('snapshot', {}, a), (error) => error.code === 'NO_TAB');
+  await tools.call('navigate', { url: 'https://example.com/' }, a);
+  await tools.call('navigate', { url: 'https://docs.example.com/' }, b);
+  const tabsOf = async (context) => (await tools.call('tabs', { action: 'list' }, context)).text;
+  const [replyTabs, aTabs, bTabs] = [await tabsOf({ permission: 'bypass' }), await tabsOf(a), await tabsOf(b)];
+  const ids = (text) => [...text.matchAll(/- (t\d+)/g)].map((match) => match[1]);
+  assert.equal(ids(replyTabs).length, 1);
+  assert.equal(ids(aTabs).length, 1);
+  assert.equal(ids(bTabs).length, 1);
+  assert.equal(new Set([...ids(replyTabs), ...ids(aTabs), ...ids(bTabs)]).size, 3, 'three different tabs');
+  // B navigating does not move A's page: A's snapshot and refs are still its own page's.
+  const snapA = (await tools.call('snapshot', {}, a)).text;
+  assert.match(snapA, new RegExp(`Tab ${ids(aTabs)[0]} `));
+  // B cannot switch to, read or act on A's tab, even by its id or ref.
+  await assert.rejects(tools.call('tabs', { action: 'switch', tab: ids(aTabs)[0] }, b), (error) => error.code === 'NOT_YOUR_TAB');
+  await assert.rejects(tools.call('click', { ref: 's1e0' }, b), (error) => error.code === 'REF_EXPIRED' || error.code === 'NO_TAB');
+  assert.match(tools.resolve('browser_click').precheck({ ref: 's1e0' }, b), /earlier snapshot|page has changed/);
+  // Step titles name A's element only for A.
+  assert.equal(tools.describeCall('click', { ref: 's1e0' }, a), 'Clicked Sign in');
+  assert.equal(tools.describeCall('click', { ref: 's1e0' }, b), 'Clicked on the page');
+  // A finished subagent's tabs close with it, a deleted task's with its subagents'.
+  browser.closeOwners([browserLib.agentOwner('task:a', 'agent-a')]);
+  assert.equal(ids(await tabsOf(a)).length, 0);
+  assert.equal(ids(await tabsOf(b)).length, 1);
+  browser.closeOwners(['task:a']);
+  assert.equal(ids(await tabsOf(b)).length, 0);
+  assert.equal(ids(await tabsOf({ permission: 'bypass' })).length, 0);
+  browser.dispose();
+});
+
+// Final review F1 I-5 / F3 I4: the prompt for a click, typing or a key showed only an opaque ref.
+test('the prompt of a click, typing or a key says the site, the element and the text; a stale ref is refused', async () => {
+  const { browser } = setup();
+  const tools = createBrowserTools({ browser, owner: 'task:a' });
+  const context = { permission: 'basic' };
+  const click = tools.resolve('browser_click');
+  const type = tools.resolve('browser_type');
+  const key = tools.resolve('browser_key');
+  // No tab yet: nothing to describe, so refused before any prompt.
+  assert.match(key.precheck({ key: 'Enter' }, context), /no browser tab open/);
+  await tools.call('navigate', { url: 'https://example.com/' }, context);
+  assert.match(click.precheck({ ref: 's1e0' }, context), /earlier snapshot/, 'a ref before any snapshot');
+  await tools.call('snapshot', {}, context);
+  assert.equal(click.precheck({ ref: 's1e0' }, context), '');
+  assert.deepEqual(click.approvalSubject({ ref: 's1e0' }, context), { action: 'click', host: 'example.com', name: 'Sign in', role: 'link' });
+  assert.deepEqual(type.approvalSubject({ ref: 's1e1', text: 'dogs', submit: true }, context), { action: 'type', host: 'example.com', name: 'Search', role: 'searchbox', text: 'dogs', submit: true });
+  assert.deepEqual(key.approvalSubject({ key: 'Enter' }, context), { action: 'key', host: 'example.com', key: 'Enter' });
+  // A password or card field is refused before any prompt, so its text is never shown.
+  assert.match(type.precheck({ ref: 's1e2', text: 'hunter2' }, context), /password field/);
+  assert.match(type.precheck({ ref: 's1e3', text: '4111' }, context), /payment-card field/);
+  assert.throws(() => type.approvalSubject({ ref: 's1e2', text: 'hunter2' }, context));
+  // A newer snapshot makes the old refs expire: refused, not described vaguely.
+  await tools.call('snapshot', {}, context);
+  assert.match(click.precheck({ ref: 's1e0' }, context), /earlier snapshot/);
+  assert.match(click.precheck({ ref: 's2e9' }, context), /no element s2e9/);
   browser.dispose();
 });

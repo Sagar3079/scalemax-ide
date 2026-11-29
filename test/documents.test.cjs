@@ -937,3 +937,12 @@ test('the text cache keys on the exact sheet name', async (t) => {
   await tools.call('read', { path: 'book.xlsx', sheet: 'A' });
   assert.deepEqual(asked, ['A', 'a']);
 });
+
+// Final review F3 I4: a document write's prompt names the file, its kind and whether it replaces one.
+test('a document write tells its prompt the path, the kind and whether it replaces a file', () => {
+  const { createDocumentTools: create } = require('../lib/document-tools.cjs');
+  const tools = create({ getWorkspace: () => null });
+  assert.deepEqual(tools.resolve('document_write_docx').approvalSubject({ path: ' reports/q3.docx ', overwrite: true }), { action: 'write', path: 'reports/q3.docx', kind: 'Word document', replace: true });
+  assert.deepEqual(tools.resolve('document_update_xlsx').approvalSubject({ path: 'b.xlsx', overwrite: true }), { action: 'update', path: 'b.xlsx', kind: 'Excel workbook' });
+  assert.equal(tools.resolve('document_read').approvalSubject, undefined);
+});

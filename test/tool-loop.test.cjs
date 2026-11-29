@@ -1535,3 +1535,40 @@ test('a provider that refuses before answering leaves no unknown usage behind', 
     (error) => error.usageSnapshot === undefined,
   );
 });
+
+// Final review F1 I-5: a built-in tool's plain words reach the prompt, from the call's context; a
+// call it cannot describe is refused before any prompt.
+test('a tool\'s approval subject and precheck see the reply\'s permission and subagent; one it cannot describe is refused', async () => {
+  const asked = [];
+  const seen = [];
+  const mcp = fakeMcp();
+  const chatTools = mcp.chatTools;
+  mcp.chatTools = async (options) => {
+    const catalog = await chatTools(options);
+    return {
+      ...catalog,
+      resolve: (name) => ({
+        ...catalog.resolve(name),
+        precheck: (args, context) => { seen.push(['precheck', context]); return args.stale ? 'That ref is from an earlier snapshot.' : ''; },
+        approvalSubject: (args, context) => {
+          seen.push(['subject', context]);
+          if (args.vague) throw Object.assign(new Error('Gone.'), { code: 'REF_EXPIRED' });
+          return { action: 'click', name: 'Next', role: 'button', host: 'example.com', nested: { no: 1 } };
+        },
+      }),
+    };
+  };
+  const approve = async (request) => { asked.push(request); return 'once'; };
+  const provider = fakeProvider([
+    toolReply([toolCall('c1', 'mcp_fake_add', '{}'), toolCall('c2', 'mcp_fake_add', '{"stale":true}'), toolCall('c3', 'mcp_fake_add', '{"vague":true}')]),
+    textReply('ok'),
+  ]);
+  await createToolLoop({ provider, mcp, approve }).send({ ...INPUT }, { permission: 'basic', agent: 'agent-1' });
+  assert.equal(asked.length, 1);
+  assert.deepEqual(asked[0].subject, { action: 'click', name: 'Next', role: 'button', host: 'example.com' });
+  assert.ok(seen.every(([, context]) => context.permission === 'basic' && context.agent === 'agent-1'));
+  const [, stale, vague] = toolMessages(provider.calls.complete[1]).map((message) => message.content);
+  assert.equal(stale, 'Error: That ref is from an earlier snapshot.');
+  assert.match(vague, /could not be shown to the user for approval\. Gone\./);
+  assert.equal(mcp.calls.callTool.length, 1);
+});

@@ -385,3 +385,28 @@ test('a request no task owns asks at once; a background one queued meanwhile wai
   assert.equal(dialog.open, false);
   assert.deepEqual(responses, []);
 });
+
+// Final review F1 I-5 / F3 I4: Browser and Documents prompts read "Use click on ScaleMax Browser?"
+// with "This tool can change data there.", and named nothing about the page or the file.
+test('browser and document prompts say in plain words what happens, and where', async () => {
+  const { approvalSummary } = await import('../src/composer-ui.js');
+  const browser = (toolName, subject, args = {}) => ({ kind: 'browser', serverId: 'Browser', serverName: 'ScaleMax Browser', toolName, arguments: json(args), subject, folderName: 'site' });
+  const click = browser('click', { action: 'click', host: 'github.com', name: 'Delete repository', role: 'button' }, { ref: 's3e12' });
+  assert.equal(approvalTitle(click), 'Click "Delete repository" (button) on github.com?');
+  assert.match(approvalSummary(click), /click "Delete repository" \(button\) on github\.com in the ScaleMax Browser/);
+  assert.doesNotMatch(approvalSummary(click), /can change data there/);
+  const type = browser('type', { action: 'type', host: 'example.com', name: 'Search', role: 'searchbox', text: 'cheap flights', submit: true });
+  assert.equal(approvalTitle(type), 'Type into "Search" (searchbox) on example.com?');
+  assert.match(approvalSummary(type), /type "cheap flights" into "Search" \(searchbox\) on example\.com; then it presses Enter/);
+  assert.equal(approvalTitle(browser('key', { action: 'key', host: 'example.com', key: 'Enter' })), 'Press Enter on example.com?');
+  const download = browser('download', { action: 'download', host: 'example.com', file: 'report.zip', size: '1.2 MB', path: 'report.zip' });
+  assert.equal(approvalTitle(download), 'Save report.zip (1.2 MB) from example.com in the task folder?');
+  assert.match(approvalSummary(download), /report\.zip \(1\.2 MB\) from example\.com, in the folder "site" as report\.zip/);
+  const documents = (toolName, subject, args) => ({ kind: 'documents', serverId: 'Documents', serverName: 'Documents', toolName, arguments: json(args), subject, folderName: 'notes' });
+  const docx = documents('write_docx', { action: 'write', path: 'reports/q3.docx', kind: 'Word document' }, { path: 'reports/q3.docx' });
+  assert.equal(approvalTitle(docx), 'Write reports/q3.docx (Word document)?');
+  assert.match(approvalSummary(docx), /create the Word document reports\/q3\.docx in the folder "notes"/);
+  assert.equal(approvalTitle(documents('write_pptx', { action: 'write', path: 'deck.pptx', kind: 'PowerPoint presentation', replace: true }, {})), 'Replace deck.pptx (PowerPoint presentation)?');
+  assert.equal(approvalTitle(documents('update_xlsx', { action: 'update', path: 'budget.xlsx', kind: 'Excel workbook' }, {})), 'Change budget.xlsx (Excel workbook)?');
+  assert.equal(approvalTitle(documents('read', null, { path: 'in.pdf' })), 'Read in.pdf?');
+});
