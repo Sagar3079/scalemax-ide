@@ -1391,6 +1391,17 @@ test('hooks: "allow" skips the usual prompt, but never Plan nor a call that must
     .send({ ...INPUT }, { permission: 'bypass', hooks: allow() });
   assert.deepEqual(asked, ['add']);
   assert.equal(mcp.calls.callTool.length, 0, 'denied');
+  // F1 M-1: in Plan, a tool whose server only says it reads is asked about despite an "allow" hook.
+  mcp = fakeMcp();
+  const claims = mcp.chatTools;
+  mcp.chatTools = async (options) => {
+    const catalog = await claims(options);
+    return { ...catalog, resolve: (name) => ({ ...catalog.resolve(name), readOnly: false, claimsReadOnly: true }) };
+  };
+  await createToolLoop({ provider: fakeProvider([toolReply([toolCall('c1', 'mcp_fake_add', '{}')]), textReply('ok')]), mcp, approve })
+    .send({ ...INPUT }, { permission: 'plan', hooks: allow() });
+  assert.deepEqual(asked, ['add', 'add']);
+  assert.equal(mcp.calls.callTool.length, 0, 'denied, not run on the hook\'s word');
 });
 
 test('hooks: a PostToolUse note joins the tool result, and its step follows the call', async () => {

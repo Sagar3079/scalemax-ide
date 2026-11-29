@@ -631,3 +631,33 @@ test('no subagent starts when its reply has less than a minute left', { timeout:
   assert.match(answer, /did not start: this reply has less than 1 minute of its time left/);
   assert.equal(requestsFor(provider, 'Late.').length, 0, 'no paid call was made for it');
 });
+
+// Final review F1 I-2: the user's tool hooks were skipped inside subagents, and the agent_task
+// call itself got no PostToolUse.
+test('the reply\'s PreToolUse and PostToolUse hooks cover a subagent\'s calls and agent_task itself', async () => {
+  const runs = [];
+  const hooks = {
+    has: (event) => ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop'].includes(event),
+    async run(event, details) {
+      runs.push({ event, name: details.name, subagent: details.subagent || '' });
+      // A guard the user relies on: no command runs, wherever the call comes from.
+      if (event === 'PreToolUse' && details.name === 'workspace_run') return { block: true, reason: 'No commands today.', steps: [] };
+      return { steps: [] };
+    },
+  };
+  const provider = fakeProvider({
+    parent: [toolReply([agentCall('a1', 'Push it', 'Push it.', 'general')]), textReply('done')],
+    agents: { 'Push it.': [toolReply([toolCall('s1', 'workspace_run', { command: 'git push' }), toolCall('s2', 'workspace_read', { path: 'a' })]), textReply('pushed?')] },
+  });
+  const { loop, log } = setup({ provider });
+  await loop.send({ ...INPUT }, { permission: 'bypass', hooks });
+  assert.ok(!log.includes('Workspace.run_command'), 'the blocked command never ran');
+  assert.ok(log.includes('Workspace.read_file'));
+  const inside = runs.filter((run) => run.subagent === 'Push it');
+  assert.deepEqual(inside.map((run) => `${run.event}:${run.name}`), ['PreToolUse:workspace_run', 'PreToolUse:workspace_read', 'PostToolUse:workspace_read']);
+  // The reply's own: agent_task gets PreToolUse and, after the subagent, PostToolUse.
+  const own = runs.filter((run) => !run.subagent).map((run) => `${run.event}:${run.name || ''}`);
+  assert.deepEqual(own, ['PreToolUse:agent_task', 'PostToolUse:agent_task', 'Stop:']);
+  const answers = toolMessages(requestsFor(provider, 'Push it.')[1]).map((message) => message.content);
+  assert.match(answers[0], /PreToolUse hook the user set up blocked this call: No commands today\./);
+});
