@@ -18,12 +18,16 @@ const WSL_RUNNER = runnerScript('wsl');
 // The block that runs only when the network is off.
 const offline = (text) => text.slice(text.indexOf('if [ "$net" = off ]; then'), text.indexOf('ro_onto() {'));
 
-test('item 1: the command runs as the folder owner with no groups, no new privileges and no capabilities', () => {
+test('item 1: the command runs as the command user with no groups, no new privileges and no capabilities', () => {
   const setpriv = RUNNER.slice(RUNNER.indexOf('run=(setpriv'), RUNNER.indexOf('PATH=/usr/local/sbin'));
   for (const flag of ['--reuid="$uid"', '--regid="$gid"', '--clear-groups', '--no-new-privs', '--inh-caps=-all', '--ambient-caps=-all', '--bounding-set=-all']) {
     assert.ok(setpriv.includes(flag), flag);
   }
-  assert.match(RUNNER, /\[ "\$uid" != 0 \] \|\| \{ say 'the task folder belongs to root'; exit 125; \}/, 'never as root');
+  // Real Mac, first run: Apple's virtiofs shows every file as owned by whoever asks (root sees
+  // root), so the share's owner refused every command. The uid is the command user's.
+  assert.match(RUNNER, /uid=\$\(id -u cowork 2>\/dev\/null\) gid=\$\(id -g cowork 2>\/dev\/null\)/);
+  assert.match(RUNNER, /\[\[ "\$uid" =~ \^\[1-9\]\[0-9\]\*\$ \]\] && \[\[ "\$gid" =~ \^\[1-9\]\[0-9\]\*\$ \]\] \|\| \{ say 'the command user of the virtual machine is missing or is root/, 'never as root');
+  assert.doesNotMatch(RUNNER, /stat -c %[ug] -- "\$share"/, 'not the owner the share reports');
   assert.match(RUNNER, /\[ "\$\(id -u\)" = 0 \] \|\| \{ say 'the command wrapper must start as root'/);
   // Every way the command is started goes through the dropped identity, without the lock.
   const starts = RUNNER.split('\n').filter((line) => /script -q|bash -c "\$c"/.test(line));
@@ -44,17 +48,28 @@ test('item 1: provisioning makes "cowork" without sudo or admin groups, and the 
     assert.doesNotMatch(text, /usermod -aG|NOPASSWD|sudoers.*cowork ALL/);
     assert.match(text, new RegExp(`chown root:root ${RUN_PATH}\\.new\\nchmod 0755 ${RUN_PATH}\\.new\\nmv -f ${RUN_PATH}\\.new ${RUN_PATH}`));
     assert.ok(text.includes(runnerScript(driver)), 'the wrapper for that driver is installed as it is');
-    assert.match(text, /\[ -n "\$uid" \] && \[ "\$uid" != 0 \]/);
+    assert.match(text, /\[\[ "\$uid" =~ \^\[1-9\]\[0-9\]\*\$ \]\] && \[\[ "\$gid" =~ \^\[1-9\]\[0-9\]\*\$ \]\] \|\| \{ echo 'scalemax: no user for commands'/);
+    assert.match(text, /\[ "\$\(id -u cowork\)" = "\$uid" \] && \[ "\$\(id -g cowork\)" = "\$gid" \] \|\| \{ groupmod --non-unique --gid "\$gid" cowork; usermod --non-unique --uid "\$uid" --gid "\$gid" cowork; \}/, 'ids from an earlier boot are corrected');
   }
   assert.match(provisionScript({ driver: 'wsl' }), /uid=1000; gid=1000/);
-  assert.match(provisionScript({ driver: 'lima' }), /LIMA_CIDATA_USER/);
+  // Lima 2 warns about scripts that read LIMA_CIDATA_*; Lima's user comes from its template.
+  assert.doesNotMatch(provisionScript({ driver: 'lima' }), /LIMA_CIDATA/);
+  assert.match(provisionScript({ driver: 'lima' }), /u='\{\{\.User\}\}'; \[\[ "\$u" =~ \^\[a-z_\]\[a-z0-9_-\]\*\$ \]\] \|\| \{ echo 'scalemax: no user for commands' >&2; exit 1; \}; uid=\$\(id -u "\$u"\); gid=\$\(id -g "\$u"\)/);
+  assert.doesNotMatch(provisionScript({ driver: 'lima' }), /awk -F: '\$3 >= 500/, 'not the first uid >= 500 (systemd-network on Ubuntu 24.04)');
+  // Lima reads the whole script as a Go template: nothing else in it may look like one.
+  assert.equal((provisionScript({ driver: 'lima' }).match(/\{\{/g) || []).length, 1);
+  assert.doesNotMatch(provisionScript({ driver: 'wsl' }), /\{\{/);
   assert.throws(() => provisionScript({ driver: 'other' }));
   assert.throws(() => runnerScript('other'));
 });
 
 test('item 2: each command has its own mount, PID and IPC namespace where only its folder is under /mnt/scalemax', () => {
   assert.match(RUNNER, /exec unshare --mount --propagation private --pid --fork --kill-child --mount-proc --ipc -- "\$0" --inner/);
-  const order = ['mount --bind -- "$share" "$own"', 'mount -t tmpfs -o mode=0755,size=1m scalemax-tasks /mnt/scalemax', 'mount --move -- "$own" "$share"'];
+  // Real Mac: covered by the tmpfs only, the other folders were still listed in
+  // /proc/self/mountinfo. They are unmounted in the command's namespace first, and checked gone.
+  const order = ['mount --bind -- "$share" "$own"', `awk '$5 ~ "^/mnt/scalemax/" { print $5 }' /proc/self/mountinfo | sort -r -u >"$work/shares"`,
+    'umount -l -- "$d" 2>/dev/null || refuse', `! awk '$5 ~ "^/mnt/scalemax/" { found = 1 } END { exit !found }' /proc/self/mountinfo || refuse`,
+    'mount -t tmpfs -o mode=0755,size=1m scalemax-tasks /mnt/scalemax', 'mount --move -- "$own" "$share"'];
   let at = 0;
   for (const step of order) {
     const index = RUNNER.indexOf(step, at);
@@ -379,7 +394,40 @@ test('A: without network a command gets a network namespace with only loopback, 
     assert.match(block, /printf '# ScaleMax: no network\\n' >"\$work\/resolv\.conf"/);
     assert.match(block, /rc=\$\(readlink -f -- \/etc\/resolv\.conf\)\n\s+if \[ -n "\$rc" \] && \[ -e "\$rc" \]; then mount --bind -- "\$work\/resolv\.conf" "\$rc"/);
     assert.ok(text.indexOf('if [ "$net" = off ]; then') < text.indexOf('run=(setpriv'));
+    // Real Mac: the boot-time /sys still listed eth0 in a command without network.
+    assert.match(block, /mount -t sysfs -o nosuid,nodev,noexec scalemax-sys \/sys \|\| refuse/);
   }
+  assert.doesNotMatch(RUNNER.slice(0, RUNNER.indexOf('if [ "$net" = off ]; then')), /scalemax-sys/, 'only without network');
+});
+
+// Real Mac, first run: every quick command was stopped (143) with no output. Run for real, with
+// the namespace-wide kill swapped for one of the command (it would end this user's processes).
+const waitRun = (command, input, mode = 'closed') => {
+  const tail = guest.WAIT_COMMAND.replace('kill -TERM -1', 'kill -TERM "$p"').replace('sleep 2', 'sleep 0');
+  const script = `set -u\nm=${mode} f=/dev/null\n( ${command} ) </dev/null &\np=$!\n${tail}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-wait-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'wait.sh'), script);
+    const started = Date.now();
+    const result = spawnSync('/bin/bash', ['-c', `/bin/bash "$0" < <(${input} 2>/dev/null)`, path.join(dir, 'wait.sh')], { stdio: 'ignore', timeout: 20_000 });
+    return { code: result.status, ms: Date.now() - started };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+};
+test('real Mac: a command that ends before the wait begins keeps its status; a closed connection stops a running one', { skip: !fs.existsSync('/bin/bash') && 'needs bash' }, () => {
+  // The connection stays open (4 s): the quick command's own status, at once.
+  const quick = waitRun('exit 7', 'sleep 4');
+  assert.equal(quick.code, 7);
+  assert.ok(quick.ms < 3000, `ended with the command (${quick.ms} ms)`);
+  const ok = waitRun('true', 'sleep 4');
+  assert.equal(ok.code, 0);
+  // A long command whose connection closes after a moment: stopped, 143.
+  const cut = waitRun('sleep 30', 'sleep 0.5');
+  assert.equal(cut.code, 143);
+  assert.ok(cut.ms < 10_000, `stopped when the connection closed (${cut.ms} ms)`);
+  // A long command that ends by itself while the connection is open.
+  assert.equal(waitRun('sleep 0.5; exit 3', 'sleep 4').code, 3);
 });
 
 // ---- C: a home and /tmp per task -----------------------------------------------------------------
@@ -476,7 +524,10 @@ test('F (run): the iptables firewall marker is written only when every rule went
 
 test('item 11: what a command started ends with it, a terminal\'s session included', () => {
   assert.match(RUNNER, /--pid --fork --kill-child --mount-proc/);
-  assert.match(RUNNER, /wait -n -p done "\$p" "\$w"/);
+  assert.ok(RUNNER.includes(guest.WAIT_COMMAND));
+  assert.doesNotMatch(RUNNER, /wait -n/, 'bash 5.2 drops a command that ended before wait -n');
+  assert.match(RUNNER, /kill -USR1 \$\$; \} <&0 2>\/dev\/null 9>&- &/, 'the watcher reads the connection, not /dev/null');
+  assert.match(RUNNER, /9>&- &\n# Out of the job table[^\n]*\ndisown \$!\n/, 'no "Killed" line from bash in the command\'s output (real Mac)');
   assert.match(RUNNER, /kill -TERM -1 2>\/dev\/null\n\s+sleep 2\n\s+exit 143/);
   assert.match(RUNNER, /# PID 1 ends here: whatever the command left running in this namespace ends with it \(finish\)\.\nexit \$s/);
   assert.match(RUNNER, /trap finish EXIT/);
@@ -589,4 +640,48 @@ test('F4 C2 (run): a private place moved, linked, hard-linked or reached through
   assert.match(refused((share) => { fs.mkdirSync(path.join(share, 'real', 'Keychains'), { recursive: true }); fs.symlinkSync('real', path.join(share, 'Library')); }, ['Library/Keychains']), /reached through a link/);
   assert.match(refused((share) => { fs.writeFileSync(path.join(share, '.netrc'), 'x'); fs.linkSync(path.join(share, '.netrc'), path.join(share, 'copy')); }, ['.netrc']), /other names/);
   assert.match(refused(() => {}, ['../outside']), /is not a private path/);
+});
+
+// ---- real Mac: places shared between tasks -------------------------------------------------------
+
+test('real Mac: every other folder the command user could write in is made fresh for the command, before the drop', () => {
+  const line = RUNNER.split('\n').find((row) => row.startsWith('timeout -s KILL 20 find / /run /dev /usr/local -xdev'));
+  assert.ok(line, 'the sweep');
+  for (const skip of ['/proc', '/sys', '/mnt/scalemax', '/tmp', '/home', '/root', '/var/lib/scalemax', '/run/scalemax', '/dev/pts', '/usr', '/boot', '/snap']) assert.ok(line.includes(`-path ${skip}`), skip);
+  assert.match(line, /-type d \\\( -perm -0002 -o -user "\$uid" -o \\\( -group "\$gid" -perm -0020 \\\) \\\) -print0 -prune/);
+  assert.match(line, /\|\| refuse 'the folders a command could write in could not be listed'$/);
+  assert.match(RUNNER, /\[ "\$n" -le 64 \] \|\| refuse 'the virtual machine has too many folders a command could write in'/);
+  assert.match(RUNNER, /mount -t tmpfs -o mode=1777,nosuid,nodev,size=64m scalemax-fresh "\$d" \|\| refuse "\$d could not be made fresh"/);
+  // After the fixed fresh places and the task's own home and /tmp, before the identity is dropped.
+  assert.ok(RUNNER.indexOf(line) > RUNNER.indexOf('mount --bind -- "$tmp" /tmp'));
+  assert.ok(RUNNER.indexOf(line) < RUNNER.indexOf('run=(setpriv'));
+});
+
+test('real Mac (run): the sweep finds world-writable, own and group-writable folders, top-most only, and skips the command\'s own', { skip: !fs.existsSync('/usr/bin/find') && 'needs find' }, (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sweep-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = (name, mode) => { fs.mkdirSync(path.join(root, name), { recursive: true }); fs.chmodSync(path.join(root, name), mode); };
+  dir('etc', 0o755);
+  dir('run', 0o755);
+  dir('run/screen', 0o1777);
+  dir('run/screen/inner', 0o1777);
+  dir('run/mine', 0o700);
+  dir('run/groupw', 0o770);
+  dir('tmp', 0o1777);
+  const line = RUNNER.split('\n').find((row) => row.startsWith('timeout -s KILL 20 find / /run /dev /usr/local -xdev'));
+  // The same expression on a test tree: its roots and skips moved under it; "own" is a uid no
+  // folder here has, so only the world-writable one and the group's count (plus our own folders).
+  const uid = process.getuid();
+  const gid = process.getgid();
+  const expr = line.slice(line.indexOf(' -xdev') + 1, line.indexOf(' >"$work/writable"'))
+    .replace(/-path \//g, `-path ${root}/`);
+  const result = spawnSync('/bin/bash', ['-c', `uid=$1 gid=$2; eval "find ${root} $3" | tr '\\0' '\\n'`, 'x', String(uid), String(gid), expr], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const found = result.stdout.split('\n').filter(Boolean).map((p) => p.slice(root.length) || '/');
+  // Everything here is the test user's own, so the top folder is found and nothing under it:
+  // top-most only. Then as another uid: the world-writable and the group-writable ones.
+  assert.deepEqual(found, ['/']);
+  const other = spawnSync('/bin/bash', ['-c', `uid=$1 gid=$2; eval "find ${root} $3" | tr '\\0' '\\n'`, 'x', '4242424', String(gid), expr], { encoding: 'utf8' });
+  const list = other.stdout.split('\n').filter(Boolean).map((p) => p.slice(root.length)).sort();
+  assert.deepEqual(list, ['/run/groupw', '/run/screen'], 'top-most only, /tmp skipped, a private folder of another user not');
 });
