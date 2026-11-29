@@ -12,6 +12,9 @@ const sandbox = require('../lib/sandbox.cjs');
 const { createGuard } = require('../lib/sandbox-guard.cjs');
 const gitlinks = require('../lib/gitlinks.cjs');
 
+// The Linux sandbox's plan and its guard: POSIX paths, never run on Windows.
+const linuxOnly = { skip: process.platform === 'win32' && 'the Linux sandbox plan and its guard are built from POSIX paths; they run only on Linux' };
+
 function folder(t, prefix = 'sm-submod-') {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -26,7 +29,7 @@ const later = (file) => {
   fs.utimesSync(file, when, when);
 };
 
-test('every .git at a .gitmodules path is bound read-only, under skipped folders too', (t) => {
+test('every .git at a .gitmodules path is bound read-only, under skipped folders too', linuxOnly, (t) => {
   const home = folder(t, 'sm-submod-home-');
   const project = path.join(home, 'code', 'app');
   write(path.join(project, '.git', 'HEAD'), 'ref: refs/heads/main\n');
@@ -87,7 +90,7 @@ test('a Git folder\'s stamp changes with its config, commondir, config.worktree 
   assert.equal(await sandbox.stampOfAsync(path.join(root, 'missing')), null);
 });
 
-test('a sandboxed command that edits an existing submodule\'s .git/config under node_modules is caught', async (t) => {
+test('a sandboxed command that edits an existing submodule\'s .git/config under node_modules is caught', linuxOnly, async (t) => {
   const root = folder(t);
   write(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n');
   write(path.join(root, '.gitmodules'), '[submodule "dep"]\n\tpath = node_modules/dep\n');
@@ -171,7 +174,7 @@ test('a huge hooks folder is read only up to the cap, through a directory iterat
   assert.equal(await sandbox.stampOfAsync(git, fsp), stamp);
 });
 
-test('nested .gitmodules are followed (bounded), and a .git file\'s folder is bound read-only', (t) => {
+test('nested .gitmodules are followed (bounded), and a .git file\'s folder is bound read-only', linuxOnly, (t) => {
   const home = folder(t, 'sm-submod-home-');
   const project = path.join(home, 'code', 'app');
   write(path.join(project, '.git', 'HEAD'), 'ref: refs/heads/main\n');

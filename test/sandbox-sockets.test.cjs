@@ -11,6 +11,8 @@ const net = require('node:net');
 const { execFile } = require('node:child_process');
 const sandbox = require('../lib/sandbox.cjs');
 
+// The socket list and the profile are macOS Seatbelt's, made of POSIX paths (/private/tmp/...).
+const posixProfile = { skip: process.platform === 'win32' && 'the Seatbelt socket list is built from POSIX paths; it runs only on macOS' };
 const macSandbox = { skip: !(process.platform === 'darwin' && sandbox.available()) && 'needs macOS sandbox-exec' };
 
 function folder(t, prefix) {
@@ -19,7 +21,7 @@ function folder(t, prefix) {
   return dir;
 }
 
-test('the socket list: fixed places and what the environment names, real paths, as parameters', (t) => {
+test('the socket list: fixed places and what the environment names, real paths, as parameters', posixProfile, (t) => {
   const home = folder(t, 'sm-sock-home-');
   const tmp = folder(t, 'sm-sock-tmp-');
   const project = folder(t, 'sm-sock-project-');
@@ -61,7 +63,7 @@ test('the socket list: fixed places and what the environment names, real paths, 
   assert.equal(new Set(list.map((socket) => `${socket.match}:${socket.path}`)).size, list.length, 'no duplicates');
 });
 
-test('the profile closes them last, in both network modes, with paths only as parameters', (t) => {
+test('the profile closes them last, in both network modes, with paths only as parameters', posixProfile, (t) => {
   const home = folder(t, 'sm-sock-home-');
   const tmp = folder(t, 'sm-sock-tmp-');
   const project = folder(t, 'sm-sock-project-');

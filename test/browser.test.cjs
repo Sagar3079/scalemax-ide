@@ -709,8 +709,11 @@ test('download names stay inside the folder', () => {
   assert.equal(safeFileName(''), 'download');
   assert.ok(safeFileName(`${'x'.repeat(300)}.pdf`).endsWith('.pdf'));
   assert.ok(safeFileName(`${'x'.repeat(300)}.pdf`).length <= 120);
-  const taken = new Set(['/work/a.txt', '/work/a (2).txt']);
-  assert.equal(downloadTarget('/work', 'a.txt', { exists: (file) => taken.has(file), isDirectory: () => true }), '/work/a (3).txt');
+  // The folder as this system spells it (on Windows '/work' is D:\\work).
+  const work = path.resolve('/work');
+  const taken = new Set([path.join(work, 'a.txt'), path.join(work, 'a (2).txt')]);
+  assert.equal(downloadTarget('/work', 'a.txt', { exists: (file) => taken.has(file), isDirectory: () => true }), path.join(work, 'a (3).txt'));
+  assert.equal(downloadTarget('/work', '..\\..\\evil.exe', { exists: () => false, isDirectory: () => true }), path.join(work, 'evil.exe'));
   assert.throws(() => downloadTarget(null, 'a.txt'), (error) => error.code === 'NO_FOLDER');
   assert.throws(() => downloadTarget('relative/dir', 'a.txt'), (error) => error.code === 'NO_FOLDER');
   assert.throws(() => downloadTarget('/work', 'a.txt', { isDirectory: () => false }), (error) => error.code === 'NO_FOLDER');

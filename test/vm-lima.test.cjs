@@ -68,7 +68,10 @@ test('a folder name cannot change the configuration', () => {
   assert.throws(() => lima.limaConfig({ platform: 'darwin', image: { ...image, sha256: pins.PLACEHOLDER } }), { code: 'VM_PIN_UNVERIFIED' });
 });
 
-test('limactl arguments are arrays; a command reaches the guest as one argument', () => {
+// Lima is the machine of macOS and Linux (Windows has WSL, lib/vm/wsl.cjs): its paths are POSIX.
+const limaHost = { skip: process.platform === 'win32' && 'Lima runs on macOS and Linux only (Windows uses WSL); its paths are POSIX' };
+
+test('limactl arguments are arrays; a command reaches the guest as one argument', limaHost, () => {
   assert.deepEqual(lima.args.create('/d/cowork.yaml'), ['start', '--tty=false', '--name=cowork', '/d/cowork.yaml']);
   assert.deepEqual(lima.args.start(), ['start', '--tty=false', 'cowork']);
   assert.deepEqual(lima.args.stop(), ['stop', 'cowork']);
@@ -89,7 +92,7 @@ test('limactl gets no SSH agent, tokens or other variables of the user', () => {
   assert.ok(env.PATH.startsWith('/opt/homebrew/bin:') && env.PATH.includes('/usr/bin'));
 });
 
-test('paths and sockets: everything under the app data, and too-long data paths are refused', () => {
+test('paths and sockets: everything under the app data, and too-long data paths are refused', limaHost, () => {
   const where = lima.limaPaths('/data');
   assert.equal(where.limaHome, '/data/vm/lima');
   assert.equal(where.toolDir, `/data/tools/lima/${pins.LIMA.version}`);

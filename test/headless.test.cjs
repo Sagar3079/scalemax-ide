@@ -266,7 +266,8 @@ test('stream-json: init, streamed text and the result, one per line', async (t) 
   assert.equal(await h.run(), 0);
   const messages = h.messages();
   assert.deepEqual(messages[0], {
-    type: 'system', subtype: 'init', session: 'headlesstest', cwd: h.project, product: 'cowork', mode: 'working',
+    // The folder's real path as the system gives it (on Windows the long name, not RUNNER~1).
+    type: 'system', subtype: 'init', session: 'headlesstest', cwd: fs.realpathSync.native(h.project), product: 'cowork', mode: 'working',
     permission: 'plan', model: 'm1', mcp: false, version: '9.9.9',
   });
   const text = messages.filter((message) => message.type === 'assistant_delta').map((message) => message.text).join('');

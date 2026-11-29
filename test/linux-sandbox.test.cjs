@@ -15,6 +15,9 @@ const { guard } = require('../lib/sandbox-guard.cjs');
 const { commandLine, shellArgv, ttySupported, LINUX_TTY_WRAPPER } = require('../lib/commands.cjs');
 
 const linuxSandbox = { skip: !(process.platform === 'linux' && sandbox.available()) && 'needs Linux with a working bubblewrap' };
+// The plan is made of POSIX paths (bwrap's mounts, the model's '/' prefixes): on Windows the
+// fixture's paths are not what it is built for, and it never runs there.
+const posixPlan = { skip: process.platform === 'win32' && 'the Linux sandbox plan is built from POSIX paths; it runs only on Linux' };
 const TMP = fs.realpathSync.native(os.tmpdir());
 // The fixtures live in the temporary folder, which commands may write (on macOS it is not /tmp).
 const ENV = { TMPDIR: TMP };
@@ -126,7 +129,7 @@ function fixture(t) {
 
 const plan = (options) => sandbox.linuxPlan(['true'], { env: ENV, uid: 4242, gid: 4242, ...options });
 
-test('the Linux sandbox: namespaces, a session of its own, the whole disk read-only, the command last', (t) => {
+test('the Linux sandbox: namespaces, a session of its own, the whole disk read-only, the command last', posixPlan, (t) => {
   const { home, appData, project } = fixture(t);
   const online = sandbox.linuxArgs(['/bin/bash', '-c', 'echo hi'], { project, home, appData, env: ENV, uid: 4242 });
   assert.deepEqual(online.slice(0, 4), ['--die-with-parent', '--new-session', '--unshare-pid', '--unshare-ipc']);
@@ -146,7 +149,7 @@ test('the Linux sandbox: namespaces, a session of its own, the whole disk read-o
   assert.throws(() => sandbox.wrap(['true'], { project, home, appData: 'x', platform: 'linux' }), /absolute appData/);
 });
 
-test('the Linux sandbox: writes in the project, its private temp folders and caches; secrets and app data closed', (t) => {
+test('the Linux sandbox: writes in the project, its private temp folders and caches; secrets and app data closed', posixPlan, (t) => {
   const { home, appData, project } = fixture(t);
   const args = sandbox.linuxArgs(['true'], { project, home, appData, env: ENV, uid: 4242 });
   const box = model(args);
@@ -177,7 +180,7 @@ test('the Linux sandbox: writes in the project, its private temp folders and cac
   assert.equal(args.includes(path.join(home, '.aws')), false);
 });
 
-test('the Linux sandbox: /tmp and /var/tmp are the project\'s own, so the user\'s sockets there are out of reach', (t) => {
+test('the Linux sandbox: /tmp and /var/tmp are the project\'s own, so the user\'s sockets there are out of reach', posixPlan, (t) => {
   const { home, appData, project } = fixture(t);
   const args = sandbox.linuxArgs(['true'], { project, home, appData, env: ENV, uid: 4242 });
   const box = model(args);
@@ -200,7 +203,7 @@ test('the Linux sandbox: /tmp and /var/tmp are the project\'s own, so the user\'
   assert.equal(model(sandbox.linuxArgs(['true'], { project: inTmp, home, appData, env: ENV, uid: 4242 })).mode(path.join(inTmp, 'x')), 'rw');
 });
 
-test('the Linux sandbox: Git folders are read-only as a whole; missing .git and .scalemax get placeholders', (t) => {
+test('the Linux sandbox: Git folders are read-only as a whole; missing .git and .scalemax get placeholders', posixPlan, (t) => {
   const { home, appData, project } = fixture(t);
   const made = plan({ project, home, appData });
   const box = model(made.args);
@@ -257,7 +260,7 @@ test('the Linux sandbox: a folder too large to check for Git folders is refused,
   assert.ok(stamps.has(path.join(deep, ...levels, '.git')));
 });
 
-test('the Linux sandbox: a task worktree in the app data folder, and the main checkout\'s Git folder', (t) => {
+test('the Linux sandbox: a task worktree in the app data folder, and the main checkout\'s Git folder', posixPlan, (t) => {
   const { home, appData, project } = fixture(t);
   const worktree = path.join(appData, 'worktrees', 'app-task-1');
   write(path.join(worktree, 'src', 'app.js'));
@@ -285,7 +288,7 @@ test('the Linux sandbox: a task worktree in the app data folder, and the main ch
   assert.equal(tmpBox.mode(path.join(main, '.git', 'hooks', 'post-checkout')), 'ro');
 });
 
-test('the Linux sandbox: the project as the home folder keeps secrets, programs and app data closed', (t) => {
+test('the Linux sandbox: the project as the home folder keeps secrets, programs and app data closed', posixPlan, (t) => {
   const { home, appData } = fixture(t);
   const box = model(sandbox.linuxArgs(['true'], { project: home, home, appData, env: ENV, uid: 4242 }));
   assert.equal(box.mode(path.join(home, 'notes.txt')), 'rw');
@@ -299,7 +302,7 @@ test('the Linux sandbox: the project as the home folder keeps secrets, programs 
 // settings file) that named a closed place, and the next command's read-only bind of it opened
 // that place again. These check bwrap's argument list only; what bwrap really mounts is shown by
 // the live tests below, on a Linux machine with a working bubblewrap.
-test('F4 C1: no .git link, gitdir or linked settings file a command makes can open a closed place again', (t) => {
+test('F4 C1: no .git link, gitdir or linked settings file a command makes can open a closed place again', posixPlan, (t) => {
   const { home, appData, project } = fixture(t);
   const realHome = fs.realpathSync.native(home);
   const ssh = path.join(realHome, '.ssh');
@@ -370,7 +373,7 @@ test('the Linux sandbox: caches that lead to the home folder or to code-running 
   assert.equal(box.mode(path.join(home, '.gradle', 'init.d', 'x.gradle')), 'ro');
 });
 
-test('the Linux sandbox: the runtime folder, screen, the SSH agent, X and Wayland sockets and the session bus are closed', (t) => {
+test('the Linux sandbox: the runtime folder, screen, the SSH agent, X and Wayland sockets and the session bus are closed', posixPlan, (t) => {
   const { base, home, appData, project } = fixture(t);
   const sockets = path.join(base, 'sockets');
   const agent = path.join(sockets, 'agent.sock');
