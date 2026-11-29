@@ -1007,6 +1007,63 @@ function googleSummary(request) {
   }
 }
 
+// The ScaleMax Browser and the document tools (lib/browser-tools.cjs, lib/document-tools.cjs):
+// main sends `subject`, the call in plain words from what it knows (the element a ref named in the
+// snapshot that issued it, the site, the text to type; the document's path and kind).
+function quotedName(subject) {
+  const name = cutText(subject.name || '');
+  const role = cutText(subject.role || '', 30);
+  if (name && role && name.toLowerCase() !== role.toLowerCase()) return `"${name}" (${role})`;
+  return name ? `"${name}"` : role ? `the ${role}` : 'an element';
+}
+function browserTitle(request) {
+  const subject = request.subject || {};
+  const site = cutText(subject.host || '') || 'the page';
+  switch (request.toolName) {
+    case 'click': return `Click ${quotedName(subject)} on ${site}?`;
+    case 'type': return `Type into ${quotedName(subject)} on ${site}?`;
+    case 'key': return subject.key ? `Press ${cutText(subject.key, 20)} on ${site}?` : `Press a key on ${site}?`;
+    case 'download': return subject.file ? `Save ${cutPath(subject.file)}${subject.size ? ` (${subject.size})` : ''}${subject.host ? ` from ${site}` : ''} in the task folder?` : 'Save a download in the task folder?';
+    case 'navigate': return 'Open a page in the ScaleMax Browser?';
+    default: return 'Use the ScaleMax Browser?';
+  }
+}
+function browserSummary(request) {
+  const subject = request.subject || {};
+  const site = cutText(subject.host || '') || 'the page';
+  const where = request.folderName ? `the folder "${request.folderName}"` : 'the task folder';
+  switch (request.toolName) {
+    case 'click': return `The model wants to click ${quotedName(subject)} on ${site} in the ScaleMax Browser, as you would. Pages there use the sign-ins you made, so a click can send, buy, delete or change something on that site.`;
+    case 'type': {
+      const typed = typeof subject.text === 'string' ? subject.text : '';
+      const then = [subject.append ? 'added to what the field holds' : '', subject.submit ? 'then it presses Enter, which can send the form' : ''].filter(Boolean).join('; ');
+      return `The model wants to type ${typed ? `"${cutText(typed, 300)}"` : 'nothing (it empties the field)'} into ${quotedName(subject)} on ${site}${then ? `; ${then}` : ''}. ScaleMax never types passwords, card numbers or one-time codes.`;
+    }
+    case 'key': return `The model wants to press ${subject.key ? cutText(subject.key, 20) : 'a key'} in the page on ${site}, where the focus is. A key can send a form or confirm a dialog.`;
+    case 'download': return `${request.reason === 'hooks-config' ? 'It would be saved as .scalemax/settings.json, where hooks are set up: commands ScaleMax runs on this computer, outside the sandbox. ScaleMax asks about this every time, whatever the permission mode. ' : ''}The model wants to save a file a web page downloaded${subject.file ? `, ${cutPath(subject.file)}${subject.size ? ` (${subject.size})` : ''}${subject.host ? ` from ${site}` : ''},` : ''} in ${where}${subject.path ? ` as ${cutPath(subject.path)}` : ''}. It is a new file (nothing is replaced) and shows in this reply's changes. Open it only if you trust the site.`;
+    default: return 'The model wants to use the ScaleMax Browser. Pages there use the sign-ins you made.';
+  }
+}
+function documentTitle(request, args) {
+  const subject = request.subject || {};
+  const path = cutPath(subject.path || args.string('path') || '');
+  const kind = subject.kind ? ` (${cutText(subject.kind, 40)})` : '';
+  if (request.toolName === 'read') return path ? `Read ${path}?` : 'Read a document?';
+  if (!path) return 'Write a document?';
+  if (subject.action === 'update') return `Change ${path}${kind}?`;
+  return subject.replace ? `Replace ${path}${kind}?` : `Write ${path}${kind}?`;
+}
+function documentSummary(request) {
+  const subject = request.subject || {};
+  const where = request.folderName ? `the folder "${request.folderName}"` : 'your workspace folder';
+  const path = cutPath(subject.path || '');
+  const kind = subject.kind ? cutText(subject.kind, 40) : 'document';
+  if (request.toolName === 'read') return `The model wants to read a document in ${where}. What it reads goes to the model as untrusted data.`;
+  if (subject.action === 'update') return `The model wants to change cells of the ${kind}${path ? ` ${path}` : ''} in ${where}. The previous version is backed up first.`;
+  if (subject.replace) return `The model wants to replace the ${kind}${path ? ` ${path}` : ''} in ${where} with a new one. The previous version is backed up first.`;
+  return `The model wants to create the ${kind}${path ? ` ${path}` : ''} in ${where}. It refuses to replace a file that is there unless it asked to.`;
+}
+
 /** The question the prompt asks, in words: "Edit src/app.js?", "Use echo on fake-tools?". */
 export function approvalTitle(request) {
   if (request.reason === 'unsandboxed-input') return 'Type into this command outside the sandbox?';
@@ -1033,6 +1090,8 @@ export function approvalTitle(request) {
     }
   }
   if (request.kind === 'google') return googleTitle(request, args);
+  if (request.kind === 'browser') return browserTitle(request);
+  if (request.kind === 'documents') return documentTitle(request, args);
   // The two resource tools of every MCP server: the server is named in the arguments.
   if (request.serverId === 'MCP' && (tool === 'read_resource' || tool === 'list_resources')) {
     const server = text('server') || 'an MCP server';
@@ -1294,6 +1353,8 @@ export function approvalSummary(request) {
   }
   if (request.kind === 'web') return 'The model wants to search the web or read a page.';
   if (request.kind === 'google') return googleSummary(request);
+  if (request.kind === 'browser') return browserSummary(request);
+  if (request.kind === 'documents') return documentSummary(request);
   // A resource address the model filled in from a server's URI template (lib/mcp.cjs
   // readResourceReason): only a read, but the address itself reaches the server.
   if (request.serverId === 'MCP' && request.toolName === 'read_resource') {
@@ -1389,6 +1450,7 @@ function renderApproval(request) {
   if (details) {
     details.textContent = request.details || '';
     details.hidden = !request.details;
+    details.setAttribute('aria-label', /^calendar_/.test(request.toolName) ? 'Guests and event, in full' : 'Recipients and subject, in full');
     details.scrollTop = 0;
   }
   const preview = approvalPreview(request);
@@ -1502,6 +1564,17 @@ export function bindApprovals(app) {
   bindApprovalButtons(app, dialog);
 }
 
+// A few short fields only, as main sends them.
+function approvalSubjectOf(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const subject = {};
+  for (const [key, item] of Object.entries(value).slice(0, 12)) {
+    if (typeof item === 'string') subject[key] = item.slice(0, 600);
+    else if (typeof item === 'boolean' || (typeof item === 'number' && Number.isFinite(item))) subject[key] = item;
+  }
+  return subject;
+}
+
 /**
  * A tool call waiting for the user's answer: from main as it asks, or one a reply in the
  * background asked while no window was open (src/background-ui.js, background:attach).
@@ -1516,7 +1589,9 @@ export function queueApproval(request) {
     // 'MCP' for the resource tools of all servers; the summary and title depend on it.
     serverId: typeof request.serverId === 'string' ? request.serverId.slice(0, 120) : '',
     serverName: String(request.serverName || request.serverId || 'MCP server'),
-    kind: ['workspace', 'web', 'computer', 'agents', 'google'].includes(request.kind) ? request.kind : 'mcp',
+    kind: ['workspace', 'web', 'computer', 'agents', 'google', 'browser', 'documents'].includes(request.kind) ? request.kind : 'mcp',
+    // The call in plain words, from main (the browser's element and site, a document's path).
+    subject: approvalSubjectOf(request.subject),
     // The subagent making this call (its description), when one does.
     subagent: typeof request.subagent === 'string' ? request.subagent.slice(0, 120) : '',
     // The automation whose run makes this call, when one does.

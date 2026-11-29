@@ -32,7 +32,7 @@ const { hostedClients } = require('./lib/hosted-oauth.cjs');
 const { normalizeMode, modeFamilies, modeInstructions, modeMaxRounds, planInstructions } = require('./lib/modes.cjs');
 const { createSpecStore, createSpecTools, DOCS: SPEC_DOCS } = require('./lib/specs.cjs');
 const { createTodoTools, todoLines } = require('./lib/todo-tools.cjs');
-const { createDocumentTools } = require('./lib/document-tools.cjs');
+const { createDocumentTools, SERVER_ID: DOCUMENT_SERVER_ID } = require('./lib/document-tools.cjs');
 const { createPdfRenderer } = require('./lib/documents/pdf-window.cjs');
 const { createUtilityRunner } = require('./lib/documents/isolate.cjs');
 const { createFileFinder } = require('./lib/file-find.cjs');
@@ -357,7 +357,12 @@ function requestToolApproval(request, { signal } = {}) {
       kind: request.serverId === workspaceTools.SERVER_ID ? 'workspace'
         : request.serverId === webTools.SERVER_ID ? 'web'
           : request.serverId === computerTools.SERVER_ID ? 'computer'
-            : request.serverId === googleTools.SERVER_ID ? 'google' : 'mcp',
+            : request.serverId === googleTools.SERVER_ID ? 'google'
+              : request.serverId === BROWSER_SERVER_ID ? 'browser'
+                : request.serverId === DOCUMENT_SERVER_ID ? 'documents' : 'mcp',
+      // What the call does in plain words (a browser element's name and role, a document's path),
+      // from what main knows (lib/tool-loop.cjs approvalSubject): short strings, numbers, flags.
+      ...(approvalSubjectOf(request.subject) ? { subject: approvalSubjectOf(request.subject) } : {}),
       // Handing work to a subagent (asked about in Manual), and a call a subagent makes.
       ...(request.serverId === SUBAGENT_SERVER_ID ? { kind: 'agents' } : {}),
       ...(typeof request.subagent === 'string' && request.subagent ? { subagent: request.subagent.slice(0, 120) } : {}),
@@ -383,6 +388,18 @@ function requestToolApproval(request, { signal } = {}) {
     // Notification hooks (lib/hooks.cjs) of the reply: an approval is waiting.
     notifyHooks(request.requestId, 'approval', `ScaleMax is waiting for your approval to run ${mcpServerName(request.serverId)} · ${request.toolName}.`);
   });
+}
+
+/** A tool's plain words for its prompt, kept to a few short fields (lib/tool-loop.cjs approvalSubject). */
+function approvalSubjectOf(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const subject = {};
+  for (const [key, item] of Object.entries(value).slice(0, 12)) {
+    if (!/^[a-z]{1,20}$/i.test(key)) continue;
+    if (typeof item === 'string') subject[key] = item.slice(0, 600);
+    else if (typeof item === 'boolean' || (typeof item === 'number' && Number.isFinite(item))) subject[key] = item;
+  }
+  return Object.keys(subject).length ? subject : null;
 }
 
 /** Denies the approvals still waiting, except those `keep` says to leave waiting. */
@@ -465,7 +482,7 @@ const googleTools = createGoogleTools({ connectors, getWorkspace: () => modelWor
 // tabs (openChatSession). Preferences > "Let the assistant use the browser" is the main-only state
 // key `browserSettings` ({ enabled }, on unless turned off); the window talks to it over browser:*.
 const { BaseWindow, WebContentsView } = require('electron');
-const { createBrowser, ownerOf: browserOwner } = require('./lib/browser.cjs');
+const { createBrowser, ownerOf: browserOwner, agentOwner: browserAgentOwner, removeLeftoverHeld } = require('./lib/browser.cjs');
 const { createBrowserTools, SERVER_ID: BROWSER_SERVER_ID } = require('./lib/browser-tools.cjs');
 function browserEnabled() {
   try {
@@ -475,10 +492,12 @@ function browserEnabled() {
   }
 }
 /**
- * Asks before a page's download is saved in its task's folder. The question is asynchronous: the
- * download waits, paused, and every reply and channel keeps running meanwhile.
+ * Asks before a download the user started in the ScaleMax Browser (the tab they were looking at)
+ * is saved in their Downloads folder. The question is asynchronous: the download waits, paused,
+ * and every reply and channel keeps running meanwhile. Downloads the assistant's pages start never
+ * come here: they are held for browser_download, a changing tool (lib/browser-tools.cjs).
  */
-async function confirmBrowserDownload({ fileName, size, host, folderName }, parent) {
+async function confirmBrowserDownload({ fileName, size, host }, parent) {
   if (process.env.SCALEMAX_SMOKE === '1') return false;
   const megabytes = size > 0 ? ` (${size >= 1024 * 1024 ? `${(size / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(size / 1024))} KB`})` : '';
   const options = {
@@ -487,7 +506,7 @@ async function confirmBrowserDownload({ fileName, size, host, folderName }, pare
     defaultId: 1,
     cancelId: 1,
     message: `Save ${fileName}${megabytes}${host ? ` from ${host}` : ''}?`,
-    detail: `It goes into the task's folder "${folderName}". Open a downloaded file only if you trust the site it came from.`,
+    detail: 'It goes into your Downloads folder. Open a downloaded file only if you trust the site it came from.',
   };
   const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
   return answer?.response === 0;
@@ -507,7 +526,13 @@ const agentBrowser = createBrowser({
   icon: ICON_PATH,
   onChange: notifyBrowser,
   confirmDownload: confirmBrowserDownload,
+  userDownloads: app.getPath('downloads'),
+  // Downloads held for a reply until browser_download saves one into the project (or the tab closes),
+  // in a fresh 0700 folder with a random name made there (lib/browser.cjs heldFolderIn).
+  heldDownloadsRoot: app.getPath('temp'),
 });
+// Held-download folders an earlier run left (a crash): only the app's own, this user's, process gone.
+setImmediate(() => { try { removeLeftoverHeld(app.getPath('temp')); } catch { /* best effort */ } });
 function browserState() {
   return { enabled: browserEnabled(), ...agentBrowser.state() };
 }
@@ -588,6 +613,8 @@ const subagents = createSubagents({
     const names = collectNames(sources, folderName ? [folderName] : []);
     return names.length ? replyNameRepair(names) : null;
   },
+  // A subagent ended: the browser tabs it opened (its own, lib/browser-tools.cjs) close with it.
+  onEnd: ({ requestId, agent }) => agentBrowser.closeOwners([browserAgentOwner(browserOwner(requestId), agent)]),
   // SubagentStop hooks of the reply the subagent ran in (chatExtras keeps them on the request).
   onStop: (details, { signal } = {}) => {
     const hooks = chatRequests.get(details.requestId)?.hookSet;
@@ -841,9 +868,10 @@ async function openChatSession(input) {
     computer: createComputerTools({ getWorkspace: getSession, clipboard, shell }),
     // Uploads come from this reply's task folder.
     google: createGoogleTools({ connectors, getWorkspace: getSession }),
-    // The task's own browser tabs; a page's downloads go into this reply's folder.
+    // The task's own browser tabs (each subagent has its own); a download a page starts is held
+    // until browser_download saves it through this reply's session, recorded with its changes.
     browser: createBrowserTools({
-      browser: agentBrowser, owner: browserOwner(requestId), folder: () => session.current()?.path || null, enabled: browserEnabled,
+      browser: agentBrowser, owner: browserOwner(requestId), getWorkspace: getSession, onChange, enabled: browserEnabled,
     }),
     // Specs are project files, so they are recorded with the reply's changes like any other edit.
     specs: createSpecTools({ getWorkspace: getSession, onChange }),

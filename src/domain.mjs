@@ -81,17 +81,28 @@ export const REASONING_EFFORTS = Object.freeze(['low', 'medium', 'high']);
 export const MODE_IDS = Object.freeze(['working', 'coding']);
 // The product names work as well as the ids ("/mode code"); lib/modes.cjs knows the same ones.
 export const MODE_ALIASES = Object.freeze({ cowork: 'working', code: 'coding' });
-export const MODE_TOOLS = Object.freeze({
-  working: Object.freeze(['Files', 'Web', 'Clipboard', 'Specs']),
-  coding: Object.freeze(['Files', 'Web', 'Specs']),
+// The tool families each product offers, in main's order: the same lists as lib/modes.cjs
+// MODES[mode].families, which decide what the model gets (test/modes.test.cjs fails when the two
+// differ). The menu's "can use" line is made from them, so it cannot drift from main again.
+export const MODE_FAMILIES = Object.freeze({
+  working: Object.freeze(['workspace', 'web', 'computer', 'specs', 'todos', 'agents', 'skills', 'google', 'browser', 'documents']),
+  coding: Object.freeze(['workspace', 'web', 'specs', 'todos', 'agents', 'skills', 'browser', 'documents']),
 });
+// How the menu names a family; the to-do list is the reply's own notes, not something it uses.
+export const FAMILY_NAMES = Object.freeze({
+  workspace: 'Files', web: 'Web', computer: 'Clipboard', specs: 'Specs', todos: '', agents: 'Subagents',
+  skills: 'Skills', google: 'Google', browser: 'Browser', documents: 'Documents',
+});
+export const MODE_TOOLS = Object.freeze(Object.fromEntries(Object.entries(MODE_FAMILIES).map(([mode, families]) => [
+  mode, Object.freeze(families.map((family) => FAMILY_NAMES[family] ?? family).filter(Boolean)),
+])));
 const MODE_TEXT = {
   working: {
     label: 'ScaleMax Cowork',
     short: 'Cowork',
     note: 'Researches on the web, works with your files and hands results back.',
     desc: 'Everyday work on this computer.',
-    detail: 'The web, your files, commands, the clipboard.',
+    detail: 'Files, commands, the web, the browser, documents and Google.',
     purpose: 'Cowork does everyday work with you: research, documents, files and errands on this computer.',
     examples: Object.freeze([
       Object.freeze({ label: 'Research and cite', prompt: 'Research the current options for this and save a short comparison with sources as a Markdown file: ' }),
@@ -104,7 +115,7 @@ const MODE_TEXT = {
     short: 'Code',
     note: 'Explores your project, makes focused changes and runs your tests.',
     desc: 'A coding agent in your project.',
-    detail: 'Your files, commands and the web; runs your tests.',
+    detail: 'Your files, commands, the web and the browser; runs your tests.',
     purpose: 'Code is a coding agent in your project: it reads the code, makes focused changes and runs your tests.',
     examples: Object.freeze([
       Object.freeze({ label: 'Fix a bug', prompt: 'Find and fix this bug, then run the tests: ' }),
@@ -139,6 +150,47 @@ export function modeInfo(value) {
 /** What a mode can use, for the dim line in the mode menu ("Files · Web"). */
 export function modeSummary(value) {
   return MODE_TOOLS[normalizeMode(value)].join(' · ');
+}
+
+/**
+ * Whether a task is the user's own empty task ("New task"), the one "New task" reuses. A
+ * scheduled task's empty task never is: a first run's placeholder, or a run's task rewound to
+ * empty, keeps its schedule (`automationId`), and the schedule's next runs would write into it.
+ */
+export function isUserDraft(task) {
+  return isRecord(task) && Array.isArray(task.messages) && !task.messages.length && !task.automationId && task.placeholder !== true;
+}
+
+/**
+ * Whether an empty task a scheduled task left can go: a first run's placeholder after a quit, or
+ * a run's task rewound to empty, with no reply working in it (`busy`). The schedule's next run
+ * makes its task again.
+ */
+export function isLeftoverScheduledTask(task, busy = false) {
+  return isRecord(task) && Array.isArray(task.messages) && !task.messages.length
+    && (Boolean(task.automationId) || task.placeholder === true) && !busy;
+}
+
+/** The tasks once `draft` is the user's one empty task: other empty tasks of theirs and leftovers go. */
+export function withOneDraft(tasks, draft, busy = () => false) {
+  return (Array.isArray(tasks) ? tasks : []).filter((item) => item.messages.length || item === draft
+    || (!isUserDraft(item) && !isLeftoverScheduledTask(item, busy(item.id))));
+}
+
+/**
+ * A task rewound to no message at all: the user's empty task now. It has no product until its
+ * first message, and a scheduled task's leaves its schedule and its title (the schedule's next
+ * run makes a task of its own, never writing into this one).
+ */
+export function asUserDraft(task) {
+  if (!isRecord(task)) return task;
+  delete task.mode;
+  if (task.automationId || task.placeholder) {
+    delete task.automationId;
+    delete task.placeholder;
+    task.title = 'New Task';
+  }
+  return task;
 }
 
 /** The product stored with a task at its first message, or null (an empty task, or one saved before tasks had one). */
@@ -402,6 +454,18 @@ export function taskTime(time, now = Date.now()) {
 
 // The built-in workspace tools (lib/workspace-tools.cjs, server "Workspace") in plain words:
 // what a reply did (one call, several calls) and what it is doing right now.
+// A tool's labels from three texts: done once, done # times (# is the count), and doing; what was
+// tried is said from the doing text ("Tried to send an email", "Tried to send an email 2 times").
+function labelSet(one, many, doing) {
+  const tried = () => {
+    const intent = stepTitleForm(doing, 'intent');
+    return `${intent.charAt(0).toLowerCase()}${intent.slice(1)}`;
+  };
+  return {
+    one, many: (n) => many.replace('#', String(n)), doing,
+    tried: (n) => (n === 1 ? `Tried to ${tried()}` : `Tried to ${tried()} ${n} times`),
+  };
+}
 const TOOL_LABELS = {
   Workspace: {
     list_files: { one: 'Listed a folder', many: (n) => `Listed ${n} folders`, doing: 'Looking through the folder', tried: (n) => (n === 1 ? 'Tried to list a folder' : `Tried to list ${n} folders`) },
@@ -410,6 +474,10 @@ const TOOL_LABELS = {
     write_file: { one: 'Wrote a file', many: (n) => `Wrote ${n} files`, doing: 'Writing a file', tried: (n) => (n === 1 ? 'Tried to write a file' : `Tried to write ${n} files`) },
     edit_file: { one: 'Edited a file', many: (n) => `Made ${n} edits`, doing: 'Editing a file', tried: (n) => (n === 1 ? 'Tried to edit a file' : `Tried ${n} edits`) },
     run_command: { one: 'Ran a command', many: (n) => `Ran ${n} commands`, doing: 'Running a command', tried: (n) => (n === 1 ? 'Tried to run a command' : `Tried to run ${n} commands`) },
+    job_output: labelSet('Checked a background command', 'Checked background commands # times', 'Checking a background command'),
+    job_input: labelSet('Typed into a background command', 'Typed into background commands # times', 'Typing into a background command'),
+    job_stop: labelSet('Stopped a background command', 'Stopped # background commands', 'Stopping a background command'),
+    list_jobs: labelSet('Listed the background commands', 'Listed the background commands # times', 'Listing the background commands'),
   },
   Web: {
     search: { one: 'Searched the web', many: (n) => `Searched the web ${n} times`, doing: 'Searching the web', tried: (n) => (n === 1 ? 'Tried to search the web' : `Tried to search the web ${n} times`) },
@@ -427,6 +495,52 @@ const TOOL_LABELS = {
   // Work handed to a subagent (lib/subagents.cjs).
   Agents: {
     agent_task: { one: 'Ran a subagent', many: (n) => `Ran ${n} subagents`, doing: 'Running a subagent', tried: (n) => (n === 1 ? 'Tried to run a subagent' : `Tried to run ${n} subagents`) },
+  },
+  // Specs (lib/specs.cjs), Skills (lib/skills.cjs), Gmail, Drive and Calendar (lib/google-tools.cjs),
+  // the ScaleMax Browser (lib/browser-tools.cjs) and documents (lib/document-tools.cjs).
+  Specs: {
+    spec_list: labelSet('Listed the specs', 'Listed the specs # times', 'Listing the specs'),
+    spec_read: labelSet('Read a spec', 'Read # specs', 'Reading a spec'),
+    spec_write: labelSet('Wrote a spec document', 'Wrote # spec documents', 'Writing a spec document'),
+    spec_task: labelSet('Ticked a spec task', 'Ticked # spec tasks', 'Ticking a spec task'),
+  },
+  Skills: {
+    skill: labelSet('Loaded a skill', 'Loaded # skills', 'Loading a skill'),
+    skill_read: labelSet('Read a skill file', 'Read # skill files', 'Reading a skill file'),
+  },
+  Google: {
+    gmail_search: labelSet('Searched Gmail', 'Searched Gmail # times', 'Searching Gmail'),
+    gmail_read: labelSet('Read an email', 'Read # emails', 'Reading an email'),
+    gmail_draft: labelSet('Drafted an email', 'Drafted # emails', 'Drafting an email'),
+    gmail_send: labelSet('Sent an email', 'Sent # emails', 'Sending an email'),
+    drive_search: labelSet('Searched Google Drive', 'Searched Google Drive # times', 'Searching Google Drive'),
+    drive_read: labelSet('Read a Google Drive file', 'Read # Google Drive files', 'Reading a Google Drive file'),
+    drive_upload: labelSet('Uploaded a file to Google Drive', 'Uploaded # files to Google Drive', 'Uploading a file to Google Drive'),
+    calendar_list: labelSet('Looked at the calendar', 'Looked at the calendar # times', 'Looking at the calendar'),
+    calendar_create: labelSet('Created a calendar event', 'Created # calendar events', 'Creating a calendar event'),
+    calendar_update: labelSet('Changed a calendar event', 'Changed # calendar events', 'Changing a calendar event'),
+  },
+  Browser: {
+    navigate: labelSet('Opened a page', 'Opened # pages', 'Opening a page'),
+    snapshot: labelSet('Read the page', 'Read the page # times', 'Reading the page'),
+    click: labelSet('Clicked on the page', 'Clicked # times', 'Clicking on the page'),
+    type: labelSet('Typed on the page', 'Typed on the page # times', 'Typing on the page'),
+    key: labelSet('Pressed a key', 'Pressed # keys', 'Pressing a key'),
+    scroll: labelSet('Scrolled the page', 'Scrolled # times', 'Scrolling the page'),
+    back: labelSet('Went back', 'Went back # times', 'Going back'),
+    tabs: labelSet('Used the browser tabs', 'Used the browser tabs # times', 'Using the browser tabs'),
+    wait: labelSet('Waited on the page', 'Waited # times', 'Waiting on the page'),
+    console: labelSet('Read the browser console', 'Read the browser console # times', 'Reading the browser console'),
+    screenshot: labelSet('Took a screenshot', 'Took # screenshots', 'Taking a screenshot'),
+    download: labelSet('Saved a download', 'Saved # downloads', 'Saving a download'),
+  },
+  Documents: {
+    read: labelSet('Read a document', 'Read # documents', 'Reading a document'),
+    write_docx: labelSet('Wrote a Word document', 'Wrote # Word documents', 'Writing a Word document'),
+    write_pdf: labelSet('Wrote a PDF', 'Wrote # PDFs', 'Writing a PDF'),
+    write_xlsx: labelSet('Wrote an Excel workbook', 'Wrote # Excel workbooks', 'Writing an Excel workbook'),
+    update_xlsx: labelSet('Updated an Excel workbook', 'Updated # Excel workbooks', 'Updating an Excel workbook'),
+    write_pptx: labelSet('Wrote a PowerPoint presentation', 'Wrote # PowerPoint presentations', 'Writing a PowerPoint presentation'),
   },
   // The resources MCP servers offer (lib/mcp.cjs: mcp_list_resources, mcp_read_resource).
   MCP: {
@@ -484,6 +598,11 @@ const VERB_FORMS = {
   Typed: ['Type', 'Typing'], Stopped: ['Stop', 'Stopping'], Cleared: ['Clear', 'Clearing'], Updated: ['Update', 'Updating'],
   Opened: ['Open', 'Opening'], Showed: ['Show', 'Showing'], Copied: ['Copy', 'Copying'], Ticked: ['Tick', 'Ticking'],
   Made: ['Make', 'Making'], Looked: ['Look', 'Looking'],
+  // The Google, browser, documents and skills tools.
+  Sent: ['Send', 'Sending'], Drafted: ['Draft', 'Drafting'], Created: ['Create', 'Creating'], Uploaded: ['Upload', 'Uploading'],
+  Changed: ['Change', 'Changing'], Clicked: ['Click', 'Clicking'], Pressed: ['Press', 'Pressing'], Scrolled: ['Scroll', 'Scrolling'],
+  Went: ['Go', 'Going'], Closed: ['Close', 'Closing'], Switched: ['Switch', 'Switching'], Waited: ['Wait', 'Waiting'],
+  Took: ['Take', 'Taking'], Loaded: ['Load', 'Loading'], Saved: ['Save', 'Saving'], Used: ['Use', 'Using'],
 };
 const PROGRESSIVE_INTENT = Object.fromEntries(Object.values(VERB_FORMS).map(([intent, progressive]) => [progressive, intent]));
 /**

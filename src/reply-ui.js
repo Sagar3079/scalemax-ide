@@ -32,7 +32,8 @@ const STATE_TEXT = { running: 'running', approval: 'waiting for approval', ok: '
 const ICON_PATHS = { ok: 'm5 12.5 4.5 4.5L19 7.5', error: 'M7 7l10 10M17 7 7 17', stopped: 'M8 8h8v8H8z', declined: 'M7 12h10' };
 // The tense a step's title takes in each state: what it will do while it waits for approval (or
 // never ran), what it is doing while it runs, what it did once done (domain.mjs stepTitleForm).
-const TITLE_FORMS = { approval: 'intent', running: 'progressive', stopped: 'intent', declined: 'intent' };
+// A failed call did not do what its past-tense title says ("Sent an email"): it reads as what it tried.
+const TITLE_FORMS = { approval: 'intent', running: 'progressive', stopped: 'intent', declined: 'intent', error: 'intent' };
 const AGENT_STATUS_TEXT = { queued: 'Queued', running: 'Running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const MAX_AGENT_DESCRIPTION = 80;
 const MAX_AGENT_ERROR = 300;

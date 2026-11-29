@@ -330,3 +330,13 @@ test('a row shows a run in progress as a state tag: running, or waiting for appr
   bridge.emit({ running: [], waiting: [] });
   assert.equal(scheduler.liveState('a1'), null);
 });
+
+// Final review F3 M3: "keeps running in the Dock" was shown on every platform.
+test('Preferences > Scheduled tasks says what happens with no window on each platform', async () => {
+  const { scheduledTasksBackgroundText } = await import('../src/scheduler.js');
+  assert.match(scheduledTasksBackgroundText('darwin'), /Dock/);
+  for (const platform of ['win32', 'linux']) {
+    assert.doesNotMatch(scheduledTasksBackgroundText(platform), /Dock/);
+    assert.match(scheduledTasksBackgroundText(platform), /quits when you close its window/);
+  }
+});

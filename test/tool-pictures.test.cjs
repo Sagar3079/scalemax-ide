@@ -97,3 +97,40 @@ test('a request over the size limit drops tool pictures before any tool result',
   pruneToolResults(unknown, Infinity, { picturesOnly: true });
   assert.ok(unknown.some((message) => message.toolPictures && typeof message.content === 'string'));
 });
+
+// Final review F1 I-3: one rule for tool pictures. Over 60% of the context, the newest
+// screenshot was turned into a note before old text results were shortened.
+test('a screenshot a tool has just returned always reaches the model; older ones go first', () => {
+  const { pruneToolResults, dropPictures } = require('../lib/tool-loop.cjs');
+  const shot = `data:image/png;base64,${'A'.repeat(4000)}`;
+  const round = (id, content) => [
+    { role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name: 'read', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: id, content },
+  ];
+  const pictureMessage = () => ({ role: 'user', toolPictures: true, content: [{ type: 'text', text: 'note' }, { type: 'image_url', image_url: { url: shot } }] });
+  const build = () => {
+    const chat = [{ role: 'user', content: 'go' }];
+    for (let index = 0; index < 6; index += 1) chat.push(...round(`old${index}`, 'r'.repeat(20_000)));
+    chat.push(...round('shot', 'Took a screenshot.'), pictureMessage());
+    return chat;
+  };
+  // The reviewer's case: six old 20 KB results, then a screenshot, a 100 KB budget.
+  const chat = build();
+  assert.ok(pruneToolResults(chat, 100_000) >= 2, 'old results were shortened instead');
+  assert.ok(Array.isArray(chat.at(-1).content), 'the newest screenshot is still a picture');
+  // The same rule in dropPictures (the context limit, then the request size).
+  const tight = build();
+  dropPictures(tight, 10);
+  assert.ok(Array.isArray(tight.at(-1).content), 'the context limit never drops the newest screenshot');
+  // An older screenshot goes before it, when room is needed.
+  const two = [{ role: 'user', content: 'go' }, ...round('a', 'x'), pictureMessage(), ...round('b', 'x'), ...round('c', 'x'), pictureMessage()];
+  dropPictures(two, 10);
+  assert.equal(typeof two[3].content, 'string', 'the older screenshot became a note');
+  assert.ok(Array.isArray(two.at(-1).content));
+  // The request's own picture goes before a screenshot of the last rounds.
+  const own = { role: 'user', content: [{ type: 'text', text: 'look' }, { type: 'image_url', image_url: { url: `data:image/png;base64,${'B'.repeat(3 * 1024 * 1024)}` } }] };
+  const wire = [own, ...round('d', 'x'), { role: 'user', toolPictures: true, content: [{ type: 'text', text: 'n' }, { type: 'image_url', image_url: { url: `data:image/png;base64,${'C'.repeat(900 * 1024)}` } }] }];
+  assert.equal(dropPictures(wire, Infinity), 1);
+  assert.equal(wire[0].content[1].type, 'text');
+  assert.ok(Array.isArray(wire.at(-1).content) && wire.at(-1).content[1].type === 'image_url');
+});
