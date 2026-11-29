@@ -15,7 +15,7 @@ ScaleMax IDE is a desktop workspace (macOS first, Windows since 1.0.0-beta.6, Li
 ## Positioning
 - **Any model, your key:** it runs on the ScaleMax API or any OpenAI-compatible provider the user brings, several at once, instead of one vendor's subscription and models.
 - **All-in-one workspace:** chat-first tasks, a real code editor with inline review, terminal, git (commit, push, PR, worktrees), scheduled tasks, skills, plugins, a browser the agent drives, Word/Excel/PowerPoint/PDF files, experts, connectors and MCP in one app.
-- **Local and private:** no account or cloud sign-in; tasks and settings stay on the Mac, keys are encrypted at rest (with a key file only the user's account can read, never the keychain, so updates never ask for keychain access), and the agent's commands run in a sandbox (macOS; Linux with bubblewrap), or, for Cowork and only when the user switches it on, in a virtual machine of their own (in the unreleased work, off by default and not yet tried on a real computer).
+- **Local and private:** no account or cloud sign-in; tasks and settings stay on the Mac, keys are encrypted at rest (with a key file only the user's account can read, never the keychain, so updates never ask for keychain access), and the agent's commands run in a sandbox (macOS; Linux with bubblewrap), or, for Cowork and only when the user switches it on, in a virtual machine of their own (in the unreleased work, off by default; tried on one Mac, not yet on Windows or Linux).
 - **Friendly, not intimidating:** a tool that feels warm and calm over a long day; animated agent characters are part of the identity (see Brand Commitments).
 
 ## Operating Context
@@ -31,7 +31,7 @@ ScaleMax IDE is a desktop workspace (macOS first, Windows since 1.0.0-beta.6, Li
 - Design tokens live in `src/sm-tokens.css` (light and dark); component styles in `src/*.css`.
 - Builds: macOS dmg/zip (arm64; ad hoc, or Developer ID and notarized once the certificates exist) and a Windows NSIS installer (x64; unsigned until a certificate exists), both from CI, and in the unreleased work Linux AppImage and .deb (x64, arm64); the version in package.json is per release and must match the release tag, which Update now compares against.
 - Existing animated expert avatars are inline SVG built with createElementNS (`src/avatars.js`), CSS-only motion (`src/experts.css`).
-- Must keep every existing element id the app and `build/smoke-check.cjs` rely on (136 smoke checks on every system plus up to 3 per platform, and 1477 unit tests, in the unreleased work).
+- Must keep every existing element id the app and `build/smoke-check.cjs` rely on (136 smoke checks on every system plus up to 3 per platform, and 1536 unit tests, in the unreleased work).
 - Respect `prefers-reduced-motion` everywhere.
 
 ## Brand Commitments
