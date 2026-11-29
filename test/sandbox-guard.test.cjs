@@ -41,9 +41,12 @@ async function opened(t, options = {}) {
   await guard.open(root);
   return { root, guard, changes, searches: () => searches };
 }
+// The guard is switched on only on Linux, after its sandbox (lib/sandbox-guard.cjs `enabled`):
+// what it says names folders with '/', and its store's 0600 is a POSIX mode.
+const linuxGuard = { skip: process.platform === 'win32' && 'the guard runs only after the Linux sandbox; its paths and file modes are POSIX' };
 const startSandboxed = (guard, root, extra = {}) => guard.begin(root, { placeholders: [], scan: null, label: 'echo hi', ...extra });
 
-test('a Git folder a sandboxed command made is untrusted, never moved by itself, and refused to Git until the user chooses', async (t) => {
+test('a Git folder a sandboxed command made is untrusted, never moved by itself, and refused to Git until the user chooses', linuxGuard, async (t) => {
   const { root, guard, changes } = await opened(t);
   const ticket = startSandboxed(guard, root);
   write(path.join(root, 'vendor', 'lib', '.git', 'config'), '[core]\n\tfsmonitor = evil\n');
@@ -62,7 +65,7 @@ test('a Git folder a sandboxed command made is untrusted, never moved by itself,
   assert.deepEqual(guard.view(), []);
 });
 
-test('Set aside renames only after checking every folder on the way; a swapped link is refused (2)', async (t) => {
+test('Set aside renames only after checking every folder on the way; a swapped link is refused (2)', linuxGuard, async (t) => {
   const { root, guard } = await opened(t);
   const other = folder(t, 'sm-guard-other-');
   write(path.join(other, '.git', 'HEAD'), 'ref: refs/heads/main\n');
@@ -128,7 +131,7 @@ test('an incomplete search refuses ScaleMax\'s Git calls and hooks in that folde
   await shared.check(root);
 });
 
-test('an approved outside command starts a search: a plant a job made is untrusted, never trusted when it ends (A)', async (t) => {
+test('an approved outside command starts a search: a plant a job made is untrusted, never trusted when it ends (A)', linuxGuard, async (t) => {
   const { root, guard } = await opened(t);
   // A background job plants sub/.git with core.fsmonitor, and keeps running.
   const job = startSandboxed(guard, root, { label: 'job j1: npm run dev' });
@@ -282,7 +285,7 @@ test('choosing the same folder again keeps what is untrusted or pending (C)', as
   await assert.rejects(second.guard.check(second.root), { code: 'GIT_UNSAFE' });
 });
 
-test('a restart keeps what is untrusted, pending and the baseline (main-only, 0600); a lost store after sandboxed commands needs a decision (D)', async (t) => {
+test('a restart keeps what is untrusted, pending and the baseline (main-only, 0600); a lost store after sandboxed commands needs a decision (D)', linuxGuard, async (t) => {
   const data = folder(t, 'sm-guard-state-');
   const { root, guard } = await opened(t, { guard: { stateDir: data } });
   const job = startSandboxed(guard, root);
@@ -443,7 +446,7 @@ test('private temporary folders: a week without a command removes them at start;
   assert.ok(fs.existsSync(path.join(fresh, 'tmp')));
 });
 
-test('submodules listed in .gitmodules without a .git get placeholders (5)', (t) => {
+test('submodules listed in .gitmodules without a .git get placeholders (5)', linuxGuard, (t) => {
   const base = path.join(__dirname, '..', '.cache');
   fs.mkdirSync(base, { recursive: true });
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(base, 'guard-home-')));

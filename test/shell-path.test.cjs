@@ -99,7 +99,7 @@ test('the real login shell answers with absolute folders', { skip: process.platf
   assert.ok(value.split(':').includes('/usr/bin'));
 });
 
-test('on Linux the login shell is asked too, with bash as the fallback and the usual folders after', async () => {
+test('on Linux the login shell is asked too, with bash as the fallback and the usual folders after', { skip: process.platform === 'win32' && 'Linux folders, joined as POSIX paths; it runs only on Linux' }, async () => {
   const { linuxFallback, loginShell } = require('../lib/shell-path.cjs');
   assert.deepEqual(linuxFallback('/home/me'), ['/home/me/.local/bin', '/usr/local/bin', '/snap/bin']);
   assert.deepEqual(linuxFallback(''), ['/usr/local/bin', '/snap/bin']);

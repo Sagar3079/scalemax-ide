@@ -195,7 +195,10 @@ test('round 3 / 2, round 4 / B: a Git worktree folder is told apart by its top-l
 
 // ---- final review F4 C2: private data inside a task folder ---------------------------------------
 
-// A real folder, seen through a disk that tells case apart (`blind` false) or does not.
+// A real folder, seen through a disk that tells case apart (`blind` false) or does not. The check
+// is this computer's own (privateInside takes the host's platform): Linux's list and POSIX paths
+// here, Windows' list and its paths on Windows.
+const HOST = process.platform === 'win32' ? 'win32' : 'linux';
 function privateDisk(t, blind) {
   const fs = require('node:fs');
   const os = require('node:os');
@@ -224,9 +227,12 @@ test('F4 C2: the private places inside a task folder are listed for the guest; n
   put('.config/ScaleMax IDE/secrets.key');
   put('.mozilla/firefox/cookies.sqlite');
   put('code/app/README');
-  const at = (root) => common.privateInside(root, { home, appData, platform: 'linux', io });
-  // The home folder as the task folder: every private place there, and ScaleMax's own data.
-  assert.deepEqual(at(home), { paths: ['.aws', '.bash_history', '.config/ScaleMax IDE', '.mozilla', '.ssh'], reason: '' });
+  const at = (root) => common.privateInside(root, { home, appData, platform: HOST, io });
+  // The home folder as the task folder: every private place there, and ScaleMax's own data
+  // (Windows keeps Firefox's in AppData, so its list has no .mozilla).
+  const secrets = require('../lib/private-paths.cjs').homeSecrets(HOST);
+  const expected = ['.aws', '.bash_history', '.config/ScaleMax IDE', '.mozilla', '.ssh'].filter((relative) => relative === '.config/ScaleMax IDE' || secrets.includes(relative));
+  assert.deepEqual(at(home), { paths: expected, reason: '' });
   // A project folder holds none of them.
   assert.deepEqual(at(path.join(home, 'code', 'app')), { paths: [], reason: '' });
   // A folder above the home folder: the same places, under it.
@@ -250,15 +256,18 @@ test('F4 C2: a folder whose private places cannot be masked for sure does not us
   const blind = privateDisk(t, true);
   blind.put('.ssh/id_ed25519');
   // A disk that ignores case (macOS, Windows): .SSH would reach the same files around a mask.
-  assert.match(common.privateInside(blind.home, { home: blind.home, appData: blind.appData, platform: 'linux', io: blind.io }).reason, /does not tell upper from lower case/);
+  assert.match(common.privateInside(blind.home, { home: blind.home, appData: blind.appData, platform: HOST, io: blind.io }).reason, /does not tell upper from lower case/);
   // ...but a folder without private data still uses it there.
   blind.put('code/app/README');
-  assert.deepEqual(common.privateInside(blind.path.join(blind.home, 'code', 'app'), { home: blind.home, appData: blind.appData, platform: 'linux', io: blind.io }), { paths: [], reason: '' });
-  // A name the guest cannot be given.
-  const odd = privateDisk(t, false);
-  odd.put('real\\name/x');
-  odd.fs.symlinkSync('real\\name', odd.path.join(odd.home, '.ssh'));
-  assert.match(common.privateInside(odd.home, { home: odd.home, appData: odd.appData, platform: 'linux', io: odd.io }).reason, /cannot be given/);
+  assert.deepEqual(common.privateInside(blind.path.join(blind.home, 'code', 'app'), { home: blind.home, appData: blind.appData, platform: HOST, io: blind.io }), { paths: [], reason: '' });
+  // A name the guest cannot be given (a backslash in a name: not possible on Windows, where it
+  // separates folders).
+  if (process.platform !== 'win32') {
+    const odd = privateDisk(t, false);
+    odd.put('real\\name/x');
+    odd.fs.symlinkSync('real\\name', odd.path.join(odd.home, '.ssh'));
+    assert.match(common.privateInside(odd.home, { home: odd.home, appData: odd.appData, platform: 'linux', io: odd.io }).reason, /cannot be given/);
+  }
   // Windows: ScaleMax's data in the user profile (the same check, with Windows paths).
   const io = { realpathSync: (file) => { if (file === 'C:\\Users\\me\\AppData\\Roaming\\ScaleMax IDE') return file; throw new Error('ENOENT'); }, lstatSync: () => ({ ino: 1, dev: 1 }) };
   assert.match(common.privateInside('C:\\Users\\me', { home: 'C:\\Users\\me', appData: 'C:\\Users\\me\\AppData\\Roaming\\ScaleMax IDE', platform: 'win32', io }).reason, /upper from lower case/);

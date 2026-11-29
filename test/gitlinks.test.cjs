@@ -214,9 +214,11 @@ function linuxFixture(t) {
   fs.writeFileSync(path.join(project, '.scalemax', 'settings.json'), '{}');
   return { home, project, appData: path.join(home, '.config', 'app') };
 }
+// The Linux sandbox plan is built from POSIX paths and never runs on Windows.
+const posixPlan = { skip: process.platform === 'win32' && 'the Linux sandbox plan is built from POSIX paths; it runs only on Linux' };
 const linuxPlan = (options) => sandbox.linuxPlan(['true'], { env: {}, uid: 4242, gid: 4242, ...options });
 
-test('A (Linux sandbox): with .gitmodules removed, the index\'s gitlink still gets its placeholder; never fewer; an unreadable index refuses', (t) => {
+test('A (Linux sandbox): with .gitmodules removed, the index\'s gitlink still gets its placeholder; never fewer; an unreadable index refuses', posixPlan, (t) => {
   const { home, project, appData } = linuxFixture(t);
   writeRepo(project, ['vendor/lib']);
   fs.writeFileSync(path.join(project, '.gitmodules'), '[submodule "lib"]\n\tpath = vendor/lib\n[submodule "doc"]\n\tpath = docs/theme\n');

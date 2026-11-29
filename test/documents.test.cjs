@@ -770,11 +770,13 @@ test('a child that takes memory outside the V8 heap is ended and reported, and t
   assert.ok(Date.now() - started < 15_000, 'stopped by the memory limit, not the time limit');
   // The child also watches itself.
   const { watchMemory, EXIT_MEMORY } = require('../lib/documents/parse-child.cjs');
+  // The watch's own timer is unref'd (it must not keep a helper alive): a ref'd one holds this
+  // test, or Node ends the run with the promise pending (on Windows the worker above had already
+  // gone, and every later test in the file was cancelled).
   const code = await new Promise((resolve) => {
     let size = 0;
-    const timer = watchMemory({ limit: 100, measure: () => (size += 60), exit: (value) => { clearInterval(timer); resolve(value); }, everyMs: 5 });
     const hold = setTimeout(() => resolve('never'), 2000);
-    hold.unref();
+    const timer = watchMemory({ limit: 100, measure: () => (size += 60), exit: (value) => { clearInterval(timer); clearTimeout(hold); resolve(value); }, everyMs: 5 });
   });
   assert.equal(code, EXIT_MEMORY);
 });

@@ -15,6 +15,9 @@ const { guard } = require('../lib/sandbox-guard.cjs');
 const { commandLine, shellArgv, ttySupported, LINUX_TTY_WRAPPER } = require('../lib/commands.cjs');
 
 const linuxSandbox = { skip: !(process.platform === 'linux' && sandbox.available()) && 'needs Linux with a working bubblewrap' };
+// The plan is made of POSIX paths (bwrap's mounts, the model's '/' prefixes): on Windows the
+// fixture's paths are not what it is built for, and it never runs there.
+const posixPlan = { skip: process.platform === 'win32' && 'the Linux sandbox plan is built from POSIX paths; it runs only on Linux' };
 const TMP = fs.realpathSync.native(os.tmpdir());
 // The fixtures live in the temporary folder, which commands may write (on macOS it is not /tmp).
 const ENV = { TMPDIR: TMP };
@@ -110,6 +113,7 @@ function fixture(t) {
   write(path.join(project, '.git', 'config'));
   write(path.join(project, '.git', 'HEAD'), 'ref: refs/heads/main\n');
   write(path.join(project, '.git', 'objects', 'info', 'packs'));
+  write(path.join(project, '.git', 'hooks', 'pre-commit'));
   write(path.join(project, '.git', 'modules', 'sub', 'HEAD'), 'ref: refs/heads/main\n');
   write(path.join(project, '.git', 'modules', 'sub', 'config'));
   write(path.join(project, '.git', 'worktrees', 'wt', 'commondir'), '../..\n');
@@ -125,7 +129,7 @@ function fixture(t) {
 
 const plan = (options) => sandbox.linuxPlan(['true'], { env: ENV, uid: 4242, gid: 4242, ...options });
 
-test('the Linux sandbox: namespaces, a session of its own, the whole disk read-only, the command last', (t) => {
+test('the Linux sandbox: namespaces, a session of its own, the whole disk read-only, the command last', posixPlan, (t) => {
   const { home, appData, project } = fixture(t);
   const online = sandbox.linuxArgs(['/bin/bash', '-c', 'echo hi'], { project, home, appData, env: ENV, uid: 4242 });
   assert.deepEqual(online.slice(0, 4), ['--die-with-parent', '--new-session', '--unshare-pid', '--unshare-ipc']);
@@ -145,7 +149,7 @@ test('the Linux sandbox: namespaces, a session of its own, the whole disk read-o
   assert.throws(() => sandbox.wrap(['true'], { project, home, appData: 'x', platform: 'linux' }), /absolute appData/);
 });
 
-test('the Linux sandbox: writes in the project, its private temp folders and caches; secrets and app data closed', (t) => {
+test('the Linux sandbox: writes in the project, its private temp folders and caches; secrets and app data closed', posixPlan, (t) => {
   const { home, appData, project } = fixture(t);
   const args = sandbox.linuxArgs(['true'], { project, home, appData, env: ENV, uid: 4242 });
   const box = model(args);
@@ -176,7 +180,7 @@ test('the Linux sandbox: writes in the project, its private temp folders and cac
   assert.equal(args.includes(path.join(home, '.aws')), false);
 });
 
-test('the Linux sandbox: /tmp and /var/tmp are the project\'s own, so the user\'s sockets there are out of reach', (t) => {
+test('the Linux sandbox: /tmp and /var/tmp are the project\'s own, so the user\'s sockets there are out of reach', posixPlan, (t) => {
   const { home, appData, project } = fixture(t);
   const args = sandbox.linuxArgs(['true'], { project, home, appData, env: ENV, uid: 4242 });
   const box = model(args);
@@ -199,7 +203,7 @@ test('the Linux sandbox: /tmp and /var/tmp are the project\'s own, so the user\'
   assert.equal(model(sandbox.linuxArgs(['true'], { project: inTmp, home, appData, env: ENV, uid: 4242 })).mode(path.join(inTmp, 'x')), 'rw');
 });
 
-test('the Linux sandbox: Git folders are read-only as a whole; missing .git and .scalemax get placeholders', (t) => {
+test('the Linux sandbox: Git folders are read-only as a whole; missing .git and .scalemax get placeholders', posixPlan, (t) => {
   const { home, appData, project } = fixture(t);
   const made = plan({ project, home, appData });
   const box = model(made.args);
@@ -256,7 +260,7 @@ test('the Linux sandbox: a folder too large to check for Git folders is refused,
   assert.ok(stamps.has(path.join(deep, ...levels, '.git')));
 });
 
-test('the Linux sandbox: a task worktree in the app data folder, and the main checkout\'s Git folder', (t) => {
+test('the Linux sandbox: a task worktree in the app data folder, and the main checkout\'s Git folder', posixPlan, (t) => {
   const { home, appData, project } = fixture(t);
   const worktree = path.join(appData, 'worktrees', 'app-task-1');
   write(path.join(worktree, 'src', 'app.js'));
@@ -284,7 +288,7 @@ test('the Linux sandbox: a task worktree in the app data folder, and the main ch
   assert.equal(tmpBox.mode(path.join(main, '.git', 'hooks', 'post-checkout')), 'ro');
 });
 
-test('the Linux sandbox: the project as the home folder keeps secrets, programs and app data closed', (t) => {
+test('the Linux sandbox: the project as the home folder keeps secrets, programs and app data closed', posixPlan, (t) => {
   const { home, appData } = fixture(t);
   const box = model(sandbox.linuxArgs(['true'], { project: home, home, appData, env: ENV, uid: 4242 }));
   assert.equal(box.mode(path.join(home, 'notes.txt')), 'rw');
@@ -298,7 +302,7 @@ test('the Linux sandbox: the project as the home folder keeps secrets, programs 
 // settings file) that named a closed place, and the next command's read-only bind of it opened
 // that place again. These check bwrap's argument list only; what bwrap really mounts is shown by
 // the live tests below, on a Linux machine with a working bubblewrap.
-test('F4 C1: no .git link, gitdir or linked settings file a command makes can open a closed place again', (t) => {
+test('F4 C1: no .git link, gitdir or linked settings file a command makes can open a closed place again', posixPlan, (t) => {
   const { home, appData, project } = fixture(t);
   const realHome = fs.realpathSync.native(home);
   const ssh = path.join(realHome, '.ssh');
@@ -369,7 +373,7 @@ test('the Linux sandbox: caches that lead to the home folder or to code-running 
   assert.equal(box.mode(path.join(home, '.gradle', 'init.d', 'x.gradle')), 'ro');
 });
 
-test('the Linux sandbox: the runtime folder, screen, the SSH agent, X and Wayland sockets and the session bus are closed', (t) => {
+test('the Linux sandbox: the runtime folder, screen, the SSH agent, X and Wayland sockets and the session bus are closed', posixPlan, (t) => {
   const { base, home, appData, project } = fixture(t);
   const sockets = path.join(base, 'sockets');
   const agent = path.join(sockets, 'agent.sock');
@@ -447,6 +451,39 @@ test('the Linux sandbox policy matches the macOS one', () => {
   assert.doesNotMatch(sandbox.refusalHint('Operation not permitted', { platform: 'darwin' }), /git init/);
 });
 
+// CI run 1: what the real bubblewrap printed. Each refusal it gives names sandbox: false; a missing
+// file is the sandbox's doing only where it hides the path (the user's own /tmp and /var/tmp).
+test('the Linux hint: the messages bubblewrap really gives, and a missing file only where the sandbox hides it', () => {
+  const hint = (text, exists = () => false) => sandbox.refusalHint(text, { platform: 'linux', exists });
+  for (const text of [
+    '/bin/bash: line 1: .git/hooks/pre-commit: Read-only file system',
+    'cat: /home/u/.ssh/id_ed25519: Permission denied',
+    "ls: cannot open directory '/home/u/.config/ScaleMax IDE': Permission denied",
+    'kill: (4242) - Operation not permitted',
+    "mv: cannot move '.git' to '.git-moved': Device or resource busy",
+  ]) assert.match(hint(text), /sandbox: false/, text);
+  // The smoke run's app data in the user's /tmp (CI run 1): there outside, so the sandbox hid it.
+  const smoke = "ls: cannot access '/tmp/scalemax-smoke-6628': No such file or directory\n";
+  const seenPaths = [];
+  assert.match(hint(smoke, (file) => { seenPaths.push(file); return file === '/tmp/scalemax-smoke-6628'; }), /sandbox: false/);
+  assert.deepEqual(seenPaths, ['/tmp/scalemax-smoke-6628']);
+  for (const text of ['cat: /tmp/x: No such file or directory', 'bash: line 1: /var/tmp/a/b: No such file or directory', "FileNotFoundError: [Errno 2] No such file or directory: '/tmp/x'"]) {
+    assert.match(hint(text, () => true), /sandbox: false/, text);
+    // Missing outside too: just missing.
+    assert.equal(hint(text, () => false), '', text);
+  }
+  assert.equal(sandbox.hiddenByLinuxSandbox('cat: /tmp/x: No such file or directory', { exists: (file) => file === '/tmp/x' }), true);
+  // Any other missing file is not claimed, whatever exists: not in the hidden places.
+  for (const text of ['cat: src/app.js: No such file or directory', 'cat: /home/u/p/missing: No such file or directory', 'cat: /tmpfoo/x: No such file or directory', 'cat: /tmp/../etc/x: No such file or directory']) {
+    assert.equal(hint(text, () => true), '', text);
+  }
+  // A /tmp path on a line that is not about a missing file is not looked at.
+  assert.equal(hint('wrote /tmp/x', () => assert.fail('not asked')), '');
+  assert.equal(hint('all fine'), '');
+  // Not on macOS, where Seatbelt says "Operation not permitted".
+  assert.equal(sandbox.refusalHint(smoke, { platform: 'darwin', exists: () => true }), '');
+});
+
 test('the Linux probe: found once, and why not in plain words; pasta tried inside it', () => {
   const missing = sandbox.probeLinux({ exists: () => false, spawnSync: () => assert.fail('nothing to run') });
   assert.equal(missing.available, false);
@@ -492,7 +529,7 @@ test('the Linux probe: found once, and why not in plain words; pasta tried insid
 test('Linux command lines: bash, a terminal through script(1), the sandbox around it', (t) => {
   const yes = () => true;
   const tty = shellArgv('ls -l', { platform: 'linux', tty: true, exists: yes });
-  assert.deepEqual(tty, ['/bin/bash', '-c', LINUX_TTY_WRAPPER, '/bin/bash', 'ls -l']);
+  assert.deepEqual(tty, ['/bin/bash', '--noprofile', '--norc', '-c', LINUX_TTY_WRAPPER, '/bin/bash', 'ls -l']);
   assert.match(LINUX_TTY_WRAPPER, /^SCALEMAX_TTY_COMMAND="\$1" SHELL="\$0" \/usr\/bin\/script -q -e -c '/);
   assert.match(LINUX_TTY_WRAPPER, /\{ echo \$\$ >&3; \} 2>\/dev\/null; exec 3>&-; .*eval "\$c"' \/dev\/null$/);
   assert.deepEqual(shellArgv('ls', { platform: 'linux', tty: true, exists: (file) => file !== '/bin/bash' }), ['/bin/sh', '-c', LINUX_TTY_WRAPPER, '/bin/sh', 'ls'], 'sh runs it where there is no bash');
@@ -501,7 +538,7 @@ test('Linux command lines: bash, a terminal through script(1), the sandbox aroun
   assert.equal(ttySupported({ platform: 'linux', exists: (file) => file !== '/usr/bin/script' }), false);
   assert.equal(ttySupported({ platform: 'linux', exists: yes }), true);
   assert.equal(ttySupported({ platform: 'win32', exists: yes }), false);
-  assert.deepEqual(shellArgv('ls', { platform: 'linux', tty: true, exists: (file) => file === '/bin/bash' }), ['/bin/bash', '-c', 'ls']);
+  assert.deepEqual(shellArgv('ls', { platform: 'linux', tty: true, exists: (file) => file === '/bin/bash' }), ['/bin/bash', '--noprofile', '--norc', '-c', 'ls']);
   // The terminal reports its process group, except inside bubblewrap's process namespace.
   const plain = commandLine('ls', { platform: 'linux', tty: true, exists: yes });
   assert.equal(plain.terminalGroup, true);
@@ -511,7 +548,7 @@ test('Linux command lines: bash, a terminal through script(1), the sandbox aroun
   assert.equal(boxed.terminalGroup, undefined);
   assert.ok(sandbox.BWRAP_PATHS.includes(boxed.file));
   assert.ok(boxed.args.includes('--unshare-net'));
-  assert.deepEqual(boxed.args.slice(-5), ['/bin/bash', '-c', LINUX_TTY_WRAPPER, '/bin/bash', 'ls']);
+  assert.deepEqual(boxed.args.slice(-7), ['/bin/bash', '--noprofile', '--norc', '-c', LINUX_TTY_WRAPPER, '/bin/bash', 'ls']);
   assert.equal(commandLine('ls', { platform: 'darwin', tty: true }).terminalGroup, true);
 });
 
@@ -523,9 +560,16 @@ test('a Linux terminal command gets a tty and reports its process group', { skip
   t.after(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* ended */ } });
   let output = '';
   let group = '';
+  let answered = false;
+  // Answered once: a later chunk must not write again into a terminal that may have ended
+  // (an EPIPE here failed the suite on a loaded box once bash started faster).
+  child.stdin.on('error', () => {});
   child.stdout.on('data', (chunk) => {
     output += chunk;
-    if (output.includes('ok?') && !child.stdin.writableEnded) child.stdin.write('yes\n');
+    if (!answered && output.includes('ok?') && !child.stdin.writableEnded) {
+      answered = true;
+      child.stdin.write('yes\n');
+    }
   });
   child.stdio[3].on('data', (chunk) => { group += chunk; });
   child.stdio[3].on('error', () => {});
@@ -548,6 +592,8 @@ function liveBox(t) {
     const ticket = guard.begin(target, line);
     const result = spawnSync(line.file, line.args, { cwd, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8' }, timeout: 20000 });
     result.guard = guard.end(ticket);
+    result.command = command;
+    result.line = line;
     return result;
   };
   const runAsync = async (command, options) => {
@@ -558,18 +604,44 @@ function liveBox(t) {
   return { home, appData, project, run, runAsync };
 }
 
+// What a live command did, for an assertion's message: bwrap cannot run where these tests are
+// written, so a failure on CI says everything needed to understand it.
+function seen(result, what = '') {
+  return [
+    what && `expected: ${what}`,
+    `command: ${result.command}`,
+    `exit status: ${result.status}${result.signal ? ` (signal ${result.signal})` : ''}${result.error ? ` (error ${result.error.message})` : ''}`,
+    `stdout: ${JSON.stringify(result.stdout)}`,
+    `stderr: ${JSON.stringify(result.stderr)}`,
+    `program: ${result.line?.file}`,
+    `arguments: ${JSON.stringify(result.line?.args)}`,
+  ].filter(Boolean).join('\n');
+}
+
 test('inside the Linux sandbox: the project changes; the rest, secrets, app data and Git folders do not', linuxSandbox, async (t) => {
   const { home, appData, project, run, runAsync } = liveBox(t);
   const made = run('echo inside > made.txt && cat src/app.js');
-  assert.equal(made.status, 0, made.stderr);
+  assert.equal(made.status, 0, seen(made));
   assert.equal(fs.readFileSync(path.join(project, 'made.txt'), 'utf8'), 'inside\n');
-  assert.equal(run('echo t > /tmp/probe && cat /tmp/probe && test "$TMPDIR" = /tmp').status, 0, 'its temporary folder is writable');
+  const temp = run('echo t > /tmp/probe && cat /tmp/probe && test "$TMPDIR" = /tmp');
+  assert.equal(temp.status, 0, seen(temp, 'its temporary folder is writable'));
+  // No start-up file runs: the home folder's .bashrc (it says `x`) would print "x: command not found".
+  const quiet = run('true');
+  assert.equal(quiet.status, 0, seen(quiet));
+  assert.equal(quiet.stderr, '', seen(quiet, 'bash read no start-up file'));
+  // The real Git folder is there, read-only (not an empty placeholder in its place).
+  const real = run('cat .git/HEAD .git/hooks/pre-commit');
+  assert.equal(real.stdout, 'ref: refs/heads/main\nx\n', seen(real, 'the project\'s own .git, readable'));
   for (const [command, pattern] of [
+    // A write into an existing file under a Git folder, and a new file in an existing folder there.
     ['echo x > .git/hooks/pre-commit', /read-only file system/i],
+    ['echo x > .git/hooks/post-checkout', /read-only file system/i],
     ['echo x > .git/config', /read-only file system/i],
     ['echo /tmp/x > .git/commondir', /read-only file system/i],
     ['echo x > .git/config.worktree', /read-only file system/i],
+    ['echo x > .git/objects/info/alternates', /read-only file system/i],
     ['echo x > vendor/lib/.git/hooks/pre-commit', /read-only file system/i],
+    ['echo x > vendor/lib/.git/hooks/post-checkout', /read-only file system/i],
     ['echo x > sub/.git', /read-only file system|device or resource busy/i],
     ['echo x > .scalemax/settings.json', /read-only file system/i],
     ['mv .git .git-moved', /device or resource busy|read-only|permission denied/i],
@@ -578,26 +650,32 @@ test('inside the Linux sandbox: the project changes; the rest, secrets, app data
     [`ls ${JSON.stringify(appData)}`, /permission denied/i],
   ]) {
     const refused = run(command);
-    assert.notEqual(refused.status, 0, command);
-    assert.match(refused.stderr, pattern, command);
-    assert.match(sandbox.refusalHint(refused.stderr, { platform: 'linux' }), /sandbox: false/, command);
+    assert.notEqual(refused.status, 0, seen(refused, 'refused'));
+    assert.match(refused.stderr, pattern, seen(refused, String(pattern)));
+    assert.match(sandbox.refusalHint(refused.stderr, { platform: 'linux' }), /sandbox: false/, seen(refused, 'the hint about sandbox: false'));
   }
   assert.equal(fs.existsSync(path.join(home, 'outside.txt')), false);
   assert.equal(fs.readFileSync(path.join(project, '.scalemax', 'settings.json'), 'utf8'), '{}');
+  assert.equal(fs.readFileSync(path.join(project, '.git', 'hooks', 'pre-commit'), 'utf8'), 'x\n');
+  assert.equal(fs.readFileSync(path.join(project, '.git', 'config'), 'utf8'), 'x\n');
+  for (const missing of ['.git/hooks/post-checkout', '.git/commondir', '.git/config.worktree', '.git/objects/info/alternates', 'vendor/lib/.git/hooks/post-checkout']) {
+    assert.equal(fs.existsSync(path.join(project, ...missing.split('/'))), false, missing);
+  }
   // No commits, and no new repository: git init meets the placeholder.
   const gitEnv = 'GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid';
   const repo = folder(t, 'sm-bwrap-repo-', path.dirname(project));
   spawnSync('git', ['init', '-q'], { cwd: repo });
-  assert.notEqual(run(`echo a > a.txt && git add a.txt && ${gitEnv} git commit -q -m one`, { cwd: repo, target: repo }).status, 0);
+  const commit = run(`echo a > a.txt && git add a.txt && ${gitEnv} git commit -q -m one`, { cwd: repo, target: repo });
+  assert.notEqual(commit.status, 0, seen(commit, 'no commit'));
   const bare = folder(t, 'sm-bwrap-bare-', path.dirname(project));
   const init = await runAsync('git init -q', { cwd: bare, target: bare });
-  assert.notEqual(init.status, 0);
+  assert.notEqual(init.status, 0, seen(init, 'no git init'));
   assert.equal(fs.existsSync(path.join(bare, '.git')), false, 'the placeholder is gone afterwards');
   assert.equal(fs.existsSync(path.join(bare, '.scalemax')), false);
   // A nested repository it could make is untrusted afterwards (Git and hooks wait), not moved.
   const nested = await runAsync('mkdir -p nested && git init -q nested && echo made', { cwd: bare, target: bare });
-  assert.match(nested.stdout, /made/, nested.stderr);
-  assert.match(nested.guard, /nested\/\.git/);
+  assert.match(nested.stdout, /made/, seen(nested));
+  assert.match(nested.guard, /nested\/\.git/, seen(nested, 'the guard names nested/.git'));
   assert.ok(fs.existsSync(path.join(bare, 'nested', '.git')), 'nothing is moved without the user');
   await assert.rejects(guard.check(bare), { code: 'GIT_UNSAFE' });
 });
@@ -607,20 +685,22 @@ test('inside the Linux sandbox: no other process, its own /tmp, no network when 
   const victim = spawn('/bin/sleep', ['10']);
   t.after(() => { try { victim.kill('SIGKILL'); } catch { /* ended */ } });
   const signal = run(`kill ${victim.pid}`);
-  assert.notEqual(signal.status, 0);
+  assert.notEqual(signal.status, 0, seen(signal, 'no signal to another process'));
   assert.doesNotThrow(() => process.kill(victim.pid, 0), 'the sandbox did not signal another process');
   const own = run('sleep 5 & kill $!; echo "kill=$?"; wait');
-  assert.match(own.stdout, /kill=0/, own.stderr);
+  assert.match(own.stdout, /kill=0/, seen(own));
   // A socket the user has in /tmp is not there.
   const outside = path.join('/tmp', `sm-bwrap-outside-${process.pid}`);
   fs.writeFileSync(outside, 'x');
   t.after(() => fs.rmSync(outside, { force: true }));
-  assert.notEqual(run(`cat ${outside}`).status, 0);
+  const hiddenTmp = run(`cat ${outside}`);
+  assert.notEqual(hiddenTmp.status, 0, seen(hiddenTmp, 'the user\'s /tmp is not there'));
+  assert.match(sandbox.refusalHint(hiddenTmp.stderr, { platform: 'linux' }), /sandbox: false/, seen(hiddenTmp, 'a file of the user\'s /tmp that is missing in the sandbox is named as the sandbox\'s doing'));
   const offline = run(`node -e "require('dns').lookup('example.com', (error, address) => console.log(error ? error.code : address))"`, { network: false });
-  assert.match(offline.stdout, /ENOTFOUND|EAI_AGAIN/);
+  assert.match(offline.stdout, /ENOTFOUND|EAI_AGAIN/, seen(offline));
   // Its own localhost works (a server and its test in one command).
   const local = run(`node -e "const s = require('http').createServer((q, r) => r.end('pong')).listen(0, '127.0.0.1', () => require('http').get('http://127.0.0.1:' + s.address().port, (r) => { r.on('data', (d) => console.log(String(d))); r.on('end', () => s.close()); }))"`, { network: false });
-  assert.match(local.stdout, /pong/, local.stderr);
+  assert.match(local.stdout, /pong/, seen(local));
   // With abstract desktop sockets on this computer, a network-on command cannot reach them.
   if (sandbox.desktopSockets()) {
     const reach = run(`node -e "const c = require('net').connect({ path: '\\0/tmp/.X11-unix/X0' }); c.on('connect', () => console.log('reached')); c.on('error', (e) => console.log(e.code))"`);

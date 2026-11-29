@@ -25,6 +25,11 @@ function isLink(file) {
 const FAKE_MCP_SERVER = path.join(__dirname, '..', 'test', 'fixtures', 'fake-mcp-server.cjs');
 // The smoke run's app data (main.js): the sandbox keeps the model's commands out of it.
 const SMOKE_DATA = path.join(os.tmpdir(), `scalemax-smoke-${process.pid}`);
+// The Linux sandbox's refusal (sandboxRefusal): a write outside the project, beside the
+// checkout and not in a temporary folder, which fails there as a read-only file system. (The
+// smoke run's app data is in /tmp, which the Linux sandbox replaces with its own: reading it
+// there says "No such file or directory", which is no proof of a refusal.)
+const SMOKE_REFUSED = path.join(__dirname, '..', '.cache', `smoke-sandbox-refused-${process.pid}`);
 
 // The skill and the plugin the feature checks install (runFeatureChecks).
 const SMOKE_SKILL = path.join(__dirname, '..', 'test', 'fixtures', 'smoke-skill');
@@ -269,7 +274,9 @@ function stubReply(body) {
   }
   if (run && typeof last.content === 'string' && (last.content.includes('read app data') || last.content.includes('leave the sandbox'))) {
     const outside = last.content.includes('leave the sandbox');
-    const command = `ls ${JSON.stringify(SMOKE_DATA)}${outside ? ' > /dev/null && echo outside-ok' : ''}`;
+    const command = !outside && process.platform === 'linux'
+      ? `echo refused > ${JSON.stringify(SMOKE_REFUSED)}`
+      : `ls ${JSON.stringify(SMOKE_DATA)}${outside ? ' > /dev/null && echo outside-ok' : ''}`;
     return {
       role: 'assistant',
       content: null,
@@ -1064,6 +1071,8 @@ async function run(win) {
   fs.writeFileSync(path.join(parDirB, 'b-note.txt'), 'line one\nline two\n');
   // A folder for background commands and the sandbox.
   const jobsDir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'scalemax-jobs-'));
+  // The folder the Linux refusal writes into exists, so the sandbox's answer is its own.
+  fs.mkdirSync(path.dirname(SMOKE_REFUSED), { recursive: true });
   // A folder for feature specs, and an untouched one for Plan permission.
   const specsDir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'scalemax-specs-'));
   const planDir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'scalemax-plan-'));
@@ -2301,10 +2310,12 @@ async function run(win) {
     jobsWindow: Boolean(e2e && e2e.jobBar && e2e.jobDialogOutput && (!SANDBOXED || /in the sandbox/.test(e2e.jobWhere)) && e2e.jobTyped
       && e2e.jobStopped && /^Stopped/.test(e2e.jobStateText) && e2e.jobInputOff && e2e.jobBarGone),
     // In the sandbox a command cannot read ScaleMax's data, and the model hears what it allows.
-    // The sandbox is macOS's and Linux's (bubblewrap says "Permission denied"): elsewhere
+    // The sandbox is macOS's (reading the app data: "Operation not permitted") and Linux's (a
+    // write outside the project: "Read-only file system", and nothing written): elsewhere
     // (Windows) there is none to refuse or to leave.
     ...(SANDBOXED ? {
-      sandboxRefusal: Boolean(e2e && (process.platform === 'linux' ? /operation not permitted|permission denied/i : /operation not permitted/i).test(e2e.refusalText) && /sandbox: false/.test(e2e.refusalText)),
+      sandboxRefusal: Boolean(e2e && (process.platform === 'linux' ? /read-only file system/i : /operation not permitted/i).test(e2e.refusalText)
+        && /sandbox: false/.test(e2e.refusalText) && !fs.existsSync(SMOKE_REFUSED)),
       // Leaving the sandbox asks even in Bypass, one call at a time, and then works.
       unsandboxedAsks: Boolean(e2e && e2e.outsideAsked && e2e.outsideTitle === 'Run this command outside the sandbox?'
         && /outside the sandbox/.test(e2e.outsideSummary) && e2e.outsideAllHidden && /outside-ok/.test(e2e.outsideText)),
@@ -2536,6 +2547,7 @@ async function run(win) {
   // The smoke run owns its throwaway userData directory; never leave it behind.
   try {
     fs.rmSync(path.join(os.tmpdir(), 'scalemax-smoke-' + process.pid), { recursive: true, force: true });
+    fs.rmSync(SMOKE_REFUSED, { force: true });
   } catch (error) {
     console.error('SMOKE_CLEANUP_FAILED ' + error.message);
   }

@@ -749,6 +749,7 @@ test('F4 C2: private data the machine cannot be sure to hide sends the folder to
 
 // ---- final follow-up 1: the private-data decision is made once and kept ------------------------
 
+const HOST = process.platform === 'win32' ? 'win32' : 'linux';
 // A real home folder used as the task folder, seen through a disk that tells case apart (so the
 // test runs the same on macOS's usual disk), with the host's real check on it (privateInside).
 function privateHome(t) {
@@ -764,7 +765,8 @@ function privateHome(t) {
     return file;
   };
   const io = { realpathSync: (file) => fs.realpathSync(file), lstatSync: (file) => fs.lstatSync(exact(file)) };
-  const privateData = (root) => privateInside(root, { home, appData, platform: 'linux', io });
+  // This computer's own check (its platform's list and paths), as the service runs it.
+  const privateData = (root) => privateInside(root, { home, appData, platform: HOST, io });
   fs.mkdirSync(path.join(home, '.ssh'));
   fs.mkdirSync(appData, { recursive: true });
   return { fs, path, home, appData, privateData };
@@ -778,8 +780,8 @@ test('final follow-up 1: a command in the machine that makes every missing priva
   assert.equal(service.policy(base, 'working', { root: home }).vm.kind, 'vm', 'the machine, decided before any command');
   await vm.prepare(home);
   vm.commandLine('true', { root: home }).release(0);
-  // The command (in the machine) makes every name of the Linux list that is missing.
-  const list = require('../lib/private-paths.cjs').homeSecrets('linux');
+  // The command (in the machine) makes every name of this computer's list that is missing.
+  const list = require('../lib/private-paths.cjs').homeSecrets(HOST);
   for (const relative of list) fs.mkdirSync(path.join(home, ...relative.split('/')), { recursive: true });
   assert.equal(service.policy(base, 'working', { root: home }).vm.kind, 'vm', 'never sent to the host sandbox');
   assert.equal(service.approvalSandbox(undefined, 'working', 'on', home), 'vm');
@@ -808,7 +810,7 @@ test('final follow-up 1: too many private places after the decision refuses the 
   assert.equal(driver.calls.filter((c) => c[0] === 'commandLine').length, 1, 'only the first command ran');
 });
 
-test('final follow-up 1: a missing private name linked to a folder with a backslash refuses the command, naming it; never the host route', async (t) => {
+test('final follow-up 1: a missing private name linked to a folder with a backslash refuses the command, naming it; never the host route', { skip: process.platform === 'win32' && 'a backslash cannot be part of a name on Windows (it separates folders)' }, async (t) => {
   const { fs, path, home, privateData } = privateHome(t);
   const { vm } = machine({}, { privateData });
   const service = createVmService({ userData: '/data', store: store({ vmSettings: { coworkVm: true } }), vm });

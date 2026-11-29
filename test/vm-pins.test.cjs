@@ -62,7 +62,8 @@ test('a download is kept only when it matches the pinned checksum', async (t) =>
   assert.equal(fs.readFileSync(file, 'utf8'), 'good bytes');
   assert.equal(await hashFile(file), sha('good bytes'));
   assert.deepEqual(progress.at(-1), { received: 10, total: 10 });
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  // Windows has no such modes (the file is in the user's own profile).
+  if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 
   const bad = path.join(dir, 'b.img');
   await assert.rejects(downloadVerified({ url, file: bad, pin: { name: 'b.img', sha256: sha('other') }, maxBytes: 1000, fetchImpl: fakeFetch({ [url]: { status: 200, body: 'good bytes' } }) }), { code: 'VM_CHECKSUM_MISMATCH' });
