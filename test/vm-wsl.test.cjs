@@ -28,7 +28,7 @@ test('no Windows variable crosses into Linux: WSLENV is empty, tokens are not pa
 
 test('wsl.exe arguments are arrays: import as WSL 2, root only for set-up and mounts', () => {
   assert.deepEqual(wsl.args.import('C:\\d\\vm\\wsl', 'C:\\d\\vm\\images\\u.wsl'), ['--import', wsl.DISTRO, 'C:\\d\\vm\\wsl', 'C:\\d\\vm\\images\\u.wsl', '--version', '2']);
-  assert.deepEqual(wsl.args.mount('C:\\Users\\me\\My Project', '/mnt/scalemax/p-1'), ['-d', wsl.DISTRO, '-u', 'root', '--exec', '/bin/mount', '-t', 'drvfs', '-o', 'uid=1000,gid=1000,metadata', '--', 'C:\\Users\\me\\My Project', '/mnt/scalemax/p-1']);
+  assert.deepEqual(wsl.args.mount('C:\\Users\\me\\My Project', '/mnt/scalemax/p-1'), ['-d', wsl.DISTRO, '-u', 'root', '--exec', '/bin/mount', '-t', 'drvfs', '-o', 'uid=499,gid=499,metadata,nosuid,nodev', '--', 'C:\\Users\\me\\My Project', '/mnt/scalemax/p-1']);
   assert.deepEqual(wsl.args.unmount('/mnt/scalemax/p-1').slice(-4), ['/bin/umount', '--lazy', '--', '/mnt/scalemax/p-1']);
   assert.deepEqual(wsl.args.provision(), ['-d', wsl.DISTRO, '-u', 'root', '--exec', '/bin/bash', '-s'], 'the script comes on stdin');
   assert.deepEqual(wsl.args.listRunning(), ['--list', '--running', '--quiet']);
