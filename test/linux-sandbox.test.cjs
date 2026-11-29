@@ -294,6 +294,67 @@ test('the Linux sandbox: the project as the home folder keeps secrets, programs 
   assert.equal(box.mode(path.join(home, '.gradle', 'init.d', 'x.gradle')), 'ro');
 });
 
+// Final review F4 C1: a sandboxed command could make a .git link (or a .git file, or a linked
+// settings file) that named a closed place, and the next command's read-only bind of it opened
+// that place again. These check bwrap's argument list only; what bwrap really mounts is shown by
+// the live tests below, on a Linux machine with a working bubblewrap.
+test('F4 C1: no .git link, gitdir or linked settings file a command makes can open a closed place again', (t) => {
+  const { home, appData, project } = fixture(t);
+  const realHome = fs.realpathSync.native(home);
+  const ssh = path.join(realHome, '.ssh');
+  const data = fs.realpathSync.native(appData);
+  const refused = (options) => assert.throws(() => plan(options), (error) => error.code === 'SANDBOX_GIT_LINK' && /sandbox: false/.test(error.message));
+  const opens = (args, place) => args.some((arg, index) => (arg === '--ro-bind' || arg === '--bind') && args[index + 1] !== '/dev/null'
+    && args[index + 2] && (within(args[index + 2], place) || within(place, args[index + 2])) && args[index + 2] !== project && args[index + 2] !== realHome && args[index + 2] !== '/');
+  // A .git link in a subfolder to ~/.ssh, and the project's own .git link to the app data: refused.
+  fs.mkdirSync(path.join(project, 'x'));
+  fs.symlinkSync(ssh, path.join(project, 'x', '.git'));
+  refused({ project, home, appData });
+  fs.unlinkSync(path.join(project, 'x', '.git'));
+  const other = path.join(home, 'code', 'other');
+  write(path.join(other, 'README'));
+  fs.symlinkSync(data, path.join(other, '.git'));
+  refused({ project: other, home, appData });
+  fs.unlinkSync(path.join(other, '.git'));
+  // The project is the home folder: a link to ~/.ssh is inside it, and still refused.
+  fs.symlinkSync('../.ssh', path.join(project, 'x', '.git'));
+  refused({ project: home, home, appData });
+  fs.unlinkSync(path.join(project, 'x', '.git'));
+  // A .git file whose gitdir names ~/.ssh (outside) or, from the home folder, ../../.ssh and the app
+  // data (inside it): nothing of them is bound, and they stay hidden.
+  write(path.join(project, 'y', '.git'), `gitdir: ${ssh}\n`);
+  write(path.join(project, 'z', '.git'), `gitdir: ${data}\n`);
+  for (const root of [project, home]) {
+    const { args } = plan({ project: root, home, appData });
+    assert.equal(opens(args, ssh), false, `${root}: no bind reaches ~/.ssh`);
+    assert.equal(opens(args, data), false, `${root}: no bind reaches the app data`);
+    const box = model(args);
+    assert.equal(box.mode(path.join(ssh, 'id_ed25519')), 'hidden', root);
+    assert.equal(box.mode(path.join(data, 'state.json')), 'hidden', root);
+  }
+  // A real Git folder inside a closed place (the project is the home folder): hidden, not bound.
+  write(path.join(ssh, '.git', 'config'));
+  const inside = plan({ project: home, home, appData });
+  assert.equal(opens(inside.args, ssh), false);
+  assert.equal(model(inside.args).mode(path.join(ssh, '.git', 'config')), 'hidden');
+  // A linked settings file, or a linked .scalemax, leading out of the project: refused.
+  fs.rmSync(path.join(project, '.scalemax', 'settings.json'));
+  fs.symlinkSync(path.join(realHome, '.git-credentials'), path.join(project, '.scalemax', 'settings.json'));
+  refused({ project, home, appData });
+  fs.rmSync(path.join(project, '.scalemax'), { recursive: true });
+  fs.symlinkSync(ssh, path.join(project, '.scalemax'));
+  refused({ project, home, appData });
+  // Defence in depth: every hide of a closed place comes after every bind of the project's.
+  fs.unlinkSync(path.join(project, '.scalemax'));
+  const { args } = plan({ project: home, home, appData });
+  const lastBind = args.reduce((last, arg, index) => ((arg === '--bind' || (arg === '--ro-bind' && args[index + 1] !== '/dev/null')) && index > 6 ? index : last), -1);
+  for (const place of [ssh, data]) assert.ok(args.lastIndexOf(place) > lastBind && args[args.indexOf(place) - 1] === '--tmpfs', place);
+  // A .git link inside the project to a real folder of it still keeps that folder read-only.
+  write(path.join(project, 'realgit', 'HEAD'));
+  fs.symlinkSync('../realgit', path.join(project, 'x', '.git'));
+  assert.equal(model(plan({ project, home, appData }).args).mode(path.join(project, 'realgit', 'hooks', 'pre-commit')), 'ro');
+});
+
 test('the Linux sandbox: caches that lead to the home folder or to code-running config are not opened', (t) => {
   const { home, appData, project } = fixture(t);
   fs.symlinkSync(home, path.join(home, '.pnpm-store'));
