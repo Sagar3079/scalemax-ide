@@ -1227,6 +1227,8 @@ const updater = createUpdater({
   },
   ...UPDATE_TEST,
 });
+// Windows: Update now's checked installer starts only here, once every window agreed to close.
+app.on('will-quit', () => updater.installOnQuit());
 const UPDATES_FALLBACK = { code: 'UPDATE_ERROR', message: 'The update could not be checked or installed.' };
 const updateChannels = {
   'updates:get': () => updater.get(),
@@ -1681,6 +1683,8 @@ function askWindowToDetach(contents, requestIds) {
 function cancelQuit() {
   quitGate.cancel();
   quitAsked = false;
+  // Update now's installer (Windows) waits for the next quit: it never runs against this copy.
+  updater.quitCancelled();
 }
 function keepWindowReplies(win) {
   cancelQuit();

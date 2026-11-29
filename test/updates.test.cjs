@@ -137,6 +137,10 @@ test('on Windows Update now runs the installer silently and quits so it can repl
   await updater.check();
   const done = await updater.install();
   assert.equal(done.status, 'installing');
+  assert.equal(calls.quit, 1);
+  assert.equal(calls.spawned.length, 0, 'not before the quit is certain (final review F4 M6)');
+  assert.equal(updater.installOnQuit(), true, 'from will-quit');
+  assert.equal(updater.installOnQuit(), false, 'once');
   assert.equal(calls.spawned.length, 1);
   assert.equal(calls.spawned[0].command, path.join(dir, 'ScaleMax-IDE-Setup-1.0.0-beta.6-x64.exe'));
   assert.deepEqual(calls.spawned[0].args, ['/S', '--updated', '--force-run']);
@@ -144,6 +148,39 @@ test('on Windows Update now runs the installer silently and quits so it can repl
   assert.deepEqual(calls.spawned[0].bytes, FILE);
   assert.equal(calls.quit, 1);
   assert.equal(calls.opened.length, 0);
+});
+
+test('final follow-up 3: a cancelled quit leaves the checked installer in place, ready, and never starts it', async (t) => {
+  const { updater, calls, dir } = makeUpdater(t, { platform: 'win32', arch: 'x64', releases: [release('1.0.0-beta.6')] });
+  await updater.install();
+  assert.equal(calls.quit, 1);
+  updater.quitCancelled();
+  assert.equal(updater.get().status, 'ready');
+  assert.equal(calls.spawned.length, 0, 'the app is still running: no installer');
+  const installer = path.join(dir, 'ScaleMax-IDE-Setup-1.0.0-beta.6-x64.exe');
+  assert.ok(fs.existsSync(installer), 'the download stays');
+  // Update now again: no second download, a quit; the installer starts from will-quit.
+  const downloads = calls.fetch.length;
+  assert.equal((await updater.install()).status, 'installing');
+  assert.equal(calls.fetch.length, downloads, 'nothing fetched again');
+  assert.equal(calls.quit, 2);
+  assert.equal(calls.spawned.length, 0);
+  updater.installOnQuit();
+  assert.equal(calls.spawned.length, 1);
+  assert.equal(calls.spawned[0].command, installer);
+  // A quit cancelled with no update waiting changes nothing; elsewhere will-quit starts nothing.
+  const quiet = makeUpdater(t, { platform: 'win32', arch: 'x64', releases: [release('1.0.0-beta.6')] });
+  quiet.updater.quitCancelled();
+  assert.equal(quiet.updater.get().status, 'idle');
+  assert.equal(quiet.updater.installOnQuit(), false);
+  const mac = makeUpdater(t, { releases: [release('1.0.0-beta.6')] });
+  assert.equal(mac.updater.installOnQuit(), false);
+  // main.js: started from will-quit, and every cancelled quit tells the updater.
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  assert.match(main, /app\.on\('will-quit', \(\) => updater\.installOnQuit\(\)\);/);
+  assert.match(main, /function cancelQuit\(\) \{[^}]*updater\.quitCancelled\(\);/);
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'src', 'updates-ui.js'), 'utf8');
+  assert.match(ui, /case 'ready':\n.*\n\s+return `Version \$\{release\?\.version\} is downloaded and ready/);
 });
 
 test('a download that does not match GitHub\'s checksum, or comes from elsewhere, is not used', async (t) => {

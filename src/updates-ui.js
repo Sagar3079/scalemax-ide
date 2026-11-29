@@ -34,6 +34,9 @@ export function updateStatusText(updates) {
       return `Downloading version ${release?.version} (${megabytes(release?.size)})…`;
     case 'installing':
       return `Installing version ${release?.version}. ScaleMax IDE closes and opens again by itself.`;
+    case 'ready':
+      // Windows: the quit for the update was cancelled; the checked installer waits for the next.
+      return `Version ${release?.version} is downloaded and ready. It installs when ScaleMax IDE quits, or choose Update now.`;
     case 'opened':
       // note: the in-place install failed and the .dmg was opened instead (lib/updates.cjs).
       return `${updates.note ? `${updates.note} ` : ''}Version ${release?.version} is open in a Finder window. Quit ScaleMax IDE, drag the new ScaleMax IDE onto Applications and choose Replace, then open it again.`;
@@ -56,7 +59,7 @@ function render() {
 
   const install = $('#updates-install');
   if (install) {
-    install.hidden = !(release?.downloadable && ['available', 'downloading', 'error'].includes(status));
+    install.hidden = !(release?.downloadable && ['available', 'downloading', 'ready', 'error'].includes(status));
     install.disabled = busy;
     install.textContent = status === 'downloading' ? 'Downloading…' : 'Update now';
   }

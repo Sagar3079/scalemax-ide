@@ -276,3 +276,25 @@ test('F4 C2: the host sandbox and the machine share one list of private places',
   assert.equal(shared.homeSecrets('linux'), shared.LINUX_HOME_SECRETS);
   for (const relative of ['.ssh', '.aws', '.claude', '.bash_history']) assert.ok(shared.homeSecrets('win32').includes(relative));
 });
+
+test('final follow-up 1: the cap on private places covers the whole list and the data folder on every system', () => {
+  const shared = require('../lib/private-paths.cjs');
+  const path = require('node:path');
+  for (const platform of ['linux', 'darwin', 'win32']) {
+    const list = shared.homeSecrets(platform);
+    assert.ok(common.MAX_PRIVATE >= list.length + 1, `${platform}: ${list.length} + 1 <= ${common.MAX_PRIVATE}`);
+    // A home folder that holds every one of them, and ScaleMax's data folder: none over the cap.
+    const lib = platform === 'win32' ? path.win32 : path.posix;
+    const home = platform === 'win32' ? 'C:\\Users\\me' : '/home/me';
+    const appData = lib.join(home, platform === 'win32' ? 'AppData/Roaming/ScaleMax IDE' : '.config/ScaleMax IDE');
+    const there = new Set([appData, ...list.map((relative) => lib.join(home, ...relative.split('/')))]);
+    const io = {
+      realpathSync: (file) => { if (there.has(file) || file === home) return file; throw new Error('ENOENT'); },
+      lstatSync: (file) => { if (there.has(file)) return { ino: [...there].indexOf(file), dev: 1 }; throw new Error('ENOENT'); },
+    };
+    const found = common.privateInside(home, { home, appData, platform, io });
+    assert.equal(found.reason, '', `${platform}: ${found.reason}`);
+    assert.ok(found.paths.length >= list.length - 5 && found.paths.length <= common.MAX_PRIVATE, `${platform}: ${found.paths.length}`);
+  }
+  assert.equal(require('../lib/vm/guest.cjs').runArgs({ share: common.guestMount('/home/me'), command: 'ls', privatePaths: Array.from({ length: shared.LINUX_HOME_SECRETS.length + 1 }, (_, i) => `p${i}`) }).length, 6 + shared.LINUX_HOME_SECRETS.length + 1);
+});
