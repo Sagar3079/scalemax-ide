@@ -168,3 +168,38 @@ test('Update now without a newer release, or without a file for this computer, s
   await assert.rejects(makeUpdater(t, { releases: [] }).updater.install(), /up to date/);
   await assert.rejects(makeUpdater(t, { arch: 'x64', releases: [release('1.0.0-beta.6')] }).updater.install(), /no download for this computer/);
 });
+
+test('F2 I2: a release whose notes need a newer macOS is not offered to an older Mac, with a plain reason', async (t) => {
+  const { requiredMacos, olderThan } = require('../lib/updates.cjs');
+  const needs13 = { ...release('1.0.0-beta.8'), body: 'What changed.\n\nRequires macOS 13.0 or later.\n' };
+  const picked = pickRelease([needs13], { current: '1.0.0-beta.7', platform: 'darwin', arch: 'arm64', systemVersion: '11.7.10' });
+  assert.equal(picked.asset, null);
+  assert.match(picked.unsupported, /Version 1\.0\.0-beta\.8 needs macOS 13\.0 or later, and this Mac has macOS 11\.7\.10/);
+  assert.ok(pickRelease([needs13], { current: '1.0.0-beta.7', platform: 'darwin', arch: 'arm64', systemVersion: '13.0' }).asset, 'exactly the minimum is enough');
+  assert.ok(pickRelease([needs13], { current: '1.0.0-beta.7', platform: 'darwin', arch: 'arm64', systemVersion: '15.2' }).asset);
+  assert.ok(pickRelease([needs13], { current: '1.0.0-beta.7', platform: 'win32', arch: 'x64', systemVersion: '' }).asset, 'only macOS');
+  assert.ok(pickRelease([release('1.0.0-beta.8')], { current: '1.0.0-beta.7', platform: 'darwin', arch: 'arm64', systemVersion: '11.7' }).asset, 'notes that say nothing: as before');
+  assert.deepEqual(requiredMacos('requires macOS 12 or later'), [12, 0, 0]);
+  assert.equal(requiredMacos('Works on macOS 13.0 or later'), null, 'only the line the release job writes');
+  assert.equal(olderThan('', [13, 0, 0]), false);
+  // The updater: the check says why, and Update now downloads nothing.
+  const { updater, calls } = makeUpdater(t, { current: '1.0.0-beta.7', releases: [needs13] });
+  const old = createUpdater({ current: '1.0.0-beta.7', platform: 'darwin', arch: 'arm64', dir: path.join(os.tmpdir(), 'unused-updates'), systemVersion: '12.7',
+    fetchImpl: async () => response(JSON.stringify([needs13])), openPath: async () => '', spawnImpl: () => ({ unref() {} }), quit: () => {} });
+  const state = await old.check();
+  assert.equal(state.status, 'error');
+  assert.match(state.error, /needs macOS 13\.0 or later, and this Mac has macOS 12\.7\. Keep using this version/);
+  assert.equal(state.release.downloadable, false);
+  await assert.rejects(old.install(), /needs macOS 13\.0 or later/);
+  // Without a system version (not passed): offered as before.
+  assert.equal((await updater.check()).status, 'available');
+  assert.equal(calls.fetch.length, 1);
+  // The build records the minimum, and the release job writes the line the updater reads.
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  assert.equal(pkg.build.mac.minimumSystemVersion, '13.0');
+  const { requirementLines } = require('../build/release-version.cjs');
+  assert.deepEqual(requiredMacos(requirementLines(pkg).join('\n')), [13, 0, 0]);
+  const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8');
+  assert.match(workflow, /node build\/release-version\.cjs --notes/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8'), /systemVersion: process\.platform === 'darwin' \? process\.getSystemVersion\(\) : ''/);
+});

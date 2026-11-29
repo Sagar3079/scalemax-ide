@@ -115,10 +115,22 @@ async function updateNow(expect) {
   if (answer && (!answer.ok || answer.data.status === 'error')) throw new Error(`Update now failed: ${JSON.stringify(answer)}`);
 }
 
+/**
+ * Why an update from `installed` to `expect` proves nothing about the version ('' when it does):
+ * the same version updated over itself only shows that files were replaced (final review F2 I1).
+ */
+function versionProblem(installed, expect) {
+  if (!installed) return 'The older version is not installed.';
+  if (installed === expect) return `The older version is already ${expect}, so this check cannot show that the version changed. Raise "version" in package.json above the newest release first.`;
+  return '';
+}
+
 async function main({ from, to, expect }) {
   await installOlder(from);
   const before = { version: installedVersion(), hash: appHash() };
   log(`installed ${before.version} (${appFileVersion()})`);
+  const same = versionProblem(before.version, expect);
+  if (same) throw new Error(same);
 
   // The older app on its real profile, as a user runs it, with DevTools for this script.
   const older = spawn(APP_EXE, [`--remote-debugging-port=${PORT}`], { stdio: 'ignore' });
@@ -161,6 +173,8 @@ function summary(line) {
   console.log(`[update-check] ${line}`);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Update check\n\n${line}\n\n`);
 }
+
+module.exports = { versionProblem, parseArgs };
 
 if (require.main === module) {
   let options;
