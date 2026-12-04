@@ -20,6 +20,9 @@ test('F2 I1: a tag that is not v plus package.json\'s version fails the release 
   for (const job of [build, release]) {
     assert.match(job, /if: startsWith\(github\.ref, 'refs\/tags\/v'\)\n\s+run: node build\/release-version\.cjs "\$GITHUB_REF_NAME"/);
   }
+  // The build job also runs on Windows, where the default shell (PowerShell) leaves "$GITHUB_REF_NAME"
+  // empty: the first beta 8 tag build stopped there with "No tag was given."
+  assert.match(build, /run: node build\/release-version\.cjs "\$GITHUB_REF_NAME"\n\s+shell: bash/, 'bash on every system');
   assert.ok(build.indexOf('release-version.cjs') < build.indexOf('node build/build.cjs'), 'before anything is built');
   assert.ok(release.indexOf('release-version.cjs') < release.indexOf('gh release upload'), 'before anything is uploaded');
 });
