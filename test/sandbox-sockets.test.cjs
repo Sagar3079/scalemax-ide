@@ -110,7 +110,9 @@ test('the profile closes them last, in both network modes, with paths only as pa
 /** A Unix socket server at `file` (its folder is made). */
 async function listen(t, file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const server = net.createServer((socket) => socket.end('hello\n'));
+  // The clients below close as soon as they connect, so this write can meet a closed socket (EPIPE);
+  // without a listener that error would fail whichever test is running.
+  const server = net.createServer((socket) => { socket.on('error', () => {}); socket.end('hello\n'); });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(file, resolve); });
   t.after(() => new Promise((resolve) => server.close(resolve)));
 }

@@ -95,9 +95,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # bash on every system: Windows' default shell (PowerShell) leaves "$GITHUB_REF_NAME" empty.
       - name: The tag names this version
         if: startsWith(github.ref, 'refs/tags/v')
         run: node build/release-version.cjs "$GITHUB_REF_NAME"
+        shell: bash
       - name: Linux display
         if: runner.os == 'Linux'
         run: |
