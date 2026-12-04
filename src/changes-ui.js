@@ -69,6 +69,10 @@ function actionButton(label, className, ariaLabel, onClick) {
 }
 function counts(file) {
   const node = element('span', 'changes-counts');
+  if (file.binary) {
+    node.append(element('span', 'changes-zero', 'Binary file'));
+    return node;
+  }
   // Replaced whole: the counts are the size of the change, not a line-by-line comparison.
   const about = file.approximate ? '\u2248' : '';
   if (file.approximate) node.title = 'Too different to compare line by line: counted as replaced';
@@ -580,6 +584,12 @@ function renderDiff(data, highlight = null) {
     host.replaceChildren(element('p', 'changes-empty', 'This change is too large to show here. Undo still works while the file is as the reply left it.'));
     return;
   }
+  if (data.binary) {
+    host.replaceChildren(element('p', 'changes-empty', data.kind === 'created'
+      ? 'Binary file: the reply created it. Undo deletes it while it is as the reply left it.'
+      : 'Binary file: its change cannot be shown as lines. Undo puts back the earlier version while the file is as the reply left it.'));
+    return;
+  }
   if (!data.hunks.length) {
     host.replaceChildren(element('p', 'changes-empty', data.kind === 'created' ? 'The reply created this file empty.' : 'No lines differ.'));
     return;
@@ -604,8 +614,8 @@ function renderReviewActions(file) {
   const { task } = findMessage(review.app, review.taskId, review.id);
   const here = Boolean(task?.folder?.path && task.folder.path === review.app.workspace.root);
   if (openButton) {
-    openButton.disabled = !here || !file || review.current === 'missing' || (file.kind === 'created' && review.current === 'original');
-    openButton.title = here ? '' : 'Open the task\'s folder to edit this file.';
+    openButton.disabled = !here || !file || Boolean(file.binary) || review.current === 'missing' || (file.kind === 'created' && review.current === 'original');
+    openButton.title = file?.binary ? 'The editor opens text files only.' : here ? '' : 'Open the task\'s folder to edit this file.';
   }
   // A button that just turned off keeps no focus: move it to the next thing that works.
   const dialog = $('#changes-dialog');

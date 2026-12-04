@@ -1,9 +1,10 @@
 {
   "name": "scalemax-ide",
-  "version": "1.0.0-beta.7",
+  "version": "1.0.0-beta.8",
   "description": "ScaleMax IDE — your AI-powered development workspace",
   "main": "main.js",
   "author": "ScaleMax",
+  "homepage": "https://github.com/Sagar3079/scalemax-ide",
   "license": "MIT",
   "scripts": {
     "prestart": "node build/electron-runtime.cjs --check",
@@ -14,10 +15,11 @@
     "test": "node --test test/*.test.cjs test/*.test.mjs",
     "build": "node build/build.cjs --mac",
     "build:dir": "node build/build.cjs --mac --dir",
-    "build:win": "node build/build.cjs --win"
+    "build:win": "node build/build.cjs --win",
+    "build:linux": "node build/build.cjs --linux"
   },
   "devDependencies": {
-    "electron": "^33.0.0",
+    "electron": "^45.5.0",
     "electron-builder": "^26.18.0"
   },
   "build": {
@@ -30,13 +32,17 @@
         "zip"
       ],
       "category": "public.app-category.developer-tools",
+      "minimumSystemVersion": "13.0",
       "icon": "assets/icons/icon.icns",
-      "identity": null,
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
       "artifactName": "ScaleMax-IDE-${version}-${arch}-mac.${ext}",
       "extendInfo": {
         "NSDesktopFolderUsageDescription": "ScaleMax IDE opens the project folders you choose on your Desktop.",
         "NSDocumentsFolderUsageDescription": "ScaleMax IDE opens the project folders you choose in Documents.",
-        "NSDownloadsFolderUsageDescription": "ScaleMax IDE opens the project folders you choose in Downloads."
+        "NSDownloadsFolderUsageDescription": "ScaleMax IDE opens the project folders you choose in Downloads.",
+        "NSAppleEventsUsageDescription": "Commands you run from ScaleMax IDE can control other apps."
       }
     },
     "dmg": {
@@ -53,6 +59,37 @@
       ],
       "icon": "assets/icons/icon.png",
       "artifactName": "ScaleMax-IDE-${version}-${arch}-win.${ext}"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "assets/icons/icon.png",
+      "category": "Development",
+      "executableName": "scalemax-ide",
+      "synopsis": "AI-powered development workspace",
+      "maintainer": "ScaleMax",
+      "artifactName": "ScaleMax-IDE-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "recommends": [
+        "bubblewrap"
+      ],
+      "afterInstall": "build/linux/after-install.sh",
+      "afterRemove": "build/linux/after-remove.sh"
     },
     "nsis": {
       "oneClick": true,
@@ -72,6 +109,6 @@
     "publish": null
   },
   "allowScripts": {
-    "electron@33.4.11": true
+    "electron@45.5.0": true
   }
 }

@@ -30,6 +30,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoCompact: true,
   // Automations fire while no window is open too (lib/automations.cjs; Preferences > Automations).
   automationsInBackground: true,
+  // Long tasks (Preferences > Long tasks; main reads them, src/long-tasks-ui.js): how many hours one
+  // reply may work, whether replies keep working with the window closed, a system notification when
+  // a long reply finishes or needs approval while the window is away, and keeping the computer
+  // from sleeping while replies run.
+  longTaskHours: 8,
+  repliesInBackground: true,
+  replyNotifications: true,
+  preventSleep: true,
   // The animated companion beside replies, teammates and sidebar marks (src/mascot.js;
   // Preferences > Appearance). Off hides every mascot.
   companion: true,
@@ -65,44 +73,146 @@ function mediaOptions(value, kind) {
 export const PERMISSION_MODES = Object.freeze(['plan', 'manual', 'basic', 'bypass']);
 export const REASONING_EFFORTS = Object.freeze(['low', 'medium', 'high']);
 
-// The two modes the pills above the message box choose. lib/modes.cjs decides which tools each
-// mode is offered and how it works; the window only keeps the words for them, in one place, so the
-// pills, the chip and the menu always say the same thing.
+// The two products, ScaleMax Cowork (`working`) and ScaleMax Code (`coding`): the pills above the
+// message box choose one for a new task, and a task keeps its product once it has messages.
+// lib/modes.cjs decides which tools each is offered and how it works; the window only keeps the
+// words for them, in one place, so the pills, the chip, the menu, the sidebar mark and the empty
+// state always say the same thing. The ids never change (stored tasks and automations use them).
 export const MODE_IDS = Object.freeze(['working', 'coding']);
-export const MODE_TOOLS = Object.freeze({
-  working: Object.freeze(['Files', 'Web', 'Clipboard', 'Specs']),
-  coding: Object.freeze(['Files', 'Web', 'Specs']),
+// The product names work as well as the ids ("/mode code"); lib/modes.cjs knows the same ones.
+export const MODE_ALIASES = Object.freeze({ cowork: 'working', code: 'coding' });
+// The tool families each product offers, in main's order: the same lists as lib/modes.cjs
+// MODES[mode].families, which decide what the model gets (test/modes.test.cjs fails when the two
+// differ). The menu's "can use" line is made from them, so it cannot drift from main again.
+export const MODE_FAMILIES = Object.freeze({
+  working: Object.freeze(['workspace', 'web', 'computer', 'specs', 'todos', 'agents', 'skills', 'google', 'browser', 'documents']),
+  coding: Object.freeze(['workspace', 'web', 'specs', 'todos', 'agents', 'skills', 'browser', 'documents']),
 });
+// How the menu names a family; the to-do list is the reply's own notes, not something it uses.
+export const FAMILY_NAMES = Object.freeze({
+  workspace: 'Files', web: 'Web', computer: 'Clipboard', specs: 'Specs', todos: '', agents: 'Subagents',
+  skills: 'Skills', google: 'Google', browser: 'Browser', documents: 'Documents',
+});
+export const MODE_TOOLS = Object.freeze(Object.fromEntries(Object.entries(MODE_FAMILIES).map(([mode, families]) => [
+  mode, Object.freeze(families.map((family) => FAMILY_NAMES[family] ?? family).filter(Boolean)),
+])));
 const MODE_TEXT = {
   working: {
-    label: 'Working',
+    label: 'ScaleMax Cowork',
+    short: 'Cowork',
     note: 'Researches on the web, works with your files and hands results back.',
     desc: 'Everyday work on this computer.',
-    detail: 'The web, your files, commands, the clipboard.',
+    detail: 'Files, commands, the web, the browser, documents and Google.',
+    purpose: 'Cowork does everyday work with you: research, documents, files and errands on this computer.',
+    examples: Object.freeze([
+      Object.freeze({ label: 'Research and cite', prompt: 'Research the current options for this and save a short comparison with sources as a Markdown file: ' }),
+      Object.freeze({ label: 'Tidy a folder', prompt: 'Look through the files in this folder and suggest a cleaner structure before moving anything.' }),
+      Object.freeze({ label: 'Draft a document', prompt: 'Draft a one-page document in this folder about ' }),
+    ]),
   },
   coding: {
-    label: 'Coding',
+    label: 'ScaleMax Code',
+    short: 'Code',
     note: 'Explores your project, makes focused changes and runs your tests.',
     desc: 'A coding agent in your project.',
-    detail: 'Your files, commands and the web; runs your tests.',
+    detail: 'Your files, commands, the web and the browser; runs your tests.',
+    purpose: 'Code is a coding agent in your project: it reads the code, makes focused changes and runs your tests.',
+    examples: Object.freeze([
+      Object.freeze({ label: 'Fix a bug', prompt: 'Find and fix this bug, then run the tests: ' }),
+      Object.freeze({ label: 'Explain this project', prompt: 'Read this project and explain how it is structured and where the main pieces live.' }),
+      Object.freeze({ label: 'Add tests', prompt: 'Add tests for the code that has none yet, starting with ' }),
+    ]),
   },
 };
 
-/** The mode to work with: only 'working' and 'coding' exist, anything else is Working. */
+/** The mode to work with: 'working' and 'coding' (or 'cowork' and 'code'); anything else is Cowork. */
 export function normalizeMode(value) {
-  return MODE_IDS.includes(value) ? value : 'working';
+  if (MODE_IDS.includes(value)) return value;
+  return typeof value === 'string' && Object.hasOwn(MODE_ALIASES, value) ? MODE_ALIASES[value] : 'working';
 }
 
-/** What the window shows for a mode: its name, the line under the pills, the menu wording. */
+/** True for a mode id or a product name the window accepts ('/mode code'), case-insensitive. */
+export function isModeWord(value) {
+  const word = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return MODE_IDS.includes(word) || Object.hasOwn(MODE_ALIASES, word);
+}
+
+/**
+ * What the window shows for a product: its name ("ScaleMax Code") and short name ("Code"), the
+ * line under the pills, the menu wording, and the empty state's sentence and example prompts.
+ */
 export function modeInfo(value) {
   const mode = normalizeMode(value);
-  return { id: mode, ...MODE_TEXT[mode], tools: [...MODE_TOOLS[mode]] };
+  const text = MODE_TEXT[mode];
+  return { id: mode, ...text, examples: text.examples.map((example) => ({ ...example })), tools: [...MODE_TOOLS[mode]] };
 }
 
 /** What a mode can use, for the dim line in the mode menu ("Files · Web"). */
 export function modeSummary(value) {
   return MODE_TOOLS[normalizeMode(value)].join(' · ');
 }
+
+/**
+ * Whether a task is the user's own empty task ("New task"), the one "New task" reuses. A
+ * scheduled task's empty task never is: a first run's placeholder, or a run's task rewound to
+ * empty, keeps its schedule (`automationId`), and the schedule's next runs would write into it.
+ */
+export function isUserDraft(task) {
+  return isRecord(task) && Array.isArray(task.messages) && !task.messages.length && !task.automationId && task.placeholder !== true;
+}
+
+/**
+ * Whether an empty task a scheduled task left can go: a first run's placeholder after a quit, or
+ * a run's task rewound to empty, with no reply working in it (`busy`). The schedule's next run
+ * makes its task again.
+ */
+export function isLeftoverScheduledTask(task, busy = false) {
+  return isRecord(task) && Array.isArray(task.messages) && !task.messages.length
+    && (Boolean(task.automationId) || task.placeholder === true) && !busy;
+}
+
+/** The tasks once `draft` is the user's one empty task: other empty tasks of theirs and leftovers go. */
+export function withOneDraft(tasks, draft, busy = () => false) {
+  return (Array.isArray(tasks) ? tasks : []).filter((item) => item.messages.length || item === draft
+    || (!isUserDraft(item) && !isLeftoverScheduledTask(item, busy(item.id))));
+}
+
+/**
+ * A task rewound to no message at all: the user's empty task now. It has no product until its
+ * first message, and a scheduled task's leaves its schedule and its title (the schedule's next
+ * run makes a task of its own, never writing into this one).
+ */
+export function asUserDraft(task) {
+  if (!isRecord(task)) return task;
+  delete task.mode;
+  if (task.automationId || task.placeholder) {
+    delete task.automationId;
+    delete task.placeholder;
+    task.title = 'New Task';
+  }
+  return task;
+}
+
+/** The product stored with a task at its first message, or null (an empty task, or one saved before tasks had one). */
+export function storedTaskMode(task) {
+  const mode = isRecord(task) ? own(task, 'mode') : undefined;
+  return MODE_IDS.includes(mode) ? mode : null;
+}
+
+/**
+ * The product a task works in: the one stored with it, else `fallback` (the product the window
+ * shows, which an empty task takes and a task saved before this takes too).
+ */
+export function taskMode(task, fallback) {
+  return storedTaskMode(task) || normalizeMode(fallback);
+}
+
+/** A task keeps its product once it has messages: only an empty task can change it. */
+export function isTaskModeFixed(task) {
+  const messages = isRecord(task) ? own(task, 'messages') : undefined;
+  return Array.isArray(messages) && messages.length > 0;
+}
+
 // Earlier permission values: a read-only one becomes Plan (which is exactly that, and now real);
 // the others become basic, because bypassing everything always needs a fresh consent.
 const LEGACY_PERMISSIONS = { ask: 'basic', 'auto-write': 'basic', full: 'basic', readonly: 'plan' };
@@ -180,6 +290,8 @@ export function requestTemperature(settings) {
 export function normalizeSettings(value) {
   const result = { ...DEFAULT_SETTINGS };
   if (!isRecord(value)) return result;
+  // A product name saved by hand ("code") is the same mode.
+  if (Object.hasOwn(MODE_ALIASES, String(own(value, 'mode')))) result.mode = MODE_ALIASES[value.mode];
   for (const [key, allowed] of [
     ['mode', MODE_IDS],
     // catalog-ui.js offers 'system'; dropping it here reset the theme on reload.
@@ -195,9 +307,10 @@ export function normalizeSettings(value) {
   if (result.permission === 'bypass' && !result.bypassConsent) result.permission = 'basic';
   if (typeof own(value, 'thinking') === 'boolean') result.thinking = value.thinking;
   if (typeof own(value, 'projectNotes') === 'boolean') result.projectNotes = value.projectNotes;
-  for (const key of ['sandbox', 'sandboxNetwork', 'autoCompact', 'automationsInBackground', 'companion']) {
+  for (const key of ['sandbox', 'sandboxNetwork', 'autoCompact', 'automationsInBackground', 'companion', 'repliesInBackground', 'replyNotifications', 'preventSleep']) {
     if (typeof own(value, key) === 'boolean') result[key] = value[key];
   }
+  if (integerIn(own(value, 'longTaskHours'), 1, 24)) result.longTaskHours = value.longTaskHours;
   // Where "Run this plan" puts the permission back; never Plan itself, never unconsented Bypass.
   const prePlan = own(value, 'prePlanPermission');
   if (prePlan === 'manual' || prePlan === 'basic') result.prePlanPermission = prePlan;
@@ -341,6 +454,18 @@ export function taskTime(time, now = Date.now()) {
 
 // The built-in workspace tools (lib/workspace-tools.cjs, server "Workspace") in plain words:
 // what a reply did (one call, several calls) and what it is doing right now.
+// A tool's labels from three texts: done once, done # times (# is the count), and doing; what was
+// tried is said from the doing text ("Tried to send an email", "Tried to send an email 2 times").
+function labelSet(one, many, doing) {
+  const tried = () => {
+    const intent = stepTitleForm(doing, 'intent');
+    return `${intent.charAt(0).toLowerCase()}${intent.slice(1)}`;
+  };
+  return {
+    one, many: (n) => many.replace('#', String(n)), doing,
+    tried: (n) => (n === 1 ? `Tried to ${tried()}` : `Tried to ${tried()} ${n} times`),
+  };
+}
 const TOOL_LABELS = {
   Workspace: {
     list_files: { one: 'Listed a folder', many: (n) => `Listed ${n} folders`, doing: 'Looking through the folder', tried: (n) => (n === 1 ? 'Tried to list a folder' : `Tried to list ${n} folders`) },
@@ -349,6 +474,10 @@ const TOOL_LABELS = {
     write_file: { one: 'Wrote a file', many: (n) => `Wrote ${n} files`, doing: 'Writing a file', tried: (n) => (n === 1 ? 'Tried to write a file' : `Tried to write ${n} files`) },
     edit_file: { one: 'Edited a file', many: (n) => `Made ${n} edits`, doing: 'Editing a file', tried: (n) => (n === 1 ? 'Tried to edit a file' : `Tried ${n} edits`) },
     run_command: { one: 'Ran a command', many: (n) => `Ran ${n} commands`, doing: 'Running a command', tried: (n) => (n === 1 ? 'Tried to run a command' : `Tried to run ${n} commands`) },
+    job_output: labelSet('Checked a background command', 'Checked background commands # times', 'Checking a background command'),
+    job_input: labelSet('Typed into a background command', 'Typed into background commands # times', 'Typing into a background command'),
+    job_stop: labelSet('Stopped a background command', 'Stopped # background commands', 'Stopping a background command'),
+    list_jobs: labelSet('Listed the background commands', 'Listed the background commands # times', 'Listing the background commands'),
   },
   Web: {
     search: { one: 'Searched the web', many: (n) => `Searched the web ${n} times`, doing: 'Searching the web', tried: (n) => (n === 1 ? 'Tried to search the web' : `Tried to search the web ${n} times`) },
@@ -366,6 +495,52 @@ const TOOL_LABELS = {
   // Work handed to a subagent (lib/subagents.cjs).
   Agents: {
     agent_task: { one: 'Ran a subagent', many: (n) => `Ran ${n} subagents`, doing: 'Running a subagent', tried: (n) => (n === 1 ? 'Tried to run a subagent' : `Tried to run ${n} subagents`) },
+  },
+  // Specs (lib/specs.cjs), Skills (lib/skills.cjs), Gmail, Drive and Calendar (lib/google-tools.cjs),
+  // the ScaleMax Browser (lib/browser-tools.cjs) and documents (lib/document-tools.cjs).
+  Specs: {
+    spec_list: labelSet('Listed the specs', 'Listed the specs # times', 'Listing the specs'),
+    spec_read: labelSet('Read a spec', 'Read # specs', 'Reading a spec'),
+    spec_write: labelSet('Wrote a spec document', 'Wrote # spec documents', 'Writing a spec document'),
+    spec_task: labelSet('Ticked a spec task', 'Ticked # spec tasks', 'Ticking a spec task'),
+  },
+  Skills: {
+    skill: labelSet('Loaded a skill', 'Loaded # skills', 'Loading a skill'),
+    skill_read: labelSet('Read a skill file', 'Read # skill files', 'Reading a skill file'),
+  },
+  Google: {
+    gmail_search: labelSet('Searched Gmail', 'Searched Gmail # times', 'Searching Gmail'),
+    gmail_read: labelSet('Read an email', 'Read # emails', 'Reading an email'),
+    gmail_draft: labelSet('Drafted an email', 'Drafted # emails', 'Drafting an email'),
+    gmail_send: labelSet('Sent an email', 'Sent # emails', 'Sending an email'),
+    drive_search: labelSet('Searched Google Drive', 'Searched Google Drive # times', 'Searching Google Drive'),
+    drive_read: labelSet('Read a Google Drive file', 'Read # Google Drive files', 'Reading a Google Drive file'),
+    drive_upload: labelSet('Uploaded a file to Google Drive', 'Uploaded # files to Google Drive', 'Uploading a file to Google Drive'),
+    calendar_list: labelSet('Looked at the calendar', 'Looked at the calendar # times', 'Looking at the calendar'),
+    calendar_create: labelSet('Created a calendar event', 'Created # calendar events', 'Creating a calendar event'),
+    calendar_update: labelSet('Changed a calendar event', 'Changed # calendar events', 'Changing a calendar event'),
+  },
+  Browser: {
+    navigate: labelSet('Opened a page', 'Opened # pages', 'Opening a page'),
+    snapshot: labelSet('Read the page', 'Read the page # times', 'Reading the page'),
+    click: labelSet('Clicked on the page', 'Clicked # times', 'Clicking on the page'),
+    type: labelSet('Typed on the page', 'Typed on the page # times', 'Typing on the page'),
+    key: labelSet('Pressed a key', 'Pressed # keys', 'Pressing a key'),
+    scroll: labelSet('Scrolled the page', 'Scrolled # times', 'Scrolling the page'),
+    back: labelSet('Went back', 'Went back # times', 'Going back'),
+    tabs: labelSet('Used the browser tabs', 'Used the browser tabs # times', 'Using the browser tabs'),
+    wait: labelSet('Waited on the page', 'Waited # times', 'Waiting on the page'),
+    console: labelSet('Read the browser console', 'Read the browser console # times', 'Reading the browser console'),
+    screenshot: labelSet('Took a screenshot', 'Took # screenshots', 'Taking a screenshot'),
+    download: labelSet('Saved a download', 'Saved # downloads', 'Saving a download'),
+  },
+  Documents: {
+    read: labelSet('Read a document', 'Read # documents', 'Reading a document'),
+    write_docx: labelSet('Wrote a Word document', 'Wrote # Word documents', 'Writing a Word document'),
+    write_pdf: labelSet('Wrote a PDF', 'Wrote # PDFs', 'Writing a PDF'),
+    write_xlsx: labelSet('Wrote an Excel workbook', 'Wrote # Excel workbooks', 'Writing an Excel workbook'),
+    update_xlsx: labelSet('Updated an Excel workbook', 'Updated # Excel workbooks', 'Updating an Excel workbook'),
+    write_pptx: labelSet('Wrote a PowerPoint presentation', 'Wrote # PowerPoint presentations', 'Writing a PowerPoint presentation'),
   },
   // The resources MCP servers offer (lib/mcp.cjs: mcp_list_resources, mcp_read_resource).
   MCP: {
@@ -423,6 +598,11 @@ const VERB_FORMS = {
   Typed: ['Type', 'Typing'], Stopped: ['Stop', 'Stopping'], Cleared: ['Clear', 'Clearing'], Updated: ['Update', 'Updating'],
   Opened: ['Open', 'Opening'], Showed: ['Show', 'Showing'], Copied: ['Copy', 'Copying'], Ticked: ['Tick', 'Ticking'],
   Made: ['Make', 'Making'], Looked: ['Look', 'Looking'],
+  // The Google, browser, documents and skills tools.
+  Sent: ['Send', 'Sending'], Drafted: ['Draft', 'Drafting'], Created: ['Create', 'Creating'], Uploaded: ['Upload', 'Uploading'],
+  Changed: ['Change', 'Changing'], Clicked: ['Click', 'Clicking'], Pressed: ['Press', 'Pressing'], Scrolled: ['Scroll', 'Scrolling'],
+  Went: ['Go', 'Going'], Closed: ['Close', 'Closing'], Switched: ['Switch', 'Switching'], Waited: ['Wait', 'Waiting'],
+  Took: ['Take', 'Taking'], Loaded: ['Load', 'Loading'], Saved: ['Save', 'Saving'], Used: ['Use', 'Using'],
 };
 const PROGRESSIVE_INTENT = Object.fromEntries(Object.values(VERB_FORMS).map(([intent, progressive]) => [progressive, intent]));
 /**
@@ -508,7 +688,7 @@ const MAX_AGENT_ROUNDS = 1000;
 export const AGENT_KINDS = Object.freeze(['explore', 'general']);
 const AGENT_STATUSES = ['done', 'failed', 'stopped'];
 const MAX_USAGE_ROUNDS = 64;
-const MAX_TOKEN_VALUE = 1_000_000_000;
+const MAX_TOKEN_VALUE = 100_000_000_000;
 const MAX_COST_MICRO_USD = Number.MAX_SAFE_INTEGER;
 const MAX_COST_NANO_USD = Number.MAX_SAFE_INTEGER;
 const MAX_COMPACTION_SUMMARY = 8_000;
@@ -605,7 +785,15 @@ function normalizeMetricRound(value) {
   if (Number.isSafeInteger(cost) && cost >= 0 && cost <= MAX_COST_MICRO_USD) entry.costMicroUsd = cost;
   const nano = own(value, 'costNanoUsd');
   if (Number.isSafeInteger(nano) && nano >= 0 && nano <= MAX_COST_NANO_USD) entry.costNanoUsd = nano;
+  // The oldest rounds of a long reply, summed into one entry (lib/metrics.cjs foldRounds).
+  const folded = own(value, 'folded');
+  if (Number.isSafeInteger(folded) && folded > 1 && folded <= 1_000_000) entry.folded = folded;
   return Object.keys(entry).length ? entry : null;
+}
+/** How many model calls a reply's ledger stands for (folded entries count every call in them). */
+export function metricCalls(metrics) {
+  const rounds = Array.isArray(metrics?.rounds) ? metrics.rounds : [];
+  return rounds.reduce((total, round) => total + (Number.isSafeInteger(round?.folded) && round.folded > 1 ? round.folded : 1), 0);
 }
 /** A reply/compaction metric kept in task state, or null when a provider reported nothing useful. */
 export function normalizeMetrics(value) {
@@ -1120,6 +1308,8 @@ export function normalizeChanges(value) {
       status: CHANGE_STATUSES.includes(file.status) ? file.status : 'changed',
     };
     if (file.untracked === true) entry.untracked = true;
+    // A binary file (a document): no line counts, no diff.
+    if (file.binary === true) entry.binary = true;
     // Also changed by someone else while the reply ran (not undone here).
     if (file.mixed === true) entry.mixed = true;
     // Counted as replaced whole (too different to compare line by line).
@@ -1233,6 +1423,8 @@ export function normalizeTasks(value, now = Date.now()) {
       createdAt,
       updatedAt: Math.max(createdAt, latestMessage, timestamp(own(task, 'updatedAt'), fallbackTime)),
       ...(folder ? { folder } : {}),
+      // The product the task belongs to (ScaleMax Cowork or ScaleMax Code), fixed at its first message.
+      ...(storedTaskMode(task) ? { mode: task.mode } : {}),
       ...(compaction && compaction.through < messages.length ? { compaction } : {}),
       // The automation whose runs this task collects (lib/automations.cjs).
       ...(validId(own(task, 'automationId')) ? { automationId: task.automationId } : {}),
@@ -1476,8 +1668,8 @@ export function buildSystemPrompt(settings, { experts = [], skills = [] } = {}) 
     // The mode's working agreement (which tools, how to work, how to report) is added by the main
     // process, which owns the tools: lib/modes.cjs. Only the short reminder belongs here.
     normalized.mode === 'coding'
-      ? 'Coding mode: software work in the user\'s project. Prefer minimal, maintainable, secure changes, and never invent results you did not see.'
-      : 'Working mode: everyday work on the user\'s computer. Plan, check your facts, produce something the user can keep, and never invent results you did not see.',
+      ? 'ScaleMax Code: software work in the user\'s project. Prefer minimal, maintainable, secure changes, and never invent results you did not see.'
+      : 'ScaleMax Cowork: everyday work on the user\'s computer. Plan, check your facts, produce something the user can keep, and never invent results you did not see.',
   ];
   if (normalized.systemPrompt.trim()) parts.push(`User system instructions:\n${normalized.systemPrompt}`);
   if (expert) parts.push(`Selected expert: ${expert.name}\n${expert.prompt}`);
@@ -1547,6 +1739,8 @@ export function searchItems(query, tasks, { experts = [], skills = [], actions =
     result.push({
       kind: 'task', id: task.id, title: task.title,
       description: boundedText(message?.text ?? task.messages.at(-1)?.text, MAX_TITLE),
+      // The task's product, for its mark in the results (null: saved before tasks had one).
+      mode: storedTaskMode(task),
     });
     if (result.length === 100) return result;
   }
@@ -1569,4 +1763,51 @@ export function searchItems(query, tasks, { experts = [], skills = [], actions =
     }
   }
   return result;
+}
+
+// ---- A reply that reached its round or time limit (lib/tool-loop.cjs `limit`) ---------------
+/** A reply's limit as kept with its message: { reason: 'rounds', rounds } | { reason: 'time', hours } | { reason: 'context' }, or null. */
+export function normalizeLimit(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (value.reason === 'rounds' && Number.isSafeInteger(value.rounds) && value.rounds > 0 && value.rounds <= 100_000) {
+    return { reason: 'rounds', rounds: value.rounds };
+  }
+  if (value.reason === 'context') return { reason: 'context' };
+  if (value.reason === 'time' && typeof value.hours === 'number' && Number.isFinite(value.hours) && value.hours > 0 && value.hours <= 24) {
+    return { reason: 'time', hours: Math.round(value.hours * 100) / 100 };
+  }
+  return null;
+}
+
+/** "This reply stopped at its limit of 400 tool rounds." / "…at its time limit (8 hours)." */
+export function limitText(limit) {
+  const value = normalizeLimit(limit);
+  if (!value) return '';
+  if (value.reason === 'rounds') return `This reply stopped at its limit of ${value.rounds.toLocaleString('en-US')} tool rounds.`;
+  if (value.reason === 'context') return 'This reply stopped because its recent work no longer fits the model\'s context, even after summarizing.';
+  const hours = value.hours >= 1 ? `${value.hours} hour${value.hours === 1 ? '' : 's'}` : `${Math.max(1, Math.round(value.hours * 60))} minutes`;
+  return `This reply stopped at its time limit (${hours}).`;
+}
+
+/** The note under a reply that left pictures out to stay within the limits ('' when none; the same words as lib/background.cjs). */
+export function picturesNotice(count) {
+  if (!Number.isSafeInteger(count) || count < 1) return '';
+  return `${count === 1 ? '1 picture' : `${count} pictures`} from this conversation ${count === 1 ? 'was' : 'were'} not sent again in this reply, to keep the request within the model's limits.`;
+}
+
+/**
+ * The words the user really typed in a task's messages, for main's signed-in page rule (only an
+ * address in them opens a page where the user is signed in without asking, lib/tool-loop.cjs).
+ * A message keeps what the user typed in `typed` when the sent text is not theirs: a custom slash
+ * command or skill keeps its "/name arguments" line (its prompt comes from a file), and a message
+ * the app writes ("Run this plan", Continue, /init, a skill run on a file) keeps ''. A message
+ * without `typed` is the user's own text, unless it names a command (then only '' is known).
+ */
+export function typedWords(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  return list
+    .filter((message) => message && typeof message === 'object' && message.role === 'user' && typeof message.text === 'string')
+    .map((message) => (typeof message.typed === 'string' ? message.typed : typeof message.command === 'string' && message.command ? '' : message.text))
+    .filter(Boolean)
+    .slice(-200);
 }

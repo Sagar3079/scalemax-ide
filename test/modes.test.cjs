@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { MODES, MODE_IDS, DEFAULT_MODE, normalizeMode, modeConfig, modeFamilies, modeInstructions, modeMaxRounds } = require('../lib/modes.cjs');
+const { MODES, MODE_IDS, MODE_ALIASES, DEFAULT_MODE, normalizeMode, modeConfig, modeFamilies, modeInstructions, modeMaxRounds } = require('../lib/modes.cjs');
 const { createWorkspace } = require('../lib/workspace.cjs');
 const { createWorkspaceTools, combineToolSources } = require('../lib/workspace-tools.cjs');
 const { createWebTools } = require('../lib/web-tools.cjs');
@@ -22,7 +22,7 @@ test('there are two modes and Working is the default', () => {
     assert.equal(mode.id, id);
     assert.ok(mode.label && mode.summary, id);
     assert.ok(mode.families.includes('workspace'), id);
-    assert.ok(mode.maxRounds >= 8 && mode.maxRounds <= 64, id);
+    assert.ok(mode.maxRounds >= 8 && mode.maxRounds <= 2000, id);
     assert.ok(mode.instructions.length > 400, id);
   }
 });
@@ -33,23 +33,40 @@ test('anything unexpected is Working', () => {
   assert.equal(modeConfig('nope').id, 'working');
 });
 
+test('the modes are the products ScaleMax Cowork and ScaleMax Code, and their names work as aliases', () => {
+  assert.equal(MODES.working.label, 'ScaleMax Cowork');
+  assert.equal(MODES.working.shortLabel, 'Cowork');
+  assert.equal(MODES.coding.label, 'ScaleMax Code');
+  assert.equal(MODES.coding.shortLabel, 'Code');
+  assert.deepEqual({ ...MODE_ALIASES }, { cowork: 'working', code: 'coding' });
+  assert.equal(normalizeMode('cowork'), 'working');
+  assert.equal(normalizeMode('code'), 'coding');
+  assert.equal(modeConfig('code').id, 'coding');
+  assert.deepEqual(modeFamilies('code'), modeFamilies('coding'));
+  // Only the exact words: anything else is still Cowork, and the ids never change.
+  for (const value of ['Code', 'CODE', 'coder', 'scalemax code']) assert.equal(normalizeMode(value), 'working');
+  assert.deepEqual(MODE_IDS, ['working', 'coding']);
+});
+
 test('Working works the computer, Coding stays in the project', () => {
-  assert.deepEqual(modeFamilies('working'), ['workspace', 'web', 'computer', 'specs', 'todos', 'agents']);
+  assert.deepEqual(modeFamilies('working'), ['workspace', 'web', 'computer', 'specs', 'todos', 'agents', 'skills', 'google', 'browser', 'documents']);
   // Coding stays in the project, but writing a feature down before building it, keeping a to-do
   // list while doing it, and handing pieces to subagents belong to both.
-  assert.deepEqual(modeFamilies('coding'), ['workspace', 'web', 'specs', 'todos', 'agents']);
+  assert.deepEqual(modeFamilies('coding'), ['workspace', 'web', 'specs', 'todos', 'agents', 'skills', 'browser', 'documents']);
+  // Documents in both; each mode loads the matching skill before writing one.
+  for (const mode of ['working', 'coding']) assert.match(modeInstructions(mode), /document_\*[\s\S]*load the matching skill \(docx, xlsx, pptx or pdf\)|load the matching skill \(docx, xlsx, pptx or pdf\)[\s\S]*document_\*/);
   assert.match(modeInstructions('working'), /todo_write/);
   assert.match(modeInstructions('coding'), /todo_write/);
   for (const mode of ['working', 'coding']) assert.match(modeInstructions(mode), /agent_task[\s\S]*"explore"[\s\S]*"general"/);
-  // Coding gets more rounds: explore, change, run the tests, fix, run again.
-  assert.ok(modeMaxRounds('coding') > modeMaxRounds('working'));
+  // Both modes have a budget for long work: 400 rounds (the wall clock ends a reply too).
+  assert.deepEqual([modeMaxRounds('working'), modeMaxRounds('coding')], [400, 400]);
   const working = modeInstructions('working');
   const coding = modeInstructions('coding');
-  assert.match(working, /^Mode: Working\./);
+  assert.match(working, /^You are ScaleMax Cowork,/);
   assert.match(working, /plan/i);
   assert.match(working, /web_search/);
   assert.match(working, /clipboard/);
-  assert.match(coding, /^Mode: Coding\./);
+  assert.match(coding, /^You are ScaleMax Code,/);
   assert.match(coding, /workspace_edit/);
   assert.match(coding, /tests/);
   assert.match(coding, /Do not commit or push unless the user asks/);
@@ -130,7 +147,7 @@ test('a tool call reaches the source it belongs to, even for another mode', asyn
   assert.match((await source.callTool({ id: 'Computer', name: 'write_clipboard', arguments: { text: 'new value' } })).text, /Put 9 characters on the clipboard/);
   assert.equal(clipboardText.value, 'new value');
   assert.match((await source.callTool({ id: 'Computer', name: 'open', arguments: { path: 'README.md' } })).text, /Opened README\.md/);
-  assert.match((await source.callTool({ id: 'Computer', name: 'reveal', arguments: { path: 'README.md' } })).text, /Finder|File Explorer/);
+  assert.match((await source.callTool({ id: 'Computer', name: 'reveal', arguments: { path: 'README.md' } })).text, /Finder|File Explorer|Files/);
   assert.deepEqual(opened.map(([kind]) => kind), ['open', 'reveal']);
   assert.ok(opened.every(([, value]) => value.startsWith(root)), 'only project paths are handed to the system');
   assert.match((await source.callTool({ id: 'Computer', name: 'open', arguments: { url: 'https://example.com' } })).text, /browser/);
@@ -161,9 +178,9 @@ test('the request carries the mode agreement, the folder and the project context
     });
     const prompt = prepared.input.systemPrompt;
     assert.ok(prompt.startsWith('Be brief.\n\n'), mode);
-    assert.match(prompt, mode === 'coding' ? /Mode: Coding\./ : /Mode: Working\./);
+    assert.match(prompt, mode === 'coding' ? /You are ScaleMax Code,/ : /You are ScaleMax Cowork,/);
     // The agreement comes before the folder facts, which come before the project context.
-    assert.ok(prompt.indexOf('Mode:') < prompt.indexOf(path.basename(root)), mode);
+    assert.ok(prompt.indexOf('You are ScaleMax') < prompt.indexOf(path.basename(root)), mode);
     assert.ok(prompt.indexOf(path.basename(root)) < prompt.indexOf('## Project notes'), mode);
   }
   assert.equal(typeof notes.context, 'function');
@@ -198,6 +215,16 @@ test('the tool loop asks the source for the mode and honours its round limit', a
   assert.equal(rounds, 4);
   // A silly limit cannot exceed the hard cap.
   rounds = 0;
-  await createToolLoop({ provider, mcp: wrapped, maxRounds: 8 }).send({ requestId: 'r-big', messages: [{ role: 'user', content: 'hi' }] }, { permission: 'bypass', maxRounds: 5000 });
-  assert.equal(rounds, 65);
+  const quick = { chatTools: wrapped.chatTools, callTool: async () => ({ isError: false, text: 'ok' }) };
+  await createToolLoop({ provider, mcp: quick, maxRounds: 8 }).send({ requestId: 'r-big', messages: [{ role: 'user', content: 'hi' }] }, { permission: 'bypass', maxRounds: 5000 });
+  assert.equal(rounds, 2001, 'the hard limit of 2,000 rounds plus the final answer');
+});
+
+// Final review F3 I3: the product menu's "can use" line is made from the window's family lists;
+// they must be the ones main gives the model, or the line drifts again.
+test('the window\'s family lists are main\'s, and every family has a name in the menu', async () => {
+  const { MODE_FAMILIES, FAMILY_NAMES } = await import('../src/domain.mjs');
+  const { FAMILIES } = require('../lib/modes.cjs');
+  for (const id of MODE_IDS) assert.deepEqual([...MODE_FAMILIES[id]], modeFamilies(id), id);
+  assert.deepEqual(Object.keys(FAMILY_NAMES).sort(), [...FAMILIES].sort());
 });

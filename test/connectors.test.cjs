@@ -599,6 +599,7 @@ test('getOAuthConfig() describes the provider setup and what is stored', () => {
     registerUrl: github.registerUrl,
     docsUrl: github.docsUrl,
     scopes: 'read:user',
+    hosted: false,
   });
   const jira = connectors.getOAuthConfig({ id: 'jira' });
   assert.equal(jira.redirectUri, 'http://localhost:53682/callback');

@@ -86,7 +86,7 @@ export function shortcutList({ mac = true } = {}) {
     { label: 'Focus the message box', keys: [k('L'), '/'], note: '/ works while you are not typing in a field' },
     { label: 'Recent sessions', keys: [k('O', { shift: true })] },
     { label: 'Preferences', keys: [k(',')] },
-    { label: 'Chat, Workspace, Assistant, Experts, Automation, Preferences', keys: [`${k('1')}–${k('6')}`] },
+    { label: 'Chat, Workspace, Assistant, Experts, Scheduled tasks, Preferences', keys: [`${k('1')}–${k('6')}`] },
     { label: 'Send the message', keys: [mac ? '↩' : 'Enter'], note: `${mac ? '⇧↩' : 'Shift+Enter'} starts a new line` },
     { label: 'Save the file (Workspace)', keys: [k('S')] },
   ];

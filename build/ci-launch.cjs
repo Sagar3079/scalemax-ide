@@ -3,6 +3,10 @@
 // window loads the page, then closes it. Exits non-zero when it does not.
 //
 //   node build/ci-launch.cjs <path to the app's executable>
+//   node build/ci-launch.cjs --packaged <path>   the packaged app's own check instead
+//     (lib/packaged-check.cjs: the documents helper process and worker, the vendored bundle,
+//     the built-in skills and the browser's blank page, from inside app.asar); prints each
+//     result and exits non-zero when one failed or the app did not answer.
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -60,8 +64,30 @@ async function main(executable) {
   console.log('[ci-launch] the app started and loaded its page');
 }
 
-if (require.main === module) {
-  main(process.argv[2]).then(() => process.exit(0), (error) => { console.error(`[ci-launch] ${error.message}`); process.exit(1); });
+const PACKAGED_WAIT_MS = 180_000;
+
+/** The packaged app's own check: runs it, waits for it to quit, and reads what it wrote. */
+async function packaged(executable) {
+  if (!executable || !fs.existsSync(executable)) throw new Error(`No app at ${executable}`);
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'scalemax-packaged-'));
+  const out = path.join(profile, 'packaged-check.json');
+  const child = spawn(executable, [], {
+    env: { ...process.env, SCALEMAX_USER_DATA: path.join(profile, 'data'), SCALEMAX_PACKAGED_CHECK: out }, stdio: 'inherit',
+  });
+  const code = await new Promise((resolve) => {
+    const timer = setTimeout(() => { child.kill(); resolve('timeout'); }, PACKAGED_WAIT_MS);
+    child.on('exit', (value) => { clearTimeout(timer); resolve(value); });
+  });
+  if (!fs.existsSync(out)) throw new Error(`The app wrote no results (exit ${code}). Is this a packaged build?`);
+  const result = JSON.parse(fs.readFileSync(out, 'utf8'));
+  for (const [name, check] of Object.entries(result.checks || {})) console.log(`[ci-launch] ${check.ok ? 'PASS' : 'FAIL'} ${name}: ${check.detail}`);
+  if (!result.ok || code !== 0) throw new Error(`The packaged app's own check failed (exit ${code}).`);
+  console.log('[ci-launch] the packaged app\'s own paths work');
 }
 
-module.exports = { PORT, evaluate, pageState, launch: main };
+if (require.main === module) {
+  const run = process.argv[2] === '--packaged' ? packaged(process.argv[3]) : main(process.argv[2]);
+  run.then(() => process.exit(0), (error) => { console.error(`[ci-launch] ${error.message}`); process.exit(1); });
+}
+
+module.exports = { PORT, evaluate, pageState, launch: main, packaged };

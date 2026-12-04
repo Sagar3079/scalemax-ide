@@ -1,9 +1,23 @@
-# Tests and builds ScaleMax IDE on macOS and Windows.
+# Tests and builds ScaleMax IDE on macOS, Windows and Linux.
 # - Every push to main, pull request and manual run: unit tests and the end-to-end smoke check on
-#   both systems, then the macOS .dmg/.zip and the Windows installer .exe, kept as run artifacts.
-#   The Windows installer is installed silently and the installed app is started once.
+#   all three systems, then the macOS .dmg/.zip, the Windows installer .exe and the Linux AppImage
+#   and .deb (x64 and arm64), kept as run artifacts. The Windows installer is installed silently
+#   and the installed app is started once; so is the packaged Linux app (x64).
+# - Linux runs with bubblewrap installed, so the sandbox's live tests run there. Ubuntu 24.04's
+#   AppArmor blocks the unprivileged user namespaces bubblewrap and Electron's own sandbox need:
+#   the Linux jobs allow them first. Electron gets a display from xvfb-run.
+# - Signing (docs/signing.md): the macOS build gets the Developer ID and notarization secrets and
+#   the Windows build its signing secrets, never on pull requests; the Linux build gets none.
 # - A tag v*: the same, then the files are attached to that version's GitHub release (a draft
-#   pre-release is made when there is none yet, to be written up and published by hand).
+#   pre-release is made when there is none yet, to be written up and published by hand). The
+#   tag must be "v" plus package.json's version, or the build and the release stop at once
+#   (build/release-version.cjs); the draft's notes start with the macOS the build needs, a line
+#   lib/updates.cjs reads (keep it when writing the notes).
+# - The packaged app (not only the source tree) is checked on all three systems: the documents
+#   helper process and worker load their script from inside app.asar, the vendored bundle loads,
+#   the built-in skills are listed and the browser's blank page loads (build/ci-launch.cjs
+#   --packaged, lib/packaged-check.cjs). On Linux the .deb is installed with AppArmor's
+#   user-namespace restriction back on, and the installed app is started.
 name: CI
 
 on:
@@ -26,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -35,13 +49,29 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Linux sandbox and display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap xvfb
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          bwrap --version
+          bwrap --die-with-parent --unshare-pid --unshare-ipc --unshare-net --ro-bind / / --dev /dev --proc /proc true
       - run: npm ci
+      - name: Download the Electron runtime
+        # Electron 42+ has no postinstall download; the smoke check needs the runtime.
+        run: npm run repair:electron
       - name: Unit tests
         run: node --test --test-reporter=spec "test/*.test.cjs" "test/*.test.mjs"
       - name: Smoke check (the real app)
         # Runs after failing unit tests too, so both results show.
-        if: success() || failure()
+        if: (success() || failure()) && runner.os != 'Linux'
         run: node build/ci-smoke.cjs
+      - name: Smoke check (the real app, Linux)
+        if: (success() || failure()) && runner.os == 'Linux'
+        run: xvfb-run -a node build/ci-smoke.cjs
 
   build:
     name: Build (${{ matrix.os }})
@@ -53,6 +83,8 @@ jobs:
             target: --mac
           - os: windows-latest
             target: --win
+          - os: ubuntu-latest
+            target: --linux
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -63,9 +95,38 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: The tag names this version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node build/release-version.cjs "$GITHUB_REF_NAME"
+      - name: Linux display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - run: npm ci
       - name: Build
         run: node build/build.cjs ${{ matrix.target }}
+        # Signing (docs/signing.md). Secrets reach this step only, only on the system that uses
+        # them and never on pull requests; empty ones mean today's ad-hoc / unsigned build.
+        # GitHub masks the values in the log, and build/build.cjs prints variable names only.
+        env:
+          CSC_LINK: ${{ matrix.target == '--mac' && github.event_name != 'pull_request' && secrets.MAC_CERTIFICATE_P12 || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.target == '--mac' && github.event_name != 'pull_request' && secrets.MAC_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_KEY: ${{ matrix.target == '--mac' && github.event_name != 'pull_request' && secrets.APPLE_API_KEY_P8 || '' }}
+          APPLE_API_KEY_ID: ${{ matrix.target == '--mac' && github.event_name != 'pull_request' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ matrix.target == '--mac' && github.event_name != 'pull_request' && secrets.APPLE_API_ISSUER || '' }}
+          AZURE_TENANT_ID: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.AZURE_CLIENT_SECRET || '' }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.AZURE_TRUSTED_SIGNING_ENDPOINT || '' }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.AZURE_TRUSTED_SIGNING_ACCOUNT || '' }}
+          AZURE_TRUSTED_SIGNING_PROFILE: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.AZURE_TRUSTED_SIGNING_PROFILE || '' }}
+          AZURE_TRUSTED_SIGNING_PUBLISHER: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.AZURE_TRUSTED_SIGNING_PUBLISHER || '' }}
+          WIN_CSC_LINK: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.WIN_CERTIFICATE_PFX || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ matrix.target == '--win' && github.event_name != 'pull_request' && secrets.WIN_CERTIFICATE_PASSWORD || '' }}
       - name: Install and start the Windows app
         if: runner.os == 'Windows'
         shell: pwsh
@@ -93,9 +154,41 @@ jobs:
           if (-not $app) { throw 'The installer did not install ScaleMax IDE.exe' }
           Write-Host "Installed: $($app.FullName)"
           node build/ci-launch.cjs $app.FullName
+          node build/ci-launch.cjs --packaged $app.FullName
       - name: Start the macOS app
         if: runner.os == 'macOS'
-        run: node build/ci-launch.cjs "dist/mac-arm64/ScaleMax IDE.app/Contents/MacOS/ScaleMax IDE"
+        run: |
+          node build/ci-launch.cjs "dist/mac-arm64/ScaleMax IDE.app/Contents/MacOS/ScaleMax IDE"
+          node build/ci-launch.cjs --packaged "dist/mac-arm64/ScaleMax IDE.app/Contents/MacOS/ScaleMax IDE"
+          # The minimum macOS the build records (package.json build.mac.minimumSystemVersion).
+          /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "dist/mac-arm64/ScaleMax IDE.app/Contents/Info.plist"
+      - name: Check and start the Linux app
+        if: runner.os == 'Linux'
+        run: |
+          ls -l dist
+          # The names lib/updates.cjs looks for (x64 is x86_64 in an AppImage's name).
+          version=$(node -p "require('./package.json').version")
+          for file in "ScaleMax-IDE-$version-x86_64.AppImage" "ScaleMax-IDE-$version-arm64.AppImage" "ScaleMax-IDE-$version-amd64.deb" "ScaleMax-IDE-$version-arm64.deb"; do
+            test -f "dist/$file" || { echo "::error::dist/$file is missing"; exit 1; }
+          done
+          dpkg-deb --field "dist/ScaleMax-IDE-$version-amd64.deb" Package Version Depends
+          # The post-install script got its names filled in (build/linux/after-install.sh).
+          dpkg-deb --ctrl-tarfile "dist/ScaleMax-IDE-$version-amd64.deb" | tar -xO ./postinst | grep -F "APP_DIR='/opt/ScaleMax IDE'"
+          xvfb-run -a node build/ci-launch.cjs dist/linux-unpacked/scalemax-ide
+          xvfb-run -a node build/ci-launch.cjs --packaged dist/linux-unpacked/scalemax-ide
+      - name: Install the .deb with AppArmor's restriction on, and start it
+        if: runner.os == 'Linux'
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          fi
+          sudo apt-get install -y "./dist/ScaleMax-IDE-$version-amd64.deb"
+          ls -l "/opt/ScaleMax IDE/chrome-sandbox" /usr/bin/scalemax-ide
+          if [ -e /etc/apparmor.d/scalemax-ide ]; then cat /etc/apparmor.d/scalemax-ide; else echo 'no AppArmor profile installed'; fi
+          xvfb-run -a node build/ci-launch.cjs /usr/bin/scalemax-ide
+          sudo apt-get remove -y scalemax-ide
+          test ! -e /etc/apparmor.d/scalemax-ide || { echo '::error::the AppArmor profile was left behind'; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: scalemax-ide-${{ runner.os }}
@@ -103,6 +196,8 @@ jobs:
             dist/*.dmg
             dist/*.zip
             dist/*.exe
+            dist/*.AppImage
+            dist/*.deb
           if-no-files-found: error
           retention-days: 14
 
@@ -114,6 +209,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The tag names this version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node build/release-version.cjs "$GITHUB_REF_NAME"
       - uses: actions/download-artifact@v4
         with:
           path: files
@@ -125,7 +227,11 @@ jobs:
         run: |
           ls -l files
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            # The requirement lines first: lib/updates.cjs reads "Requires macOS … or later."
+            notes="$(node build/release-version.cjs --notes)"
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --prerelease \
-              --title "ScaleMax IDE ${TAG#v}" --notes "Release notes to come."
+              --title "ScaleMax IDE ${TAG#v}" --notes "$notes
+
+          Release notes to come."
           fi
           gh release upload "$TAG" files/* --repo "$GITHUB_REPOSITORY" --clobber

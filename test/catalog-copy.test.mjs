@@ -27,10 +27,10 @@ test('the Experts page uses one name for skills and a plain two-sentence intro',
   assert.ok(intro, 'the intro is above the experts');
   assert.equal(intro.split(/(?<=\.)\s+/).length, 2, intro);
   assert.doesNotMatch(intro, /validation endpoint|app registration|OAuth/);
-  assert.match(html, /<h2 id="skills-title">30 skills<\/h2>/);
+  assert.match(html, /<h2 id="skills-title">Skill templates<\/h2>/);
   assert.doesNotMatch(html, /Prompt library|prompt templates|30 templates/);
   const app = fs.readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
-  assert.match(app, /\$\{skills\.length\} skills/);
+  assert.match(app, /Skill templates · \$\{skills\.length\}/);
   const catalog = fs.readFileSync(new URL('../src/catalog-ui.js', import.meta.url), 'utf8');
   assert.doesNotMatch(catalog, /Prompt template/);
 });

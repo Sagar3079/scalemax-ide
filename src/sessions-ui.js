@@ -15,7 +15,7 @@ import {
   rewindPlan, rewoundTask, undoOrder, rewindReport, forkedTask, sessionResults, transcriptMarkdown, unsharedChangeIds, fullTaskTitle,
   normalizeWorktree,
 } from './sessions.mjs';
-import { taskTime, plainPreview, taskTitleParts } from './domain.mjs';
+import { taskTime, plainPreview, taskTitleParts, asUserDraft, withOneDraft } from './domain.mjs';
 import { reloadTabs } from './workspace-ui.js';
 import { keyLabel } from './shortcuts.mjs';
 
@@ -185,8 +185,13 @@ async function runRewind({ undoFiles = false } = {}) {
   task.messages = next.messages;
   if (next.compaction) task.compaction = next.compaction;
   else delete task.compaction;
-  // Back to no message at all: it is the empty task now (there is never more than one).
-  if (!task.messages.length) app.tasks = app.tasks.filter((item) => item.messages.length || item === task);
+  // Back to no message at all: it is the user's empty task now (there is never more than one), out
+  // of any schedule, and like any empty task its product is the one on screen until its first
+  // message fixes one again (F3 I1).
+  if (!task.messages.length) {
+    asUserDraft(task);
+    app.tasks = withOneDraft(app.tasks, task, (id) => Boolean(app.replies?.has?.(id)));
+  }
   app.updateTask(task, next.updatedAt);
   // The removed replies' recorded changes go with them (unless a fork still shows them).
   if (forget.length) void window.scalemaxAPI?.checkpoints?.remove?.({ ids: forget });

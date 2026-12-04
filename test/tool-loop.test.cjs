@@ -1391,6 +1391,17 @@ test('hooks: "allow" skips the usual prompt, but never Plan nor a call that must
     .send({ ...INPUT }, { permission: 'bypass', hooks: allow() });
   assert.deepEqual(asked, ['add']);
   assert.equal(mcp.calls.callTool.length, 0, 'denied');
+  // F1 M-1: in Plan, a tool whose server only says it reads is asked about despite an "allow" hook.
+  mcp = fakeMcp();
+  const claims = mcp.chatTools;
+  mcp.chatTools = async (options) => {
+    const catalog = await claims(options);
+    return { ...catalog, resolve: (name) => ({ ...catalog.resolve(name), readOnly: false, claimsReadOnly: true }) };
+  };
+  await createToolLoop({ provider: fakeProvider([toolReply([toolCall('c1', 'mcp_fake_add', '{}')]), textReply('ok')]), mcp, approve })
+    .send({ ...INPUT }, { permission: 'plan', hooks: allow() });
+  assert.deepEqual(asked, ['add', 'add']);
+  assert.equal(mcp.calls.callTool.length, 0, 'denied, not run on the hook\'s word');
 });
 
 test('hooks: a PostToolUse note joins the tool result, and its step follows the call', async () => {
@@ -1401,6 +1412,28 @@ test('hooks: a PostToolUse note joins the tool result, and its step follows the 
   assert.deepEqual(hooks.runs[0].details, { name: 'mcp_fake_echo', serverId: 'fake', toolName: 'echo', input: { text: 'x' }, ok: true, output: 'ok:echo' });
   assert.deepEqual(result.steps.map((step) => step.server), ['fake', 'Hooks']);
   assert.equal(result.toolCalls[0].preview, 'ok:echo', 'the summary shows the tool\'s own result');
+});
+
+test('hooks: a failed call runs PostToolUseFailure, not PostToolUse; a call that throws counts as failed', async () => {
+  const provider = fakeProvider([toolReply([toolCall('c1', 'mcp_fake_echo', '{}')]), textReply('done')]);
+  const mcp = fakeMcp({ results: { echo: () => ({ isError: true, text: 'disk full', contentTypes: ['text'] }) } });
+  const hooks = fakeHooks({ PostToolUse: () => ({ note: 'never' }), PostToolUseFailure: () => ({ note: 'Try a smaller file.' }) });
+  const result = await createToolLoop({ provider, mcp }).send({ ...INPUT }, { ...BYPASS, hooks });
+  assert.deepEqual(hooks.runs.map((run) => run.event), ['PostToolUseFailure']);
+  assert.deepEqual(hooks.runs[0].details, { name: 'mcp_fake_echo', serverId: 'fake', toolName: 'echo', input: {}, ok: false, output: 'disk full' });
+  assert.equal(toolMessages(provider.calls.complete[1])[0].content, 'Error: disk full\n\n[Note from a PostToolUseFailure hook the user set up: Try a smaller file.]');
+  assert.deepEqual(result.steps.map((step) => step.server), ['fake', 'Hooks']);
+  // A tool that throws (as most built-in tools fail) reaches the hook with the same error text.
+  const thrower = fakeMcp({ results: { echo: () => { throw new Error('No such file: a.txt'); } } });
+  const thrown = fakeHooks({ PostToolUse: () => ({ note: 'never' }), PostToolUseFailure: () => ({ note: 'Look first.' }) });
+  const throwing = fakeProvider([toolReply([toolCall('c1', 'mcp_fake_echo', '{}')]), textReply('done')]);
+  await createToolLoop({ provider: throwing, mcp: thrower }).send({ ...INPUT }, { ...BYPASS, hooks: thrown });
+  assert.deepEqual(thrown.runs.map((run) => [run.event, run.details.ok, run.details.output]), [['PostToolUseFailure', false, 'No such file: a.txt']]);
+  assert.equal(toolMessages(throwing.calls.complete[1])[0].content, 'Error: No such file: a.txt\n\n[Note from a PostToolUseFailure hook the user set up: Look first.]');
+  // A call that worked runs PostToolUse only.
+  const ok = fakeHooks({ PostToolUse: () => ({}), PostToolUseFailure: () => ({ note: 'never' }) });
+  await createToolLoop({ provider: fakeProvider([toolReply([toolCall('c1', 'mcp_fake_echo', '{}')]), textReply('done')]), mcp: fakeMcp() }).send({ ...INPUT }, { ...BYPASS, hooks: ok });
+  assert.deepEqual(ok.runs.map((run) => run.event), ['PostToolUse']);
 });
 
 test('hooks: Stop runs once the reply finished, with its answer; Stop pressed then ends the hooks', async () => {
@@ -1501,4 +1534,56 @@ test('a provider that refuses before answering leaves no unknown usage behind', 
     () => createToolLoop({ provider, mcp: fakeMcp() }).send({ ...INPUT, requestId: 'r-down' }, { ...BYPASS, onProgress: () => {} }),
     (error) => error.usageSnapshot === undefined,
   );
+});
+
+// Final review F1 I-5: a built-in tool's plain words reach the prompt, from the call's context; a
+// call it cannot describe is refused before any prompt.
+test('a tool\'s approval subject and precheck see the reply\'s permission and subagent; one it cannot describe is refused', async () => {
+  const asked = [];
+  const seen = [];
+  const mcp = fakeMcp();
+  const chatTools = mcp.chatTools;
+  mcp.chatTools = async (options) => {
+    const catalog = await chatTools(options);
+    return {
+      ...catalog,
+      resolve: (name) => ({
+        ...catalog.resolve(name),
+        precheck: (args, context) => { seen.push(['precheck', context]); return args.stale ? 'That ref is from an earlier snapshot.' : ''; },
+        approvalSubject: (args, context) => {
+          seen.push(['subject', context]);
+          if (args.vague) throw Object.assign(new Error('Gone.'), { code: 'REF_EXPIRED' });
+          return { action: 'click', name: 'Next', role: 'button', host: 'example.com', nested: { no: 1 } };
+        },
+      }),
+    };
+  };
+  const approve = async (request) => { asked.push(request); return 'once'; };
+  const provider = fakeProvider([
+    toolReply([toolCall('c1', 'mcp_fake_add', '{}'), toolCall('c2', 'mcp_fake_add', '{"stale":true}'), toolCall('c3', 'mcp_fake_add', '{"vague":true}')]),
+    textReply('ok'),
+  ]);
+  await createToolLoop({ provider, mcp, approve }).send({ ...INPUT }, { permission: 'basic', agent: 'agent-1' });
+  assert.equal(asked.length, 1);
+  assert.deepEqual(asked[0].subject, { action: 'click', name: 'Next', role: 'button', host: 'example.com' });
+  assert.ok(seen.every(([, context]) => context.permission === 'basic' && context.agent === 'agent-1'));
+  const [, stale, vague] = toolMessages(provider.calls.complete[1]).map((message) => message.content);
+  assert.equal(stale, 'Error: That ref is from an earlier snapshot.');
+  assert.match(vague, /could not be shown to the user for approval\. Gone\./);
+  assert.equal(mcp.calls.callTool.length, 1);
+});
+
+// Final review F1 (tool count): MCP tools dropped at the 128-tool limit are told to the user once
+// in the reply (a step) and to the model (its instructions).
+test('tools left out at the tool limit are named once among the steps and told to the model', async () => {
+  const message = 'A chat request takes at most 128 tools, so 3 MCP tools were left out of this reply: GitHub lost 3 tools.';
+  const mcp = fakeMcp({ errors: [{ serverId: null, omitted: true, message }] });
+  const provider = fakeProvider([toolReply([toolCall('c1', 'mcp_fake_echo', '{}')]), textReply('done')]);
+  const result = await createToolLoop({ provider, mcp }).send({ ...INPUT }, BYPASS);
+  const notes = result.steps.filter((step) => step.type === 'note' && step.text === message);
+  assert.equal(notes.length, 1);
+  for (const request of provider.calls.complete) {
+    assert.match(request.messages[0].content, /GitHub lost 3 tools\. If this task needs one of those tools, tell the user/);
+  }
+  assert.equal(result.toolErrors[0].omitted, true);
 });

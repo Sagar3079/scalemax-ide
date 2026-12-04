@@ -18,6 +18,8 @@
   <link rel="stylesheet" href="gitflow.css" />
   <link rel="stylesheet" href="slash.css" />
   <link rel="stylesheet" href="mascot.css" />
+  <link rel="stylesheet" href="browser.css" />
+  <link rel="stylesheet" href="long-tasks.css" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -32,6 +34,12 @@
         <span>Search workspace</span>
       </button>
       <span id="app-status" class="status-label" role="status" aria-live="polite" aria-atomic="true">Provider not configured</span>
+      <!-- The ScaleMax Browser, where the assistant opens web pages (src/browser-ui.js); shown once main answers. -->
+      <button id="browser-btn" class="titlebar-browser" type="button" aria-label="Show the ScaleMax Browser" title="Show the ScaleMax Browser, where the assistant opens web pages" hidden>
+        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M3 12h18" /><path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.3-6.4 3.8-9Z" /></svg>
+        <span>Browser</span>
+        <span id="browser-btn-count" class="titlebar-browser-count" aria-hidden="true" hidden></span>
+      </button>
     </header>
 
     <div id="app-body">
@@ -70,7 +78,7 @@
             </button>
             <button class="sidebar-item sm-sidebar-nav__item" data-view="automation" type="button" aria-controls="view-automation">
               <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
-              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Automation</span></span>
+              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Scheduled tasks</span></span>
             </button>
             <button class="sidebar-item sm-sidebar-nav__item" data-view="more" type="button" aria-controls="view-more">
               <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="19" cy="12" r="1.5" /></svg></span>
@@ -169,14 +177,18 @@
               </section>
             </header>
 
-            <!-- The mode decides which tools the assistant is offered (lib/modes.cjs). The pills
-                 show on an empty task; the mode chip in the toolbar below takes over while chatting.
-                 Titles, labels and the note are written by src/composer-ui.js renderMode. -->
-            <div id="mode-switch" class="sm-scene-tabs" role="group" aria-label="Task mode">
-              <button class="mode-btn sm-scene-tabs__pill sm-scene-tabs__pill--active" data-mode="working" type="button" aria-pressed="true" aria-describedby="mode-note">Working</button>
-              <button class="mode-btn sm-scene-tabs__pill" data-mode="coding" type="button" aria-pressed="false" aria-describedby="mode-note">Coding</button>
+            <!-- The product (ScaleMax Cowork or ScaleMax Code, the modes working and coding) decides
+                 which tools the assistant is offered (lib/modes.cjs). The pills show on an empty
+                 task, which takes the product chosen; the chip in the toolbar below shows it while
+                 chatting, and a task keeps it once it has messages. Titles, labels, the line and
+                 the examples are written by src/composer-ui.js renderMode. -->
+            <div id="mode-switch" class="sm-scene-tabs" role="group" aria-label="Product for this task">
+              <button class="mode-btn sm-scene-tabs__pill sm-scene-tabs__pill--active" data-mode="working" type="button" aria-pressed="true" aria-describedby="mode-note">ScaleMax Cowork</button>
+              <button class="mode-btn sm-scene-tabs__pill" data-mode="coding" type="button" aria-pressed="false" aria-describedby="mode-note">ScaleMax Code</button>
             </div>
-            <p id="mode-note" class="mode-note">Researches on the web, works with your files and hands results back.</p>
+            <p id="mode-note" class="mode-note">Cowork does everyday work with you: research, documents, files and errands on this computer.</p>
+            <!-- Cowork's empty task: put a prompt on a schedule (src/long-tasks-ui.js; hidden in Code mode and once the task has messages, long-tasks.css). -->
+            <div class="home-schedule"><button id="home-schedule-task" class="button secondary compact" type="button">Schedule a task</button></div>
 
             <div class="sm-home-composer">
               <div id="chat-messages" class="chat-transcript" role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions text" tabindex="0"></div>
@@ -193,6 +205,8 @@
                   <span id="connect-model-notice-text" class="task-folder-notice-text">Connect a model to start</span>
                   <button id="connect-model-notice-action" class="button secondary compact task-folder-notice-action" type="button" aria-describedby="connect-model-notice-text">Open Assistant</button>
                 </div>
+                <!-- Linux: what a sandboxed command may have made that runs code outside the sandbox (src/sandbox-guard-ui.js). -->
+                <section id="guard-notice" class="guard-notice" role="alert" aria-label="Sandbox check" hidden></section>
                 <!-- Background commands the model left running (src/jobs-ui.js renderJobsBar). -->
                 <div id="jobs-bar" class="jobs-bar" role="status" hidden>
                   <span class="jobs-bar-dot" aria-hidden="true"></span>
@@ -247,11 +261,11 @@
                     <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M6 3v12" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></svg>
                     <span id="worktree-chip-label">Separate worktree</span>
                   </button>
-                  <!-- The active mode, still visible once the pills above are gone. -->
+                  <!-- The task's product ("Cowork" or "Code"), still visible once the pills above are gone. -->
                   <button id="mode-chip" class="composer-chip mode-chip" type="button" data-mode="working" aria-haspopup="menu" aria-expanded="false" aria-controls="mode-menu">
                     <svg class="mode-chip-icon mode-chip-icon-working" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9Z" /><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" /></svg>
                     <svg class="mode-chip-icon mode-chip-icon-coding" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m9 8-4 4 4 4" /><path d="m15 8 4 4-4 4" /></svg>
-                    <span id="mode-chip-label" class="mode-chip-label">Working</span>
+                    <span id="mode-chip-label" class="mode-chip-label">Cowork</span>
                     <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
                   </button>
                   <span id="context-chips" class="context-chips"></span>
@@ -300,8 +314,9 @@
               </div>
               <!-- Rebuilt from the task's folder and the recent folders each time it opens (src/composer-ui.js). -->
               <div id="folder-menu" class="composer-menu folder-menu" popover role="menu" aria-label="Folder for this task"></div>
-              <!-- Rebuilt each time it opens (src/composer-ui.js renderModeMenu): the two modes and what they can use. -->
-              <div id="mode-menu" class="composer-menu mode-menu" popover role="menu" aria-label="Mode"></div>
+              <!-- Rebuilt each time it opens (src/composer-ui.js renderModeMenu): the two products, or on a
+                   task with messages its product and "New task in" the other one, and what it can use. -->
+              <div id="mode-menu" class="composer-menu mode-menu" popover role="menu" aria-label="Product"></div>
               <div id="model-menu" class="composer-menu model-menu" popover role="dialog" aria-label="Model and reasoning">
                 <div id="model-tabs" class="segmented model-tabs" role="tablist" aria-label="Model type">
                   <button class="segmented-option" type="button" role="tab" aria-selected="true" data-model-tab="chat">Chat</button>
@@ -329,14 +344,11 @@
               </div>
             </div>
 
+            <!-- Three example prompts for the product on screen; each puts its words in the message
+                 box (src/composer-ui.js renderMode). -->
             <div class="starter-section">
-              <span class="small-label">Start with a direction</span>
-              <div id="tag-row" class="tag-row" role="group" aria-label="Task starting points">
-                <button class="tag-chip" data-tag="daily" type="button">Daily development</button>
-                <button class="tag-chip" data-tag="web" type="button">Websites</button>
-                <button class="tag-chip" data-tag="apps" type="button">Agent apps</button>
-                <button class="tag-chip" data-tag="skills" type="button">Skill development</button>
-              </div>
+              <span class="small-label">Try an example</span>
+              <div id="tag-row" class="tag-row" role="group" aria-label="Examples"></div>
             </div>
           </div>
         </section>
@@ -581,7 +593,7 @@
               <div id="experts-grid" class="catalog-grid"></div>
             </section>
             <section class="catalog-section" aria-labelledby="skills-title">
-              <div class="catalog-heading"><div><h2 id="skills-title">30 skills</h2></div><div class="catalog-heading-actions"><span class="small-label">Install one to use it in chat</span><button id="add-skill-btn" class="button secondary compact" type="button" aria-haspopup="dialog" aria-controls="custom-dialog">+ New skill</button></div></div>
+              <div class="catalog-heading"><div><h2 id="skills-title">Skill templates</h2></div><div class="catalog-heading-actions"><span class="small-label">Install one to use it in chat</span><button id="add-skill-btn" class="button secondary compact" type="button" aria-haspopup="dialog" aria-controls="custom-dialog">+ New skill</button></div></div>
               <div id="skills-list" class="catalog-grid"></div>
             </section>
             <section class="catalog-section" aria-labelledby="community-title">
@@ -598,7 +610,7 @@
         <section id="view-automation" class="view" aria-labelledby="automation-title">
           <div class="page">
             <header class="page-header"><div><h1 id="automation-title" class="page-title">Put your prompts on a schedule.</h1><p class="page-sub">Create recurring AI tasks with clear, explicit consent.</p></div></header>
-            <div class="notice warning-notice" id="automation-consent"><strong>Runs in the background.</strong> Schedules fire on time while ScaleMax is running, also with its window closed (Preferences → Automations). They send prompts to your configured provider and may incur charges. A tool call that needs your approval while no window is open is denied, and the run says so. Creating a schedule consents to these recurring requests. Existing schedules from earlier versions remain paused until you explicitly enable them.</div>
+            <div class="notice warning-notice" id="automation-consent"><strong>Runs in the background.</strong> Schedules fire on time while ScaleMax is running, also with its window closed (Preferences → Scheduled tasks). They send prompts to your configured provider and may incur charges. A tool call that needs your approval while no window is open is denied, and the run says so. Creating a schedule consents to these recurring requests. Existing schedules from earlier versions remain paused until you explicitly enable them.</div>
             <p id="scheduler-status" class="status-text" role="status" aria-live="polite" aria-atomic="true">Schedules run while ScaleMax is running, also with this window closed.</p>
             <form id="automation-form" class="settings-card" aria-labelledby="automation-form-title" aria-describedby="automation-consent">
               <div class="card-heading"><div><h2 id="automation-form-title">New schedule</h2></div></div>
@@ -617,7 +629,7 @@
               <!-- Where and how its runs work, whatever is open when it fires (src/app.js fillAutomationFolders; main honours Bypass only with the consent given here). -->
               <div class="form-row automation-run-settings">
                 <div class="form-group"><label for="automation-folder">Folder</label><select id="automation-folder"></select></div>
-                <div class="form-group"><label for="automation-mode">Mode</label><select id="automation-mode"><option value="working">Working</option><option value="coding">Coding</option></select></div>
+                <div class="form-group"><label for="automation-mode">Product</label><select id="automation-mode"><option value="working">ScaleMax Cowork</option><option value="coding">ScaleMax Code</option></select></div>
                 <div class="form-group"><label for="automation-permission">Permission</label><select id="automation-permission" aria-describedby="automation-permission-hint"><option value="plan">Plan (read only)</option><option value="manual">Manual (ask for every tool call)</option><option value="basic">Basic (ask before changes)</option><option value="bypass">Bypass all permissions</option></select></div>
               </div>
               <p id="automation-permission-hint" class="status-text automation-permission-hint"></p>
@@ -663,12 +675,44 @@
                 <button id="auto-compact-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="auto-compact-label" aria-describedby="auto-compact-desc"><span class="switch-thumb"></span></button>
               </div>
             </section>
-            <!-- When automations fire (src/scheduler.js renderBackgroundToggle; main reads the setting before each check). -->
-            <section class="settings-card" aria-labelledby="automations-pref-title">
-              <h2 id="automations-pref-title">Automations</h2>
+            <!-- How long a reply may work, and what happens while it works away from the window (src/long-tasks-ui.js; main reads the settings). -->
+            <section class="settings-card" aria-labelledby="long-tasks-title">
+              <h2 id="long-tasks-title">Long tasks</h2>
               <div class="preference-row">
                 <div class="form-group preference-text">
-                  <label id="automations-background-label" for="automations-background-toggle">Run automations when the window is closed</label>
+                  <label id="long-task-hours-label" for="long-task-hours">Longest a reply may work</label>
+                  <p id="long-task-hours-desc" class="status-text">A reply also stops after 400 tool rounds. At either limit it says where it stopped, and Continue lets it carry on.</p>
+                </div>
+                <select id="long-task-hours" class="long-task-hours" aria-labelledby="long-task-hours-label" aria-describedby="long-task-hours-desc"></select>
+              </div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="replies-background-label" for="replies-background-toggle">Keep replies working when the window is closed</label>
+                  <p id="replies-background-desc" class="status-text">Closing the window lets running replies finish and saves them in their tasks; open ScaleMax again to follow them. On Windows and Linux, ScaleMax asks first and stays running without a window until they are done. Reloading the window still stops them.</p>
+                </div>
+                <button id="replies-background-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="replies-background-label" aria-describedby="replies-background-desc"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="reply-notifications-label" for="reply-notifications-toggle">Notify me about long replies</label>
+                  <p id="reply-notifications-desc" class="status-text">A system notification when a reply that ran over a minute finishes, fails or needs your approval while ScaleMax is closed or in the background.</p>
+                </div>
+                <button id="reply-notifications-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="reply-notifications-label" aria-describedby="reply-notifications-desc"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="prevent-sleep-label" for="prevent-sleep-toggle">Keep the computer awake while replies work</label>
+                  <p id="prevent-sleep-desc" class="status-text">The system does not put ScaleMax to sleep while a reply or a scheduled task runs. The screen can still turn off.</p>
+                </div>
+                <button id="prevent-sleep-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="prevent-sleep-label" aria-describedby="prevent-sleep-desc"><span class="switch-thumb"></span></button>
+              </div>
+            </section>
+            <!-- When automations fire (src/scheduler.js renderBackgroundToggle; main reads the setting before each check). -->
+            <section class="settings-card" aria-labelledby="automations-pref-title">
+              <h2 id="automations-pref-title">Scheduled tasks</h2>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="automations-background-label" for="automations-background-toggle">Run scheduled tasks when the window is closed</label>
                   <p id="automations-background-desc" class="status-text">ScaleMax keeps running in the Dock after you close its window and runs your schedules on time. Off: a schedule that comes due while no window is open waits, and runs once when you open ScaleMax again.</p>
                 </div>
                 <button id="automations-background-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="automations-background-label" aria-describedby="automations-background-desc"><span class="switch-thumb"></span></button>
@@ -680,7 +724,7 @@
               <div class="preference-row">
                 <div class="form-group preference-text">
                   <label id="sandbox-label" for="sandbox-toggle">Run the model's commands in a sandbox</label>
-                  <p id="sandbox-desc" class="status-text">They can change files only in the task's folder, temporary folders and package caches, cannot change .git/hooks or .git/config, and cannot read credential folders such as ~/.ssh. A command that must do more asks you first, every time. Commands you run in the Workspace terminal are not sandboxed.</p>
+                  <p id="sandbox-desc" class="status-text">They can change files only in the task's folder, temporary folders and package caches, cannot change .git/hooks or .git/config, and cannot read credential folders such as ~/.ssh. A command that must do more asks you first, every time. Commands you run in the Workspace terminal are not sandboxed. Off: the model's commands can read and change everything your user can, ScaleMax's own data included, and in Bypass they run without asking.</p>
                 </div>
                 <button id="sandbox-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="sandbox-label" aria-describedby="sandbox-desc"><span class="switch-thumb"></span></button>
               </div>
@@ -691,14 +735,72 @@
                 </div>
                 <button id="sandbox-network-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="sandbox-network-label" aria-describedby="sandbox-network-desc"><span class="switch-thumb"></span></button>
               </div>
-              <p id="sandbox-unavailable" class="status-text" hidden>The sandbox needs macOS. Here the model's commands run without one, so ScaleMax asks before every command, whatever the permission mode.</p>
+              <p id="sandbox-unavailable" class="status-text" hidden>The sandbox needs macOS, or Linux with bubblewrap. Here the model's commands run without one, so ScaleMax asks before every command, whatever the permission mode.</p>
+            </section>
+            <!-- Cowork's virtual machine (src/vm-ui.js; main keeps the setting and the machine, lib/vm). -->
+            <section id="vm-card" class="settings-card" aria-labelledby="vm-pref-title" hidden>
+              <h2 id="vm-pref-title">Cowork</h2>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="vm-enabled-label" for="vm-enabled-toggle">Run commands in a virtual machine</label>
+                  <p id="vm-enabled-desc" class="status-text">Cowork's commands run as a user without admin rights, and each sees only its own task's folder, not other tasks' folders or the rest of this computer. If that folder holds private data (your keys and other credential folders, other tools' sign-ins, browser profiles, shell histories or ScaleMax's own data, as when it is your home folder), those places are hidden from the command, or, where the machine cannot be sure to hide them (on a disk that ignores upper and lower case, as macOS and Windows disks usually do), the task runs its commands on this computer instead. Git folders and files and hook settings stay read-only there. A task that is a Git worktree runs its commands on this computer instead (in the sandbox where there is one). "Network in the sandbox" applies there too (on Windows, except for the machine's VM sockets to Windows). ScaleMax Code keeps using the sandbox.</p>
+                </div>
+                <button id="vm-enabled-toggle" class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="vm-enabled-label" aria-describedby="vm-enabled-desc" disabled><span class="switch-thumb"></span></button>
+              </div>
+              <p id="vm-state" class="status-text" role="status" aria-live="polite">Checking this computer…</p>
+              <progress id="vm-progress" class="updates-progress" max="1" value="0" aria-label="Virtual machine download" hidden></progress>
+              <div class="button-row">
+                <button id="vm-setup-btn" class="button secondary" type="button" disabled>Set up</button>
+                <button id="vm-cancel-btn" class="button secondary" type="button" hidden>Cancel</button>
+                <button id="vm-stop-btn" class="button secondary" type="button" disabled>Stop</button>
+                <button id="vm-remove-btn" class="button secondary" type="button" disabled>Remove</button>
+              </div>
+            </section>
+            <!-- The ScaleMax Browser (src/browser-ui.js; main keeps the setting and the pages, lib/browser.cjs). -->
+            <section id="browser-card" class="settings-card" aria-labelledby="browser-pref-title">
+              <h2 id="browser-pref-title">Browser</h2>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="browser-enabled-label" for="browser-enabled-toggle">Let the assistant use the browser</label>
+                  <p id="browser-enabled-desc" class="status-text">The assistant can open public web pages, and your own dev servers on localhost, in the ScaleMax Browser: a window of its own that you can watch and use. Clicking and typing there ask first in Basic permission. It never types passwords or card details (you type those in the window), and a download asks before it is saved in the task's folder.</p>
+                </div>
+                <button id="browser-enabled-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="browser-enabled-label" aria-describedby="browser-enabled-desc" disabled><span class="switch-thumb"></span></button>
+              </div>
+              <p id="browser-clear-desc" class="status-text">Clearing signs you out of every site in the ScaleMax Browser and removes its cookies, site data and cache. ScaleMax's own data is not touched.</p>
+              <div class="button-row"><button id="browser-clear-btn" class="button secondary" type="button" aria-describedby="browser-clear-desc" disabled>Clear browser data</button></div>
+              <p id="browser-status" class="status-text" role="status" aria-live="polite"></p>
             </section>
             <!-- Hooks of the folder on screen and the user's own (src/hooks-ui.js; main runs them, lib/hooks.cjs). -->
             <section id="hooks-card" class="settings-card" aria-labelledby="hooks-title">
               <h2 id="hooks-title">Hooks</h2>
-              <p class="status-text">Commands you set up in .scalemax/settings.json to run before or after the assistant's tool calls (PreToolUse, PostToolUse), before a message goes out (UserPromptSubmit) and when a reply finishes (Stop). They run on this computer, outside the sandbox. A project's own hooks run only after you allow them, and a changed set is asked about again.</p>
+              <p class="status-text">Commands you set up in .scalemax/settings.json to run before or after the assistant's tool calls (PreToolUse, PostToolUse, PostToolUseFailure), before a task's first message (SessionStart) and every message (UserPromptSubmit), when a subagent or a reply finishes (SubagentStop, Stop), when ScaleMax needs you (Notification) and before a conversation is compacted (PreCompact). They run on this computer, outside the sandbox. A project's own hooks run only after you allow them, and a changed set is asked about again.</p>
               <div id="hooks-panel" class="hooks-panel"></div>
               <div class="button-row"><button id="hooks-refresh" class="button secondary" type="button">Refresh</button></div>
+            </section>
+            <!-- Skills of the folder on screen, the user's, built in and of plugins (src/skills-ui.js; lib/skills.cjs). -->
+            <section id="skills-prefs-card" class="settings-card" aria-labelledby="skills-prefs-title">
+              <h2 id="skills-prefs-title">Skills</h2>
+              <p class="status-text">Folders with a SKILL.md in .scalemax/skills or .claude/skills of the project or of your home folder, built into ScaleMax, or from a plugin. The assistant sees each one's name and description and loads a skill when the work fits it; type /skill-name to use one yourself. A skill's text is treated like a project's AGENTS.md, and its scripts run like any other command.</p>
+              <div id="skills-prefs-panel" class="hooks-panel"></div>
+              <div class="button-row"><button id="skills-prefs-refresh" class="button secondary" type="button">Refresh</button></div>
+            </section>
+            <!-- Installed plugins and marketplaces (src/plugins-ui.js; lib/plugins.cjs). -->
+            <section id="plugins-card" class="settings-card" aria-labelledby="plugins-title">
+              <h2 id="plugins-title">Plugins</h2>
+              <p class="status-text">A plugin bundles commands, skills, hooks and MCP servers. Its commands and skills work once it is installed; its hooks run only after you allow them, and its MCP servers are added only after you confirm their commands. An update that changes either asks again.</p>
+              <div class="button-row"><button id="plugins-add-folder" class="button secondary" type="button">Install from a folder…</button></div>
+              <form id="plugins-git-form" class="form-group plugins-form">
+                <label for="plugins-git-url">Install from a Git repository (https)</label>
+                <div class="plugins-form-row"><input id="plugins-git-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/plugin" /><button id="plugins-git-install" class="button secondary" type="submit">Install</button></div>
+              </form>
+              <div id="plugins-panel" class="hooks-panel" aria-live="polite"></div>
+              <h3 class="hooks-scope-title">Marketplaces</h3>
+              <form id="plugins-market-form" class="form-group plugins-form">
+                <label for="plugins-market-url">Add a marketplace: the address of a marketplace.json, or of a Git repository with one</label>
+                <div class="plugins-form-row"><input id="plugins-market-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/marketplace.json" /><button id="plugins-market-add" class="button secondary" type="submit">Add</button></div>
+              </form>
+              <div id="plugins-market" class="hooks-panel"></div>
+              <div class="button-row"><button id="plugins-refresh" class="button secondary" type="button">Refresh</button></div>
             </section>
             <!-- Filled from src/shortcuts.mjs (src/app.js renderShortcutList). -->
             <section id="shortcuts-card" class="settings-card" aria-labelledby="shortcuts-title">
@@ -748,6 +850,7 @@
       <span id="statusbar-provider" class="statusbar-item" role="status" aria-live="polite" aria-atomic="true">Provider not configured</span>
       <span class="statusbar-spacer"></span>
       <button id="statusbar-update" class="statusbar-item statusbar-update" type="button" hidden>Update available</button>
+      <span id="statusbar-mode" class="statusbar-item statusbar-mode">ScaleMax Cowork</span>
       <span id="statusbar-model" class="statusbar-item">No model</span>
     </footer>
   </div>
@@ -948,6 +1051,7 @@
     </div>
     <div id="approval-body" class="dialog-body">
       <p id="approval-summary" class="body-copy"></p>
+      <p id="approval-details" class="approval-details" tabindex="0" aria-label="Recipients and subject, in full" hidden></p>
       <div id="approval-preview" class="approval-preview"></div>
       <details id="approval-raw" class="approval-raw">
         <summary>Show raw arguments</summary>
@@ -1198,5 +1302,7 @@
 
   <script src="web-shim.js"></script>
   <script type="module" src="app.js"></script>
+  <script type="module" src="browser-ui.js"></script>
+  <script type="module" src="vm-ui.js"></script>
 </body>
 </html>

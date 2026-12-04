@@ -1,6 +1,8 @@
 // Updates (lib/updates.cjs through the bridge's `updates`): the Updates card in Preferences &
 // about, and a notice in the status bar while a newer version is waiting. Update now installs it
-// on Windows (the app closes and opens again) and opens its .dmg on macOS.
+// on Windows and on a Developer ID signed Mac (the app closes and opens again; `method`
+// 'installer' or 'in-place'), opens its .dmg on an ad-hoc signed Mac (`method` 'open') and saves
+// the AppImage in Downloads on Linux (`method` 'save').
 import { askConfirm } from './confirm-dialog.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -32,8 +34,14 @@ export function updateStatusText(updates) {
       return `Downloading version ${release?.version} (${megabytes(release?.size)})…`;
     case 'installing':
       return `Installing version ${release?.version}. ScaleMax IDE closes and opens again by itself.`;
+    case 'ready':
+      // Windows: the quit for the update was cancelled; the checked installer waits for the next.
+      return `Version ${release?.version} is downloaded and ready. It installs when ScaleMax IDE quits, or choose Update now.`;
     case 'opened':
-      return `Version ${release?.version} is open in a Finder window. Quit ScaleMax IDE, drag the new ScaleMax IDE onto Applications and choose Replace, then open it again.`;
+      // note: the in-place install failed and the .dmg was opened instead (lib/updates.cjs).
+      return `${updates.note ? `${updates.note} ` : ''}Version ${release?.version} is open in a Finder window. Quit ScaleMax IDE, drag the new ScaleMax IDE onto Applications and choose Replace, then open it again.`;
+    case 'saved':
+      return `Version ${release?.version} is saved in Downloads${updates.savedAs ? ` as ${updates.savedAs}` : ''} and shown in Files. Make it executable first: in Files open its Properties and allow it to run as a program, or run chmod +x on it in a terminal. Then quit ScaleMax IDE and open the new file (or put it where the old one was). An installed .deb updates with your system's package tools instead.`;
     case 'error':
       return updates.error || 'The update could not be checked.';
     default:
@@ -51,7 +59,7 @@ function render() {
 
   const install = $('#updates-install');
   if (install) {
-    install.hidden = !(release?.downloadable && ['available', 'downloading', 'error'].includes(status));
+    install.hidden = !(release?.downloadable && ['available', 'downloading', 'ready', 'error'].includes(status));
     install.disabled = busy;
     install.textContent = status === 'downloading' ? 'Downloading…' : 'Update now';
   }
@@ -107,10 +115,14 @@ async function updateNow() {
   const updates = state.updates;
   const release = updates?.release;
   if (!release?.downloadable) return;
-  // On Windows the app closes for the installer: say so first.
-  if (updates.platform === 'win32' && !(await askConfirm({
+  // The app closes for the installer (Windows) or for Squirrel.Mac (a signed Mac): say so first.
+  // Opening the .dmg (method 'open') or saving the AppImage (Linux, 'save') leaves it running.
+  const closes = updates.method ? ['installer', 'in-place'].includes(updates.method) : updates.platform === 'win32';
+  if (closes && !(await askConfirm({
     title: `Install version ${release.version}?`,
-    message: `ScaleMax IDE downloads the update (${megabytes(release.size)}), closes, installs it and opens again.`,
+    message: updates.method === 'in-place'
+      ? `ScaleMax IDE downloads the update (${megabytes(release.size)}), prepares it, then closes and opens again as the new version.`
+      : `ScaleMax IDE downloads the update (${megabytes(release.size)}), closes, installs it and opens again.`,
     note: 'Replies that are still running stop when it closes. Your tasks and settings stay.',
     confirmLabel: 'Update now',
     returnFocus: $('#updates-install'),

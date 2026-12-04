@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   APPROVAL_KEY_GUARD_MS, blocksApprovalKey, approvalPlace, pickApproval, approvalTitle, approvalContext, approvalPreview,
-  approvalNoticeText, lineDiff, looseString, menuKeyIndex, bindApprovals, syncApprovalPrompt,
+  approvalNoticeText, lineDiff, looseString, menuKeyIndex, bindApprovals, syncApprovalPrompt, approvalSummary,
 } from '../src/composer-ui.js';
 
 // ---- The pure parts ---------------------------------------------------------------------
@@ -60,8 +60,8 @@ test('titles say what the call does in words', () => {
 test('the context line names the other task, the automation and the subagent', () => {
   assert.equal(approvalContext({ requestId: 'r' }), 'Tool call');
   assert.equal(approvalContext({ requestId: 'r' }, 'Add a Card component'), 'Tool call · Add a Card component');
-  assert.equal(approvalContext({ requestId: 'automation-x-1', automation: 'Stamp changelog' }, 'ignored'), 'Tool call · Automation: Stamp changelog');
-  assert.equal(approvalContext({ requestId: 'automation-x-1' }), 'Tool call · Automation');
+  assert.equal(approvalContext({ requestId: 'automation-x-1', automation: 'Stamp changelog' }, 'ignored'), 'Tool call · Scheduled task: Stamp changelog');
+  assert.equal(approvalContext({ requestId: 'automation-x-1' }), 'Tool call · Scheduled task');
   assert.equal(approvalContext({ requestId: 'r', subagent: 'Find the tests' }), 'Tool call · Subagent: Find the tests');
 });
 
@@ -351,9 +351,9 @@ test('an automation waits in the notice by its name; Escape denies', async () =>
   emit({ approvalId: 'd1', requestId: 'automation-stamp-1', automation: 'Stamp changelog', serverId: 'Workspace', serverName: 'Workspace',
     kind: 'workspace', toolName: 'run_command', sandbox: 'on', folderName: 'project', arguments: json({ command: 'npm version patch' }) });
   assert.equal(dialog.open, false);
-  assert.equal(nodes['approval-notice-text'].textContent, 'Automation "Stamp changelog" is waiting for your approval');
+  assert.equal(nodes['approval-notice-text'].textContent, 'Scheduled task "Stamp changelog" is waiting for your approval');
   nodes['approval-notice-review'].click();
-  assert.equal(nodes['approval-eyebrow'].textContent, 'Tool call · Automation: Stamp changelog');
+  assert.equal(nodes['approval-eyebrow'].textContent, 'Tool call · Scheduled task: Stamp changelog');
   assert.equal(nodes['approval-title'].textContent, 'Run a command?');
   const preview = nodes['approval-preview'].children;
   assert.equal(shownText(preview.find((child) => child.className.includes('approval-command'))), 'npm version patch');
@@ -384,4 +384,55 @@ test('a request no task owns asks at once; a background one queued meanwhile wai
   assert.equal(nodes['approval-notice'].hidden, true);
   assert.equal(dialog.open, false);
   assert.deepEqual(responses, []);
+});
+
+// Final review F1 I-5 / F3 I4: Browser and Documents prompts read "Use click on ScaleMax Browser?"
+// with "This tool can change data there.", and named nothing about the page or the file.
+test('browser and document prompts say in plain words what happens, and where', async () => {
+  // approvalSummary is imported at the top.
+  const browser = (toolName, subject, args = {}) => ({ kind: 'browser', serverId: 'Browser', serverName: 'ScaleMax Browser', toolName, arguments: json(args), subject, folderName: 'site' });
+  const click = browser('click', { action: 'click', host: 'github.com', name: 'Delete repository', role: 'button' }, { ref: 's3e12' });
+  assert.equal(approvalTitle(click), 'Click "Delete repository" (button) on github.com?');
+  assert.match(approvalSummary(click), /click "Delete repository" \(button\) on github\.com in the ScaleMax Browser/);
+  assert.doesNotMatch(approvalSummary(click), /can change data there/);
+  const type = browser('type', { action: 'type', host: 'example.com', name: 'Search', role: 'searchbox', text: 'cheap flights', submit: true });
+  assert.equal(approvalTitle(type), 'Type into "Search" (searchbox) on example.com?');
+  assert.match(approvalSummary(type), /type "cheap flights" into "Search" \(searchbox\) on example\.com; then it presses Enter/);
+  assert.equal(approvalTitle(browser('key', { action: 'key', host: 'example.com', key: 'Enter' })), 'Press Enter on example.com?');
+  const download = browser('download', { action: 'download', host: 'example.com', file: 'report.zip', size: '1.2 MB', path: 'report.zip' });
+  assert.equal(approvalTitle(download), 'Save report.zip (1.2 MB) from example.com in the task folder?');
+  assert.match(approvalSummary(download), /report\.zip \(1\.2 MB\) from example\.com, in the folder "site" as report\.zip/);
+  const documents = (toolName, subject, args) => ({ kind: 'documents', serverId: 'Documents', serverName: 'Documents', toolName, arguments: json(args), subject, folderName: 'notes' });
+  const docx = documents('write_docx', { action: 'write', path: 'reports/q3.docx', kind: 'Word document' }, { path: 'reports/q3.docx' });
+  assert.equal(approvalTitle(docx), 'Write reports/q3.docx (Word document)?');
+  assert.match(approvalSummary(docx), /create the Word document reports\/q3\.docx in the folder "notes"/);
+  assert.equal(approvalTitle(documents('write_pptx', { action: 'write', path: 'deck.pptx', kind: 'PowerPoint presentation', replace: true }, {})), 'Replace deck.pptx (PowerPoint presentation)?');
+  assert.equal(approvalTitle(documents('update_xlsx', { action: 'update', path: 'budget.xlsx', kind: 'Excel workbook' }, {})), 'Change budget.xlsx (Excel workbook)?');
+  assert.equal(approvalTitle(documents('read', null, { path: 'in.pdf' })), 'Read in.pdf?');
+});
+
+test('a page where the user is signed in: "Open <site> while you are signed in there?", allowed per site', async () => {
+  const request = {
+    approvalId: 's1', requestId: 'r-api', serverId: 'Browser', serverName: 'ScaleMax Browser', kind: 'browser', toolName: 'navigate',
+    readOnly: true, reason: 'signed-in', subject: { signedIn: true, site: 'example.com', host: 'mail.example.com' }, subagent: 'Browse mail',
+    arguments: json({ url: 'https://mail.example.com/confirm?unsubscribe=1' }),
+  };
+  emit(request);
+  assert.equal(dialog.open, true);
+  assert.equal(nodes['approval-title'].textContent, 'Open example.com while you are signed in there?');
+  assert.match(nodes['approval-summary'].textContent, /where you are signed in, at an address you did not write in this conversation/);
+  assert.match(nodes['approval-summary'].textContent, /can act as you/);
+  assert.doesNotMatch(nodes['approval-summary'].textContent, /wrote this address itself/);
+  assert.equal(nodes['approval-eyebrow'].textContent, 'Tool call · Subagent: Browse mail', 'a subagent\'s prompt says so');
+  assert.equal(nodes['approval-all'].hidden, false);
+  assert.equal(nodes['approval-all'].textContent, 'Allow example.com in this reply');
+  nodes['approval-all'].click();
+  await settle();
+  assert.deepEqual(responses.splice(0), [{ approvalId: 's1', decision: 'request' }]);
+  // A made-up address on such a site: one prompt that says both things.
+  const both = { ...request, reason: 'egress', host: 'mail.example.com', subagent: '' };
+  assert.equal(approvalTitle(both), 'Open example.com while you are signed in there?');
+  assert.match(approvalSummary(both), /The model also wrote this address itself/);
+  // Without the signed-in mark, a made-up address reads as before.
+  assert.equal(approvalTitle({ ...both, subject: null }), 'Open an address on mail.example.com?');
 });

@@ -1,0 +1,44 @@
+/* The ScaleMax Browser's placeholder page (src/browser-empty.html): the app's paper and ink, both themes. */
+:root {
+  color-scheme: light dark;
+  --paper: #F3F4F1;
+  --ink: #1A1B1F;
+  --ink-2: #4A4D55;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #14161B;
+    --ink: #E9EAE6;
+    --ink-2: #B4B7BE;
+  }
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--paper);
+  color: var(--ink);
+  font: 15px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+}
+main {
+  max-width: 480px;
+  padding: 32px;
+}
+h1 {
+  margin: 0 0 12px;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+}
+p {
+  margin: 0 0 12px;
+  color: var(--ink-2);
+}
+.quiet {
+  font-size: 13px;
+}

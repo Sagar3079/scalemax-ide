@@ -17,7 +17,7 @@
 import { renderMarkdown } from './markdown.js';
 import {
   toolActivity, normalizeSteps, stepSummary, normalizeChanges, normalizeTodos, normalizeMetrics, metricsLabel, durationText, AGENT_KINDS,
-  STEP_OUTCOMES, stepOutcomeLabel, stepTitleForm,
+  STEP_OUTCOMES, stepOutcomeLabel, stepTitleForm, limitText,
 } from './domain.mjs';
 import { renderMascot, mascotSpec, setMascotState, companionStateFor, mascotCaption } from './mascot.js';
 
@@ -32,7 +32,8 @@ const STATE_TEXT = { running: 'running', approval: 'waiting for approval', ok: '
 const ICON_PATHS = { ok: 'm5 12.5 4.5 4.5L19 7.5', error: 'M7 7l10 10M17 7 7 17', stopped: 'M8 8h8v8H8z', declined: 'M7 12h10' };
 // The tense a step's title takes in each state: what it will do while it waits for approval (or
 // never ran), what it is doing while it runs, what it did once done (domain.mjs stepTitleForm).
-const TITLE_FORMS = { approval: 'intent', running: 'progressive', stopped: 'intent', declined: 'intent' };
+// A failed call did not do what its past-tense title says ("Sent an email"): it reads as what it tried.
+const TITLE_FORMS = { approval: 'intent', running: 'progressive', stopped: 'intent', declined: 'intent', error: 'intent' };
 const AGENT_STATUS_TEXT = { queued: 'Queued', running: 'Running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const MAX_AGENT_DESCRIPTION = 80;
 const MAX_AGENT_ERROR = 300;
@@ -146,6 +147,11 @@ export function applyProgress(reply, event, now = Date.now()) {
     case 'preparing':
       reply.phase = 'preparing';
       reply.activity = toolActivity(event.serverId, event.toolName);
+      return { kind: 'status' };
+    case 'compacting':
+      // A long reply summarizes its older steps to stay within the model's context (lib/tool-loop.cjs).
+      reply.phase = 'compacting';
+      reply.activity = null;
       return { kind: 'status' };
     case 'approval':
     case 'tool': {
@@ -273,6 +279,8 @@ export function statusText(reply) {
       return activity?.friendly ? `${activity.text}…` : 'Preparing a tool call…';
     case 'writing':
       return 'Writing…';
+    case 'compacting':
+      return 'Summarizing earlier steps to make room…';
     case 'working':
       return 'Working…';
     case 'retrying': {
@@ -745,4 +753,31 @@ export function renderMessageSteps(value) {
   }
   details.append(summary, list);
   return details;
+}
+
+// ---- A reply that reached a limit (lib/tool-loop.cjs `limit`) ------------------------------
+// The follow-up Continue sends: written by the app, the same every time.
+export const CONTINUE_PROMPT = 'Continue the task from where you stopped. Pick up exactly where your last reply left off, without repeating work that is already done.';
+
+/**
+ * The note under a reply that reached a limit, with Continue under it (only under the task's
+ * newest reply). `onContinue` sends the fixed follow-up; it resolves to true once it was sent.
+ */
+export function renderLimitNote(message, { last = false, onContinue = null } = {}) {
+  const text = limitText(message?.limit);
+  if (!text) return null;
+  const box = element('div', 'msg-limit');
+  box.setAttribute('role', 'note');
+  box.append(element('span', 'msg-limit-text', `${text} Continue to let it pick up where it stopped.`));
+  if (last && typeof onContinue === 'function') {
+    const button = element('button', 'button secondary compact msg-limit-continue', 'Continue');
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      void Promise.resolve(onContinue()).catch(() => false).then((sent) => { if (!sent && button.isConnected) button.disabled = false; });
+    });
+    box.append(button);
+  }
+  return box;
 }

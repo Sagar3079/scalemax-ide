@@ -313,6 +313,15 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     cliCancel: (input) => ipcRenderer.invoke('connector:cli-cancel', input)
   },
 
+  google: {
+    /**
+     * The Gmail, Drive and Calendar cards: whether one-click Connect (ScaleMax's own Google app) is
+     * on, and how many chat tools each card brings. No ids, secrets or tokens.
+     * @returns {Promise<{ok: boolean, data?: {hosted: boolean, toolCounts: {[id: string]: number}}, error?: object}>}
+     */
+    status: () => ipcRenderer.invoke('google:status')
+  },
+
   mcp: {
     /**
      * Lists configured MCP servers. Env and header values are never returned, only their names.
@@ -474,6 +483,29 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
    * Background commands the model started (lib/jobs.cjs): list them, read their output from a
    * character offset, type into them, stop them. onChanged hears the list when it changes.
    */
+  /**
+   * Linux: what a sandboxed command may have made that runs code outside the sandbox
+   * (lib/sandbox-guard.cjs): list it, trust it, set it aside, search a folder again or trust it as
+   * it is. onChanged hears the list.
+   */
+  sandboxGuard: {
+    list: () => ipcRenderer.invoke('sandboxGuard:list'),
+    /** @param {{root: string, path: string}} input */
+    trust: (input) => ipcRenderer.invoke('sandboxGuard:trust', input),
+    /** @param {{root: string, path: string}} input */
+    setAside: (input) => ipcRenderer.invoke('sandboxGuard:setAside', input),
+    /** @param {{root: string}} input  a folder listed as not fully checked */
+    searchAgain: (input) => ipcRenderer.invoke('sandboxGuard:searchAgain', input),
+    /** @param {{root: string}} input  a folder listed as not fully checked, or without its record */
+    trustFolder: (input) => ipcRenderer.invoke('sandboxGuard:trustFolder', input),
+    onChanged: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event, list) => callback(list);
+      ipcRenderer.on('sandboxGuard:changed', listener);
+      return () => ipcRenderer.removeListener('sandboxGuard:changed', listener);
+    }
+  },
+
   jobs: {
     /** @returns {Promise<{ok: boolean, data?: {sandboxAvailable: boolean, policy: object}}>} */
     info: () => ipcRenderer.invoke('jobs:info'),
@@ -627,12 +659,124 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     /** @param {{id: string, enabled: boolean}} input */
     setEnabled: (input) => ipcRenderer.invoke('hooks:set-enabled', input)
   },
+  /**
+   * Skills (lib/skills.cjs) of a task folder, of the user, built in and of enabled plugins, per
+   * scope; switch one on or off.
+   */
+  skills: {
+    /** @param {{folder?: string}} input @returns {Promise<{ok: boolean, data?: {folder: object|null, scopes: Array<object>, errors: string[]}}>} */
+    list: (input) => ipcRenderer.invoke('skills:list', input),
+    /** @param {{id: string, enabled: boolean}} input */
+    setEnabled: (input) => ipcRenderer.invoke('skills:set-enabled', input)
+  },
+  /**
+   * Plugins (lib/plugins.cjs): install from a folder (main opens the picker), a Git address or a
+   * marketplace; update, remove, switch on or off; allow a plugin's hooks and add its MCP servers
+   * exactly as shown (by their hash); marketplaces by address.
+   */
+  plugins: {
+    /** @returns {Promise<{ok: boolean, data?: {plugins: Array<object>, marketplaces: Array<object>}}>} */
+    list: () => ipcRenderer.invoke('plugins:list'),
+    /** @param {{type: 'folder'} | {type: 'git', url: string} | {type: 'marketplace', marketplace: string, plugin: string}} input */
+    install: (input) => ipcRenderer.invoke('plugins:install', input),
+    /** @param {{name: string}} input */
+    update: (input) => ipcRenderer.invoke('plugins:update', input),
+    /** @param {{name: string}} input */
+    remove: (input) => ipcRenderer.invoke('plugins:remove', input),
+    /** @param {{name: string, enabled: boolean}} input */
+    setEnabled: (input) => ipcRenderer.invoke('plugins:set-enabled', input),
+    /** @param {{name: string, hash?: string, revoke?: boolean}} input */
+    approveHooks: (input) => ipcRenderer.invoke('plugins:approve-hooks', input),
+    /** @param {{name: string, hash: string}} input */
+    addMcp: (input) => ipcRenderer.invoke('plugins:add-mcp', input),
+    /** @param {{url: string}} input */
+    addMarketplace: (input) => ipcRenderer.invoke('plugins:marketplace-add', input),
+    /** @param {{id: string}} input */
+    removeMarketplace: (input) => ipcRenderer.invoke('plugins:marketplace-remove', input),
+    /** @param {{refresh?: boolean}} [input] */
+    browse: (input) => ipcRenderer.invoke('plugins:marketplace-browse', input)
+  },
   /** @-mentions of a folder ("@src/"), a web page ("@https://…") or a background command ("@job:j2"), as text. */
   mentions: {
     /** @param {{folder?: string, kind: 'folder'|'url'|'job', value: string}} input @returns {Promise<{ok: boolean, data?: {kind: string, label: string, text: string}}>} */
     resolve: (input) => ipcRenderer.invoke('mention:resolve', input)
   },
 
+  /**
+   * The ScaleMax Browser (lib/browser.cjs): the window the assistant drives. State:
+   * { enabled, tabs, open }. Nothing about the pages themselves crosses the bridge.
+   */
+  browser: {
+    get: () => ipcRenderer.invoke('browser:get'),
+    show: () => ipcRenderer.invoke('browser:show'),
+    /** @param {boolean} enabled "Let the assistant use the browser" */
+    setEnabled: (enabled) => ipcRenderer.invoke('browser:set-enabled', enabled),
+    /** Sign-ins, cookies, site data and the cache of the browser's own session. */
+    clearData: () => ipcRenderer.invoke('browser:clear-data'),
+    onChanged: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event, state) => callback(state);
+      ipcRenderer.on('browser:changed', listener);
+      return () => ipcRenderer.removeListener('browser:changed', listener);
+    }
+  },
+
+  /**
+   * Cowork's virtual machine (lib/vm/service.cjs), Preferences > Cowork. State: { enabled, state,
+   * ready, error, progress, folders, downloadBytes, available, driver }. Folder paths, commands and
+   * the machine's files never cross the bridge.
+   */
+  vm: {
+    status: () => ipcRenderer.invoke('vm:status'),
+    /** @param {boolean} enabled "Run commands in a virtual machine" */
+    setEnabled: (enabled) => ipcRenderer.invoke('vm:set-enabled', enabled),
+    /** Downloads (checksum-verified) and starts it; progress comes through onChanged. */
+    setup: () => ipcRenderer.invoke('vm:setup'),
+    cancel: () => ipcRenderer.invoke('vm:cancel'),
+    stop: () => ipcRenderer.invoke('vm:stop'),
+    remove: () => ipcRenderer.invoke('vm:remove'),
+    /** @param {(state: object) => void} callback @returns {() => void} */
+    onChanged: (callback) => listen('vm:changed', callback),
+    /** The first Cowork command with the switch on and no machine. @param {(state: object) => void} callback */
+    onNeeded: (callback) => listen('vm:needed', callback)
+  },
+
+  /**
+   * Long tasks (lib/background.cjs): replies that keep working while the window is closed. On
+   * close, main asks the window to let go of its running replies (onDetach, answered with
+   * detached); a window that opens attaches to the ones still running and follows them; main
+   * says when one it saved has finished (onFinished), when a scheduled run starts streaming into
+   * a task (onStarted), and which task a clicked notification is about (onFocus).
+   */
+  background: {
+    /** @returns {Promise<{ok: boolean, data?: {replies: Array<{requestId: string, taskId: string, startedAt: number, seq: number, kind: string, events: Array<object>}>, approvals: Array<object>, focus?: string}>}> */
+    attach: () => ipcRenderer.invoke('background:attach'),
+    /** @param {{token: string, requestIds: string[]}} input */
+    detached: (input) => ipcRenderer.invoke('background:detached', input),
+    /** The attached replies this window shows (a reload of it stops only those). @param {{requestIds: string[]}} input */
+    shown: (input) => ipcRenderer.invoke('background:shown', input),
+    /** @param {(ask: {token: string, requestIds: string[]}) => void} callback @returns {() => void} */
+    onDetach: (callback) => listen('background:detach', callback),
+    /** @param {(event: {requestIds: string[]}) => void} callback @returns {() => void} */
+    onUndetach: (callback) => listen('background:undetach', callback),
+    /** The window took back the replies of a cancelled close. @param {{requestIds: string[]}} input */
+    retaken: (input) => ipcRenderer.invoke('background:retaken', input),
+    /** @param {(event: {requestId: string, taskId: string}) => void} callback @returns {() => void} */
+    onFinished: (callback) => listen('background:finished', callback),
+    /** @param {(event: {requestId: string, taskId: string, startedAt: number, kind: string}) => void} callback @returns {() => void} */
+    onStarted: (callback) => listen('background:started', callback),
+    /** @param {(event: {taskId: string}) => void} callback @returns {() => void} */
+    onFocus: (callback) => listen('background:focus', callback)
+  },
+
   /** @returns {string} e.g. 'darwin' | 'win32' | 'linux' */
   getPlatform: () => process.platform
 });
+
+// One main-process message, for a callback; returns the unsubscribe.
+function listen(channel, callback) {
+  if (typeof callback !== 'function') return () => {};
+  const listener = (_event, value) => callback(value);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}

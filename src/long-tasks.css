@@ -1,0 +1,40 @@
+/* Long tasks: a reply that reached its round or time limit (src/reply-ui.js renderLimitNote),
+   and Preferences > Long tasks (src/long-tasks-ui.js). Both themes come from the tokens. */
+
+.msg-limit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--sm-app-border);
+  border-radius: 8px;
+  background: var(--sm-app-muted);
+  color: var(--sm-text-medium);
+  font-size: 12px;
+  line-height: 18px;
+}
+.msg-limit-text {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.msg-limit-continue {
+  flex: none;
+}
+
+/* Preferences > Long tasks: the hours a reply may work. */
+.long-task-hours {
+  min-width: 96px;
+}
+
+/* Cowork's empty task offers to put a prompt on a schedule. Not once the task has messages; in
+   Code mode src/long-tasks-ui.js hides it (renderScheduleAction). */
+.home-schedule {
+  display: flex;
+  justify-content: center;
+  margin: -12px 0 24px;
+}
+.sm-home-page.has-transcript .home-schedule {
+  display: none;
+}

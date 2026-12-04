@@ -3,6 +3,12 @@
 // the new version replaced it, kept the user's files and starts.
 //
 //   node build/ci-update-check.cjs --from <older setup.exe> --expect <version> [--to <setup.exe>]
+//                                  [--base-version <package.json's version on the PR's base>]
+//
+// "The new version must differ from the installed one" applies only on a tag build, or when the
+// pull request itself changes package.json's version (versionCheckRequired); otherwise the update
+// runs without it and says so ("version unchanged: the version-change check is skipped"), so a
+// packaging change is not red until the owner chooses the next version.
 //
 // Without --to, the older app's own Update now does it all, as it does for users: it asks GitHub
 // for the newest release, downloads and checks its installer, starts it and quits. With --to (a
@@ -11,6 +17,7 @@
 const { spawn, spawnSync, execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const { PORT, evaluate, pageState, launch } = require('./ci-launch.cjs');
 
@@ -19,7 +26,7 @@ const APP_EXE = path.join(INSTALL_DIR, 'ScaleMax IDE.exe');
 const USER_DATA = path.join(process.env.APPDATA || '', 'scalemax-ide');
 const MARKER = path.join(USER_DATA, 'ci-update-marker.txt');
 const UNINSTALL_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall';
-// The installer arguments Update now uses (lib/updates.cjs, installOnce).
+// The installer arguments Update now uses (lib/updates.cjs, installOnQuit).
 const UPDATE_ARGS = ['/S', '--updated', '--force-run'];
 // 0xC0000005: installers built with electron-builder before 26.12 crashed now and then on a first
 // install (electron-builder#9769), so the older release may need another try.
@@ -41,9 +48,9 @@ async function until(test, ms, what) {
 function parseArgs(argv) {
   const options = {};
   for (let i = 0; i < argv.length; i += 2) {
-    const name = /^--(from|to|expect)$/.exec(argv[i])?.[1];
-    if (!name || !argv[i + 1]) throw new Error(`Usage: ci-update-check.cjs --from <setup.exe> --expect <version> [--to <setup.exe>]`);
-    options[name] = argv[i + 1];
+    const name = /^--(from|to|expect|base-version)$/.exec(argv[i])?.[1];
+    if (!name || !argv[i + 1]) throw new Error(`Usage: ci-update-check.cjs --from <setup.exe> --expect <version> [--to <setup.exe>] [--base-version <version>]`);
+    options[name === 'base-version' ? 'baseVersion' : name] = argv[i + 1];
   }
   if (!options.from || !options.expect) throw new Error('--from and --expect are required');
   return options;
@@ -62,6 +69,17 @@ function installedVersion() {
     if (value('DisplayName')?.startsWith('ScaleMax IDE')) return value('DisplayVersion') || null;
   }
   return null;
+}
+
+const LAUNCH_ATTEMPTS = 3;
+
+/** Whether nothing listens on 127.0.0.1:`port` (the DevTools port of a copy that is going away). */
+function portFree(port) {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once('error', () => resolve(false));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
+  });
 }
 
 function appRunning() {
@@ -115,10 +133,40 @@ async function updateNow(expect) {
   if (answer && (!answer.ok || answer.data.status === 'error')) throw new Error(`Update now failed: ${JSON.stringify(answer)}`);
 }
 
-async function main({ from, to, expect }) {
+/**
+ * Why an update from `installed` to `expect` proves nothing about the version ('' when it does):
+ * the same version updated over itself only shows that files were replaced (final review F2 I1).
+ */
+function versionProblem(installed, expect, { required = true } = {}) {
+  if (!installed) return 'The older version is not installed.';
+  if (installed === expect && required) return `The older version is already ${expect}, so this check cannot show that the version changed. Raise "version" in package.json above the newest release first.`;
+  return '';
+}
+
+/**
+ * Whether this run must see the version change: on a tag build (`ref` refs/tags/…), and on a pull
+ * request whose package.json version differs from its base's (`baseVersion`; unknown counts as
+ * changed, so the check is never skipped by a base that could not be read). Otherwise not.
+ */
+function versionCheckRequired({ event = '', ref = '', baseVersion = '', version = '' } = {}) {
+  if (String(ref).startsWith('refs/tags/')) return true;
+  if (event === 'pull_request') return !baseVersion || baseVersion !== version;
+  return false;
+}
+
+const SKIPPED = 'version unchanged: the version-change check is skipped';
+
+async function main({ from, to, expect, baseVersion = '' }) {
+  const required = versionCheckRequired({ event: process.env.GITHUB_EVENT_NAME, ref: process.env.GITHUB_REF, baseVersion, version: expect });
   await installOlder(from);
   const before = { version: installedVersion(), hash: appHash() };
   log(`installed ${before.version} (${appFileVersion()})`);
+  const same = versionProblem(before.version, expect, { required });
+  if (same) throw new Error(same);
+  if (before.version === expect) {
+    log(SKIPPED);
+    console.log(`::notice::${SKIPPED} (package.json is still ${expect}, the newest release's version; it is required on a tag build or when a pull request raises the version)`);
+  }
 
   // The older app on its real profile, as a user runs it, with DevTools for this script.
   const older = spawn(APP_EXE, [`--remote-debugging-port=${PORT}`], { stdio: 'ignore' });
@@ -150,10 +198,26 @@ async function main({ from, to, expect }) {
   if (!fs.existsSync(MARKER)) throw new Error(`The update removed the user's files in ${USER_DATA}`);
   log(`the user's files in ${USER_DATA} are still there`);
 
-  try { execFileSync('taskkill', ['/F', '/T', '/IM', 'ScaleMax IDE.exe'], { stdio: 'ignore' }); } catch { /* already gone */ }
-  await until(() => !appRunning(), 30_000, 'the updated app to stop');
-  // The updated copy starts and loads its page (on a throwaway profile).
-  await launch(APP_EXE);
+  // The updated copy starts and loads its page (on a throwaway profile). The copy the installer
+  // started can still hold the DevTools port for a moment after it is stopped (seen on CI:
+  // "bind() returned an error: Only one usage of each socket address", then no page): every copy
+  // is stopped and the port is free before each start, and a start that loads no page is tried
+  // again. Three starts that load no page fail the check.
+  let failed = null;
+  for (let attempt = 1; attempt <= LAUNCH_ATTEMPTS; attempt += 1) {
+    try { execFileSync('taskkill', ['/F', '/T', '/IM', 'ScaleMax IDE.exe'], { stdio: 'ignore' }); } catch { /* already gone */ }
+    await until(() => !appRunning(), 30_000, 'the updated app to stop');
+    await until(() => portFree(PORT), 30_000, `port ${PORT} to be free`);
+    try {
+      await launch(APP_EXE);
+      failed = null;
+      break;
+    } catch (error) {
+      failed = error;
+      log(`the updated app did not load its page (start ${attempt} of ${LAUNCH_ATTEMPTS}): ${error.message}`);
+    }
+  }
+  if (failed) throw failed;
   return `${before.version} → ${expect}`;
 }
 
@@ -161,6 +225,8 @@ function summary(line) {
   console.log(`[update-check] ${line}`);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Update check\n\n${line}\n\n`);
 }
+
+module.exports = { versionProblem, versionCheckRequired, parseArgs, SKIPPED };
 
 if (require.main === module) {
   let options;

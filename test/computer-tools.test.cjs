@@ -35,7 +35,9 @@ test('computer_open refuses apps, programs and launchers (they would run outside
   const launchers = ['run.command', 'run.tool', 'Shell.terminal', 'setup.pkg', 'app.jar', 'do.scpt', 'do.applescript',
     'site.webloc', 'site.inetloc', 'other.fileloc', 'script.py', 'Pane.prefPane',
     // Windows programs, installers, shortcuts and scripts.
-    'setup.EXE', 'run.bat', 'go.cmd', 'Tool.lnk', 'site.url', 'install.msi', 'do.ps1', 'do.vbs', 'do.js', 'keys.reg', 'app.appref-ms'];
+    'setup.EXE', 'run.bat', 'go.cmd', 'Tool.lnk', 'site.url', 'install.msi', 'do.ps1', 'do.vbs', 'do.js', 'keys.reg', 'app.appref-ms',
+    // Linux desktop entries, AppImages, scripts, installers and packages (without an execute bit).
+    'app.desktop', 'ScaleMax-IDE-1.0.0-x86_64.AppImage', 'install.sh', 'do.bash', 'setup.run', 'tool.deb', 'tool.rpm', 'app.flatpakref', 'start.jnlp'];
   for (const name of launchers) fs.writeFileSync(path.join(root, name), 'x\n');
   fs.writeFileSync(path.join(root, 'program'), '#!/bin/sh\necho hi\n', { mode: 0o755 });
   fs.writeFileSync(path.join(root, 'notes.txt'), 'x\n', { mode: 0o744 });
@@ -51,7 +53,7 @@ test('computer_open refuses apps, programs and launchers (they would run outside
   }
   assert.deepEqual(opened, [], 'nothing reached the system');
   // Showing them in the Finder is still fine; so is opening documents and folders.
-  assert.match((await tools.call('reveal', { path: 'Build/Tool.app' })).text, /Showed Build\/Tool\.app in (?:the Finder|File Explorer)/);
+  assert.match((await tools.call('reveal', { path: 'Build/Tool.app' })).text, /Showed Build\/Tool\.app in (?:the Finder|File Explorer|Files)/);
   fs.writeFileSync(path.join(root, 'report.html'), '<p>hi</p>\n');
   assert.match((await tools.call('open', { path: 'report.html' })).text, /Opened report\.html/);
   assert.match((await tools.call('open', { path: 'Build' })).text, /Opened Build/);
@@ -59,4 +61,16 @@ test('computer_open refuses apps, programs and launchers (they would run outside
   const open = tools.definitions().find((definition) => definition.function.name === 'computer_open').function;
   assert.match(open.description, /Apps, programs and scripts are not opened/);
   assert.ok(open.description.length <= 1024);
+});
+
+test('the clipboard tools wait for Electron 44\'s asynchronous clipboard', async () => {
+  let stored = 'copied earlier';
+  const clipboard = {
+    readText: async () => stored,
+    writeText: (text) => new Promise((resolve) => { setTimeout(() => { stored = text; resolve(); }, 5); }),
+  };
+  const tools = createComputerTools({ getWorkspace: () => null, clipboard, shell: { openPath: async () => '', openExternal: async () => {}, showItemInFolder: () => {} } });
+  assert.match((await tools.call('read_clipboard', {})).text, /The clipboard holds:\ncopied earlier/);
+  assert.match((await tools.call('write_clipboard', { text: 'two\nlines' })).text, /Put 9 characters on the clipboard \(2 lines\)/);
+  assert.equal(stored, 'two\nlines', 'the write finished before the tool answered');
 });

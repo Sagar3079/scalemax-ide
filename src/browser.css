@@ -1,0 +1,56 @@
+/*
+ * The ScaleMax Browser in the app window (src/browser-ui.js): the Browser button in the title bar,
+ * a quiet bordered pill like the search field, with a blue count while the assistant has pages
+ * open there.
+ */
+.titlebar-browser {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  flex-shrink: 0;
+  padding: 0 10px;
+  border: 1px solid var(--riso-rule);
+  border-radius: 6px;
+  background: var(--riso-paper-raised);
+  color: var(--riso-ink-2);
+  font-size: 12px;
+  transition: border-color var(--sm-dur-1) var(--sm-ease-out), color var(--sm-dur-1) var(--sm-ease-out);
+}
+.titlebar-browser[hidden] {
+  display: none;
+}
+.titlebar-browser:hover {
+  border-color: var(--riso-rule-strong);
+  color: var(--riso-ink);
+}
+.titlebar-browser svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.titlebar-browser-count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--riso-blue-fill);
+  color: var(--riso-on-blue);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.titlebar-browser-count[hidden] {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .titlebar-browser {
+    transition: none;
+  }
+}

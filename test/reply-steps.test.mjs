@@ -88,7 +88,8 @@ test('a finished reply shows calls nobody let run neutrally and leaves them out 
     ['declined', 'Write NOTES.md — Blocked by hook ./guard.sh'],
     ['declined', 'Edit src/a.js — Denied by you'],
     ['declined', 'Write SUMMARY.md — Not run (Plan)'],
-    ['error', 'Ran npm test'],
+    // A failed call reads as what it tried, never as done (F3 I2: "Sent an email" that failed).
+    ['error', 'Run npm test'],
     ['stopped', 'Run npm run build'],
   ]);
   const summary = all(details, 'msg-steps-summary')[0].textContent;

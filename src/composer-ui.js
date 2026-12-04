@@ -1,17 +1,17 @@
 /**
  * ScaleMax composer controls: the model menu (model, thinking on/off, reasoning effort), the
- * tool permissions menu (Manual / Basic / Bypass all, with a consent step), the mode chip and its
- * menu (Working / Coding, which decides the assistant's tools), the folder menu (the task's folder,
+ * tool permissions menu (Manual / Basic / Bypass all, with a consent step), the product chip and its
+ * menu (ScaleMax Cowork / ScaleMax Code, which decides the assistant's tools), the folder menu (the task's folder,
  * open another or a recent one, new tasks, project notes), and the prompt that asks the user to
  * approve a tool call. DOM is built with textContent and CSSOM only (CSP).
  */
 import {
   MODE_IDS, PERMISSION_MODES, REASONING_EFFORTS, effectivePermission, folderName, isTaskLocked,
-  modeInfo, modeSummary, normalizeMode,
+  modeInfo, modeSummary, normalizeMode, storedTaskMode, isTaskModeFixed,
 } from './domain.mjs';
 
-// Where a file is shown: the Finder on a Mac, File Explorer on Windows.
-const FILE_MANAGER = globalThis.window?.scalemaxAPI?.getPlatform?.() === 'win32' ? 'File Explorer' : 'the Finder';
+// Where a file is shown: the Finder on a Mac, File Explorer on Windows, Files on Linux.
+const FILE_MANAGER = { win32: 'File Explorer', linux: 'Files' }[globalThis.window?.scalemaxAPI?.getPlatform?.()] || 'the Finder';
 const $ = (selector) => document.querySelector(selector);
 const PERMISSION_LABELS = { plan: 'Plan', manual: 'Manual', basic: 'Basic', bypass: 'Bypass all' };
 // What each permission means, in plain words, for the chip's tooltip and description.
@@ -620,82 +620,197 @@ export async function setPermission(app, mode) {
   return mode;
 }
 
-// ---- Mode (Working / Coding) -----------------------------------------------------
+// ---- Product (ScaleMax Cowork / ScaleMax Code) -------------------------------------------------
+//
+// The two products are the modes `working` (Cowork) and `coding` (Code). A task belongs to one:
+// it is stored with the task at its first message (src/app.js appendMessage), every request sends
+// the task's own, and only an empty task can change it. `app.settings.mode` is the product the
+// window shows: a new task takes it, and selecting a task that has one makes it that task's.
+
+function currentTask(app) {
+  return typeof app.currentTask === 'function' ? app.currentTask()
+    : (app.tasks || []).find((task) => task.id === app.currentTaskId) || null;
+}
 
 /**
- * Everything that shows the mode: the pills above the message box (only on an empty task), the chip
- * in the composer toolbar, the line under the pills, and the menu while it is open.
+ * The product a task works in: the one stored with it once it has messages; an automation's task without one, its
+ * automation's; otherwise the one the window shows (an empty task, or one saved before tasks
+ * had a product).
+ */
+export function taskModeFor(app, task) {
+  // Only a task with messages has a product of its own: an empty one (new, or rewound to its
+  // first message) takes the one on screen, whatever it still carries.
+  const stored = isTaskModeFixed(task) ? storedTaskMode(task) : null;
+  if (stored) return stored;
+  const automation = task?.automationId ? (app.automations || []).find((item) => item.id === task.automationId) : null;
+  if (automation && MODE_IDS.includes(automation.mode)) return automation.mode;
+  return normalizeMode(app.settings?.mode);
+}
+
+/** The product on screen: the current task's. */
+export function shownMode(app) {
+  return taskModeFor(app, currentTask(app));
+}
+
+/**
+ * Selecting a task with messages shows its product, and the next new task takes it too. Returns
+ * true when the window's product changed (it is saved, so it is still the one after a restart).
+ */
+export function followTaskMode(app, task = currentTask(app)) {
+  if (!isTaskModeFixed(task)) return false;
+  const mode = taskModeFor(app, task);
+  if (normalizeMode(app.settings.mode) === mode) return false;
+  app.settings.mode = mode;
+  void app.persist?.('settings');
+  return true;
+}
+
+/**
+ * Everything that shows the product: the pills above the message box (only on an empty task),
+ * the line under them and the three example prompts, the chip in the composer toolbar, the status
+ * bar, and the menu while it is open.
  */
 export function renderMode(app) {
-  const mode = normalizeMode(app.settings.mode);
+  const mode = shownMode(app);
   const info = modeInfo(mode);
-  const busy = chatBusy(app);
+  const fixed = isTaskModeFixed(currentTask(app));
   const chip = $('#mode-chip');
   const label = $('#mode-chip-label');
   if (chip && label) {
-    label.textContent = info.label;
-    // The chip's icon follows the mode (CSS picks one of the two in the markup).
+    label.textContent = info.short;
+    // The chip's icon follows the product (CSS picks one of the two in the markup).
     chip.dataset.mode = mode;
     chip.title = `${info.label}: ${info.note}`;
-    chip.setAttribute('aria-label', `Mode: ${info.label}. ${info.note} Change mode`);
+    chip.setAttribute('aria-label', fixed
+      ? `This task is in ${info.label}. Start a new task in the other product`
+      : `Product: ${info.label}. ${info.note} Change product`);
   }
   for (const button of document.querySelectorAll('#mode-switch .mode-btn[data-mode]')) {
     const pill = modeInfo(button.dataset.mode);
     const selected = pill.id === mode;
+    button.textContent = pill.label;
     button.classList.toggle('sm-scene-tabs__pill--active', selected);
     button.setAttribute('aria-pressed', String(selected));
     button.title = pill.note;
-    button.setAttribute('aria-label', `${pill.label} mode: ${pill.note}`);
-    // The mode is read from the saved settings for the next request, so it waits for the reply.
-    button.disabled = busy;
+    button.setAttribute('aria-label', `${pill.label}: ${pill.note}`);
+    // The pills show on an empty task only; a task with messages keeps its product.
+    button.disabled = fixed;
   }
   const note = $('#mode-note');
-  if (note) note.textContent = info.note;
+  if (note) note.textContent = info.purpose;
+  renderModeExamples(info);
+  const status = $('#statusbar-mode');
+  if (status) {
+    status.textContent = info.label;
+    status.title = `This task works in ${info.label}`;
+  }
   if ($('#mode-menu')?.matches(':popover-open')) renderModeMenu(app);
 }
 
-/** The mode chip's menu: one option per mode, and a dim line with what the active mode can use. */
+// The empty task's three example prompts for the product on screen. Drawn again only when the
+// product changes, so a focused example keeps its focus while the rest of the window redraws.
+function renderModeExamples(info) {
+  const row = $('#tag-row');
+  if (!row || row.dataset.mode === info.id) return;
+  row.dataset.mode = info.id;
+  row.setAttribute('aria-label', `Examples for ${info.label}`);
+  row.replaceChildren(...info.examples.map((example, index) => {
+    const chip = element('button', 'tag-chip', example.label);
+    chip.dataset.example = String(index);
+    chip.title = example.prompt.trim();
+    return chip;
+  }));
+}
+
+/** The example prompt an example chip stands for, in the product on screen ('' for none). */
+export function modeExamplePrompt(app, index) {
+  return modeInfo(shownMode(app)).examples[Number(index)]?.prompt || '';
+}
+
+/**
+ * The product chip's menu: on an empty task one option per product; on a task with messages its
+ * product, why it stays, and "New task in <the other one>". A dim line says what it can use.
+ */
 export function renderModeMenu(app) {
   const menu = $('#mode-menu');
   if (!menu) return;
-  const mode = normalizeMode(app.settings.mode);
-  const busy = chatBusy(app);
-  const nodes = [element('p', 'composer-menu-title', 'Mode')];
+  const mode = shownMode(app);
+  const fixed = isTaskModeFixed(currentTask(app));
+  const nodes = [element('p', 'composer-menu-title', 'Product')];
   for (const id of MODE_IDS) {
     const info = modeInfo(id);
     const option = element('button', 'composer-menu-option');
-    option.dataset.mode = id;
-    option.setAttribute('role', 'menuitemradio');
-    option.setAttribute('aria-checked', String(id === mode));
-    option.disabled = busy;
-    option.append(element('span', 'composer-menu-option-name', info.label),
-      element('span', 'composer-menu-option-desc', info.desc),
-      element('span', 'composer-menu-option-desc mode-option-detail', info.detail));
+    if (fixed && id !== mode) {
+      // A started task keeps its product: the other one is a new task.
+      option.dataset.newTaskMode = id;
+      option.setAttribute('role', 'menuitem');
+      option.append(element('span', 'composer-menu-option-name', `New task in ${info.short}`),
+        element('span', 'composer-menu-option-desc', info.desc),
+        element('span', 'composer-menu-option-desc mode-option-detail', info.detail));
+    } else {
+      option.dataset.mode = id;
+      option.setAttribute('role', 'menuitemradio');
+      option.setAttribute('aria-checked', String(id === mode));
+      option.append(element('span', 'composer-menu-option-name', info.label),
+        element('span', 'composer-menu-option-desc', info.desc),
+        element('span', 'composer-menu-option-desc mode-option-detail', info.detail));
+    }
     nodes.push(option);
   }
-  if (busy) nodes.push(element('p', 'mode-menu-reason', 'Wait for the reply to finish'));
-  nodes.push(element('p', 'mode-menu-tools', `${modeInfo(mode).label} can use: ${modeSummary(mode)}`));
+  if (fixed) nodes.push(element('p', 'mode-menu-reason', `This task stays in ${modeInfo(mode).label}`));
+  nodes.push(element('p', 'mode-menu-tools', `${modeInfo(mode).short} can use: ${modeSummary(mode)}`));
   const focused = menu.contains(document.activeElement);
   menu.replaceChildren(...nodes);
   // Rebuilt while open (a reply started or ended): keyboard focus stays in the menu.
   if (focused) menu.querySelector('button:not(:disabled)')?.focus();
 }
 
-/** Switches the mode. The pills and the chip both come through here, so they cannot disagree. */
+/**
+ * Switches the product of the task on screen. The pills, the chip's menu and /mode all come
+ * through here, so they cannot disagree. An empty task takes it (and so does the window, for the
+ * next new task); a task with messages keeps its own, also while replies of other tasks run.
+ * Resolves to the product the task is in afterwards.
+ */
 export async function setMode(app, mode) {
   const next = normalizeMode(mode);
-  const current = normalizeMode(app.settings.mode);
-  // A reply already went out with the old mode; changing it now would only confuse.
-  if (next === current || chatBusy(app)) {
+  const current = shownMode(app);
+  if (next === current) {
+    renderMode(app);
+    return current;
+  }
+  // The task's conversation already ran with its product's tools and working agreement.
+  if (isTaskModeFixed(currentTask(app))) {
+    app.showToast(`This task stays in ${modeInfo(current).label}. Choose "New task in ${modeInfo(next).short}" to start one there.`);
     renderMode(app);
     return current;
   }
   app.settings.mode = next;
-  // Main reads the persisted settings for every chat request, so this must land first.
   await app.persist('settings');
   renderMode(app);
-  app.showToast(`${modeInfo(next).label} mode: ${modeInfo(next).note}`);
+  app.showToast(`${modeInfo(next).label}: ${modeInfo(next).note}`);
   return next;
+}
+
+/**
+ * "New task in Code" (or Cowork): a new task in the same folder, in that product. Resolves to the
+ * task, or null when no new task could be started (unsaved files in the editor, say).
+ */
+export async function newTaskInMode(app, mode) {
+  const next = normalizeMode(mode);
+  const folder = currentTask(app)?.folder || app.rootFolder?.() || null;
+  const before = app.settings.mode;
+  // Set first: the new task shows and takes the window's product as it opens.
+  app.settings.mode = next;
+  const task = app.newTask?.(folder ? { folder } : {}) || null;
+  if (!task) {
+    app.settings.mode = before;
+    renderMode(app);
+    return null;
+  }
+  await app.persist('settings');
+  renderMode(app);
+  app.showToast(`New task in ${modeInfo(next).label}`);
+  return task;
 }
 
 // ---- Tool approval prompts -------------------------------------------------------
@@ -831,8 +946,145 @@ function argumentReader(request) {
   };
 }
 
+// Gmail, Drive and Calendar (lib/google-tools.cjs): main puts recipients, subject and times
+// first, so they survive the 4 KB cut. A list of addresses, or one string separated by commas.
+function googlePeople(args, key) {
+  let list = [];
+  if (args.value) {
+    const value = args.value[key];
+    list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[,;]/) : [];
+  } else {
+    const single = looseString(args.raw, key);
+    if (single !== null) list = single.split(/[,;]/);
+    else {
+      const match = new RegExp(`"${key}"\\s*:\\s*\\[([^\\]]*)`).exec(args.raw);
+      list = match ? [...match[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((item) => item[1]) : [];
+    }
+  }
+  return list.filter((item) => typeof item === 'string').map((item) => item.trim()).filter(Boolean);
+}
+
+function googleTitle(request, args) {
+  const text = (key) => cutText(args.string(key) || '');
+  const people = cutText(googlePeople(args, 'to').join(', '));
+  const path = cutPath(args.string('path') || '');
+  switch (request.toolName) {
+    case 'gmail_send': return people ? `Send an email to ${people}?` : 'Send an email?';
+    case 'gmail_draft': return 'Save an email draft in Gmail?';
+    case 'gmail_search': return text('query') ? `Search your Gmail for "${text('query')}"?` : 'Search your Gmail?';
+    case 'gmail_read': return 'Read an email?';
+    case 'drive_search': return text('query') ? `Search your Google Drive for "${text('query')}"?` : 'Search your Google Drive?';
+    case 'drive_read': return 'Read a Google Drive file?';
+    case 'drive_upload': return path ? `Upload ${path} to Google Drive?` : 'Upload a file to Google Drive?';
+    case 'calendar_list': return 'Look at your calendar?';
+    case 'calendar_create': return text('summary') ? `Create the event "${text('summary')}"?` : 'Create a calendar event?';
+    case 'calendar_update': return 'Change a calendar event?';
+    default: return `Use ${cutText(request.toolName)} on Google?`;
+  }
+}
+
+function googleSummary(request) {
+  const args = argumentReader(request);
+  const subject = args.string('subject');
+  switch (request.toolName) {
+    case 'gmail_send': {
+      const to = ['to', 'cc', 'bcc'].flatMap((key) => googlePeople(args, key));
+      const count = to.length ? ` to ${to.length} recipient${to.length === 1 ? '' : 's'}` : '';
+      const listed = request.details ? ' Every recipient and the subject are listed below, in full.' : '';
+      return `The model wants to send an email from your Gmail${count}${subject && !request.details ? ` with the subject "${cutText(subject, 200)}"` : ''}. A sent email cannot be taken back, so ScaleMax asks about every one, whatever the permission mode.${listed} Check the recipients and the text below.`;
+    }
+    case 'gmail_draft': return 'The model wants to save an email as a draft in your Gmail. Nothing is sent; you can review and send the draft from Gmail yourself.';
+    case 'drive_upload': {
+      // Always asks (lib/google-tools.cjs): main names the file, its size and the folder below.
+      const listed = request.details ? ' The file, its size and where it goes are listed below, in full.' : '';
+      return `The model wants to upload a file of the task folder to your Google Drive. Once there, anyone who can open that folder can read it, so ScaleMax asks about every upload, whatever the permission mode.${listed}`;
+    }
+    case 'calendar_create':
+    case 'calendar_update': {
+      const guests = googlePeople(args, 'attendees');
+      const action = request.toolName === 'calendar_create' ? 'create an event on' : 'change an event on';
+      if (!request.reason) return `The model wants to ${action} your Google Calendar.`;
+      const listed = request.details ? ' Every guest is listed below, in full.' : '';
+      return `The model wants to ${action} your Google Calendar${guests.length ? ` with ${guests.length} guest${guests.length === 1 ? '' : 's'}` : ''}. Google emails the guests about it, so ScaleMax asks about this every time, whatever the permission mode.${listed}`;
+    }
+    default: return 'The model wants to read your Gmail, Google Drive or Google Calendar. What it reads goes to the model marked as untrusted data.';
+  }
+}
+
+// The ScaleMax Browser and the document tools (lib/browser-tools.cjs, lib/document-tools.cjs):
+// main sends `subject`, the call in plain words from what it knows (the element a ref named in the
+// snapshot that issued it, the site, the text to type; the document's path and kind).
+function quotedName(subject) {
+  const name = cutText(subject.name || '');
+  const role = cutText(subject.role || '', 30);
+  if (name && role && name.toLowerCase() !== role.toLowerCase()) return `"${name}" (${role})`;
+  return name ? `"${name}"` : role ? `the ${role}` : 'an element';
+}
+function browserTitle(request) {
+  const subject = request.subject || {};
+  const site = cutText(subject.host || '') || 'the page';
+  switch (request.toolName) {
+    case 'click': return `Click ${quotedName(subject)} on ${site}?`;
+    case 'type': return `Type into ${quotedName(subject)} on ${site}?`;
+    case 'key': return subject.key ? `Press ${cutText(subject.key, 20)} on ${site}?` : `Press a key on ${site}?`;
+    case 'download': return subject.file ? `Save ${cutPath(subject.file)}${subject.size ? ` (${subject.size})` : ''}${subject.host ? ` from ${site}` : ''} in the task folder?` : 'Save a download in the task folder?';
+    case 'navigate': return 'Open a page in the ScaleMax Browser?';
+    default: return 'Use the ScaleMax Browser?';
+  }
+}
+function browserSummary(request) {
+  const subject = request.subject || {};
+  const site = cutText(subject.host || '') || 'the page';
+  const where = request.folderName ? `the folder "${request.folderName}"` : 'the task folder';
+  switch (request.toolName) {
+    case 'click': return `The model wants to click ${quotedName(subject)} on ${site} in the ScaleMax Browser, as you would. Pages there use the sign-ins you made, so a click can send, buy, delete or change something on that site.`;
+    case 'type': {
+      const typed = typeof subject.text === 'string' ? subject.text : '';
+      const then = [subject.append ? 'added to what the field holds' : '', subject.submit ? 'then it presses Enter, which can send the form' : ''].filter(Boolean).join('; ');
+      return `The model wants to type ${typed ? `"${cutText(typed, 300)}"` : 'nothing (it empties the field)'} into ${quotedName(subject)} on ${site}${then ? `; ${then}` : ''}. ScaleMax never types passwords, card numbers or one-time codes.`;
+    }
+    case 'key': return `The model wants to press ${subject.key ? cutText(subject.key, 20) : 'a key'} in the page on ${site}, where the focus is. A key can send a form or confirm a dialog.`;
+    case 'download': return `${request.reason === 'hooks-config' ? 'It would be saved as .scalemax/settings.json, where hooks are set up: commands ScaleMax runs on this computer, outside the sandbox. ScaleMax asks about this every time, whatever the permission mode. ' : ''}The model wants to save a file a web page downloaded${subject.file ? `, ${cutPath(subject.file)}${subject.size ? ` (${subject.size})` : ''}${subject.host ? ` from ${site}` : ''},` : ''} in ${where}${subject.path ? ` as ${cutPath(subject.path)}` : ''}. It is a new file (nothing is replaced) and shows in this reply's changes. Open it only if you trust the site.`;
+    default: return 'The model wants to use the ScaleMax Browser. Pages there use the sign-ins you made.';
+  }
+}
+function documentTitle(request, args) {
+  const subject = request.subject || {};
+  const path = cutPath(subject.path || args.string('path') || '');
+  const kind = subject.kind ? ` (${cutText(subject.kind, 40)})` : '';
+  if (request.toolName === 'read') return path ? `Read ${path}?` : 'Read a document?';
+  if (!path) return 'Write a document?';
+  if (subject.action === 'update') return `Change ${path}${kind}?`;
+  return subject.replace ? `Replace ${path}${kind}?` : `Write ${path}${kind}?`;
+}
+function documentSummary(request) {
+  const subject = request.subject || {};
+  const where = request.folderName ? `the folder "${request.folderName}"` : 'your workspace folder';
+  const path = cutPath(subject.path || '');
+  const kind = subject.kind ? cutText(subject.kind, 40) : 'document';
+  if (request.toolName === 'read') return `The model wants to read a document in ${where}. What it reads goes to the model as untrusted data.`;
+  if (subject.action === 'update') return `The model wants to change cells of the ${kind}${path ? ` ${path}` : ''} in ${where}. The previous version is backed up first.`;
+  if (subject.replace) return `The model wants to replace the ${kind}${path ? ` ${path}` : ''} in ${where} with a new one. The previous version is backed up first.`;
+  return `The model wants to create the ${kind}${path ? ` ${path}` : ''} in ${where}. It refuses to replace a file that is there unless it asked to.`;
+}
+
+// A page where the user is signed in, at an address they did not write (lib/tool-loop.cjs
+// signInCheckNeeded): main names the site (`subject.site`), and whether the model also made the
+// address up (reason 'egress' instead of 'signed-in'): one prompt says both.
+function signedInSite(request) {
+  if (request.subject?.signedIn !== true || !['signed-in', 'egress'].includes(request.reason)) return '';
+  return cutText(request.subject.site || request.subject.host || request.host || '') || 'this site';
+}
+function signedInSummary(request, site) {
+  const made = request.reason === 'egress'
+    ? ' The model also wrote this address itself, so it could carry text from this conversation to that site.' : '';
+  return `The model wants to open a page on ${site} in the ScaleMax Browser, where you are signed in, at an address you did not write in this conversation (it came from a mail, a page, a file or the model). A page opened with your sign-ins can act as you: a link can sign in, confirm, unsubscribe or delete something.${made} Check the address below.`;
+}
+
 /** The question the prompt asks, in words: "Edit src/app.js?", "Use echo on fake-tools?". */
 export function approvalTitle(request) {
+  const site = signedInSite(request);
+  if (site) return `Open ${site} while you are signed in there?`;
   if (request.reason === 'unsandboxed-input') return 'Type into this command outside the sandbox?';
   if (request.reason === 'unsandboxed') return 'Run this command outside the sandbox?';
   if (request.reason === 'no-sandbox') return 'Run this command?';
@@ -856,6 +1108,9 @@ export function approvalTitle(request) {
       default: return `Use ${cutText(tool)}?`;
     }
   }
+  if (request.kind === 'google') return googleTitle(request, args);
+  if (request.kind === 'browser') return browserTitle(request);
+  if (request.kind === 'documents') return documentTitle(request, args);
   // The two resource tools of every MCP server: the server is named in the arguments.
   if (request.serverId === 'MCP' && (tool === 'read_resource' || tool === 'list_resources')) {
     const server = text('server') || 'an MCP server';
@@ -883,8 +1138,8 @@ export function approvalTitle(request) {
 /** The line above the title: whose call it is (another task, an automation, a subagent). */
 export function approvalContext(request, taskTitle = '') {
   let text = 'Tool call';
-  if (request.automation) text += ` · Automation: ${request.automation}`;
-  else if (isAutomation(request)) text += ' · Automation';
+  if (request.automation) text += ` · Scheduled task: ${request.automation}`;
+  else if (isAutomation(request)) text += ' · Scheduled task';
   else if (taskTitle) text += ` · ${taskTitle}`;
   if (request.subagent) text += ` · Subagent: ${request.subagent}`;
   return text;
@@ -975,7 +1230,7 @@ export function lineDiff(before, after) {
   return [...shown.slice(0, DIFF_MAX_ROWS - 1), { type: 'gap', count: rest, more: true }];
 }
 
-const COMMAND_SANDBOX = { on: 'In the sandbox', offline: 'In the sandbox, without network', off: 'Without a sandbox' };
+const COMMAND_SANDBOX = { on: 'In the sandbox', offline: 'In the sandbox, without network', off: 'Without a sandbox', vm: 'In the virtual machine', 'vm-offline': 'In the virtual machine, without network' };
 
 /**
  * What the prompt shows of the call, readable: an edit as a line diff, a new file's first
@@ -1057,6 +1312,8 @@ const WORKSPACE_SUMMARIES = {
 const SANDBOX_NOTES = {
   on: ' It runs in the sandbox: it can change files only in this folder, temporary folders and package caches.',
   offline: ' It runs in the sandbox without network: it can change files only in this folder, temporary folders and package caches.',
+  vm: ' It runs in the Cowork virtual machine, which sees only this folder (its Git folders read-only).',
+  'vm-offline': ' It runs in the Cowork virtual machine without network, which sees only this folder (its Git folders read-only).',
 };
 // The arguments as the prompt shows them (JSON, cut at 4 KB), or {} when they do not parse.
 function approvalArguments(request) {
@@ -1104,6 +1361,8 @@ export function approvalSummary(request) {
     const background = argumentReader(request).flag('background') === true;
     return summary(where, { background }) + (request.toolName === 'run_command' ? SANDBOX_NOTES[request.sandbox] || '' : '');
   }
+  const site = signedInSite(request);
+  if (site) return signedInSummary(request, site);
   // An address the model put together itself: it could carry what the reply read to that site.
   if (request.reason === 'egress') {
     const what = request.kind === 'computer' ? 'open an address in your browser' : 'open a page';
@@ -1114,6 +1373,9 @@ export function approvalSummary(request) {
     return COMPUTER_SUMMARIES[request.toolName] || 'The model wants to use your clipboard or open something on your computer.';
   }
   if (request.kind === 'web') return 'The model wants to search the web or read a page.';
+  if (request.kind === 'google') return googleSummary(request);
+  if (request.kind === 'browser') return browserSummary(request);
+  if (request.kind === 'documents') return documentSummary(request);
   // A resource address the model filled in from a server's URI template (lib/mcp.cjs
   // readResourceReason): only a read, but the address itself reaches the server.
   if (request.serverId === 'MCP' && request.toolName === 'read_resource') {
@@ -1201,10 +1463,20 @@ function renderApproval(request) {
   // A call that always asks (a command outside the sandbox, the clipboard) is allowed one at a
   // time; an address the model made up can be allowed for its site, for the rest of this reply.
   const egress = request.reason === 'egress' && Boolean(request.host);
-  const always = Boolean(request.reason) && !egress;
+  // A page where the user is signed in can be allowed for its site, for the rest of this reply.
+  const site = signedInSite(request);
+  const always = Boolean(request.reason) && !egress && !site;
   const outside = ['unsandboxed', 'unsandboxed-input', 'no-sandbox'].includes(request.reason);
   setText('#approval-title', approvalTitle(request));
   setText('#approval-summary', approvalSummary(request));
+  const details = $('#approval-details');
+  if (details) {
+    details.textContent = request.details || '';
+    details.hidden = !request.details;
+    details.setAttribute('aria-label', /^calendar_/.test(request.toolName) ? 'Guests and event, in full'
+      : request.toolName === 'drive_upload' ? 'File and where it goes, in full' : 'Recipients and subject, in full');
+    details.scrollTop = 0;
+  }
   const preview = approvalPreview(request);
   renderApprovalPreview(preview);
   // The raw arguments stay one click away, except when the preview already is them.
@@ -1217,7 +1489,7 @@ function renderApproval(request) {
   const all = $('#approval-all');
   if (all) {
     all.hidden = always;
-    all.textContent = egress ? `Allow ${request.host || 'this site'} in this reply` : 'Allow all in this reply';
+    all.textContent = site ? `Allow ${site} in this reply` : egress ? `Allow ${request.host || 'this site'} in this reply` : 'Allow all in this reply';
   }
   dialog.classList.toggle('is-unsandboxed', outside);
   renderApprovalCount();
@@ -1240,8 +1512,8 @@ function renderApprovalNotice() {
   const waiting = approvals.showing ? [] : approvals.queue;
   notice.hidden = !waiting.length;
   setText('#approval-notice-text', approvalNoticeText(waiting, (item) => {
-    if (item.automation) return `Automation "${cutText(item.automation, 60)}"`;
-    if (isAutomation(item)) return 'An automation';
+    if (item.automation) return `Scheduled task "${cutText(item.automation, 60)}"`;
+    if (isAutomation(item)) return 'A scheduled task';
     const reply = approvals.app?.replyFor?.(item.requestId);
     const task = reply ? approvals.app.tasks?.find?.((entry) => entry.id === reply.taskId) : null;
     return task?.title ? `"${cutText(task.title, 60)}"` : 'A task';
@@ -1307,39 +1579,66 @@ export function bindApprovals(app) {
   if (!app || approvalsBound.has(app) || !bridge?.onRequest || !dialog) return;
   approvalsBound.add(app);
   approvals.app = app;
-  bridge.onRequest((request) => {
-    if (!request || typeof request.approvalId !== 'string') return;
-    approvals.queue.push({
-      approvalId: request.approvalId,
-      requestId: String(request.requestId || ''),
-      // 'MCP' for the resource tools of all servers; the summary and title depend on it.
-      serverId: typeof request.serverId === 'string' ? request.serverId.slice(0, 120) : '',
-      serverName: String(request.serverName || request.serverId || 'MCP server'),
-      kind: ['workspace', 'web', 'computer', 'agents'].includes(request.kind) ? request.kind : 'mcp',
-      // The subagent making this call (its description), when one does.
-      subagent: typeof request.subagent === 'string' ? request.subagent.slice(0, 120) : '',
-      // The automation whose run makes this call, when one does.
-      automation: typeof request.automation === 'string' ? request.automation.trim().slice(0, 120) : '',
-      toolName: String(request.toolName || 'tool'),
-      readOnly: request.readOnly === true,
-      arguments: String(request.arguments || '{}'),
-      folderName: shownFolderName(app, request),
-      // Why it always asks ('unsandboxed', 'egress', or another reason main gives), and how a command runs.
-      reason: typeof request.reason === 'string' && request.reason
-        ? (['unsandboxed', 'unsandboxed-input', 'no-sandbox', 'egress', 'private', 'hooks-config'].includes(request.reason) ? request.reason : 'required') : '',
-      host: typeof request.host === 'string' ? request.host.slice(0, 255) : '',
-      claimsReadOnly: request.claimsReadOnly === true,
-      sandbox: ['on', 'offline', 'off'].includes(request.sandbox) ? request.sandbox : '',
-    });
-    // One prompt on screen keeps it (only the waiting count changes); one for a task in the
-    // background waits in the notice bar.
-    syncApprovalPrompt();
-  });
+  bridge.onRequest((request) => queueApproval(request));
   bridge.onClosed?.((info) => {
     approvals.queue = approvals.queue.filter((item) => item.approvalId !== info?.approvalId);
     if (approvals.showing?.approvalId === info?.approvalId) approvals.showing = null;
     syncApprovalPrompt();
   });
+  bindApprovalButtons(app, dialog);
+}
+
+// A few short fields only, as main sends them.
+function approvalSubjectOf(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const subject = {};
+  for (const [key, item] of Object.entries(value).slice(0, 12)) {
+    if (typeof item === 'string') subject[key] = item.slice(0, 600);
+    else if (typeof item === 'boolean' || (typeof item === 'number' && Number.isFinite(item))) subject[key] = item;
+  }
+  return subject;
+}
+
+/**
+ * A tool call waiting for the user's answer: from main as it asks, or one a reply in the
+ * background asked while no window was open (src/background-ui.js, background:attach).
+ */
+export function queueApproval(request) {
+  const app = approvals.app;
+  if (!app || !request || typeof request.approvalId !== 'string') return;
+  if (approvals.queue.some((item) => item.approvalId === request.approvalId)) return;
+  approvals.queue.push({
+    approvalId: request.approvalId,
+    requestId: String(request.requestId || ''),
+    // 'MCP' for the resource tools of all servers; the summary and title depend on it.
+    serverId: typeof request.serverId === 'string' ? request.serverId.slice(0, 120) : '',
+    serverName: String(request.serverName || request.serverId || 'MCP server'),
+    kind: ['workspace', 'web', 'computer', 'agents', 'google', 'browser', 'documents'].includes(request.kind) ? request.kind : 'mcp',
+    // The call in plain words, from main (the browser's element and site, a document's path).
+    subject: approvalSubjectOf(request.subject),
+    // The subagent making this call (its description), when one does.
+    subagent: typeof request.subagent === 'string' ? request.subagent.slice(0, 120) : '',
+    // The automation whose run makes this call, when one does.
+    automation: typeof request.automation === 'string' ? request.automation.trim().slice(0, 120) : '',
+    toolName: String(request.toolName || 'tool'),
+    readOnly: request.readOnly === true,
+    arguments: String(request.arguments || '{}'),
+    // Shown whole above the preview: every recipient and the subject of a mail, the guests of an event.
+    details: typeof request.details === 'string' ? request.details.slice(0, 8192) : '',
+    folderName: shownFolderName(app, request),
+    // Why it always asks ('unsandboxed', 'egress', or another reason main gives), and how a command runs.
+    reason: typeof request.reason === 'string' && request.reason
+      ? (['unsandboxed', 'unsandboxed-input', 'no-sandbox', 'egress', 'signed-in', 'private', 'hooks-config'].includes(request.reason) ? request.reason : 'required') : '',
+    host: typeof request.host === 'string' ? request.host.slice(0, 255) : '',
+    claimsReadOnly: request.claimsReadOnly === true,
+    sandbox: ['on', 'offline', 'off', 'vm', 'vm-offline'].includes(request.sandbox) ? request.sandbox : '',
+  });
+  // One prompt on screen keeps it (only the waiting count changes); one for a task in the
+  // background waits in the notice bar.
+  syncApprovalPrompt();
+}
+
+function bindApprovalButtons(app, dialog) {
   $('#approval-once')?.addEventListener('click', () => void answerApproval(app, 'once'));
   $('#approval-all')?.addEventListener('click', () => void answerApproval(app, 'request'));
   $('#approval-deny')?.addEventListener('click', () => void answerApproval(app, 'deny'));
@@ -1585,10 +1884,12 @@ export function bindComposerUi(app) {
     void setPermission(app, option.dataset.permission);
   });
   $('#mode-menu')?.addEventListener('click', (event) => {
-    const option = event.target.closest('[data-mode]');
+    const fresh = event.target.closest('[data-new-task-mode]');
+    const option = fresh || event.target.closest('[data-mode]');
     if (!option || option.disabled) return;
     $('#mode-menu')?.hidePopover?.();
-    void setMode(app, option.dataset.mode);
+    if (fresh) void newTaskInMode(app, fresh.dataset.newTaskMode);
+    else void setMode(app, option.dataset.mode);
   });
   bindApprovals(app);
   renderPermission(app);

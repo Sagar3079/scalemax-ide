@@ -1,0 +1,5 @@
+{
+  "name": "smoke-plugin",
+  "version": "1.0.0",
+  "description": "A plugin the end-to-end smoke check (build/smoke-check.cjs) installs from this folder and removes again."
+}
