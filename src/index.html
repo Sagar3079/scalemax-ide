@@ -38,7 +38,9 @@
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
         <span>Search workspace</span>
       </button>
-      <span id="app-status" class="status-label" role="status" aria-live="polite" aria-atomic="true">Provider not configured</span>
+      <!-- Said to screen readers when the provider changes; on screen the model is named by the
+           message box, the sidebar and the status bar. -->
+      <span id="app-status" class="status-label sr-only" role="status" aria-live="polite" aria-atomic="true">No model connected</span>
       <!-- The ScaleMax Browser, where the assistant opens web pages (src/browser-ui.js); shown once main answers. -->
       <button id="browser-btn" class="titlebar-browser" type="button" aria-label="Show the ScaleMax Browser" title="Show the ScaleMax Browser, where the assistant opens web pages" hidden>
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M3 12h18" /><path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.3-6.4 3.8-9Z" /></svg>
@@ -124,7 +126,7 @@
           </div>
           <div class="user-meta">
             <div id="user-name" class="user-name">Local workspace</div>
-            <div id="user-email" class="user-email">Provider not configured</div>
+            <div id="user-email" class="user-email">No model connected</div>
           </div>
           <!-- Opens the ScaleMax top-up page in the browser, already signed in with the key saved in
                Assistant, through a one-time link (lib/topup-link.cjs). The key is never put in an address. -->
@@ -266,21 +268,21 @@
                 </div>
                 <!-- Image / video generation options for the selected model (src/media-ui.js). -->
                 <div id="media-bar" class="media-bar" role="group" aria-label="Generation options" hidden></div>
+                <!-- One row: what goes with the message (file, picture, specs), how the task runs
+                     (permissions, folder, product), then who answers and Send. Words that can give
+                     way sit in a .chip-fit wrapper: they show when the row has room for them and
+                     step aside before it ever breaks in two (styles.css .sm-home-composer__toolbar). -->
                 <div id="chat-toolbar" class="sm-home-composer__toolbar">
-                  <button id="compact-btn" class="composer-icon-button compact-context-button" type="button" title="Summarize older messages so long chats fit the model's memory (or type /compact)">
-                    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3v6m-3-3 3 3 3-3M12 21v-6m-3 3 3-3 3 3M4 12h16" /></svg>
-                    <span class="sr-only">Compact</span>
-                  </button>
-                  <!-- Feature specs of this folder (src/specs-ui.js). -->
-                  <button id="specs-open" class="composer-chip specs-chip" type="button" aria-haspopup="dialog" aria-controls="specs-dialog" hidden>
-                    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" /><path d="M14 3v4h4" /><path d="M9 12h6M9 16h4" /></svg>
-                    <span id="specs-open-label" class="specs-chip-label">Specs</span>
-                  </button>
                   <button id="attach-btn" class="composer-icon-button" type="button" aria-label="Attach file" title="Attach file">
                     <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m21 11.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9" /></svg>
                   </button>
                   <button id="image-btn" class="composer-icon-button" type="button" aria-label="Add a picture" title="Add a picture (or paste one)">
                     <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="m20.5 16-5-5-8 8" /></svg>
+                  </button>
+                  <!-- Feature specs of this folder (src/specs-ui.js). -->
+                  <button id="specs-open" class="composer-chip specs-chip" type="button" aria-haspopup="dialog" aria-controls="specs-dialog" hidden>
+                    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" /><path d="M14 3v4h4" /><path d="M9 12h6M9 16h4" /></svg>
+                    <span class="chip-fit"><span id="specs-open-label" class="specs-chip-label">Specs</span></span>
                   </button>
                   <button id="permission-button" class="composer-chip" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="permission-menu" title="Tool permissions">
                     <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 3 8.3 7 10 4-1.7 7-5.6 7-10V6l-7-3Z" /></svg>
@@ -297,26 +299,32 @@
                   <!-- An empty task in a Git repository can work in a separate worktree (src/gitflow-ui.js). -->
                   <button id="worktree-chip" class="composer-chip worktree-chip" type="button" aria-pressed="false" hidden>
                     <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M6 3v12" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></svg>
-                    <span id="worktree-chip-label">Separate worktree</span>
+                    <span class="chip-fit"><span id="worktree-chip-label">Separate worktree</span></span>
                   </button>
                   <!-- The task's product ("Cowork" or "Code"), still visible once the pills above are gone. -->
                   <button id="mode-chip" class="composer-chip mode-chip" type="button" data-mode="working" aria-haspopup="menu" aria-expanded="false" aria-controls="mode-menu">
                     <svg class="mode-chip-icon mode-chip-icon-working" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9Z" /><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" /></svg>
                     <svg class="mode-chip-icon mode-chip-icon-coding" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m9 8-4 4 4 4" /><path d="m15 8 4 4-4 4" /></svg>
-                    <span id="mode-chip-label" class="mode-chip-label">Cowork</span>
+                    <span class="chip-fit"><span id="mode-chip-label" class="mode-chip-label">Cowork</span></span>
                     <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
                   </button>
                   <span id="context-chips" class="context-chips"></span>
-                  <span id="active-settings-indicator" class="status-text active-settings-indicator" hidden></span>
+                  <span class="chip-fit"><span id="active-settings-indicator" class="status-text active-settings-indicator" hidden></span></span>
                   <div class="button-row send-actions">
+                    <!-- Shown once the conversation is long enough to summarize (app.js updateSendEnabled),
+                         beside the meter it empties. -->
+                    <button id="compact-btn" class="composer-icon-button compact-context-button" type="button" title="Summarize older messages so long chats fit the model's memory (or type /compact)" hidden>
+                      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3v6m-3-3 3 3 3-3M12 21v-6m-3 3 3-3 3 3M4 12h16" /></svg>
+                      <span class="sr-only">Compact</span>
+                    </button>
                     <!-- How full the model's context window is for this task (app.js renderContextMeter). -->
                     <span id="context-meter" class="context-meter" role="meter" aria-label="Context window used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
                       <span id="context-meter-label" class="context-meter-label"></span>
                       <span id="context-meter-bar" class="sm-meter context-meter-bar" aria-hidden="true"><span class="sm-meter__fill"></span><span id="context-meter-reply" class="sm-meter__reply"></span></span>
                     </span>
                     <button id="model-button" class="composer-chip model-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-menu">
-                      <span id="model-button-name" class="model-button-name">No model selected</span>
-                      <span id="model-button-reasoning" class="model-button-reasoning" hidden></span>
+                      <span id="model-button-name" class="model-button-name">Connect a model</span>
+                      <span class="chip-fit"><span id="model-button-reasoning" class="model-button-reasoning" hidden></span></span>
                       <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
                     </button>
                     <!-- Stop takes Send's place while a reply runs (app.js renderReplyState); Escape does the same. -->
@@ -570,7 +578,7 @@
                 <button id="provider-save" class="button primary" type="submit">Save provider</button>
                 <button id="provider-clear" class="button danger" type="button">Clear provider</button>
               </div>
-              <p id="provider-status" class="status-text" role="status" aria-live="polite" aria-atomic="true">Provider not configured.</p>
+              <p id="provider-status" class="status-text" role="status" aria-live="polite" aria-atomic="true">No model connected.</p>
 
             </form>
 
@@ -919,11 +927,11 @@
     </div>
 
     <footer id="statusbar">
-      <span id="statusbar-provider" class="statusbar-item" role="status" aria-live="polite" aria-atomic="true">Provider not configured</span>
+      <span id="statusbar-provider" class="statusbar-item" role="status" aria-live="polite" aria-atomic="true">No model connected</span>
       <span class="statusbar-spacer"></span>
       <button id="statusbar-update" class="statusbar-item statusbar-update" type="button" hidden>Update available</button>
       <span id="statusbar-mode" class="statusbar-item statusbar-mode">ScaleMax Cowork</span>
-      <span id="statusbar-model" class="statusbar-item">No model</span>
+      <span id="statusbar-model" class="statusbar-item" hidden></span>
     </footer>
   </div>
 

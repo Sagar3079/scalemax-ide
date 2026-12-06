@@ -867,9 +867,11 @@ textarea {
 }
 
 .composer-chip {
+  --chip-gap: 6px;
+  --chip-pad: 11px;
   height: 32px;
-  padding: 0 11px;
-  gap: 6px;
+  padding: 0 var(--chip-pad);
+  gap: var(--chip-gap);
   border-color: transparent;
   border-radius: 999px;
   background: var(--riso-ink-tint);
@@ -896,6 +898,32 @@ textarea {
 .mode-chip[data-mode="working"] {
   background: var(--sm-cowork-tint);
   color: var(--sm-cowork-text);
+}
+
+/* The narrowest boxes (styles.css, the same step): the chips sit a little closer inside. */
+@container composer (max-width: 659px) {
+  .composer-chip {
+    --chip-pad: 8px;
+  }
+}
+
+/* On an empty task the two cards above the box (and the switch in the rail) choose the product,
+   so the chip that would say it a third time waits until the conversation has started. */
+.sm-home-page:not(.has-transcript) #mode-chip {
+  display: none;
+}
+
+/* "Connect a model" beside Send: the round chip keeps its shape, the blue asks. */
+.model-button.needs-provider {
+  border: 1px dashed color-mix(in srgb, var(--riso-blue) 55%, transparent);
+  background: var(--riso-blue-wash);
+  font-weight: 600;
+}
+
+/* An empty task without a model shows the "Connect a model" step right above the box, with the
+   same button in full size: the small one beside Send would only say it twice. */
+.sm-home-page:not(.has-transcript):has(.sm-home-header .model-picker:not([hidden])) .model-button.needs-provider {
+  display: none;
 }
 
 /* Send and Stop are one round button in one place (app.js renderReplyState shows one at a time),

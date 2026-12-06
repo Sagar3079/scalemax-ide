@@ -200,7 +200,7 @@ function updateStatus(app, state) {
   const node = document.querySelector('#scheduler-status');
   if (!node) return;
   if (!app.provider?.configured) {
-    node.textContent = 'Connect a provider in Assistant to run schedules.';
+    node.textContent = 'Connect a model in Assistant to run schedules.';
     return;
   }
   const automations = Array.isArray(app.automations) ? app.automations : [];
@@ -347,7 +347,7 @@ export function startScheduler(app) {
         app.showToast(result?.error?.message || 'The scheduled task could not be run');
         return 'error';
       }
-      if (result.data?.code === 'PROVIDER_NOT_CONFIGURED') app.showToast('Connect a provider in Assistant first');
+      if (result.data?.code === 'PROVIDER_NOT_CONFIGURED') app.showToast('Connect a model in Assistant first');
       return result.data?.status || 'error';
     },
     // Resolves once the window knows which runs are in progress (used by tests).

@@ -2277,13 +2277,34 @@ input[type="range"] {
   outline: none;
 }
 
-/* In a narrow window the model button and Send move to a second line together (right-aligned
-   by .send-actions) instead of being squeezed to nothing or pushed past the window's edge. */
+/* One row under the message: what goes with it (file, picture, specs), how the task runs
+   (permissions, folder, product), then the meter, the model and Send on the right.
+
+   The row stays one row, and it uses the room it has: a word shows when there is room for it
+   and steps aside when there is not. For the question "does it all fit on one line" every
+   flexible part counts at its shortest (its flex-basis: a chip as its icon, the model as a
+   short name beside Send). The room left over is then handed out by flex-grow, in steps far
+   enough apart that one part is complete before the next gets anything:
+
+     1. the meter, the model and Send   (#chat-toolbar > .send-actions)
+     2. the active expert and skill     (.context-chips)
+     3. the folder's name               (.folder-chip, while the task can still change folder)
+     4. "Active: custom prompt"         (.active-settings-indicator)
+     5. the product's name              (.mode-chip)
+     6. the worktree chip's words       (.worktree-chip)
+     7. "Specs"                         (.specs-chip)
+
+   Inside the first group the meter's words go first, then the model's reasoning note, then the
+   model's name is cut. Only when even the shortest forms do not fit does the row break: the
+   model and Send move to a second line together, right-aligned. */
 .sm-home-composer__toolbar {
+  /* The row's gap has a name: words that give way count with it (.chip-fit). */
+  --chip-gap: 8px;
+  container: composer / inline-size;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--chip-gap);
   padding: 8px 12px;
   border-top: 1px solid var(--riso-rule);
 }
@@ -2318,6 +2339,27 @@ input[type="range"] {
   min-width: 0;
 }
 
+/* In the toolbar's row the chips count at a short form (the start of the name and the ×, once
+   or twice) and get their names back second in line (the order is above
+   .sm-home-composer__toolbar). The short form is not the shortest possible: with an expert and
+   a skill both on in a full row, a second line reads better than two names cut to a stub. */
+#chat-toolbar > .context-chips {
+  --chips-floor: 96px;
+  flex: 10000000 1 var(--chips-floor);
+  max-width: max-content;
+}
+
+#chat-toolbar > .context-chips:has(> :nth-child(2)) {
+  --chips-floor: 200px;
+}
+
+/* "Active: custom prompt" is words that give way (.chip-fit, further down): whole, cut, or
+   out of the row, fourth in line. */
+#chat-toolbar > .chip-fit {
+  flex: 100000 1 0px;
+  max-width: max-content;
+}
+
 .context-chips:empty {
   display: none;
 }
@@ -2336,6 +2378,7 @@ input[type="range"] {
   align-items: center;
   gap: 4px;
   height: 28px;
+  min-width: 0;
   max-width: 172px;
   padding: 0 8px 0 12px;
   border: 1px solid color-mix(in srgb, var(--riso-blue) 34%, transparent);
@@ -2353,6 +2396,7 @@ input[type="range"] {
 }
 
 .context-chip-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -2400,16 +2444,28 @@ input[type="range"] {
   flex-wrap: nowrap;
 }
 
-/* The meter, the model button and Send keep to the chips' line while the model's name still
-   shows at least eight letters (the status bar names it in full); on a narrower line they move
-   together to a line of their own, right-aligned, and never run into the chips. */
+/* Compact, the meter, the model button and Send: first in line for the row's room. At its
+   shortest (--send-floor-*) it is Send, the model's name cut to eight letters, and, while they
+   show, the meter's figure and Compact; from there it takes what it needs and stops at its own
+   full width, so the rest goes on to the chips' words and then to the gap in the middle.
+   min-width 0 matters: left to itself the group would never be narrower than the model's full
+   name, and one long name ("No provider connected" was enough) sent it to a line of its own. */
 #chat-toolbar > .send-actions {
-  flex: 1 1 152px;
+  --send-floor-model: 152px;
+  --send-floor-meter: 0px;
+  --send-floor-compact: 0px;
+  flex: 100000000 1 calc(var(--send-floor-model) + var(--send-floor-meter) + var(--send-floor-compact));
+  min-width: 0;
+  max-width: max-content;
   justify-content: flex-end;
 }
 
-#chat-toolbar:has(> .send-actions > .context-meter:not([hidden])) > .send-actions {
-  flex-basis: 224px;
+#chat-toolbar > .send-actions:has(> .context-meter:not([hidden])) {
+  --send-floor-meter: 44px;
+}
+
+#chat-toolbar > .send-actions:has(> .compact-context-button:not([hidden])) {
+  --send-floor-compact: 40px;
 }
 
 /* Send and Stop share one slot (app.js renderReplyState shows one at a time) at the same width,
@@ -2537,13 +2593,15 @@ input[type="range"] {
 }
 
 .composer-chip {
+  --chip-gap: 4px;
+  --chip-pad: 8px;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--chip-gap);
   flex-shrink: 0;
   max-width: 100%;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 var(--chip-pad);
   border: 1px solid var(--riso-rule);
   border-radius: var(--sm-r-ctl);
   background: transparent;
@@ -2567,6 +2625,86 @@ input[type="range"] {
   opacity: 0.7;
 }
 
+/* Words that give way (a chip's label, the model's reasoning note, the row's "Active: …"
+   note) sit in this wrapper, which may be squeezed to nothing. With room for all of them they show whole. With room for a few
+   letters (44px) they are cut with "…". With less they wrap to a second line, which the
+   wrapper's one-line height hides: a chip never shows a stray letter, and without its words it
+   is exactly its icon, because the gap before the words is the words' own padding (--chip-gap:
+   the chip's gap inside a chip, the row's gap in the row). */
+.chip-fit {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  min-width: 0;
+  block-size: 1lh;
+  margin-inline-start: calc(-1 * var(--chip-gap));
+  overflow: hidden;
+}
+
+/* Something on the first line for the words to wrap away from; it has the line's height, so
+   wrapped words land below the wrapper's edge. */
+.chip-fit::before {
+  content: '';
+  flex: 0 0 0;
+  block-size: 1lh;
+}
+
+.chip-fit > * {
+  flex: 1 1 44px;
+  min-width: 0;
+  max-width: max-content;
+  padding-inline-start: var(--chip-gap);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* composer-fit.js leaves out the words that do not fit whole, so none sits there half-shown
+   or as an empty stretch of pill. They keep their place for a screen reader and for the chip's
+   own name; the squeeze above is what happens without that script. */
+.chip-fit.is-off,
+.context-meter-label.is-off .context-meter-words {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* An icon keeps its size when its chip is squeezed: the words give way, not the icon. */
+.composer-chip > svg {
+  flex: none;
+}
+
+/* The chips whose words give way. At their shortest they are their icon (--chip-floor: the
+   padding, the 1px rules and the 16px icon; the product's chip also keeps its chevron), and
+   they grow to their full width in the order given above the toolbar's rule. */
+#chat-toolbar > .mode-chip,
+#chat-toolbar > .worktree-chip,
+#chat-toolbar > .specs-chip {
+  --chip-floor: calc(2 * var(--chip-pad) + 18px);
+  flex: var(--chip-grow) 1 var(--chip-floor);
+  min-width: 0;
+  max-width: max-content;
+}
+
+#chat-toolbar > .mode-chip {
+  --chip-grow: 10000;
+  --chip-floor: calc(2 * var(--chip-pad) + 30px + var(--chip-gap));
+}
+
+#chat-toolbar > .worktree-chip {
+  --chip-grow: 100;
+}
+
+#chat-toolbar > .specs-chip {
+  --chip-grow: 1;
+}
+
 .composer-chip.is-bypass {
   border-color: color-mix(in srgb, var(--riso-red) 55%, transparent);
   background: var(--riso-red-wash);
@@ -2575,7 +2713,30 @@ input[type="range"] {
 
 .model-button {
   flex-shrink: 1;
+  min-width: 0;
   max-width: 320px;
+}
+
+/* No provider yet: the button is the way to connect one (composer-ui.js renderModelButton), so
+   it asks in blue like the folder chip without a folder, and has no menu to open. */
+.model-button.needs-provider {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--riso-blue) 60%, transparent);
+  background: var(--riso-blue-wash);
+  color: var(--riso-blue-text);
+}
+
+.model-button.needs-provider:hover {
+  background: color-mix(in srgb, var(--riso-blue) 18%, var(--riso-paper-raised));
+  color: var(--riso-blue-text);
+}
+
+.model-button.needs-provider .model-button-name {
+  color: inherit;
+}
+
+.model-button.needs-provider .composer-chevron {
+  display: none;
 }
 
 .model-button.empty {
@@ -2595,22 +2756,38 @@ input[type="range"] {
   font-weight: 400;
 }
 
+/* "Thinking · High" gives way before the name loses a letter (the menu and the tooltip say
+   it): a shrink factor this far above the name's keeps the name's share of a squeeze under the
+   layout's smallest step, so the name shows no "…" while the note still has room to give. */
+.model-button > .chip-fit {
+  flex-shrink: 100000;
+}
+
 .model-button-reasoning {
-  flex-shrink: 0;
   color: var(--riso-ink-3);
   font-size: 11px;
+}
+
+/* An empty task's box is the narrow one and its row belongs to the folder's name, so the
+   reasoning note waits for the conversation (the model's menu and tooltip say it meanwhile).
+   "Image" and "Video" stay: they say what the button picks. */
+.sm-home-page:not(.has-transcript) .model-button-reasoning:not(.is-kind) {
+  display: none;
 }
 
 /* The context meter (app.js renderContextMeter): "38% of context" over a hairline bar in a 1px
    rule, a printed label in the display face's condensed width with tabular numerals, so it
    fits the toolbar's one line. Blue ink while there is room, the newest reply's part in pink;
-   the danger ink once the window is nearly full, when compacting is worth it. */
+   the danger ink once the window is nearly full, when compacting is worth it. Its bar never
+   gets shorter than 36px, also when only the figure shows. */
 .context-meter {
+  position: relative;
   display: inline-flex;
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-  flex-shrink: 0;
+  flex: 0 1000000 auto;
+  min-width: 36px;
   max-width: 110px;
   height: 28px;
 }
@@ -2624,6 +2801,24 @@ input[type="range"] {
   color: var(--riso-ink-2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  /* The figure, then the words (app.js renderContextMeter). When the meter is squeezed the
+     words wrap to a second line that this one-line height hides, and the figure stands alone
+     over its bar ("38%"; the tooltip and the line under every reply have the words). */
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  block-size: 14px;
+  overflow: hidden;
+}
+
+.context-meter-figure,
+.context-meter-words {
+  flex: 0 0 auto;
+}
+
+/* The space before "of context" is the words' own. */
+.context-meter-words {
+  white-space: pre;
 }
 
 /* The bar is the shared .sm-meter (blue fill, the newest reply's part in pink overprinting it),
@@ -2637,11 +2832,28 @@ input[type="range"] {
   background: var(--riso-red);
 }
 
-/* With the meter showing, a long folder name gives way (it is also in the chat crumb and the
-   sidebar), but never below about a dozen letters: "project" stays whole, and the model button
-   shrinks first (.send-actions above). */
-#chat-toolbar:has(> .send-actions > .context-meter:not([hidden])) .folder-chip-label {
-  max-width: 96px;
+/* A task fixed to its folder: the chip is the folder and its lock (rule above). The name keeps
+   its place for a screen reader and for the chip's own name. */
+.folder-chip.is-locked .folder-chip-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The narrowest boxes (a window near its smallest width, about 600px of row): the shortest
+   forms get a little shorter, so the row still fits when everything shows at once. theme.css
+   brings the chips' padding in at the same step. */
+@container composer (max-width: 659px) {
+  .model-button-name {
+    min-width: 6ch;
+  }
+
+  #chat-toolbar > .send-actions {
+    --send-floor-model: 132px;
+  }
 }
 
 /* Popovers sit in the top layer; composer-ui.js places them above their button. */
@@ -2782,7 +2994,7 @@ input[type="range"] {
   font-size: 11px;
 }
 
-/* "Connect a provider first" and other notes directly in the model menu line up with the options. */
+/* "Connect a model in Assistant first" and other notes directly in the model menu line up with the options. */
 .model-menu > .status-text {
   padding: 4px 8px;
 }
@@ -2899,17 +3111,27 @@ input[type="range"] {
   outline-offset: 2px;
 }
 
-/* The workspace folder the assistant's local tools use, next to the permission chip. */
+/* The workspace folder the assistant's local tools use, next to the permission chip. For the
+   row's line break it counts with its name cut to about six letters, then grows into whatever
+   room the model button leaves, up to its full name (20 letters at most). */
 .folder-chip {
-  max-width: 200px;
-  flex-shrink: 1;
+  flex: 1000000 1 104px;
   min-width: 0;
+  max-width: max-content;
 }
 
 .folder-chip-label {
   min-width: 0;
+  max-width: 20ch;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* A task fixed to its folder: the name is in the heading above the conversation and in the
+   sidebar, so the chip is the folder and its lock (its tooltip and its menu still name it). */
+.folder-chip.is-locked {
+  flex: 0 0 auto;
+  gap: 3px;
 }
 
 /* No folder yet: chat waits for one, so the chip asks for it in blue. */

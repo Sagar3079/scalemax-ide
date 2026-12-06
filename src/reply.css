@@ -737,7 +737,7 @@ details.reply-agent > summary .reply-step-title {
   background: var(--riso-yellow-wash, color-mix(in srgb, #FFE800 32%, #FAFAF8));
   color: var(--riso-ink, #1A1B1F);
 }
-/* "Provider not configured" in the status bar and "Connect a model" in the sidebar footer: plain
+/* "Connect a model" in the sidebar footer and "No model connected" in the status bar: plain
    text that opens Assistant. */
 .assistant-link {
   max-width: 100%;
@@ -762,4 +762,15 @@ details.reply-agent > summary .reply-step-title {
   outline: 2px solid var(--riso-blue, #0078BF);
   outline-offset: 2px;
   border-radius: 2px;
+}
+/* The status bar states it quietly, in the bar's own ink: the sidebar's link sits just above it
+   and the button beside Send asks out loud. It still opens Assistant, and says so on hover. */
+.statusbar-link {
+  color: inherit;
+  text-decoration-color: transparent;
+  transition: text-decoration-color var(--sm-dur-1, 120ms) var(--sm-ease-out, ease-out);
+}
+.statusbar-link:hover,
+.statusbar-link:focus-visible {
+  text-decoration-color: currentColor;
 }

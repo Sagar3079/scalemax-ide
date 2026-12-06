@@ -116,6 +116,8 @@ const isRecord = (value) => value !== null && typeof value === 'object' && !Arra
 
 // What the composer's Compact button does, in plain words (its tooltip and description).
 const COMPACT_HINT = "Summarize older messages so long chats fit the model's memory";
+// The one wording for "no provider is set up", wherever the app states it (renderProviderStatus).
+const NO_MODEL = 'No model connected';
 
 // All dynamic content is inserted as text, never interpreted as HTML.
 function element(tag, className, text) {
@@ -676,8 +678,10 @@ const app = {
     const catalog = Array.isArray(meta.models) ? meta.models : [];
     const entry = catalog.find((item) => item.id === model);
     const modelName = entry?.displayName && entry.displayName !== model ? `${entry.displayName} (${model})` : model;
+    // Read out when the provider changes; not shown (the message box, the sidebar and the status
+    // bar name the model on screen).
     if ($('#app-status')) {
-      $('#app-status').textContent = configured ? `${kindLabel}: ${model}` : 'Provider not configured';
+      $('#app-status').textContent = configured ? `${kindLabel}: ${model}` : NO_MODEL;
     }
     if ($('#provider-status')) {
       const count = catalog.length;
@@ -687,7 +691,7 @@ const app = {
           ? 'The API key was session-only and expired after restart. Enter it again and save.'
           : meta.keyStorage === 'keychain'
             ? 'An earlier version kept your API key in the macOS keychain, which ScaleMax IDE no longer uses. Enter the key again and save.'
-            : 'Provider not configured. Choose a provider, add your API key, and test the connection.';
+            : `${NO_MODEL}. Choose a provider, add your API key, and test the connection.`;
     }
     if ($('#provider-detected-base')) {
       $('#provider-detected-base').textContent = this.providerBase || 'Not connected';
@@ -695,22 +699,27 @@ const app = {
     this.renderKeyPlaceholder();
     // The local-first shell reuses the sidebar identity slot for the open folder and provider state.
     this.renderSidebarFolder();
-    if ($('#user-email')) $('#user-email').textContent = configured ? model : 'Provider not configured';
+    if ($('#user-email')) $('#user-email').textContent = configured ? model : NO_MODEL;
     // The statusbar mirrors provider state at a glance.
     if ($('#statusbar-provider')) {
       $('#statusbar-provider').textContent = configured
         ? `${kindLabel} · ${baseUrl || 'endpoint not set'}`
-        : 'Provider not configured';
+        : NO_MODEL;
     }
     this.renderModelPill();
-    // The Automation view's "Connect a provider…" line follows the provider too.
+    // The Automation view's "Connect a model…" line follows the provider too.
     window.scalemaxScheduler?.refreshStatus?.();
   },
 
   // The active model is the button next to Send (src/composer-ui.js) and the statusbar.
   renderModelPill() {
     const model = this.provider?.model || '';
-    if ($('#statusbar-model')) $('#statusbar-model').textContent = model || 'No model';
+    // Without one the status bar says so once, on its left (renderProviderStatus).
+    const status = $('#statusbar-model');
+    if (status) {
+      status.textContent = model;
+      status.hidden = !model;
+    }
     renderModelButton(this);
     this.renderModelSetup();
   },
@@ -718,15 +727,17 @@ const app = {
   // ---- Without a model ------------------------------------------------------------------
   // The desktop app never answers without a model: Send waits, Enter says how to connect one
   // (showConnectModel), the empty task lists it as a first step next to the folder, and the
-  // sidebar footer and the status bar open Assistant. The browser preview keeps its demo reply.
+  // button beside Send (src/composer-ui.js), the sidebar footer and the status bar open Assistant.
+  // The state is said in one wording ("No model connected") and the way out in one other
+  // ("Connect a model"). The browser preview keeps its demo reply.
 
   /** Brings the "connect a model" places up to date with the provider (renderProviderStatus). */
   renderModelSetup() {
     const missing = !this.canReply() && !this.isBrowserPreview();
     if (missing) {
-      // renderProviderStatus wrote "Provider not configured" in both just before.
+      // renderProviderStatus wrote "No model connected" in both just before.
       const status = $('#statusbar-provider');
-      if (status) status.replaceChildren(this.assistantLink('Provider not configured', 'statusbar-link'));
+      if (status) status.replaceChildren(this.assistantLink(NO_MODEL, 'statusbar-link'));
       const footer = $('#user-email');
       if (footer) footer.replaceChildren(this.assistantLink('Connect a model', 'sidebar-connect-link'));
     }
@@ -2686,8 +2697,14 @@ const app = {
     const info = taskContextShare(this.currentTask(), (model) => this.contextWindowOf(model), this.provider?.model || '');
     meter.hidden = !info;
     if (!info) return;
+    // "38%" and " of context" apart, so a narrow message box keeps the figure alone (styles.css).
     const label = $('#context-meter-label');
-    if (label) label.textContent = info.label;
+    if (label) {
+      const words = ' of context';
+      const figure = info.label.endsWith(words) ? info.label.slice(0, -words.length) : info.label;
+      label.replaceChildren(element('span', 'context-meter-figure', figure),
+        ...(figure === info.label ? [] : [element('span', 'context-meter-words', words)]));
+    }
     // The window filled so far in blue; the newest reply's own part overprinted in pink from where
     // the reply before it left off (styles.css .sm-meter).
     $('#context-meter-bar')?.style.setProperty('--sm-meter-value', String(info.percent / 100));
@@ -3033,7 +3050,7 @@ const app = {
       busy: 'Wait for the current reply or compaction to finish.',
       'nothing-old': 'There is not enough earlier conversation to compact yet.',
       'source-too-large': 'One older turn is too large to compact safely. Start a new task or shorten that turn.',
-      'not-configured': 'Configure a provider before compacting a conversation.',
+      'not-configured': 'Connect a model in Assistant before compacting a conversation.',
     };
     this.showToast(messages[result.reason] || result.reason || 'The conversation could not be compacted.');
     return false;
@@ -3585,10 +3602,13 @@ const app = {
     for (const retry of $$('.msg-retry-btn')) retry.disabled = this.retryBusy(retry.dataset.taskId);
     const compact = $('#compact-btn');
     if (compact) {
-      compact.disabled = busy || !ready || !this.provider?.configured || !compactionBoundary(this.currentTask());
-      // What Compact does, in plain words; while it cannot, why not.
-      compact.title = compact.disabled && !compactionBoundary(this.currentTask())
-        ? `Nothing to compact yet. ${COMPACT_HINT}.` : `${COMPACT_HINT} (or type /compact)`;
+      // Beside the context meter only while there is something to summarize: a button that can
+      // never do anything on a short conversation is not shown at all.
+      const nothing = !this.provider?.configured || !compactionBoundary(this.currentTask());
+      compact.hidden = nothing;
+      compact.disabled = busy || !ready || nothing;
+      // What Compact does, in plain words.
+      compact.title = `${COMPACT_HINT} (or type /compact)`;
       compact.setAttribute('aria-description', COMPACT_HINT);
     }
     // The product chip, pills and menu follow the task on screen.
@@ -3629,7 +3649,7 @@ const app = {
 
   // The browser preview's answer without a model (src/web-shim.js); the desktop app never gives one.
   localDemoReply(text) {
-    return `Local demo response — configure a provider in Assistant for real AI replies.\n\n${this.simulateResponse(text)}`;
+    return `Local demo response — connect a model in Assistant for real AI replies.\n\n${this.simulateResponse(text)}`;
   },
 
   simulateResponse(text) {

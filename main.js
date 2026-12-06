@@ -1538,7 +1538,7 @@ const providerChannels = {
   // An app-owned no-tools call for exact `/compact`: text is validated, bounded and separated
   // from normal chat/tool context before the provider sees it.
   'provider:compact': async (_event, input) => {
-    if (!provider.get().configured) throw bridgeError('PROVIDER_NOT_CONFIGURED', 'Configure a provider before compacting a conversation.');
+    if (!provider.get().configured) throw bridgeError('PROVIDER_NOT_CONFIGURED', 'Connect a model in Assistant before compacting a conversation.');
     const { requestId, messages } = compactInput(input);
     await shellPathReady;
     // PreCompact hooks (lib/hooks.cjs) of the task's folder: told before the summary is made.
