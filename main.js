@@ -240,9 +240,11 @@ function createWindow() {
     hubConnectors.revalidate();
   });
 
-  // A reload or a crashed renderer can never answer a pending approval, nor show, stop or review
-  // the replies it started: they stop too (stopWindowWork).
-  mainWindow.webContents.on('did-start-loading', () => stopWindowWork({ contentsId }));
+  // A page that was reloaded or whose renderer crashed can never answer a pending approval, nor
+  // show, stop or review the replies it started: they stop too (stopWindowWork). Only once the
+  // page is really replaced: a reload the page holds back (unsaved files, a running reply) starts
+  // loading too, and Cancel must leave that page's replies running (watchPageReplaced).
+  watchPageReplaced(mainWindow.webContents, () => stopWindowWork({ contentsId }));
   mainWindow.webContents.on('render-process-gone', () => stopWindowWork({ contentsId }));
 
   // Closing it while replies run can leave them working in the background (lib/background.cjs).
@@ -1575,7 +1577,7 @@ const providerChannels = {
 const { Notification, powerSaveBlocker } = require('electron');
 const {
   createBackgroundReplies, shouldNotify, createSleepGuard, noticeText, createWindowGate, createQuitGate, keepsRepliesOnClose,
-  createReplyRunner, shouldConfirmQuit,
+  createReplyRunner, shouldConfirmQuit, watchPageReplaced,
 } = require('./lib/background.cjs');
 // The window that may be asked for approvals (only once its page called background:attach), and
 // a quit that may still be cancelled.

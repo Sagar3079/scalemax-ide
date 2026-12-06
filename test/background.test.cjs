@@ -505,3 +505,68 @@ test('a second close supersedes a hand-back still in flight: its late confirmati
   assert.equal(entry.detached, true);
   assert.equal(registry.release(1).length, 1, 'main keeps it as the window closes');
 });
+
+// --- When a window's page is gone (a reload), and when it only looked that way ---------------
+
+const { watchPageReplaced } = require('../lib/background.cjs');
+
+/** A window's contents that tells its listeners what the test says happened. */
+function pageEvents() {
+  const listeners = {};
+  return {
+    on(name, run) { (listeners[name] ||= []).push(run); },
+    emit(name, ...args) { for (const run of listeners[name] || []) run({}, ...args); },
+    heard: () => Object.keys(listeners).sort(),
+  };
+}
+
+test('a reload the page holds back replaces nothing: its replies are not stopped', () => {
+  // Seen in the app (Electron 45): View > Reload with unsaved files or a running reply reports
+  // did-start-loading, then will-prevent-unload, then did-stop-loading, and the page stays.
+  const page = pageEvents();
+  let replaced = 0;
+  watchPageReplaced(page, () => { replaced += 1; });
+  page.emit('did-navigate'); // the window's first page
+  assert.equal(replaced, 0, 'the first page replaces nothing');
+  page.emit('did-start-loading');
+  page.emit('will-prevent-unload');
+  page.emit('did-stop-loading');
+  assert.equal(replaced, 0, 'the page stayed');
+  assert.equal(page.heard().includes('did-start-loading'), false, 'a load that starts says nothing about the page');
+});
+
+test('a reload that goes ahead replaces the page once it is really there', () => {
+  const page = pageEvents();
+  let replaced = 0;
+  watchPageReplaced(page, () => { replaced += 1; });
+  page.emit('did-navigate');
+  page.emit('did-start-loading');
+  page.emit('did-start-navigation');
+  assert.equal(replaced, 0, 'not before the new page took its place');
+  page.emit('did-navigate');
+  assert.equal(replaced, 1);
+  page.emit('did-navigate');
+  assert.equal(replaced, 2, 'and again for the next reload');
+});
+
+test('an error page in place of the page replaces it too; a load called off does not', () => {
+  const page = pageEvents();
+  let replaced = 0;
+  watchPageReplaced(page, () => { replaced += 1; });
+  page.emit('did-fail-load', -6, 'ERR_FILE_NOT_FOUND', 'file:///app/index.html', true);
+  assert.equal(replaced, 0, 'a window that never had a page has nothing to stop');
+  page.emit('did-navigate');
+  page.emit('did-fail-load', -3, 'ERR_ABORTED', 'file:///app/index.html', true);
+  assert.equal(replaced, 0, 'called off: the page is still there');
+  page.emit('did-fail-load', -6, 'ERR_FILE_NOT_FOUND', 'file:///app/frame.html', false);
+  assert.equal(replaced, 0, 'a frame inside the page is not the page');
+  page.emit('did-fail-load', -6, 'ERR_FILE_NOT_FOUND', 'file:///app/index.html', true);
+  assert.equal(replaced, 1);
+});
+
+test('main.js stops a window\'s work when its page is replaced, never when a load merely starts', () => {
+  const main = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'main.js'), 'utf8');
+  assert.equal(main.includes("'did-start-loading'"), false, 'did-start-loading also fires for a reload that is held back');
+  assert.match(main, /watchPageReplaced\(mainWindow\.webContents, \(\) => stopWindowWork\(\{ contentsId \}\)\)/);
+  assert.match(main, /'render-process-gone', \(\) => stopWindowWork\(\{ contentsId \}\)/, 'a crash still stops it');
+});
