@@ -1,5 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Questions from main (the `questions` part of the bridge): the page's handler, and the ones
+// that came before the page had one.
+let questionHandler = null;
+const waitingQuestions = [];
+
 /**
  * Secure bridge exposed to the renderer.
  *
@@ -813,8 +818,41 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     onFocus: (callback) => listen('background:focus', callback)
   },
 
+  /**
+   * Questions main asks in the window's own sheet instead of a system message box
+   * (lib/window-questions.cjs): leaving with unsaved work, quitting while replies work, keeping
+   * replies working after the window closes, saving a download of the ScaleMax Browser. The page
+   * shows the question (onQuestion), says so (shown) and sends the choice (answer); main may take
+   * a question back (onCancel).
+   */
+  questions: {
+    /** A question that came before the page subscribed is handed over now. @param {(ask: {token: string, question: object}) => void} callback */
+    onQuestion: (callback) => {
+      if (typeof callback !== 'function') return;
+      questionHandler = callback;
+      for (const ask of waitingQuestions.splice(0)) callback(ask);
+    },
+    /** @param {(event: {token: string}) => void} callback @returns {() => void} */
+    onCancel: (callback) => listen('app:question-cancel', callback),
+    /** @param {string} token */
+    shown: (token) => ipcRenderer.invoke('app:question-shown', { token }),
+    /** @param {string} token @param {'confirm' | 'other' | 'cancel'} choice */
+    answer: (token, choice) => ipcRenderer.invoke('app:question-answer', { token, choice })
+  },
+
   /** @returns {string} e.g. 'darwin' | 'win32' | 'linux' */
   getPlatform: () => process.platform
+});
+
+// Main's questions are kept until the page asks for them: one sent while the page was still
+// starting is not lost (a new window opened only to ask "Quit?").
+ipcRenderer.on('app:question', (_event, ask) => {
+  if (questionHandler) questionHandler(ask);
+  else if (waitingQuestions.length < 8) waitingQuestions.push(ask);
+});
+ipcRenderer.on('app:question-cancel', (_event, event) => {
+  const index = waitingQuestions.findIndex((ask) => ask?.token === event?.token);
+  if (index !== -1) waitingQuestions.splice(index, 1);
 });
 
 // One main-process message, for a callback; returns the unsubscribe.

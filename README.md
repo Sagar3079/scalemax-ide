@@ -100,7 +100,7 @@ New in this version (not yet released; none of it has been tried in the running 
 - **A calmer look, with pixel-art characters** — one aligned column on the New task page, two product cards, soft colours in light and dark, and the pages renamed in plain words (Chat, Files, Assistant, Experts, Apps, Schedule, Settings). The experts, the companion beside a reply and the two product marks are drawn as pixel art from grids in `src/pixel-characters.mjs` (no picture files).
 - **Top up** — the button at the bottom of the sidebar opens ScaleMax's top-up page in your browser, already signed in to the account behind the saved key, through a link that works once and for a few minutes. The key itself is never put in an address. Without a ScaleMax key it opens the plans page. (A key the website cannot make a link for opens the sign-in page instead.)
 - **Any window size** — the layout holds from the smallest window (900×700) to very wide and very tall ones: the message box stays on screen, the product cards and the message box share one column, and the first-run prompts (choose a folder, connect a model) shrink to fit short windows.
-- **Its own controls everywhere** — every dropdown, date and time picker, number field, slider, checkbox, radio button, tooltip and "Are you sure?" question is drawn by ScaleMax in its own look, in light and dark, and works from the keyboard. The real form control stays underneath as the source of truth, so the rest of the app reads and sets it as before. Left to the operating system: the file and folder chooser, the menu bar and tray menu, and the four questions asked from outside the window (leaving with unsaved work, quitting while replies run, keep working after the window closes on Windows and Linux, saving a download in the ScaleMax Browser).
+- **Its own controls everywhere** — every dropdown, date and time picker, number field, slider, checkbox, radio button, tooltip and "Are you sure?" question is drawn by ScaleMax in its own look, in light and dark, and works from the keyboard. The real form control stays underneath as the source of truth, so the rest of the app reads and sets it as before. The questions asked when you close, reload or quit with unsaved files or a running reply, when you quit while replies work in the background, when you close the window on Windows and Linux while replies run ("Keep working in the background?"), and when you save a download in the ScaleMax Browser are asked in the same sheet too; the one about leaving names the files with unsaved changes. If the window cannot show its sheet, the system's own message box asks instead, so nothing is ever left unasked. Left to the operating system: the file and folder chooser, the menu bar and the tray menu.
 
 And from earlier versions:
 
@@ -305,6 +305,7 @@ scalemax-ide/
 │   ├── skills.cjs        # skills: where they come from, the skill tools, /skill-name
 │   ├── plugins.cjs       # plugins: install, update, approvals of their hooks and servers, marketplaces
 │   ├── background.cjs    # replies that keep working with the window closed, notifications, sleep
+│   ├── window-questions.cjs # close, reload, quit and download questions asked in the window's own sheet, with the system box as the fallback
 │   ├── compaction.cjs    # the summary used by /compact and inside long replies
 │   ├── browser.cjs       # the ScaleMax Browser window; browser-proxy.cjs checks every address it opens
 │   ├── browser-tools.cjs # the browser tools the assistant uses
@@ -388,6 +389,7 @@ scalemax-ide/
 │   ├── picker-ui.js      # the date and time pickers, the number stepper and the slider's filled track
 │   ├── tooltip-ui.js     # the tooltip: every title is moved out of the page and shown in the app's look
 │   ├── controls-ui.js    # starts them for every control in the page, now and as controls are added
+│   ├── questions-ui.js   # questions the main process asks (close, reload, quit, keep working, save a download) shown in the app's own sheet
 │   ├── controls.css      # their look, plus checkbox, radio, search clear, progress and the textarea grip (linked before theme.css)
 │   ├── data.js           # experts, skills, community references, connectors
 │   ├── index.html        # single-page shell with all seven views

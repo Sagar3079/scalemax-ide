@@ -36,6 +36,7 @@ import { bindTerminal } from './terminal.js';
 import { bindCatalogUi, openResourceDetail } from './catalog-ui.js';
 import { bindHubUi } from './hub-ui.js';
 import { askConfirm } from './confirm-dialog.js';
+import { describeQuestion, describeLeave } from './questions-ui.js';
 import { connectorBadge } from './connector-badge.js';
 import {
   startScheduler, AUTOMATION_PERMISSION_LABELS, automationPermissionHint, automationStatusLine, automationHistoryLine,
@@ -355,6 +356,9 @@ const app = {
       event.preventDefault();
       event.returnValue = '';
     });
+    // Main asks that question in this window's own sheet (src/questions-ui.js); the page adds what
+    // only it knows: which files are unsaved and how many replies still run here.
+    describeQuestion('leave', () => describeLeave(this.leaveState()));
     // The window goes away after all: what running replies wrote and did stays in their tasks.
     window.addEventListener('pagehide', () => this.keepRunningReplies());
     // A page brought back from the back/forward cache can send again.
@@ -3203,6 +3207,18 @@ const app = {
     const dirty = this.workspace?.dirty || (Array.isArray(this.workspace?.tabs) && this.workspace.tabs.some((tab) => tab.dirty));
     const working = [...this.replies.values()].some((reply) => !reply.detached && !reply.mainOwned);
     return Boolean(dirty || working || this.compactingTasks.size);
+  },
+
+  /** What holds the unload back, for the question about leaving: the same things holdsUnload counts. */
+  leaveState() {
+    const tabs = Array.isArray(this.workspace?.tabs) ? this.workspace.tabs : [];
+    const unsaved = tabs.filter((tab) => tab?.dirty && typeof tab.path === 'string').map((tab) => tab.path);
+    if (!unsaved.length && this.workspace?.dirty && this.workspace.openPath) unsaved.push(this.workspace.openPath);
+    return {
+      unsaved,
+      replies: [...this.replies.values()].filter((reply) => !reply.detached && !reply.mainOwned).length,
+      compacting: this.compactingTasks.size,
+    };
   },
 
   /** Whether a model is connected, so a message gets a real reply. */

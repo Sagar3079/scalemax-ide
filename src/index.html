@@ -1385,7 +1385,9 @@
   </dialog>
 
   <!-- One question before an action that cannot be taken back: delete a task, merge or remove a
-       worktree (src/confirm-dialog.js askConfirm). Cancel has the focus; Escape cancels. -->
+       worktree (src/confirm-dialog.js askConfirm). Cancel has the focus; Escape cancels. The main
+       process asks here too, instead of a system box (src/questions-ui.js): leaving with unsaved
+       work, quitting while replies work, keep working in the background, saving a download. -->
   <dialog id="confirm-dialog" class="consent-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
     <div class="dialog-header">
       <div><span id="confirm-context" class="dialog-context"></span><h2 id="confirm-title">Are you sure?</h2></div>
@@ -1396,6 +1398,7 @@
       <p id="confirm-note" class="commit-hint confirm-note" hidden></p>
       <div class="button-row consent-actions">
         <button id="confirm-cancel" class="button secondary" type="button">Cancel</button>
+        <button id="confirm-other" class="button secondary" type="button" hidden></button>
         <button id="confirm-accept" class="button danger" type="button">OK</button>
       </div>
     </div>
@@ -1424,6 +1427,7 @@
   <script src="web-shim.js"></script>
   <script type="module" src="app.js"></script>
   <script type="module" src="controls-ui.js"></script>
+  <script type="module" src="questions-ui.js"></script>
   <script type="module" src="browser-ui.js"></script>
   <script type="module" src="vm-ui.js"></script>
 </body>
