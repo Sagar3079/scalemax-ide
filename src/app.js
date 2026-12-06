@@ -35,6 +35,7 @@ import { renderMarkdown, bindCopy } from './markdown.js';
 import { bindTerminal } from './terminal.js';
 import { bindCatalogUi, openResourceDetail } from './catalog-ui.js';
 import { bindHubUi } from './hub-ui.js';
+import { askConfirm } from './confirm-dialog.js';
 import { connectorBadge } from './connector-badge.js';
 import {
   startScheduler, AUTOMATION_PERMISSION_LABELS, automationPermissionHint, automationStatusLine, automationHistoryLine,
@@ -808,7 +809,14 @@ const app = {
     });
     $('#profile-remove')?.addEventListener('click', async () => {
       const active = this.providerProfiles?.find((item) => item.id === this.provider?.profileId);
-      if (!active || !window.confirm(`Remove the provider "${active.name}" and its stored key?`)) return;
+      if (!active) return;
+      const sure = await askConfirm({
+        title: `Remove ${active.name}?`,
+        message: 'The provider and its stored key are removed from this computer.',
+        confirmLabel: 'Remove provider',
+        danger: true,
+      });
+      if (!sure) return;
       const result = await bridge?.removeProfile?.({ id: active.id });
       await this.afterProfileChange(result, `Removed ${active.name}`);
     });
@@ -885,8 +893,8 @@ const app = {
     const context = compacted ? element('span', 'chat-crumb-context', 'Context compacted') : null;
     crumb.replaceChildren(element('span', folder ? 'chat-crumb-folder' : '', folder?.name || 'New task'),
       ...(metrics ? [metrics] : []), ...(context ? [context] : []));
-    if (folder) crumb.title = folder.path;
-    else crumb.removeAttribute('title');
+    // An empty title clears the hint (src/tooltip-ui.js keeps hints out of the title attribute).
+    crumb.title = folder ? folder.path : '';
     // The /cost summary follows the same totals.
     this.renderCostPanel();
   },
@@ -979,8 +987,7 @@ const app = {
     if (!node) return;
     const folder = this.taskFolderShown();
     node.textContent = folder?.name || 'Local workspace';
-    if (folder) node.title = folder.path;
-    else node.removeAttribute('title');
+    node.title = folder ? folder.path : '';
   },
 
   // The chat's first steps on an empty task: a folder while none is chosen (open one, or pick a
@@ -1340,7 +1347,13 @@ const app = {
   async clearProvider() {
     const bridge = this.getProviderBridge();
     if (!bridge?.clear) { this.showToast('Provider connections require the desktop app'); return; }
-    if (!window.confirm('Clear the saved provider settings and API key?')) return;
+    const sure = await askConfirm({
+      title: 'Clear this provider?',
+      message: 'The saved provider settings and the API key are removed from this computer.',
+      confirmLabel: 'Clear provider',
+      danger: true,
+    });
+    if (!sure) return;
     const result = await bridge.clear();
     if (!result?.ok) { this.showToast(result?.error?.message || 'Provider could not be cleared'); return; }
     this.provider = result.data;
@@ -2121,8 +2134,9 @@ const app = {
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (MAC_KEYS.test(node.nodeValue)) node.nodeValue = otherKeys(node.nodeValue);
     }
-    for (const element of document.querySelectorAll('[title], [placeholder], [aria-label]')) {
-      for (const name of ['title', 'placeholder', 'aria-label']) {
+    // data-sm-tip: a title the app's own tooltip already took over (src/tooltip-ui.js).
+    for (const element of document.querySelectorAll('[title], [placeholder], [aria-label], [data-sm-tip], [aria-description]')) {
+      for (const name of ['title', 'placeholder', 'aria-label', 'data-sm-tip', 'aria-description']) {
         const value = element.getAttribute(name);
         if (value && MAC_KEYS.test(value)) element.setAttribute(name, otherKeys(value));
       }
@@ -3779,7 +3793,7 @@ const app = {
     if (!button) return false;
     const { customKind, customId } = button.dataset;
     if (button.classList.contains('custom-edit')) openCustomDialog(this, customKind, customId);
-    else deleteCustom(this, customKind, customId);
+    else void deleteCustom(this, customKind, customId);
     return true;
   },
 
@@ -4256,8 +4270,21 @@ const app = {
     const action = button.dataset.action;
     if (action === 'delete') {
       // Deleting one that runs now stops its run too (main sees it gone, lib/automations.cjs).
-      const running = Boolean(window.scalemaxScheduler?.isRunning?.(automation.id));
-      if (!window.confirm(running ? `"${automation.name}" is running now. Stop it and delete it?` : `Delete the scheduled task "${automation.name}"?`)) return;
+      const isRunning = () => Boolean(window.scalemaxScheduler?.isRunning?.(automation.id));
+      const sure = await askConfirm(isRunning() ? {
+        title: `Stop and delete “${automation.name}”?`,
+        message: 'It is running now. Its run is stopped and the scheduled task is deleted.',
+        confirmLabel: 'Stop and delete',
+        danger: true,
+      } : {
+        title: `Delete “${automation.name}”?`,
+        message: 'The scheduled task is deleted and does not run again.',
+        confirmLabel: 'Delete',
+        danger: true,
+      });
+      if (!sure) return;
+      // Read again: the run may have ended while the question was open.
+      const running = isRunning();
       this.automations = this.automations.filter((item) => item.id !== automation.id);
       if ($('#automation-edit-id')?.value === automation.id) this.resetAutomationForm();
       this.showToast(running ? `Stopped and deleted ${automation.name}` : 'Scheduled task deleted');

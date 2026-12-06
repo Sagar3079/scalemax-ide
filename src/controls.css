@@ -1,0 +1,749 @@
+/*
+ * ScaleMax's own form controls. Nothing here is left to the system's default look:
+ *   dropdown            src/select-ui.js   .sm-select (button) + .sm-select-list
+ *   date, time          src/picker-ui.js   .sm-select.sm-date / .sm-time + .sm-panel
+ *   number              src/picker-ui.js   .sm-number (minus, field, plus)
+ *   slider              input[type="range"], filled up to --sm-range-fill
+ *   checkbox, radio     drawn here
+ *   search field        its clear button, drawn here
+ *   <details>           its arrow, drawn here
+ *   textarea            its resize grip, drawn here
+ *   tooltip             src/tooltip-ui.js  .sm-tooltip
+ * Colours and radii are the theme's tokens (theme.css), so light and dark both follow.
+ * Positions of the floating parts are set from the scripts through the style object.
+ */
+
+/* --- The real control, kept for its value and out of sight ------------------------------ */
+
+.sm-select-native {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  clip-path: inset(50%);
+}
+
+/* Hidden by the app (select.hidden = true): its button goes with it. */
+.sm-select-native[hidden] + .sm-select {
+  display: none;
+}
+
+/* --- The field button: dropdown, date, time -------------------------------------------- */
+
+.sm-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 10px 6px 12px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 22px;
+  text-align: start;
+  color: var(--riso-ink);
+  background: var(--riso-paper-raised);
+  border: 1px solid var(--riso-rule);
+  border-radius: var(--sm-r-ctl);
+  cursor: pointer;
+  transition: border-color var(--sm-dur-1) var(--sm-ease-out), box-shadow var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.sm-select:hover:not(:disabled) {
+  border-color: var(--riso-rule-strong);
+}
+
+.sm-select:focus {
+  outline: none;
+}
+
+.sm-select:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: -1px;
+}
+
+.sm-select[data-open] {
+  border-color: var(--riso-blue);
+  box-shadow: 0 0 0 3px var(--riso-blue-tint);
+}
+
+.sm-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sm-select-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sm-select[data-empty] .sm-select-value {
+  color: var(--riso-ink-3);
+  font-weight: 400;
+}
+
+.sm-control-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sm-select-chevron,
+.sm-field-icon {
+  color: var(--riso-ink-3);
+  transition: transform var(--sm-dur-1) var(--sm-ease-out), color var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.sm-select[data-open] .sm-select-chevron {
+  transform: rotate(180deg);
+  color: var(--riso-blue-text);
+}
+
+.sm-select[data-open] .sm-field-icon,
+.sm-select:hover:not(:disabled) .sm-field-icon {
+  color: var(--riso-blue-text);
+}
+
+/* Where a place sized its <select>, the button takes the same size. */
+.preference-row .sm-select {
+  flex: none;
+  width: 200px;
+}
+
+.profile-row .sm-select {
+  flex: 1 1 100%;
+}
+
+.sm-select.long-task-hours {
+  min-width: 96px;
+}
+
+.sm-select.media-select {
+  width: auto;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 6px 0 9px;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 26px;
+}
+
+/* --- The floating parts: a dropdown's list, the calendar, the time columns --------------- */
+
+.sm-select-list,
+.sm-panel {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  border: 0;
+  border-radius: 14px;
+  max-width: min(440px, calc(100vw - 16px));
+  color: var(--riso-ink);
+  background: var(--riso-paper-raised);
+  box-shadow: inset 0 0 0 1px var(--riso-rule), var(--sm-shadow-2);
+  font-size: 13px;
+  line-height: 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+@keyframes sm-menu-below {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes sm-menu-above {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+.sm-select-list:popover-open,
+.sm-panel:popover-open {
+  animation: sm-menu-below var(--sm-dur-2) var(--sm-ease-out);
+}
+
+.sm-select-list[data-side="above"]:popover-open,
+.sm-panel[data-side="above"]:popover-open {
+  animation-name: sm-menu-above;
+}
+
+.sm-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  scroll-margin-block: 6px;
+}
+
+.sm-select-option + .sm-select-option {
+  margin-top: 1px;
+}
+
+.sm-select-option-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sm-select-option.is-active,
+.sm-time-column .sm-select-option:hover {
+  background: var(--riso-ink-tint);
+}
+
+.sm-select-option[aria-selected="true"] {
+  color: var(--riso-blue-text);
+  font-weight: 600;
+  background: var(--riso-blue-wash);
+}
+
+.sm-select-option[aria-selected="true"].is-active {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--riso-blue) 45%, transparent);
+}
+
+.sm-select-option[aria-disabled="true"] {
+  color: var(--riso-ink-3);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.sm-select-check {
+  visibility: hidden;
+  color: var(--riso-blue);
+  stroke-width: 1.9;
+}
+
+.sm-select-option[aria-selected="true"] .sm-select-check {
+  visibility: visible;
+}
+
+.sm-select-empty {
+  padding: 8px 10px;
+  color: var(--riso-ink-3);
+}
+
+/* --- Calendar -------------------------------------------------------------------------- */
+
+.sm-date-panel {
+  width: 296px;
+  padding: 12px;
+  overflow: visible;
+}
+
+.sm-calendar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.sm-calendar-title {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.sm-calendar-nav {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  color: var(--riso-ink-2);
+  background: transparent;
+  cursor: pointer;
+}
+
+.sm-calendar-nav:hover {
+  color: var(--riso-blue-text);
+  background: var(--riso-ink-tint);
+}
+
+.sm-calendar-grid {
+  display: grid;
+  gap: 2px;
+}
+
+.sm-calendar-week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.sm-calendar-names span {
+  height: 28px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 28px;
+  text-align: center;
+  color: var(--riso-ink-3);
+}
+
+.sm-calendar-day {
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--riso-ink);
+  background: transparent;
+  cursor: pointer;
+}
+
+.sm-calendar-day:hover {
+  background: var(--riso-ink-tint);
+}
+
+.sm-calendar-day.is-outside {
+  color: var(--riso-ink-3);
+  opacity: 0.6;
+}
+
+.sm-calendar-day[aria-current="date"] {
+  font-weight: 650;
+  color: var(--riso-blue-text);
+  box-shadow: inset 0 0 0 1.5px var(--riso-blue);
+}
+
+.sm-calendar-day[aria-selected="true"] {
+  font-weight: 650;
+  color: var(--riso-on-blue);
+  background: var(--riso-blue-fill);
+  box-shadow: none;
+  opacity: 1;
+}
+
+.sm-calendar-day[aria-disabled="true"] {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.sm-calendar-day:focus-visible,
+.sm-calendar-nav:focus-visible,
+.sm-panel-link:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: 1px;
+}
+
+.sm-calendar-foot {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--riso-rule);
+}
+
+.sm-calendar-foot:empty {
+  display: none;
+}
+
+.sm-panel-link {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--riso-blue-text);
+  background: transparent;
+  cursor: pointer;
+}
+
+.sm-panel-link:hover {
+  background: var(--riso-blue-wash);
+}
+
+/* --- Time ------------------------------------------------------------------------------ */
+
+.sm-time-panel {
+  width: 216px;
+  padding: 8px;
+  overflow: visible;
+}
+
+.sm-time-heads,
+.sm-time-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.sm-time-heads {
+  padding: 2px 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--riso-ink-3);
+}
+
+.sm-time-column {
+  max-height: 232px;
+  padding: 2px;
+  border-radius: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+
+.sm-time-column:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--riso-blue);
+}
+
+.sm-time-column .sm-select-option {
+  justify-content: center;
+  min-height: 32px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Number: minus, the field, plus ---------------------------------------------------- */
+
+.sm-number {
+  display: inline-flex;
+  align-items: stretch;
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid var(--riso-rule);
+  border-radius: var(--sm-r-ctl);
+  background: var(--riso-paper-raised);
+  overflow: hidden;
+  transition: border-color var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.sm-number[hidden] {
+  display: none;
+}
+
+.sm-number:hover {
+  border-color: var(--riso-rule-strong);
+}
+
+.sm-number:focus-within {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: -1px;
+}
+
+.sm-number > input[type="number"] {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
+.sm-number-step {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  padding: 0;
+  border: 0;
+  color: var(--riso-ink-2);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--sm-dur-1) var(--sm-ease-out), color var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.sm-number-step:first-child {
+  border-inline-end: 1px solid var(--riso-rule);
+}
+
+.sm-number-step:last-child {
+  border-inline-start: 1px solid var(--riso-rule);
+}
+
+.sm-number-step:hover:not(:disabled) {
+  color: var(--riso-blue-text);
+  background: var(--riso-ink-tint);
+}
+
+.sm-number-step:active:not(:disabled) {
+  background: var(--riso-ink-tint-strong);
+}
+
+.sm-number-step:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* The compact one beside the image and video options. */
+.sm-number.media-number-wrap {
+  width: 96px;
+  min-height: 28px;
+  height: 28px;
+}
+
+.sm-number.media-number-wrap .sm-number-step {
+  width: 26px;
+}
+
+.sm-number.media-number-wrap > input[type="number"] {
+  height: 26px;
+  min-height: 0;
+  padding: 0 2px;
+  border: 0;
+  font-size: 12px;
+  line-height: 26px;
+}
+
+/* --- Slider ---------------------------------------------------------------------------- */
+
+input[type="range"] {
+  height: 24px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--riso-blue-fill) var(--sm-range-fill, 0%), var(--riso-rule-strong) var(--sm-range-fill, 0%));
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  width: 20px;
+  height: 20px;
+  margin-top: -7px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--riso-thumb);
+  box-shadow: 0 0 0 1.5px var(--riso-blue-fill), 0 2px 6px rgb(27 24 48 / 0.24);
+  transition: box-shadow var(--sm-dur-1) var(--sm-ease-out), transform var(--sm-dur-1) var(--sm-ease-out);
+  appearance: none;
+}
+
+input[type="range"]:hover::-webkit-slider-thumb {
+  box-shadow: 0 0 0 1.5px var(--riso-blue-fill), 0 0 0 6px var(--riso-blue-tint), 0 2px 6px rgb(27 24 48 / 0.24);
+}
+
+input[type="range"]:active::-webkit-slider-thumb {
+  transform: scale(1.08);
+}
+
+input[type="range"]:focus-visible {
+  outline: none;
+}
+
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--riso-blue), 0 0 0 6px var(--riso-blue-tint);
+}
+
+input[type="range"]:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* --- Checkbox and radio ---------------------------------------------------------------- */
+
+input[type="checkbox"],
+input[type="radio"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1.5px solid var(--riso-rule-strong);
+  background: var(--riso-paper-raised) center / 12px 12px no-repeat;
+  vertical-align: -4px;
+  cursor: pointer;
+  transition: background-color var(--sm-dur-1) var(--sm-ease-out), border-color var(--sm-dur-1) var(--sm-ease-out), box-shadow var(--sm-dur-1) var(--sm-ease-out);
+  appearance: none;
+}
+
+input[type="checkbox"] {
+  border-radius: 6px;
+}
+
+input[type="radio"] {
+  border-radius: 50%;
+}
+
+input[type="checkbox"]:hover:not(:disabled),
+input[type="radio"]:hover:not(:disabled) {
+  border-color: var(--riso-blue);
+  box-shadow: 0 0 0 3px var(--riso-blue-tint);
+}
+
+input[type="checkbox"]:checked,
+input[type="checkbox"]:indeterminate {
+  border-color: var(--riso-blue-fill);
+  background-color: var(--riso-blue-fill);
+}
+
+/* The tick and the dash are white in both themes (--riso-on-blue). */
+input[type="checkbox"]:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.4 6.3 4.9 8.8 9.6 3.5' fill='none' stroke='%23fff' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+input[type="checkbox"]:indeterminate {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 6h6' fill='none' stroke='%23fff' stroke-width='1.9' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+input[type="radio"]:checked {
+  border-color: var(--riso-blue-fill);
+  background-image: radial-gradient(circle, var(--riso-blue-fill) 0 4px, transparent 4.6px);
+  background-size: 100% 100%;
+}
+
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: 2px;
+}
+
+input[type="checkbox"]:disabled,
+input[type="radio"]:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* --- Search field: its clear button ---------------------------------------------------- */
+
+input[type="search"]::-webkit-search-cancel-button {
+  width: 16px;
+  height: 16px;
+  margin-inline: 6px 0;
+  border-radius: 50%;
+  background: var(--riso-ink-3);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM5.9 5.2 8 7.3l2.1-2.1.7.7L8.7 8l2.1 2.1-.7.7L8 8.7l-2.1 2.1-.7-.7L7.3 8 5.2 5.9z'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+  cursor: pointer;
+  appearance: none;
+}
+
+input[type="search"]::-webkit-search-cancel-button:hover {
+  background: var(--riso-ink);
+}
+
+/* --- <details>: its arrow -------------------------------------------------------------- */
+
+/* The rows that still showed the system's triangle. The reply's steps, the subagent groups and
+   "Thinking" draw their own (reply.css). A new <details> gets the class sm-disclosure. */
+:is(.connector-advanced, .approval-raw, .automation-history, .sm-disclosure) > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+:is(.connector-advanced, .approval-raw, .automation-history, .sm-disclosure) > summary::-webkit-details-marker {
+  display: none;
+}
+
+:is(.connector-advanced, .approval-raw, .automation-history, .sm-disclosure) > summary::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-inline-end: 6px;
+  vertical-align: -2px;
+  background: currentColor;
+  opacity: 0.7;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6.25 4l4 4-4 4' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform var(--sm-dur-1) var(--sm-ease-out);
+}
+
+:is(.connector-advanced, .approval-raw, .automation-history, .sm-disclosure)[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+/* --- Textarea: its resize grip --------------------------------------------------------- */
+
+textarea::-webkit-resizer {
+  border: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M10.5 4.5l-6 6M10.5 8l-2.5 2.5' fill='none' stroke='%238E8AA6' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") right 2px bottom 2px / 10px 10px no-repeat;
+}
+
+/* --- Progress -------------------------------------------------------------------------- */
+
+progress {
+  height: 6px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--riso-ink-tint-strong);
+  overflow: hidden;
+  appearance: none;
+}
+
+progress::-webkit-progress-bar {
+  border-radius: 999px;
+  background: transparent;
+}
+
+progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: var(--riso-blue-fill);
+  transition: inline-size var(--sm-dur-3) var(--sm-ease-out);
+}
+
+/* --- Tooltip --------------------------------------------------------------------------- */
+
+.sm-tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  max-width: min(300px, calc(100vw - 12px));
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: var(--riso-paper-raised);
+  background: var(--riso-ink);
+  box-shadow: 0 6px 18px rgb(27 24 48 / 0.22);
+  pointer-events: none;
+}
+
+.sm-tooltip:popover-open {
+  animation: sm-fade 120ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sm-select-list:popover-open,
+  .sm-panel:popover-open,
+  .sm-tooltip:popover-open {
+    animation: none;
+  }
+}

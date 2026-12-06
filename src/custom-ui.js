@@ -1,6 +1,7 @@
 /** ScaleMax IDE: create, edit and delete custom experts and skills. */
 import { renderAvatar, AVATAR_STYLES, AVATAR_COLORS } from './avatars.js';
 import { validateCustomExpert, validateCustomSkill } from './custom-catalog.js';
+import { askConfirm } from './confirm-dialog.js';
 
 const KINDS = {
   expert: {
@@ -160,14 +161,21 @@ function saveCustom(app, event) {
   app.showToast(existing ? `${record.name} updated` : `${record.name} created`);
 }
 
-export function deleteCustom(app, kind, id) {
+/** Asks, then deletes a custom expert or skill. Resolves true when it was deleted. */
+export async function deleteCustom(app, kind, id) {
   const resolved = kindOf(kind);
   const config = KINDS[resolved];
-  const list = app[config.listKey] || [];
-  const record = list.find((item) => item.id === id);
+  const record = (app[config.listKey] || []).find((item) => item.id === id);
   if (!record) return false;
-  if (!window.confirm(`Delete the custom ${resolved} "${record.name}"?`)) return false;
-  app[config.listKey] = list.filter((item) => item.id !== id);
+  const sure = await askConfirm({
+    title: `Delete “${record.name}”?`,
+    message: `Your custom ${resolved} is deleted from this computer.`,
+    confirmLabel: `Delete ${resolved}`,
+    danger: true,
+  });
+  if (!sure) return false;
+  // Read the list again: it may have changed while the question was open.
+  app[config.listKey] = (app[config.listKey] || []).filter((item) => item.id !== id);
   void app.persist(config.listKey);
   // A deleted entry must not keep shaping chat requests.
   if (resolved === 'expert' && app.settings.expertId === id) app.settings.expertId = null;
@@ -210,10 +218,10 @@ export function bindCustomCatalogUi(app) {
   const close = () => { if (dialog.open) dialog.close(); };
   byId('custom-close')?.addEventListener('click', close);
   byId('custom-cancel')?.addEventListener('click', close);
-  byId('custom-delete')?.addEventListener('click', () => {
+  byId('custom-delete')?.addEventListener('click', async () => {
     const kind = kindOf(byId('custom-kind')?.value);
     const id = byId('custom-edit-id')?.value;
-    if (id && deleteCustom(app, kind, id)) close();
+    if (id && await deleteCustom(app, kind, id)) close();
   });
   byId('add-expert-btn')?.addEventListener('click', () => openCustomDialog(app, 'expert'));
   byId('add-skill-btn')?.addEventListener('click', () => openCustomDialog(app, 'skill'));

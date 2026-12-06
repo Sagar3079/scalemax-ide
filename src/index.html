@@ -21,6 +21,8 @@
   <link rel="stylesheet" href="browser.css" />
   <link rel="stylesheet" href="long-tasks.css" />
   <link rel="stylesheet" href="hub.css" />
+  <!-- The app's own dropdown, pickers, checkbox, slider and tooltip (src/controls-ui.js starts them). -->
+  <link rel="stylesheet" href="controls.css" />
   <!-- Last: the calm theme re-points the palette and reshapes the main surfaces (see its header). -->
   <link rel="stylesheet" href="theme.css" />
 </head>
@@ -463,7 +465,7 @@
                   <div class="ws-panel-views">
                     <div id="ws-view-terminal" class="ws-panel-view" role="tabpanel" aria-labelledby="ws-tab-terminal" data-panel-view="terminal">
                       <pre id="terminal-output" class="ws-terminal-output" role="log" aria-label="Command output" aria-live="polite" aria-relevant="additions text" tabindex="0"></pre>
-                      <form id="terminal-form" class="ws-terminal-form">
+                      <form id="terminal-form" class="ws-terminal-form" novalidate>
                         <span class="ws-prompt" aria-hidden="true">$</span>
                         <label for="terminal-command" class="sr-only">Command</label>
                         <input id="terminal-command" type="text" placeholder="Run a non-interactive command in the project folder" autocomplete="off" autocapitalize="off" spellcheck="false" required />
@@ -508,7 +510,7 @@
             <header class="page-header">
               <div><h1 id="assistant-title" class="page-title">One assistant. Your provider.</h1><p class="page-sub">Connect an OpenAI-compatible endpoint and choose how your assistant works.</p></div>
             </header>
-            <form id="provider-form" class="settings-card" aria-labelledby="provider-title">
+            <form id="provider-form" class="settings-card" aria-labelledby="provider-title" novalidate>
               <div class="card-heading"><div><h2 id="provider-title">Provider connection</h2></div></div>
 
               <div class="form-group">
@@ -682,7 +684,7 @@
             <header class="page-header"><div><h1 id="automation-title" class="page-title">Put your prompts on a schedule.</h1><p class="page-sub">Create recurring AI tasks with clear, explicit consent.</p></div></header>
             <div class="notice warning-notice" id="automation-consent"><strong>Runs in the background.</strong> Schedules fire on time while ScaleMax is running, also with its window closed (Settings → Scheduled tasks). They send prompts to your configured provider and may incur charges. A tool call that needs your approval while no window is open is denied, and the run says so. Creating a schedule consents to these recurring requests. Existing schedules from earlier versions remain paused until you explicitly enable them.</div>
             <p id="scheduler-status" class="status-text" role="status" aria-live="polite" aria-atomic="true">Schedules run while ScaleMax is running, also with this window closed.</p>
-            <form id="automation-form" class="settings-card" aria-labelledby="automation-form-title" aria-describedby="automation-consent">
+            <form id="automation-form" class="settings-card" aria-labelledby="automation-form-title" aria-describedby="automation-consent" novalidate>
               <div class="card-heading"><div><h2 id="automation-form-title">New schedule</h2></div></div>
               <div class="form-group"><label for="automation-name">Schedule name</label><input id="automation-name" type="text" placeholder="Give this recurring task a name" required /></div>
               <div class="form-group"><label for="automation-prompt">Prompt to send</label><textarea id="automation-prompt" rows="4" placeholder="Write the instructions to send to your provider." required></textarea></div>
@@ -859,13 +861,13 @@
               <h2 id="plugins-title">Plugins</h2>
               <p class="status-text">A plugin bundles commands, skills, hooks and MCP servers. Its commands and skills work once it is installed; its hooks run only after you allow them, and its MCP servers are added only after you confirm their commands. An update that changes either asks again.</p>
               <div class="button-row"><button id="plugins-add-folder" class="button secondary" type="button">Install from a folder…</button></div>
-              <form id="plugins-git-form" class="form-group plugins-form">
+              <form id="plugins-git-form" class="form-group plugins-form" novalidate>
                 <label for="plugins-git-url">Install from a Git repository (https)</label>
                 <div class="plugins-form-row"><input id="plugins-git-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/plugin" /><button id="plugins-git-install" class="button secondary" type="submit">Install</button></div>
               </form>
               <div id="plugins-panel" class="hooks-panel" aria-live="polite"></div>
               <h3 class="hooks-scope-title">Marketplaces</h3>
-              <form id="plugins-market-form" class="form-group plugins-form">
+              <form id="plugins-market-form" class="form-group plugins-form" novalidate>
                 <label for="plugins-market-url">Add a marketplace: the address of a marketplace.json, or of a Git repository with one</label>
                 <div class="plugins-form-row"><input id="plugins-market-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/marketplace.json" /><button id="plugins-market-add" class="button secondary" type="submit">Add</button></div>
               </form>
@@ -1421,6 +1423,7 @@
 
   <script src="web-shim.js"></script>
   <script type="module" src="app.js"></script>
+  <script type="module" src="controls-ui.js"></script>
   <script type="module" src="browser-ui.js"></script>
   <script type="module" src="vm-ui.js"></script>
 </body>

@@ -15,6 +15,7 @@
  * editor. The pure helpers are unit-tested in Node.
  */
 import { showTerminalFolder } from './terminal.js';
+import { askConfirm } from './confirm-dialog.js';
 
 const LAYOUT_KEY = 'scalemax-workspace-layout';
 const MAX_TABS = 12;
@@ -902,11 +903,22 @@ export async function reloadTabs(app, paths, { review = null } = {}) {
   if (review) await reviewReplyChanges(app, review);
 }
 
-export function closeTab(app, path) {
-  const index = state.tabs.findIndex((tab) => tab.path === path);
+export async function closeTab(app, path) {
+  const open = state.tabs.find((tab) => tab.path === path);
+  if (!open) return;
+  if (open.dirty) {
+    const sure = await askConfirm({
+      title: 'Discard unsaved changes?',
+      context: open.path,
+      message: 'What you changed in this file since it was last saved is lost.',
+      confirmLabel: 'Discard changes',
+      danger: true,
+    });
+    if (!sure) return;
+  }
+  // Looked up again: tabs may have opened or closed while the question was showing.
+  const index = state.tabs.indexOf(open);
   if (index === -1) return;
-  const tab = state.tabs[index];
-  if (tab.dirty && !window.confirm(`Discard unsaved changes to ${tab.path}?`)) return;
   state.tabs.splice(index, 1);
   if (state.active === path) {
     state.active = null;
@@ -1509,7 +1521,7 @@ function bindEditor(app) {
     const close = event.target.closest('[data-tab-close]');
     if (close) {
       event.stopPropagation();
-      closeTab(app, close.dataset.tabClose);
+      void closeTab(app, close.dataset.tabClose);
       return;
     }
     const tab = event.target.closest('.ws-tab[data-tab-path]');
@@ -1518,7 +1530,7 @@ function bindEditor(app) {
   // Middle-click closes a tab, like most editors.
   tabs?.addEventListener('auxclick', (event) => {
     const tab = event.target.closest('.ws-tab[data-tab-path]');
-    if (tab && event.button === 1) closeTab(app, tab.dataset.tabPath);
+    if (tab && event.button === 1) void closeTab(app, tab.dataset.tabPath);
   });
   tabs?.addEventListener('keydown', (event) => {
     const items = [...tabs.querySelectorAll('.ws-tab[data-tab-path]')];
@@ -1528,7 +1540,7 @@ function bindEditor(app) {
     else if (event.key === 'ArrowLeft') next = (index - 1 + items.length) % items.length;
     else if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
-      if (state.active) closeTab(app, state.active);
+      if (state.active) void closeTab(app, state.active);
       return;
     }
     if (next === -1 || !items.length) return;

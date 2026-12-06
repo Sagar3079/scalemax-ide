@@ -973,7 +973,13 @@ async function forgetConnectorOAuth(app) {
   const bridge = connectorBridge();
   const entry = activeConnector;
   if (!bridge?.disconnectOAuth || !entry) return;
-  if (!window.confirm(`Remove the saved OAuth app settings for ${entry.name} and disconnect it?`)) return;
+  const sure = await askConfirm({
+    title: `Remove the app settings for ${entry.name}?`,
+    message: `The saved OAuth app settings are removed and ${entry.name} is disconnected.`,
+    confirmLabel: 'Remove and disconnect',
+    danger: true,
+  });
+  if (!sure) return;
   const result = await bridge.disconnectOAuth({ id: entry.id, forgetClient: true });
   if (!result?.ok) { setOAuthStatus(result?.error?.message || 'Could not remove the app settings.'); return; }
   setOAuthStatus('App settings removed.');

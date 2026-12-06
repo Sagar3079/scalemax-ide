@@ -4,6 +4,7 @@
  * filled in and put into the message box).
  */
 import { MCP_PRESETS, PRESET_GROUPS, presetCommand, presetServer } from './mcp-presets.js';
+import { askConfirm } from './confirm-dialog.js';
 
 const byId = (id) => document.getElementById(id);
 // Presets being added right now: id -> status text shown on the tile ("Waiting for browser…").
@@ -521,7 +522,14 @@ async function addPreset(app, preset) {
       }
     }
     const { command, args } = presetCommand(preset, folder);
-    if (!window.confirm(`ScaleMax will run this command on this computer:\n\n${[command, ...args].join(' ')}\n\nThe first start downloads the package. Continue?`)) return;
+    const sure = await askConfirm({
+      title: `Run ${preset.name} on this computer?`,
+      message: 'ScaleMax will run this command on this computer:',
+      details: [[command, ...args].join(' ')],
+      note: 'The first start downloads the package.',
+      confirmLabel: 'Run it',
+    });
+    if (!sure) return;
     setPresetBusy(preset.id, 'Starting…');
     const saved = await api.save({ name: preset.name, transport: 'stdio', command, args, enabled: true });
     if (!saved?.ok) { app.showToast(saved?.error?.message || 'The server could not be added'); return; }
@@ -717,9 +725,18 @@ async function saveServer(app, event) {
   const existing = input.id ? servers.find((server) => server.id === input.id) : null;
   const commandChanged = input.transport === 'stdio'
     && (!existing || existing.command !== input.command || (existing.args || []).join('\n') !== input.args.join('\n'));
-  if (commandChanged && !window.confirm(`ScaleMax will run this command on this computer:\n\n${[input.command, ...input.args].join(' ')}\n\nContinue?`)) {
-    setStatus('Not saved.');
-    return;
+  if (commandChanged) {
+    const sure = await askConfirm({
+      title: 'Run this command on this computer?',
+      context: input.name || '',
+      message: 'ScaleMax will run this command on this computer:',
+      details: [[input.command, ...input.args].join(' ')],
+      confirmLabel: 'Save and run',
+    });
+    if (!sure) {
+      setStatus('Not saved.');
+      return;
+    }
   }
   const button = byId('mcp-save');
   if (button) button.disabled = true;
@@ -756,7 +773,13 @@ async function saveServer(app, event) {
 async function removeServer(app, server) {
   const api = bridge();
   if (!api?.remove || !server) return false;
-  if (!window.confirm(`Remove the MCP server "${server.name}"? Its stored secrets are deleted too.`)) return false;
+  const sure = await askConfirm({
+    title: `Remove ${server.name}?`,
+    message: 'The MCP server is removed. Its stored secrets are deleted too.',
+    confirmLabel: 'Remove server',
+    danger: true,
+  });
+  if (!sure) return false;
   const result = await api.remove({ id: server.id });
   if (!result?.ok) { app.showToast(result?.error?.message || 'The server could not be removed'); return false; }
   toolCache.delete(server.id);
