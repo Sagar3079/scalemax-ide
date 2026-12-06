@@ -104,7 +104,7 @@ npm run repair:electron    # Electron 42+ downloads its runtime separately: run 
 npm start                  # runtime check, then the branded dev runtime (build/dev-app.cjs; Dock/menu bar say ScaleMax IDE)
 npm test                   # node --test test/*.test.cjs test/*.test.mjs → 1536 unit tests on feat/code-cowork (Linux, 2026-11-29, at de74124; 916 on main)
 npm run icons              # re-render icon.png + icon.icns from assets/icons/*.svg
-npm run build              # node build/build.cjs --mac (electron-builder) → dist/ScaleMax-IDE-<version>-arm64.dmg + -mac.zip (ad-hoc signed, build number = commit count)
+npm run build              # node build/build.cjs --mac --arm64 --x64 (electron-builder) → dist/ScaleMax-IDE-<version>-arm64.dmg + -arm64-mac.zip and -x64.dmg + -x64-mac.zip (ad-hoc signed, build number = commit count)
 npm run build:win          # node build/build.cjs --win (electron-builder) → the NSIS x64 installer (CI builds it on windows-latest)
 npm run build:linux        # node build/build.cjs --linux (electron-builder) → AppImage + .deb, x64 and arm64 (feat/code-cowork; built by CI since 2026-11-29)
 node build/vendor-codemirror.cjs   # regenerate src/vendor/codemirror.js (only after changing a pinned version)

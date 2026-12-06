@@ -13,7 +13,7 @@
     "start": "node build/dev-app.cjs --run",
     "icons": "electron build/render-icons.cjs",
     "test": "node --test test/*.test.cjs test/*.test.mjs",
-    "build": "node build/build.cjs --mac",
+    "build": "node build/build.cjs --mac --arm64 --x64",
     "build:dir": "node build/build.cjs --mac --dir",
     "build:win": "node build/build.cjs --win",
     "build:linux": "node build/build.cjs --linux"

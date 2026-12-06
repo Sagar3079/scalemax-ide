@@ -1,8 +1,9 @@
 # Tests and builds ScaleMax IDE on macOS, Windows and Linux.
 # - Every push to main, pull request and manual run: unit tests and the end-to-end smoke check on
-#   all three systems, then the macOS .dmg/.zip, the Windows installer .exe and the Linux AppImage
-#   and .deb (x64 and arm64), kept as run artifacts. The Windows installer is installed silently
-#   and the installed app is started once; so is the packaged Linux app (x64).
+#   all three systems, then the macOS .dmg/.zip (Apple silicon and Intel), the Windows installer
+#   .exe and the Linux AppImage and .deb (x64 and arm64), kept as run artifacts. The Windows
+#   installer is installed silently and the installed app is started once; so is the packaged
+#   Linux app (x64). The Intel Mac app is started on an Intel Mac (the mac-intel job).
 # - Linux runs with bubblewrap installed, so the sandbox's live tests run there. Ubuntu 24.04's
 #   AppArmor blocks the unprivileged user namespaces bubblewrap and Electron's own sandbox need:
 #   the Linux jobs allow them first. Electron gets a display from xvfb-run.
@@ -79,8 +80,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Both processors from the one Apple silicon runner: arm64 (dist/mac-arm64) and Intel
+          # (dist/mac). `target` stays the bare system: the signing lines below compare it.
           - os: macos-latest
             target: --mac
+            arches: --arm64 --x64
           - os: windows-latest
             target: --win
           - os: ubuntu-latest
@@ -110,7 +114,7 @@ jobs:
           fi
       - run: npm ci
       - name: Build
-        run: node build/build.cjs ${{ matrix.target }}
+        run: node build/build.cjs ${{ matrix.target }} ${{ matrix.arches }}
         # Signing (docs/signing.md). Secrets reach this step only, only on the system that uses
         # them and never on pull requests; empty ones mean today's ad-hoc / unsigned build.
         # GitHub masks the values in the log, and build/build.cjs prints variable names only.
@@ -160,6 +164,13 @@ jobs:
       - name: Start the macOS app
         if: runner.os == 'macOS'
         run: |
+          # Both processors' files, under the names lib/updates.cjs looks for.
+          version=$(node -p "require('./package.json').version")
+          for file in "ScaleMax-IDE-$version-arm64.dmg" "ScaleMax-IDE-$version-arm64-mac.zip" "ScaleMax-IDE-$version-x64.dmg" "ScaleMax-IDE-$version-x64-mac.zip"; do
+            test -f "dist/$file" || { echo "::error::dist/$file is missing"; exit 1; }
+          done
+          test "$(lipo -archs "dist/mac-arm64/ScaleMax IDE.app/Contents/MacOS/ScaleMax IDE")" = arm64
+          test "$(lipo -archs "dist/mac/ScaleMax IDE.app/Contents/MacOS/ScaleMax IDE")" = x86_64
           node build/ci-launch.cjs "dist/mac-arm64/ScaleMax IDE.app/Contents/MacOS/ScaleMax IDE"
           node build/ci-launch.cjs --packaged "dist/mac-arm64/ScaleMax IDE.app/Contents/MacOS/ScaleMax IDE"
           # The minimum macOS the build records (package.json build.mac.minimumSystemVersion).
@@ -203,10 +214,47 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The Intel Mac app, from the files the build job made, on an Intel Mac: an Apple silicon
+  # runner would only show that it runs under Rosetta.
+  mac-intel:
+    name: Start the Intel Mac app
+    needs: build
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: scalemax-ide-macOS
+          path: files
+      - name: Unpack, check and start the app
+        run: |
+          test "$(uname -m)" = x86_64 || { echo "::error::this runner is not an Intel Mac"; exit 1; }
+          sw_vers
+          version=$(node -p "require('./package.json').version")
+          # ditto keeps the signature and the notarization ticket as they are in the .zip.
+          ditto -x -k "files/ScaleMax-IDE-$version-x64-mac.zip" app
+          bundle="app/ScaleMax IDE.app"
+          binary="$bundle/Contents/MacOS/ScaleMax IDE"
+          test "$(lipo -archs "$binary")" = x86_64
+          codesign --verify --deep --strict "$bundle"
+          if codesign -dvv "$bundle" 2>&1 | grep -q '^Authority=Developer ID Application'; then
+            # A signed build: notarized, and Gatekeeper lets a downloaded copy open.
+            xcrun stapler validate "$bundle"
+            spctl --assess --type execute -vv "$bundle"
+          else
+            echo 'An ad-hoc signed build (no certificate in this run): Gatekeeper is not asked.'
+          fi
+          node build/ci-launch.cjs "$binary"
+          node build/ci-launch.cjs --packaged "$binary"
+
   release:
     name: Attach to the release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, build]
+    needs: [test, build, mac-intel]
     runs-on: ubuntu-latest
     permissions:
       contents: write
