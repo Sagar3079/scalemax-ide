@@ -97,6 +97,9 @@ New in this version (not yet released; none of it has been tried in the running 
 - **Linux** — an AppImage and a .deb for x64 and arm64, with the assistant's commands in a bubblewrap sandbox (see [Linux](#linux)). In a repository whose Git submodules ScaleMax cannot read (a split or sparse index, for example), commands run outside the sandbox and ask you first, saying why
 - **A virtual machine for Cowork's commands (off by default; tried on one Mac so far, not yet on Windows or Linux)** — **Preferences & about → Cowork → Run commands in a virtual machine** sets up a small Linux machine (Lima on a Mac or Linux PC, about 630 MB to download; a WSL 2 distribution on Windows, about 370 MB) and runs Cowork's commands there as an account of their own without admin rights. It is built so that each command sees only its own task's folder, with its Git folders and hook settings read-only. If that folder holds private data (your keys, other tools' sign-ins, browser profiles, ScaleMax's own data, as when it is your home folder), it is built to hide those places from the command, or, where it cannot be sure to (on a disk that ignores upper and lower case, as Mac and Windows disks usually do), the task runs its commands on this computer instead, in the sandbox or asking first. That choice is made once, the first time the folder is used, and kept until ScaleMax quits: if private data that cannot be hidden appears later in a folder that uses the machine, the command is refused and says why, rather than moved out of the machine. With the network on, services on this computer that listen on all its network addresses can be reached through its local network address (Lima blocks only the way to this computer itself; WSL has no firewall), and on Windows WSL's `localhostForwarding` setting (in your `.wslconfig`, which ScaleMax leaves as you have it) can make a server started in the machine appear on Windows' localhost. On Windows the machine image is for x64 PCs only; on a Linux PC you install QEMU yourself (Preferences says what to install). ScaleMax Code keeps using the sandbox. So far it has run on one Mac (Apple silicon), where its checks (`node build/probe-vm.cjs --yes`) all pass. It has not run on a Windows PC or a Linux PC yet, so leave it off there, and keep in mind that no one has used it day to day; on a Mac, a folder that holds private data still runs its commands on this computer, as described above
 - **A safer sandbox on macOS** — commands the assistant runs can no longer reach your running tmux, screen, Emacs, Neovim, VS Code, terminal or SSH and GPG agent sessions at their usual places; a socket at a path you chose yourself (`tmux -S ~/x`, kitty's `listen_on`) is not covered. Separately, a reply's file, document and other tools can no longer reach ScaleMax's own data folder, on every system, even in a folder that contains it (such as your home folder); commands you let run outside the sandbox, and MCP servers, still can
+- **A calmer look, with pixel-art characters** — one aligned column on the New task page, two product cards, soft colours in light and dark, and the pages renamed in plain words (Chat, Files, Assistant, Experts, Apps, Schedule, Settings). The experts, the companion beside a reply and the two product marks are drawn as pixel art from grids in `src/pixel-characters.mjs` (no picture files).
+- **Top up** — the button at the bottom of the sidebar opens ScaleMax's top-up page in your browser, already signed in to the account behind the saved key, through a link that works once and for a few minutes. The key itself is never put in an address. Without a ScaleMax key it opens the plans page. (The signed-in link needs the website's matching endpoint; until that is live the button opens the sign-in page.)
+- **Any window size** — the layout holds from the smallest window (900×700) to very wide and very tall ones: the message box stays on screen, the product cards and the message box share one column, and the first-run prompts (choose a folder, connect a model) shrink to fit short windows.
 
 And from earlier versions:
 
@@ -127,11 +130,12 @@ And from earlier versions:
 - **Composer controls** — pick the model next to Send, turn thinking on or off and set reasoning effort; tool permissions: Plan (read-only, propose first), Manual (ask every time), Basic (read-only tools run automatically) or Bypass all (autonomous, after your consent)
 - **Image & video** — pick an image or video model in the model menu; its options (size, quality, aspect ratio, resolution, duration, edit, image-to-video) appear above the message box, results show in the chat with Download
 - **Several providers** — save more than one provider; the model menu lists all of their models
-- **Six views**, one click away in the sidebar:
+- **Seven views**, one click away in the sidebar:
   - **Chat** — the chat-first workspace with the two products and example chips
   - **Workspace** — an IDE layout: file tree with filter and Git decorations, a tabbed CodeMirror 6 editor, Terminal / Git changes / Diff panel with Commit, Pull and Switch branch, the branch with ahead/behind in the header, resizable panes. The editor highlights 22 languages and has multiple cursors (⌘D, Alt+click), find/replace (⌘F / ⌘⌥F), go to line (Ctrl+G), ⌘/ comments, folding, completion and auto-closing brackets; each tab keeps its own undo history, selection and scroll, and a file's line breaks (CRLF) and indentation are kept. When a reply changes a file you have open (with no unsaved edits), the tab shows each change against the earlier text with Keep / Undo per change and a bar to step through them (F7 / Shift+F7), keep or undo all, or open the full review
   - **Assistant** — provider connection, model catalog, system prompt, temperature, permissions and MCP servers (with each server's resources and prompts)
-  - **Experts & resources** — animated expert characters, prompt templates, your own custom experts and skills, community references and 40 connectors (one-click sign-in for 14 of them, otherwise OAuth with your own app or an access token)
+  - **Experts & resources** — animated expert characters, prompt templates, your own custom experts and skills, and community references
+  - **Connectors** — the apps connected to your ScaleMax key, the same list as on dashboard.scalemax.pro: connect one here and it is connected on the website and in Web Chat too, and the other way round. Their tools are available in chat in both products. Every card shows the app's own logo. Below them, the 40 connectors that live on this computer (one-click sign-in for 14 of them, otherwise OAuth with your own app or an access token)
   - **Scheduled tasks** (called Automation before this version) — once, hourly, daily, weekly, monthly or every-N-minutes schedules with run now, pause/resume, edit and run history. Automations run on schedule while ScaleMax is running, also with its window closed (Preferences → Scheduled tasks → "Run scheduled tasks when the window is closed", on by default; when it is off, a run that comes due waits for a window and then runs once). A run that needs your approval while no window is open is refused at once and named under its reply
   - **Preferences & about** — theme, long tasks, commands sandbox, scheduled tasks, the browser, skills, plugins, hooks, updates, local data and app information
 - **Search across tasks** with an overlay, plus a collapsible sidebar
@@ -312,6 +316,8 @@ scalemax-ide/
 │   ├── sandbox-guard.cjs # Linux: Git folders a sandboxed command may have planted
 │   ├── mac-updates.cjs   # in-place updates on a Developer ID-signed Mac
 │   ├── connectors.cjs    # encrypted connector credentials, validation, OAuth sessions
+│   ├── hub-connectors.cjs # the apps connected to the ScaleMax key (the website's Connector Hub) and their tools
+│   ├── topup-link.cjs    # Top up: a one-time signed-in link to ScaleMax's top-up page, opened in the browser
 │   ├── oauth.cjs         # loopback OAuth 2.0 engine (PKCE, token exchange, refresh)
 │   ├── oauth-catalog.cjs # provider OAuth endpoints and rules (main process only)
 │   ├── cli-auth.cjs      # GitHub sign-in through the GitHub CLI (downloads gh if missing)
@@ -357,6 +363,9 @@ scalemax-ide/
 │   ├── sandbox-guard-ui.js # the Linux sandbox guard's notice above the message box
 │   ├── scheduler.js      # the window's side of automations (main fires them)
 │   ├── catalog-ui.js     # catalog filters, details, connectors and OAuth dialog
+│   ├── hub-ui.js         # the Connectors view (apps connected to the ScaleMax key) + hub-view.mjs, hub.css
+│   ├── connector-badge.js # the logo (or initials) beside a connector's name
+│   ├── connector-logos/  # the brands' logos, one PNG per connector + connector-logos.mjs, the list
 │   ├── custom-ui.js      # create/edit custom experts and skills
 │   ├── mcp-ui.js         # MCP server management
 │   ├── composer-ui.js    # composer model/reasoning menu, permission modes, tool approval prompts
@@ -370,11 +379,14 @@ scalemax-ide/
 │   ├── media-ui.js       # image/video generation options, results in chat, download
 │   ├── mcp-presets.js    # one-step MCP servers (sign-in, public URL, local)
 │   ├── mcp-directory.js  # renderer mirror of the one-click directory (connector ids only)
-│   ├── avatars.js        # animated expert characters (SVG)
+│   ├── pixel-characters.mjs # pixel art as grids: expert portraits, the companion, the two product marks
+│   ├── avatars.js        # animated expert characters (pixel-art SVG, drawn from pixel-characters.mjs)
+│   ├── mascot.js         # the companion beside a reply and in task rows + mascot.css
 │   ├── data.js           # experts, skills, community references, connectors
-│   ├── index.html        # single-page shell with all six views
+│   ├── index.html        # single-page shell with all seven views
 │   ├── sm-tokens.css     # design tokens (light + dark themes)
 │   ├── styles.css        # component styles built on the tokens
+│   ├── theme.css         # the look, linked last: colours, the home column, window-size rules, dark outlines for pixel art
 │   ├── workspace.css     # Workspace IDE layout
 │   └── web-shim.js       # browser preview stand-in with an in-memory demo folder (no-op under Electron)
 ├── test/                 # node --test unit suites

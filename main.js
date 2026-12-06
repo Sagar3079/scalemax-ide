@@ -28,6 +28,8 @@ const { createWorkspaceTools, combineToolSources } = require('./lib/workspace-to
 const { createWebTools } = require('./lib/web-tools.cjs');
 const { createComputerTools } = require('./lib/computer-tools.cjs');
 const { createGoogleTools, toolCounts: googleToolCounts } = require('./lib/google-tools.cjs');
+const { createHubConnectors } = require('./lib/hub-connectors.cjs');
+const { createTopupLink } = require('./lib/topup-link.cjs');
 const { hostedClients } = require('./lib/hosted-oauth.cjs');
 const { normalizeMode, modeFamilies, modeInstructions, modeMaxRounds, planInstructions } = require('./lib/modes.cjs');
 const { createSpecStore, createSpecTools, DOCS: SPEC_DOCS } = require('./lib/specs.cjs');
@@ -178,8 +180,12 @@ function createWindow() {
     // macOS draws its traffic lights over the page's title bar. Elsewhere a hidden title bar would
     // take the minimize, maximize and close buttons with it, so the window keeps the system's own
     // frame, and its menu bar shows when Alt is pressed.
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' } : { autoHideMenuBar: true }),
-    backgroundColor: '#fafafa',
+    // The lights sit in the middle of the page's 44px title bar (src/theme.css #titlebar).
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 15 } }
+      : { autoHideMenuBar: true }),
+    // The rail colour of the light theme (src/theme.css --riso-rail): what shows before the page paints.
+    backgroundColor: '#EFEDF8',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -208,7 +214,7 @@ function createWindow() {
       defaultId: 1,
       cancelId: 1,
       message: 'Unsaved changes or a reply is still running.',
-      detail: 'Leaving discards unsaved editor changes. Replies that keep working in the background (Preferences > Long tasks) go on and are saved in their tasks; any other running reply stops, and what it wrote so far is kept. Cancel to go back.',
+      detail: 'Leaving discards unsaved editor changes. Replies that keep working in the background (Settings > Long tasks) go on and are saved in their tasks; any other running reply stops, and what it wrote so far is kept. Cancel to go back.',
     });
     // preventDefault here lets the unload go ahead.
     if (choice === 0) event.preventDefault();
@@ -228,8 +234,14 @@ function createWindow() {
     if (webLink(url)) void shell.openExternal(url);
   });
 
+  // Back from the browser: an app connected on the website meanwhile is picked up before the next message.
+  mainWindow.on('focus', () => hubConnectors.revalidate());
+
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
+    // The tools of the connected apps are loaded now, so the first message already has them.
+    // Without a ScaleMax key nothing is asked.
+    hubConnectors.revalidate();
   });
 
   // A reload or a crashed renderer can never answer a pending approval, nor show, stop or review
@@ -304,6 +316,7 @@ function mcpServerName(serverId) {
   if (serverId === webTools.SERVER_ID) return 'Web';
   if (serverId === computerTools.SERVER_ID) return 'Computer';
   if (serverId === googleTools.SERVER_ID) return 'Google';
+  if (serverId === hubConnectors.SERVER_ID) return 'ScaleMax Connectors';
   if (serverId === BROWSER_SERVER_ID) return 'ScaleMax Browser';
   if (serverId === documentTools.SERVER_ID) return 'Documents';
   try {
@@ -482,6 +495,19 @@ const computerTools = createComputerTools({ getWorkspace: () => modelWorkspace()
 const skillsLib = require('./lib/skills.cjs');
 // Gmail, Drive and Calendar (Working mode): tokens stay in the connector store (lib/google-tools.cjs).
 const googleTools = createGoogleTools({ connectors, getWorkspace: () => modelWorkspace() });
+// ScaleMax Connectors (lib/hub-connectors.cjs): the apps connected to the ScaleMax key, the same
+// ones as on dashboard.scalemax.pro/connectors, in both products. The connections live on
+// ScaleMax's servers; this computer stores nothing about them and the key stays in lib/provider.cjs.
+const hubConnectors = createHubConnectors({
+  provider,
+  openExternal: (url) => shell.openExternal(url),
+  onChange: () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('hub:changed');
+  },
+});
+// The rail's Top up (lib/topup-link.cjs): the ScaleMax top-up page in the user's browser, signed
+// in through a one-time link. The key stays in lib/provider.cjs and the link never reaches the window.
+const topupLink = createTopupLink({ provider, openExternal: (url) => shell.openExternal(url) });
 // The ScaleMax Browser (lib/browser.cjs, lib/browser-tools.cjs): a window of its own that the
 // assistant drives in both modes and the user can watch and use. Each reply works on its own task's
 // tabs (openChatSession). Preferences > "Let the assistant use the browser" is the main-only state
@@ -563,7 +589,7 @@ const runParse = createUtilityRunner({
 const documentTools = createDocumentTools({ getWorkspace: () => modelWorkspace(), renderPdf, runParse });
 const BUILTIN_TOOLS = {
   workspace: workspaceTools, web: webTools, computer: computerTools,
-  skills: skillsLib.createSkillTools(), google: googleTools,
+  skills: skillsLib.createSkillTools(), google: googleTools, connectors: hubConnectors,
   browser: createBrowserTools({ browser: agentBrowser, owner: 'window', enabled: browserEnabled }),
   documents: documentTools,
 };
@@ -873,6 +899,8 @@ async function openChatSession(input) {
     computer: createComputerTools({ getWorkspace: getSession, clipboard, shell }),
     // Uploads come from this reply's task folder.
     google: createGoogleTools({ connectors, getWorkspace: getSession }),
+    // The connected apps are the account's, the same for every reply.
+    connectors: hubConnectors,
     // The task's own browser tabs (each subagent has its own); a download a page starts is held
     // until browser_download saves it through this reply's session, recorded with its changes.
     browser: createBrowserTools({
@@ -1923,6 +1951,31 @@ ipcMain.handle('google:status', wrap(() => {
   const hosted = connectors.getOAuthConfig({ id: 'gmail' }).hosted === true;
   return { hosted, toolCounts: googleToolCounts() };
 }, CONNECTOR_FALLBACK));
+
+// ScaleMax Connectors: the catalog, this key's connections and sign-ins in progress. Sign-in pages
+// open in the user's browser; a pasted token goes to ScaleMax and is never read back. The key and
+// the apps' own sign-ins never cross the bridge.
+const HUB_FALLBACK = { code: 'HUB_ERROR', message: 'The request to your connected apps failed.' };
+
+const hubChannels = {
+  'hub:status': () => hubConnectors.status(),
+  'hub:list': (_event, input) => hubConnectors.list(input),
+  'hub:connect': (_event, input) => hubConnectors.connect(input),
+  'hub:cancel': (_event, input) => hubConnectors.cancel(input),
+  'hub:token': (_event, input) => hubConnectors.saveToken(input),
+  'hub:enable': (_event, input) => hubConnectors.setEnabled(input),
+  'hub:disconnect': (_event, input) => hubConnectors.disconnect(input),
+  'hub:custom-add': (_event, input) => hubConnectors.addCustom(input),
+  'hub:custom-remove': (_event, input) => hubConnectors.removeCustom(input)
+};
+
+for (const [channel, run] of Object.entries(hubChannels)) {
+  ipcMain.handle(channel, wrap(run, HUB_FALLBACK));
+}
+
+// Top up: opens the browser on the ScaleMax top-up page. The window learns only what happened
+// (signed in or not, and one sentence to show); never the link.
+ipcMain.handle('account:topup', wrap(() => topupLink.open(), { code: 'TOPUP_ERROR', message: 'Top up could not open your browser.' }));
 
 // OAuth channels. The client secret is written here and never read back: the
 // renderer only ever sees whether one is stored. Access and refresh tokens never

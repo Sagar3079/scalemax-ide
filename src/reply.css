@@ -188,7 +188,7 @@
   overflow: auto;
   padding: 8px 12px;
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised, #FAFAF8);
   color: var(--riso-ink, #1A1B1F);
   font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
@@ -227,7 +227,7 @@ details.reply-step > summary {
   list-style: none;
   cursor: pointer;
   max-width: 100%;
-  border-radius: 4px;
+  border-radius: var(--sm-r-sm);
 }
 details.reply-step > summary::-webkit-details-marker {
   display: none;
@@ -280,7 +280,7 @@ details.reply-agent > summary > .reply-step-row {
   list-style: none;
   cursor: pointer;
   max-width: 100%;
-  border-radius: 4px;
+  border-radius: var(--sm-r-sm);
 }
 .reply-agent-group > summary::-webkit-details-marker {
   display: none;
@@ -333,7 +333,7 @@ details.reply-agent > summary .reply-step-title {
   font-weight: 600;
   color: var(--riso-ink-2, #4A4D55);
   font-variant-numeric: tabular-nums;
-  border-radius: 4px;
+  border-radius: var(--sm-r-sm);
 }
 .msg-steps-summary::-webkit-details-marker {
   display: none;
@@ -397,7 +397,7 @@ details.reply-agent > summary .reply-step-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--riso-ink-2, #4A4D55);
-  border-radius: 4px;
+  border-radius: var(--sm-r-sm);
 }
 .msg-reasoning > .msg-reasoning-label::-webkit-details-marker {
   display: none;
@@ -490,7 +490,7 @@ details.reply-agent > summary .reply-step-title {
   margin: 4px 0 8px;
   padding: 8px 16px;
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background: var(--riso-paper-raised, #FAFAF8);
   white-space: normal;
   font-size: 13px;
@@ -523,7 +523,7 @@ details.reply-agent > summary .reply-step-title {
   min-width: 48px;
   padding: 2px 6px;
   border: 1px solid color-mix(in srgb, var(--riso-ink-3, #6B6F78) 70%, transparent);
-  border-radius: 3px;
+  border-radius: var(--sm-r-xs);
   font-family: var(--sm-font-display, "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif);
   font-size: 11px;
   font-weight: 600;
@@ -566,7 +566,7 @@ details.reply-agent > summary .reply-step-title {
   max-width: 220px;
   max-height: 160px;
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   object-fit: cover;
 }
 
@@ -587,7 +587,7 @@ details.reply-agent > summary .reply-step-title {
   width: 48px;
   height: 48px;
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   object-fit: cover;
 }
 .composer-image-remove {
@@ -626,7 +626,7 @@ details.reply-agent > summary .reply-step-title {
   padding: 4px;
   overflow-y: auto;
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background: var(--riso-paper-raised, #FAFAF8);
   box-shadow: var(--sm-shadow-lift, 0 8px 24px color-mix(in srgb, #1A1B1F 14%, transparent), 0 1px 0 color-mix(in srgb, #1A1B1F 14%, transparent));
 }
@@ -636,7 +636,7 @@ details.reply-agent > summary .reply-step-title {
   gap: 8px;
   min-height: 28px;
   padding: 4px 8px;
-  border-radius: 4px;
+  border-radius: var(--sm-r-sm);
   cursor: pointer;
   font-size: 13px;
   line-height: 20px;

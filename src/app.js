@@ -8,7 +8,7 @@ import {
   automaticCompactionPlan, compactionBoundary, compactionMessages, compactionInput, taskMetrics, taskMetricsLabel, metricsLabel, formatUsd, COMPACTION_TAIL_MESSAGES,
   INTERRUPTIONS, normalizeChanges, DEFAULT_SETTINGS, normalizeElapsed, durationText, contextShareLabel, taskContextShare,
   retryableReply, plainPreview, taskTitleParts, storedTaskMode, modeInfo, metricCalls, normalizeLimit, picturesNotice,
-  isUserDraft, isLeftoverScheduledTask, withOneDraft, typedWords,
+  isUserDraft, isLeftoverScheduledTask, withOneDraft, typedWords, normalizeMode, isTaskModeFixed,
 } from './domain.mjs';
 import {
   createReply, applyProgress, patchReply, renderLiveReply, tickReply, partialReply, renderMessageSteps, renderTodoList,
@@ -29,11 +29,13 @@ import { bindReportUi, openReportDialog, reportAvailable, REPORT_ACTION } from '
 import { bindSpecsUi, renderSpecsChip, renderPlanCard } from './specs-ui.js';
 import { bindGitFlowUi, renderGitFlow, refreshGitHeader, wantsWorktree, prepareWorktree } from './gitflow-ui.js';
 import { bindSessionsUi, renderMessageActions, openSessions } from './sessions-ui.js';
-import { shortcutCommand, isCommand, shortcutList, otherKeys } from './shortcuts.mjs';
+import { shortcutCommand, isCommand, shortcutList, otherKeys, VIEW_ORDER } from './shortcuts.mjs';
 import { normalizeWorktree, unsharedChangeIds, worktreeName } from './sessions.mjs';
 import { renderMarkdown, bindCopy } from './markdown.js';
 import { bindTerminal } from './terminal.js';
 import { bindCatalogUi, openResourceDetail } from './catalog-ui.js';
+import { bindHubUi } from './hub-ui.js';
+import { connectorBadge } from './connector-badge.js';
 import {
   startScheduler, AUTOMATION_PERMISSION_LABELS, automationPermissionHint, automationStatusLine, automationHistoryLine,
   automationFolderChoices,
@@ -45,7 +47,7 @@ import { bindMcpUi } from './mcp-ui.js';
 import { bindSandboxGuardUi } from './sandbox-guard-ui.js';
 import {
   bindComposerUi, renderModelButton, renderPermission, setPermission, refreshProfiles, renderFolderMenu,
-  renderMode, setMode, syncApprovalPrompt, askBypassConsent, followTaskMode, taskModeFor, modeExamplePrompt,
+  renderMode, setMode, newTaskInMode, syncApprovalPrompt, askBypassConsent, followTaskMode, taskModeFor, modeExamplePrompt,
 } from './composer-ui.js';
 import { bindMediaUi, mediaMode, generateFromComposer, cancelGeneration, renderMediaItems, renderMediaBar } from './media-ui.js';
 import {
@@ -67,9 +69,10 @@ const EXPERT_STARTERS = {
   'product-manager': 'Turn this idea into a spec with milestones: ',
 };
 const GITHUB_REPO_PATTERN = /github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/;
+// The places in the rail, as the rail names them (index.html).
 const VIEW_NAMES = {
-  chat: 'Chat', workspace: 'Workspace', assistant: 'Assistant', experts: 'Experts',
-  automation: 'Scheduled tasks', more: 'More',
+  chat: 'Chat', workspace: 'Files', assistant: 'Assistant', experts: 'Experts', connectors: 'Apps',
+  automation: 'Schedule', more: 'Settings',
 };
 const MAX_ATTACHMENT_BYTES = 1024 * 1024;
 // A task works in one folder: chat waits until there is one, and a task's folder never changes
@@ -324,6 +327,7 @@ const app = {
     bindTerminal(this);
     bindWorkspaceUi(this);
     bindCatalogUi(this);
+    bindHubUi(this);
     bindCustomCatalogUi(this);
     bindMcpUi(this);
     bindComposerUi(this);
@@ -859,13 +863,11 @@ const app = {
       : folder ? `Folder for this task: ${folder.name}. Change folder` : 'Choose a project folder for this task');
   },
 
-  // "<folder> / Chat" above the conversation, "Workspace / Chat" without a folder.
+  // The line above the conversation: the task's folder, or "New task" before one is chosen.
   renderChatCrumb() {
     const crumb = $('#chat-crumb');
     if (!crumb) return;
     const folder = this.taskFolderShown();
-    const separator = element('span', 'chat-crumb-separator', '/');
-    separator.setAttribute('aria-hidden', 'true');
     const task = this.currentTask();
     const cost = taskMetricsLabel(task);
     const compacted = normalizeCompaction(task?.compaction);
@@ -881,7 +883,7 @@ const app = {
       ].filter(Boolean).join(' · ');
     }
     const context = compacted ? element('span', 'chat-crumb-context', 'Context compacted') : null;
-    crumb.replaceChildren(element('span', folder ? 'chat-crumb-folder' : '', folder?.name || 'Workspace'), ' ', separator, ' Chat',
+    crumb.replaceChildren(element('span', folder ? 'chat-crumb-folder' : '', folder?.name || 'New task'),
       ...(metrics ? [metrics] : []), ...(context ? [context] : []));
     if (folder) crumb.title = folder.path;
     else crumb.removeAttribute('title');
@@ -1895,6 +1897,7 @@ const app = {
       if (row) this.selectTask(row.dataset.taskId);
     });
     $('#new-task-btn')?.addEventListener('click', () => this.newTask());
+    $('#topup-btn')?.addEventListener('click', () => void this.topUp());
     $('#folder-picker-open')?.addEventListener('click', () => void this.openWorkspace());
     $('#folder-picker-recent-list')?.addEventListener('click', (event) => {
       const item = event.target.closest('.folder-picker-recent-item[data-folder-path]');
@@ -1941,6 +1944,11 @@ const app = {
       const button = event.target.closest('.mode-btn[data-mode]');
       if (!button || button.disabled) return;
       void setMode(this, button.dataset.mode);
+    });
+    // The rail's product switch: Code or Cowork, from anywhere in the window.
+    $('#product-switch')?.addEventListener('click', (event) => {
+      const button = event.target.closest('.product-btn[data-product]');
+      if (button) void this.switchProduct(button.dataset.product);
     });
     // The empty task's example prompts, for the product on screen (src/composer-ui.js renderMode).
     $('#tag-row')?.addEventListener('click', (event) => {
@@ -2039,6 +2047,43 @@ const app = {
     });
   },
 
+  // The rail's Top up: the ScaleMax top-up page in the browser, already signed in with the saved
+  // key through a one-time link (lib/topup-link.cjs). The main process says what happened in one
+  // sentence; the link and the key never come here.
+  async topUp() {
+    const button = $('#topup-btn');
+    if (button?.getAttribute('aria-busy') === 'true') return;
+    const open = window.scalemaxAPI?.account?.topUp;
+    if (typeof open !== 'function') {
+      this.showToast('Top up needs the desktop app');
+      return;
+    }
+    button?.setAttribute('aria-busy', 'true');
+    try {
+      const result = await open();
+      this.showToast(result?.ok && result.data?.message ? result.data.message : (result?.error?.message || 'Top up could not open your browser.'));
+    } catch {
+      this.showToast('Top up could not open your browser.');
+    } finally {
+      button?.removeAttribute('aria-busy');
+    }
+  },
+
+  // The rail's product switch. It always ends on the chat page in that product: an empty task
+  // takes the product; a task with messages keeps its own, so a new task starts in the other one.
+  async switchProduct(product) {
+    const next = normalizeMode(product);
+    const task = this.currentTask();
+    if (!$('#view-chat')?.classList.contains('active')) this.switchView('chat');
+    if (taskModeFor(this, task) === next && (isTaskModeFixed(task) || normalizeMode(this.settings.mode) === next)) {
+      renderMode(this);
+      return;
+    }
+    if (isTaskModeFixed(task)) await newTaskInMode(this, next);
+    else await setMode(this, next);
+    $('#chat-input')?.focus();
+  },
+
   switchView(view) {
     if (!Object.hasOwn(VIEW_NAMES, view)) return;
     $$('#sidebar-nav .sidebar-item[data-view]').forEach((item) => {
@@ -2110,9 +2155,12 @@ const app = {
       node?.setAttribute('aria-keyshortcuts', `${mod}+${key}`);
       if (node && label) node.title = `${label} (${sign(key)})`;
     }
-    $$('#sidebar-nav .sidebar-item[data-view]').forEach((item, index) => {
-      item.setAttribute('aria-keyshortcuts', `${mod}+${index + 1}`);
-      item.title = `${item.textContent.trim()} (${sign(index + 1)})`;
+    // A view's key is its place in VIEW_ORDER, which is not always its place in the sidebar.
+    $$('#sidebar-nav .sidebar-item[data-view]').forEach((item) => {
+      const digit = VIEW_ORDER.indexOf(item.dataset.view) + 1;
+      if (!digit) return;
+      item.setAttribute('aria-keyshortcuts', `${mod}+${digit}`);
+      item.title = `${item.textContent.trim()} (${sign(digit)})`;
     });
     this.renderShortcutList();
   },
@@ -3591,12 +3639,11 @@ const app = {
     $('#auto-compact-toggle')?.setAttribute('aria-checked', String(this.settings.autoCompact !== false));
   },
 
-  // The sidebar and About marks are the companion printed still: idle, both inks in register,
-  // no motion (mascot.css .brand-mascot). The one-ink agent mark in index.html stays as the
-  // fallback until this runs.
+  // The sidebar and About marks are the companion standing still: idle, no motion (mascot.css
+  // .brand-mascot). The plain agent mark in index.html stays as the fallback until this runs.
   renderBrandMarks() {
     for (const mark of document.querySelectorAll('.brand-mark')) {
-      const size = mark.closest('.about-card') ? 48 : 28;
+      const size = mark.closest('.about-card') ? 48 : 32;
       mark.classList.add('brand-mascot');
       mark.replaceChildren(renderMascot(mascotSpec({ state: 'idle', variant: 'companion', settled: true, size })));
     }
@@ -3697,6 +3744,8 @@ const app = {
       const head = element('div', `${kind}-card-head`);
       const name = element('strong', `${kind}-name`, entry.name);
       if (entry.custom) name.append(element('span', 'custom-tag', 'Custom'));
+      // A connector's card starts with the brand's logo, as the cards of the ScaleMax key do.
+      if (kind === 'connector') head.append(connectorBadge(entry.id, entry.name));
       head.append(name, element('span', 'badge', entry.category));
       const foot = element('div', `${kind}-card-foot`);
       if (kind === 'skill') {

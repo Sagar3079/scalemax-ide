@@ -20,6 +20,9 @@
   <link rel="stylesheet" href="mascot.css" />
   <link rel="stylesheet" href="browser.css" />
   <link rel="stylesheet" href="long-tasks.css" />
+  <link rel="stylesheet" href="hub.css" />
+  <!-- Last: the calm theme re-points the palette and reshapes the main surfaces (see its header). -->
+  <link rel="stylesheet" href="theme.css" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -52,6 +55,18 @@
           </div>
         </div>
 
+        <!-- The two products, at the head of the rail (src/composer-ui.js renderMode draws the state
+             and the pixel marks). On an empty task a click changes its product; on a task with
+             messages it starts a new task in the other one, because a task keeps its product. -->
+        <div id="product-switch" class="product-switch" role="group" aria-label="Product">
+          <button class="product-btn" type="button" data-product="coding" aria-pressed="false">
+            <span class="product-btn-art" aria-hidden="true"></span><span class="product-btn-name">Code</span>
+          </button>
+          <button class="product-btn" type="button" data-product="working" aria-pressed="true">
+            <span class="product-btn-art" aria-hidden="true"></span><span class="product-btn-name">Cowork</span>
+          </button>
+        </div>
+
         <button id="new-task-btn" class="new-task-btn" type="button">
           <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
           <span>New task</span>
@@ -60,13 +75,22 @@
         <nav id="sidebar-nav" class="sm-sidebar-nav" aria-label="Main navigation">
           <div class="sm-sidebar-nav__section">
             <h2 class="sm-sidebar-nav__section-title">Workspace</h2>
+            <!-- In the order the rail shows them (theme.css places the last three under the tasks). -->
             <button class="sidebar-item sm-sidebar-nav__item active" data-view="chat" type="button" aria-controls="view-chat" aria-current="page">
               <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l-3 3V11.5A7.5 7.5 0 0 1 9.5 4h3a7.5 7.5 0 0 1 7.5 7.5Z" /><path d="M7 10h8M7 14h5" /></svg></span>
               <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Chat</span></span>
             </button>
             <button class="sidebar-item sm-sidebar-nav__item" data-view="workspace" type="button" aria-controls="view-workspace">
               <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></svg></span>
-              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Workspace</span></span>
+              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Files</span></span>
+            </button>
+            <button class="sidebar-item sm-sidebar-nav__item" data-view="connectors" type="button" aria-controls="view-connectors">
+              <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5" /><path d="M6 8h12v4a6 6 0 0 1-12 0Z" /><path d="M12 18v3" /></svg></span>
+              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Apps</span></span>
+            </button>
+            <button class="sidebar-item sm-sidebar-nav__item" data-view="automation" type="button" aria-controls="view-automation">
+              <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
+              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Schedule</span></span>
             </button>
             <button class="sidebar-item sm-sidebar-nav__item" data-view="assistant" type="button" aria-controls="view-assistant">
               <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="3" /><circle cx="15" cy="17" r="3" /></svg></span>
@@ -74,22 +98,18 @@
             </button>
             <button class="sidebar-item sm-sidebar-nav__item" data-view="experts" type="button" aria-controls="view-experts">
               <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="3" width="7" height="7" rx="2" /><rect x="3" y="14" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /></svg></span>
-              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Experts &amp; resources</span></span>
-            </button>
-            <button class="sidebar-item sm-sidebar-nav__item" data-view="automation" type="button" aria-controls="view-automation">
-              <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
-              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Scheduled tasks</span></span>
+              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Experts</span></span>
             </button>
             <button class="sidebar-item sm-sidebar-nav__item" data-view="more" type="button" aria-controls="view-more">
-              <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="19" cy="12" r="1.5" /></svg></span>
-              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Preferences &amp; about</span></span>
+              <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" /><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" /></svg></span>
+              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Settings</span></span>
             </button>
           </div>
         </nav>
 
         <section id="tasks-section" class="sm-sidebar-nav__section" aria-labelledby="tasks-title">
           <div class="sm-sidebar-nav__section-title tasks-heading">
-            <h2 id="tasks-title">Projects</h2>
+            <h2 id="tasks-title">Your tasks</h2>
             <span id="task-count" class="count" role="status" aria-live="polite" aria-label="Task count">0</span>
           </div>
           <!-- One group per project folder with its tasks (src/app.js renderTasks). -->
@@ -104,6 +124,12 @@
             <div id="user-name" class="user-name">Local workspace</div>
             <div id="user-email" class="user-email">Provider not configured</div>
           </div>
+          <!-- Opens the ScaleMax top-up page in the browser, already signed in with the key saved in
+               Assistant, through a one-time link (lib/topup-link.cjs). The key is never put in an address. -->
+          <button id="topup-btn" class="topup-btn" type="button" title="Add tokens or credits to your ScaleMax key. Opens in your browser, already signed in.">
+            <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+            <span>Top up</span>
+          </button>
         </div>
       </aside>
 
@@ -150,13 +176,13 @@
               <div class="sm-home-header__title-wrap">
                 <!-- The companion greets on an empty task (src/mascot.js; Preferences turns it off). -->
                 <span id="home-companion" class="home-companion" aria-hidden="true"></span>
-                <h1 id="welcome-title" class="sm-home-header__title">What will you work on next?</h1>
-                <p class="sm-home-header__slogan">Think it through. Build it out. Work with AI on your terms.</p>
+                <h1 id="welcome-title" class="sm-home-header__title">Hi! What shall we do today?</h1>
+                <p class="sm-home-header__slogan">Pick one, then tell me what you need.</p>
               </div>
               <!-- A task starts in a folder: shown until one is chosen (src/app.js renderFolderPicker). -->
               <section id="folder-picker" class="folder-picker" aria-labelledby="folder-picker-title" hidden>
                 <h2 id="folder-picker-title" class="folder-picker-title">Choose a project folder</h2>
-                <p class="folder-picker-text">ScaleMax works inside a folder, like a coding agent in your terminal. The folder stays with this task.</p>
+                <p class="folder-picker-text">ScaleMax works inside one folder. It stays with this task.</p>
                 <button id="folder-picker-open" class="button primary folder-picker-open" type="button">
                   <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" /></svg>
                   <span>Open folder…</span>
@@ -169,7 +195,7 @@
               <!-- And a model, while none is connected (src/app.js renderFolderPicker). -->
               <section id="model-picker" class="folder-picker model-picker" aria-labelledby="model-picker-title" hidden>
                 <h2 id="model-picker-title" class="folder-picker-title">Connect a model</h2>
-                <p class="folder-picker-text">ScaleMax replies through a model you connect in Assistant: the ScaleMax API or any OpenAI-compatible provider.</p>
+                <p class="folder-picker-text">Paste your ScaleMax key, or use another provider.</p>
                 <button id="model-picker-open" class="button primary folder-picker-open" type="button">
                   <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M9 7V3M15 7V3" /><path d="M6 7h12v4a6 6 0 0 1-12 0V7Z" /><path d="M12 17v4" /></svg>
                   <span>Connect a model…</span>
@@ -178,13 +204,23 @@
             </header>
 
             <!-- The product (ScaleMax Cowork or ScaleMax Code, the modes working and coding) decides
-                 which tools the assistant is offered (lib/modes.cjs). The pills show on an empty
+                 which tools the assistant is offered (lib/modes.cjs). The two cards show on an empty
                  task, which takes the product chosen; the chip in the toolbar below shows it while
-                 chatting, and a task keeps it once it has messages. Titles, labels, the line and
-                 the examples are written by src/composer-ui.js renderMode. -->
+                 chatting, and a task keeps it once it has messages. The cards' words and pixel
+                 marks, the line and the examples are written by src/composer-ui.js renderMode. -->
             <div id="mode-switch" class="sm-scene-tabs" role="group" aria-label="Product for this task">
-              <button class="mode-btn sm-scene-tabs__pill sm-scene-tabs__pill--active" data-mode="working" type="button" aria-pressed="true" aria-describedby="mode-note">ScaleMax Cowork</button>
-              <button class="mode-btn sm-scene-tabs__pill" data-mode="coding" type="button" aria-pressed="false" aria-describedby="mode-note">ScaleMax Code</button>
+              <button class="mode-btn sm-scene-tabs__pill sm-scene-tabs__pill--active" data-mode="working" type="button" aria-pressed="true" aria-describedby="mode-note">
+                <span class="mode-card-art" aria-hidden="true"></span>
+                <span class="mode-card-title">Get work done</span>
+                <span class="mode-card-text">Research, documents, files and errands.</span>
+                <span class="mode-card-tag">ScaleMax Cowork</span>
+              </button>
+              <button class="mode-btn sm-scene-tabs__pill" data-mode="coding" type="button" aria-pressed="false" aria-describedby="mode-note">
+                <span class="mode-card-art" aria-hidden="true"></span>
+                <span class="mode-card-title">Write code</span>
+                <span class="mode-card-text">Fix bugs, build features, run your tests.</span>
+                <span class="mode-card-tag">ScaleMax Code</span>
+              </button>
             </div>
             <p id="mode-note" class="mode-note">Cowork does everyday work with you: research, documents, files and errands on this computer.</p>
             <!-- Cowork's empty task: put a prompt on a schedule (src/long-tasks-ui.js; hidden in Code mode and once the task has messages, long-tasks.css). -->
@@ -581,13 +617,13 @@
 
         <section id="view-experts" class="view" aria-labelledby="catalog-title">
           <div class="page page-wide">
-            <header class="page-header"><div><h1 id="catalog-title" class="page-title">Expertise, without the guesswork.</h1><p class="page-sub">Experts, skills, reference repos and connectors for your chats.</p></div></header>
+            <header class="page-header"><div><h1 id="catalog-title" class="page-title">Expertise, without the guesswork.</h1><p class="page-sub">Experts, skills and reference repos for your chats.</p></div></header>
             <div class="catalog-filters">
               <div class="form-group"><label for="catalog-search">Search the catalog</label><input id="catalog-search" type="search" placeholder="Search by name or purpose" autocomplete="off" /></div>
               <div class="form-group"><label for="catalog-category">Category</label><select id="catalog-category"><option value="all" selected>All</option></select></div>
               <span id="catalog-count" class="status-text" role="status" aria-live="polite" aria-atomic="true"></span>
             </div>
-            <p class="notice">Use an expert or install a skill to change how the assistant works in chat. Connect a service to sign in to it from ScaleMax: the sign-in stays encrypted on this computer, and services that list tools in chat can then be used by the assistant.</p>
+            <p class="notice">Use an expert or install a skill to change how the assistant works in chat. Apps the assistant can work in (Notion, GitHub, Google Drive and more) are under Apps.</p>
             <section class="catalog-section" aria-labelledby="experts-title">
               <div class="catalog-heading"><div><h2 id="experts-title">8 roles</h2></div><div class="catalog-heading-actions"><span class="small-label">Prompt context</span><button id="add-expert-btn" class="button secondary compact" type="button" aria-haspopup="dialog" aria-controls="custom-dialog">+ New expert</button></div></div>
               <div id="experts-grid" class="catalog-grid"></div>
@@ -600,8 +636,42 @@
               <div class="catalog-heading"><div><h2 id="community-title">7 external reference repos</h2></div><span class="small-label">Community references</span></div>
               <div id="community-list" class="catalog-grid"></div>
             </section>
+          </div>
+        </section>
+
+        <section id="view-connectors" class="view" aria-labelledby="hub-title">
+          <div class="page page-wide">
+            <header class="page-header">
+              <div><h1 id="hub-title" class="page-title">Your apps, in every chat.</h1><p class="page-sub">Connect an app once. It works here and on dashboard.scalemax.pro, because both use your ScaleMax key.</p></div>
+              <div class="hub-header-actions">
+                <button id="hub-refresh" class="button secondary" type="button">Refresh</button>
+                <button id="hub-add-custom" class="button secondary" type="button" aria-haspopup="dialog" aria-controls="hub-dialog">+ Add by address</button>
+              </div>
+            </header>
+            <div id="hub-notice" class="hub-notice" role="status" aria-live="polite" hidden>
+              <p id="hub-notice-text"></p>
+              <button id="hub-notice-action" class="button secondary compact" type="button" hidden></button>
+            </div>
+            <div id="hub-body" hidden>
+              <div class="catalog-filters hub-filters">
+                <div class="form-group"><label for="hub-search">Search apps</label><input id="hub-search" type="search" placeholder="Search by name or purpose" autocomplete="off" /></div>
+                <span id="hub-summary" class="status-text" role="status" aria-live="polite" aria-atomic="true"></span>
+              </div>
+              <div id="hub-chips" class="hub-chips" role="group" aria-label="Show"></div>
+              <p id="hub-tools-note" class="notice" hidden></p>
+              <section class="catalog-section hub-section" aria-labelledby="hub-mine-title" id="hub-mine-section" hidden>
+                <div class="catalog-heading"><div><h2 id="hub-mine-title">Connected</h2></div><span class="small-label">Used in Cowork and Code chats while switched on</span></div>
+                <div id="hub-mine" class="catalog-grid"></div>
+              </section>
+              <section class="catalog-section hub-section" aria-labelledby="hub-all-title" id="hub-all-section">
+                <div class="catalog-heading"><div><h2 id="hub-all-title">All apps</h2></div><span class="small-label">Sign in in your browser, or add a token</span></div>
+                <div id="hub-list" class="catalog-grid"></div>
+                <p id="hub-empty" class="status-text" hidden>No app matches that. <button id="hub-clear" class="connector-more" type="button">Show all apps</button></p>
+              </section>
+            </div>
             <section class="catalog-section" aria-labelledby="connectors-title">
-              <div class="catalog-heading"><div><h2 id="connectors-title">40 connectors</h2></div><span class="small-label">One-click sign-in, OAuth or access token</span></div>
+              <div class="catalog-heading"><div><h2 id="connectors-title">On this computer</h2></div><div class="catalog-heading-actions"><span class="small-label">Sign-ins kept encrypted on this computer only</span><button id="hub-local-toggle" class="connector-more" type="button" aria-pressed="false" hidden>Show all</button></div></div>
+              <p id="hub-local-note" class="status-text" hidden></p>
               <div id="connectors-list" class="catalog-grid"></div>
             </section>
           </div>
@@ -610,7 +680,7 @@
         <section id="view-automation" class="view" aria-labelledby="automation-title">
           <div class="page">
             <header class="page-header"><div><h1 id="automation-title" class="page-title">Put your prompts on a schedule.</h1><p class="page-sub">Create recurring AI tasks with clear, explicit consent.</p></div></header>
-            <div class="notice warning-notice" id="automation-consent"><strong>Runs in the background.</strong> Schedules fire on time while ScaleMax is running, also with its window closed (Preferences → Scheduled tasks). They send prompts to your configured provider and may incur charges. A tool call that needs your approval while no window is open is denied, and the run says so. Creating a schedule consents to these recurring requests. Existing schedules from earlier versions remain paused until you explicitly enable them.</div>
+            <div class="notice warning-notice" id="automation-consent"><strong>Runs in the background.</strong> Schedules fire on time while ScaleMax is running, also with its window closed (Settings → Scheduled tasks). They send prompts to your configured provider and may incur charges. A tool call that needs your approval while no window is open is denied, and the run says so. Creating a schedule consents to these recurring requests. Existing schedules from earlier versions remain paused until you explicitly enable them.</div>
             <p id="scheduler-status" class="status-text" role="status" aria-live="polite" aria-atomic="true">Schedules run while ScaleMax is running, also with this window closed.</p>
             <form id="automation-form" class="settings-card" aria-labelledby="automation-form-title" aria-describedby="automation-consent">
               <div class="card-heading"><div><h2 id="automation-form-title">New schedule</h2></div></div>
@@ -935,6 +1005,55 @@
         </form>
       </section>
       </details>
+    </div>
+  </dialog>
+
+  <dialog id="hub-dialog" aria-labelledby="hub-dialog-title">
+    <div class="dialog-header">
+      <div><h2 id="hub-dialog-title">Add a token</h2></div>
+      <button id="hub-dialog-close" class="button secondary" type="button">Close</button>
+    </div>
+    <div class="dialog-body">
+      <p id="hub-dialog-description" class="body-copy"></p>
+      <form id="hub-token-form" novalidate hidden>
+        <div id="hub-token-help" class="hub-help" hidden>
+          <span>Create the token here:</span> <span id="hub-token-help-url" class="path-text"></span>
+          <button id="hub-token-help-open" class="button secondary compact" type="button">Open in browser</button>
+          <button id="hub-token-help-copy" class="button secondary compact" type="button">Copy link</button>
+        </div>
+        <div class="form-group">
+          <label for="hub-token">Token</label>
+          <input id="hub-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Paste the token" aria-describedby="hub-token-hint" />
+          <p id="hub-token-hint" class="status-text"></p>
+        </div>
+        <p class="status-text">The token goes to ScaleMax over an encrypted connection and is stored there, encrypted, for this key. It is not kept on this computer.</p>
+        <div class="button-row">
+          <button id="hub-token-save" class="button primary" type="submit">Connect</button>
+          <button id="hub-token-cancel" class="button secondary" type="button">Cancel</button>
+        </div>
+        <p id="hub-token-status" class="status-text" role="status" aria-live="polite" aria-atomic="true"></p>
+      </form>
+      <form id="hub-custom-form" novalidate hidden>
+        <div class="form-group">
+          <label for="hub-custom-name">Name</label>
+          <input id="hub-custom-name" type="text" autocomplete="off" maxlength="60" placeholder="What to call it" />
+        </div>
+        <div class="form-group">
+          <label for="hub-custom-url">Address</label>
+          <input id="hub-custom-url" type="url" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://example.com/mcp" aria-describedby="hub-custom-url-hint" />
+          <p id="hub-custom-url-hint" class="status-text">The address of a remote MCP server, starting with https://.</p>
+        </div>
+        <div class="form-group">
+          <label for="hub-custom-token">Token <span class="small-label">optional</span></label>
+          <input id="hub-custom-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Leave empty if the server signs you in in the browser" />
+        </div>
+        <p class="status-text">ScaleMax connects to this server for you. Add only a server you trust: what its tools return is read by the assistant.</p>
+        <div class="button-row">
+          <button id="hub-custom-save" class="button primary" type="submit">Add</button>
+          <button id="hub-custom-cancel" class="button secondary" type="button">Cancel</button>
+        </div>
+        <p id="hub-custom-status" class="status-text" role="status" aria-live="polite" aria-atomic="true"></p>
+      </form>
     </div>
   </dialog>
 

@@ -20,14 +20,15 @@ test('⌘N, ⌘,, ⌘K, ⌘L and ⌘⇧O run their commands from anywhere, text 
   assert.equal(shortcutCommand(cmd('N')), 'new-task', 'Caps Lock does not matter');
 });
 
-test('⌘1–⌘6 show the views in sidebar order, by the digit key too', () => {
+test('⌘1–⌘7 show the views, by the digit key too; the first six keep their keys', () => {
   VIEW_ORDER.forEach((view, index) => {
     assert.equal(shortcutCommand(cmd(String(index + 1), { code: `Digit${index + 1}` })), `view:${view}`);
   });
-  assert.deepEqual(VIEW_ORDER, ['chat', 'workspace', 'assistant', 'experts', 'automation', 'more']);
+  assert.deepEqual(VIEW_ORDER, ['chat', 'workspace', 'assistant', 'experts', 'automation', 'more', 'connectors']);
   // AZERTY types digits with Shift: the key is "&", the code says Digit1.
   assert.equal(shortcutCommand(cmd('&', { code: 'Digit1', shiftKey: true })), 'view:chat');
-  assert.equal(shortcutCommand(cmd('7', { code: 'Digit7' })), '', 'there is no seventh view');
+  assert.equal(shortcutCommand(cmd('7', { code: 'Digit7' })), 'view:connectors');
+  assert.equal(shortcutCommand(cmd('8', { code: 'Digit8' })), '', 'there is no eighth view');
 });
 
 test('⌘F searches the workspace except in the editor, where it stays CodeMirror\'s find', () => {
@@ -65,7 +66,7 @@ test('keys are written for the platform', () => {
   assert.deepEqual(mac.find((entry) => entry.label === 'New task').keys, ['⌘N']);
   assert.deepEqual(mac.find((entry) => entry.label === 'Focus the message box').keys, ['⌘L', '/']);
   assert.deepEqual(other.find((entry) => entry.label === 'Search workspace').keys, ['Ctrl+K', 'Ctrl+F']);
-  assert.ok(mac.some((entry) => entry.keys.includes('⌘1–⌘6')));
+  assert.ok(mac.some((entry) => entry.keys.includes('⌘1–⌘7')));
 });
 
 // The native menu shows the same keys and sends the same commands the window runs.

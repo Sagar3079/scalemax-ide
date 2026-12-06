@@ -1,0 +1,1519 @@
+/* ScaleMax IDE: the calm theme (2026-12).
+   Linked LAST in index.html. It does two things:
+
+   1. Re-points the palette. styles.css still declares the older print-shop palette under the
+      names --riso-*; every rule in the app reads colour through those names (and the --sm-*
+      names mapped onto them), so giving them new values here recolours the whole app, every
+      view and dialog, in both themes. The names stay because 5,000 lines use them; read
+      --riso-blue as "brand", --riso-pink as "working" and --riso-yellow as "waiting for you".
+   2. Reshapes the surfaces a person meets first: the rail, the title bar, buttons, fields,
+      cards, the message box, menus and dialogs. Dense tool panels (the editor, the diff, the
+      terminal) keep their sizes and take the new colours and corners only.
+
+   The rules of the look, so the next change stays inside it:
+     - Ground is a light lavender; cards are white; the rail is a slightly deeper lavender.
+     - Violet is the brand: filled on the ONE main button of a screen, a tint on what is selected.
+     - Code is violet, Cowork is teal. State chips: green Done, amber Waiting for you,
+       blue Working, red Failed.
+     - Corners: 10px controls, 14px cards and dialogs, pills for chips.
+     - Depth is two soft shadows, not lines. Hover 150ms, open 180ms with a 6px slide.
+     - Characters are pixel art (src/pixel-characters.mjs) and stay crisp at any size. */
+
+:root {
+  --riso-paper: #F6F5FB;
+  --riso-paper-raised: #FFFFFF;
+  --riso-rail: #EFEDF8;
+  --riso-ink: #1B1830;
+  --riso-ink-2: #3A3654;
+  --riso-ink-3: #5E5A75;
+  --riso-rule: #E6E3F0;
+  --riso-rule-strong: #D3CEE4;
+  --riso-blue: #6D28D9;
+  --riso-blue-text: #5B21B6;
+  --riso-pink: #2563EB;
+  --riso-pink-text: #1D4ED8;
+  --riso-yellow: #F5B83D;
+  --riso-yellow-text: #8A5200;
+  --riso-red: #E5484D;
+  --riso-red-text: #B42318;
+  --riso-green: #12A676;
+  --riso-green-text: #0B6E4F;
+  --riso-diff-add-bg: color-mix(in srgb, #12A676 15%, transparent);
+  --riso-diff-del-bg: color-mix(in srgb, #E5484D 13%, transparent);
+
+  --riso-rail-rule: transparent;
+  --riso-rail-ink-3: #5E5A75;
+  --riso-rail-dot: transparent;
+  --riso-rail-screen: none;
+  --riso-rail-patch: #E2DAFB;
+  --riso-rail-active-text: #5B21B6;
+  --riso-ink-black: #1B1830;
+  --riso-blue-fill: #6D28D9;
+  --riso-blue-fill-hover: #5B21B6;
+  --riso-on-blue: #FFFFFF;
+  --riso-danger-fill: #C9342C;
+  --riso-on-danger: #FFFFFF;
+  --riso-thumb: #FFFFFF;
+  --riso-ink-tint: color-mix(in srgb, #4C3A9E 7%, transparent);
+  --riso-ink-tint-strong: color-mix(in srgb, #4C3A9E 12%, transparent);
+  --riso-blue-tint: color-mix(in srgb, var(--riso-blue) 12%, transparent);
+  --riso-blue-wash: #F1ECFE;
+  --riso-red-wash: #FDECEA;
+  --riso-green-wash: #E3F6EE;
+  --riso-yellow-wash: #FBEFD5;
+  --riso-highlight: color-mix(in srgb, var(--riso-yellow) 42%, transparent);
+  --riso-shadow-ink: rgb(27 24 48 / 0.12);
+  --riso-backdrop: rgb(27 24 48 / 0.32);
+  --riso-grain: none;
+
+  /* The two products. */
+  --sm-code: #6D28D9;
+  --sm-code-text: #5B21B6;
+  --sm-code-tint: #EBE4FD;
+  --sm-cowork: #0D6B64;
+  --sm-cowork-text: #0D6B64;
+  --sm-cowork-tint: #D5F2EE;
+  --sm-info-wash: #E4EDFE;
+
+  /* State. */
+  --sm-state-working: var(--riso-pink);
+  --sm-state-waiting: var(--riso-yellow);
+  --sm-state-done: var(--riso-green);
+  --sm-state-failed: var(--riso-red);
+  --sm-state-queued: var(--riso-ink-3);
+  --sm-mascot-ink-a: var(--riso-blue);
+  --sm-mascot-ink-b: var(--riso-ink);
+
+  /* Shape and depth. */
+  --sm-r-xs: 5px;
+  --sm-r-sm: 7px;
+  --sm-r-ctl: 10px;
+  --sm-r-card: 14px;
+  --sm-radius-md: 10px;
+  --sm-radius-lg: 12px;
+  --sm-radius-xl: 14px;
+  --sm-radius-2xl: 16px;
+  --sm-shadow-1: 0 1px 2px rgb(27 24 48 / 0.05), 0 4px 14px rgb(27 24 48 / 0.06);
+  --sm-shadow-2: 0 8px 24px rgb(27 24 48 / 0.12), 0 24px 60px rgb(27 24 48 / 0.16);
+  --sm-shadow-lift: var(--sm-shadow-2);
+  --sm-shadow-sm: var(--sm-shadow-1);
+  --sm-shadow-card: var(--sm-shadow-1);
+  --sm-shadow-card-soft: var(--sm-shadow-1);
+  --sm-shadow-card-hover: 0 2px 4px rgb(27 24 48 / 0.06), 0 10px 24px rgb(27 24 48 / 0.10);
+  --sm-focus-ring: 0 0 0 3px color-mix(in srgb, var(--riso-blue) 28%, transparent);
+
+  /* Motion. */
+  --sm-dur-1: 150ms;
+  --sm-dur-2: 180ms;
+  --sm-dur-3: 280ms;
+
+  /* One face for headings and text: the system's. (No font is downloaded or bundled.) */
+  --sm-font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --sm-font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --sm-font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --sm-font-family: var(--sm-font-ui);
+  --sm-font-code-family: var(--sm-font-mono);
+}
+
+[data-theme="dark"] {
+  --riso-paper: #15141B;
+  --riso-paper-raised: #1E1C27;
+  --riso-rail: #1A1822;
+  --riso-ink: #F4F2FA;
+  --riso-ink-2: #D6D2E4;
+  --riso-ink-3: #A9A4BD;
+  --riso-rule: #2E2B3B;
+  --riso-rule-strong: #3D3950;
+  --riso-blue: #8B5CF6;
+  --riso-blue-text: #C4B5FD;
+  --riso-pink: #6C9BFF;
+  --riso-pink-text: #93B4FF;
+  --riso-yellow: #F4BE55;
+  --riso-yellow-text: #F4BE55;
+  --riso-red: #FF6F66;
+  --riso-red-text: #FF9A8F;
+  --riso-green: #34C997;
+  --riso-green-text: #5AD6A6;
+  --riso-diff-add-bg: color-mix(in srgb, #34C997 18%, transparent);
+  --riso-diff-del-bg: color-mix(in srgb, #FF6F66 16%, transparent);
+
+  --riso-rail-rule: transparent;
+  --riso-rail-ink-3: #A9A4BD;
+  --riso-rail-dot: transparent;
+  --riso-rail-patch: #2C2547;
+  --riso-rail-active-text: #D4C8FF;
+  --riso-blue-fill: #7C3AED;
+  --riso-blue-fill-hover: #8B5CF6;
+  --riso-on-blue: #FFFFFF;
+  --riso-danger-fill: #D9453C;
+  --riso-on-danger: #FFFFFF;
+  --riso-thumb: #FFFFFF;
+  --riso-ink-tint: color-mix(in srgb, #C9BEFF 8%, transparent);
+  --riso-ink-tint-strong: color-mix(in srgb, #C9BEFF 14%, transparent);
+  --riso-blue-tint: color-mix(in srgb, var(--riso-blue) 22%, transparent);
+  --riso-blue-wash: #2A2342;
+  --riso-red-wash: #3A2024;
+  --riso-green-wash: #173428;
+  --riso-yellow-wash: #3A2F16;
+  --riso-highlight: color-mix(in srgb, var(--riso-yellow) 30%, transparent);
+  --riso-shadow-ink: rgb(0 0 0 / 0.45);
+  --riso-backdrop: rgb(8 7 12 / 0.6);
+  --riso-grain: none;
+
+  --sm-code: #8B5CF6;
+  --sm-code-text: #C4B5FD;
+  --sm-code-tint: #2C2547;
+  --sm-cowork: #2DD4BF;
+  --sm-cowork-text: #5EEAD4;
+  --sm-cowork-tint: #11353A;
+  --sm-info-wash: #1C2A4A;
+
+  --sm-shadow-1: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 14px rgb(0 0 0 / 0.28);
+  --sm-shadow-2: 0 8px 24px rgb(0 0 0 / 0.45), 0 24px 60px rgb(0 0 0 / 0.5);
+  --sm-shadow-card-hover: 0 2px 4px rgb(0 0 0 / 0.34), 0 10px 24px rgb(0 0 0 / 0.4);
+  --sm-focus-ring: 0 0 0 3px color-mix(in srgb, var(--riso-blue) 45%, transparent);
+}
+
+/* ------------------------------------------------------------------ */
+/* Base                                                                */
+/* ------------------------------------------------------------------ */
+
+body {
+  font-family: var(--sm-font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Pixel art never blurs: drawn as whole squares at any size. */
+.pixel-art {
+  display: block;
+  shape-rendering: crispEdges;
+  image-rendering: pixelated;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--riso-blue) 24%, transparent);
+}
+
+/* ------------------------------------------------------------------ */
+/* Shell: title bar, rail, status bar                                  */
+/* ------------------------------------------------------------------ */
+
+#app-shell {
+  background: var(--riso-rail);
+}
+
+#titlebar {
+  height: 44px;
+  gap: 10px;
+  padding-right: 14px;
+  background: var(--riso-rail);
+  border-bottom: 0;
+}
+
+.titlebar-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--sm-r-ctl);
+}
+
+.titlebar-title {
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--riso-ink);
+}
+
+/* Search sits in the middle of the bar, wide and round: the one field always in reach. */
+.titlebar-search {
+  height: 30px;
+  flex: 0 1 420px;
+  min-width: 160px;
+  margin-inline: auto;
+  padding: 0 14px;
+  border-color: transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--riso-paper-raised) 78%, transparent);
+  box-shadow: inset 0 0 0 1px var(--riso-rule);
+  font-size: 13px;
+  transition: background-color var(--sm-dur-1) var(--sm-ease-out), box-shadow var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.titlebar-search:hover {
+  border-color: transparent;
+  background: var(--riso-paper-raised);
+  box-shadow: inset 0 0 0 1px var(--riso-rule-strong);
+}
+
+.titlebar-search svg {
+  width: 14px;
+  height: 14px;
+}
+
+.status-label {
+  margin-inline-start: 0;
+  max-width: 260px;
+  font-size: 12px;
+}
+
+#sidebar {
+  width: 256px;
+  gap: 2px;
+  padding: 4px 12px 12px;
+  background-color: var(--riso-rail);
+  background-image: none;
+  border-right: 0;
+}
+
+/* The rail reads top to bottom: product, New task, places, tasks, quiet places, account.
+   The seven places stay one <nav> in the markup (one list for the keyboard and the code);
+   display: contents lets its buttons take their places among the rail's other parts. */
+#sidebar-nav,
+#sidebar-nav > .sm-sidebar-nav__section {
+  display: contents;
+}
+
+#brand { order: 0; }
+#product-switch { order: 1; }
+#new-task-btn { order: 2; }
+#sidebar-nav .sidebar-item { order: 3; }
+#tasks-section { order: 4; }
+#sidebar-nav .sidebar-item[data-view="assistant"],
+#sidebar-nav .sidebar-item[data-view="experts"],
+#sidebar-nav .sidebar-item[data-view="more"] { order: 5; }
+#sidebar-bottom { order: 6; }
+
+/* The title bar already says ScaleMax, and the product switch is the rail's head. */
+#brand {
+  display: none;
+}
+
+.product-switch {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 10px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--riso-paper-raised) 55%, transparent);
+  box-shadow: inset 0 0 0 1px var(--riso-rule);
+}
+
+.product-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--riso-ink-2);
+  font-size: 14px;
+  font-weight: 600;
+  transition: background-color var(--sm-dur-1) var(--sm-ease-out), color var(--sm-dur-1) var(--sm-ease-out),
+    box-shadow var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.product-btn:hover {
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink);
+}
+
+.product-btn-art {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.product-btn[aria-pressed="true"] {
+  background: var(--riso-paper-raised);
+  box-shadow: var(--sm-shadow-1);
+}
+
+.product-btn[data-product="coding"][aria-pressed="true"] {
+  color: var(--sm-code-text);
+}
+
+.product-btn[data-product="working"][aria-pressed="true"] {
+  color: var(--sm-cowork-text);
+}
+
+.new-task-btn {
+  height: 44px;
+  gap: 10px;
+  padding: 0 14px;
+  margin-bottom: 10px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--riso-blue-fill);
+  color: var(--riso-on-blue);
+  font-family: var(--sm-font-ui);
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(27 24 48 / 0.12), 0 6px 16px color-mix(in srgb, var(--riso-blue-fill) 28%, transparent);
+  transition: background-color var(--sm-dur-1) var(--sm-ease-out), transform var(--sm-dur-1) var(--sm-ease-out),
+    box-shadow var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.new-task-btn:hover {
+  background: var(--riso-blue-fill-hover);
+}
+
+.new-task-btn:active {
+  transform: translateY(1px);
+}
+
+.new-task-btn svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2;
+}
+
+.sm-sidebar-nav__item {
+  flex-shrink: 0;
+  gap: 12px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.sm-sidebar-nav__item-icon,
+.sm-sidebar-nav__item-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.sm-sidebar-nav__item-icon svg {
+  stroke-width: 1.7;
+}
+
+.sm-sidebar-nav__item.active {
+  font-weight: 600;
+}
+
+/* The quiet places sit under the tasks, a touch smaller. */
+#sidebar-nav .sidebar-item[data-view="assistant"],
+#sidebar-nav .sidebar-item[data-view="experts"],
+#sidebar-nav .sidebar-item[data-view="more"] {
+  height: 36px;
+  font-size: 13px;
+  color: var(--riso-ink-3);
+}
+
+#sidebar-nav .sidebar-item[data-view="assistant"]:hover,
+#sidebar-nav .sidebar-item[data-view="experts"]:hover,
+#sidebar-nav .sidebar-item[data-view="more"]:hover {
+  color: var(--riso-ink);
+}
+
+#sidebar-nav .sidebar-item[data-view="assistant"].active,
+#sidebar-nav .sidebar-item[data-view="experts"].active,
+#sidebar-nav .sidebar-item[data-view="more"].active {
+  color: var(--riso-rail-active-text);
+}
+
+#tasks-section {
+  flex: 1 1 auto;
+  min-height: 72px;
+  margin: 10px 0 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--riso-rule);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+#tasks-section .sm-sidebar-nav__section-title {
+  padding: 8px 12px 6px;
+  font-family: var(--sm-font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--riso-ink-3);
+}
+
+.task-item {
+  min-height: 34px;
+  border-radius: 9px;
+}
+
+.task-group-header {
+  border-radius: 9px;
+}
+
+/* The account: who is signed in, what is left, and Top up. */
+#sidebar-bottom {
+  flex-wrap: wrap;
+  margin-top: 6px;
+  gap: 10px;
+  padding: 10px;
+  border-top: 0;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--riso-paper-raised) 62%, transparent);
+  box-shadow: inset 0 0 0 1px var(--riso-rule);
+}
+
+.local-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--sm-code-tint);
+  color: var(--sm-code-text);
+}
+
+.user-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.user-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.user-email {
+  font-size: 12px;
+}
+
+/* Top up sits under the name, the full width of the card: one big, obvious button. */
+.topup-btn {
+  flex: 1 0 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--sm-code-tint);
+  color: var(--sm-code-text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color var(--sm-dur-1) var(--sm-ease-out), color var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.topup-btn:hover {
+  background: var(--riso-blue-fill);
+  color: var(--riso-on-blue);
+}
+
+.topup-btn[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.topup-btn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+/* The page is a white-edged sheet set into the rail: one soft corner, no divider line. */
+#main-content {
+  background-color: var(--riso-paper);
+  background-image: none;
+  border-top-left-radius: 18px;
+  box-shadow: inset 1px 1px 0 var(--riso-rule);
+}
+
+#sidebar.collapsed + #main-content {
+  border-top-left-radius: 0;
+}
+
+#statusbar {
+  height: 28px;
+  gap: 12px;
+  padding: 0 14px;
+  background: var(--riso-rail);
+  border-top: 0;
+  font-size: 12px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Controls                                                            */
+/* ------------------------------------------------------------------ */
+
+.button {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--sm-r-ctl);
+  font-size: 13px;
+  font-weight: 550;
+  transition: background-color var(--sm-dur-1) var(--sm-ease-out), border-color var(--sm-dur-1) var(--sm-ease-out),
+    color var(--sm-dur-1) var(--sm-ease-out), box-shadow var(--sm-dur-1) var(--sm-ease-out),
+    transform var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.button.primary {
+  box-shadow: 0 1px 2px rgb(27 24 48 / 0.14), 0 4px 12px color-mix(in srgb, var(--riso-blue-fill) 24%, transparent);
+}
+
+.button.primary:disabled {
+  box-shadow: none;
+}
+
+.button.secondary {
+  box-shadow: 0 1px 2px rgb(27 24 48 / 0.04);
+}
+
+.button.compact {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.button.icon-only {
+  width: 36px;
+}
+
+.button.compact.icon-only {
+  width: 28px;
+}
+
+input[type="text"],
+input[type="url"],
+input[type="password"],
+input[type="search"],
+input[type="number"],
+input[type="time"],
+input[type="date"],
+select {
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: var(--sm-r-ctl);
+  transition: border-color var(--sm-dur-1) var(--sm-ease-out), box-shadow var(--sm-dur-1) var(--sm-ease-out);
+}
+
+textarea {
+  border-radius: var(--sm-r-ctl);
+  transition: border-color var(--sm-dur-1) var(--sm-ease-out), box-shadow var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.switch {
+  width: 40px;
+  height: 24px;
+}
+
+.switch[aria-checked="true"] {
+  background: var(--riso-blue-fill);
+}
+
+.segmented {
+  padding: 3px;
+  border-radius: 10px;
+}
+
+.segmented-option {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* State chips: a soft tint and a dot, the same four everywhere. */
+.sm-state-tag {
+  gap: 6px;
+  padding: 3px 9px 3px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink-2);
+  font-family: var(--sm-font-ui);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 14px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.sm-state-tag::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.sm-state-tag[data-state="working"],
+.sm-state-tag.is-working {
+  background: var(--sm-info-wash);
+  color: var(--riso-pink-text);
+}
+
+.sm-state-tag[data-state="waiting"],
+.sm-state-tag.is-waiting {
+  background: var(--riso-yellow-wash);
+  color: var(--riso-yellow-text);
+}
+
+.sm-state-tag[data-state="done"],
+.sm-state-tag.is-done {
+  background: var(--riso-green-wash);
+  color: var(--riso-green-text);
+}
+
+.sm-state-tag[data-state="failed"],
+.sm-state-tag.is-failed {
+  background: var(--riso-red-wash);
+  color: var(--riso-red-text);
+}
+
+.sm-state-tag[data-state="queued"],
+.sm-state-tag[data-state="stopped"],
+.sm-state-tag.is-queued,
+.sm-state-tag.is-stopped {
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink-2);
+}
+
+/* ------------------------------------------------------------------ */
+/* Pages                                                               */
+/* ------------------------------------------------------------------ */
+
+.view-toolbar {
+  min-height: 56px;
+  padding: 10px 28px;
+  border-bottom: 0;
+}
+
+.chat-crumb {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--riso-ink);
+}
+
+/* New task: one greeting, two big choices, one message box. */
+.sm-home-header {
+  padding-top: 36px;
+  margin-bottom: 20px;
+}
+
+.sm-home-header__title {
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 38px;
+  letter-spacing: -0.02em;
+}
+
+.sm-home-header__slogan {
+  margin-top: 6px;
+  font-size: 16px;
+  color: var(--riso-ink-3);
+}
+
+.home-companion {
+  width: 64px;
+  height: 64px;
+  margin-bottom: 12px;
+}
+
+.home-companion .mascot {
+  --px: 4px;
+}
+
+.sm-scene-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  width: min(100% - 48px, 640px);
+  height: auto;
+  padding: 0;
+  margin-bottom: 14px;
+  border-radius: 0;
+  background: none;
+}
+
+.sm-scene-tabs__pill {
+  position: relative;
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  grid-template-rows: auto auto auto;
+  column-gap: 14px;
+  row-gap: 1px;
+  align-content: center;
+  align-items: center;
+  height: auto;
+  min-height: 96px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--riso-paper-raised);
+  box-shadow: inset 0 0 0 1px var(--riso-rule), var(--sm-shadow-1);
+  color: var(--riso-ink);
+  text-align: left;
+  white-space: normal;
+  transition: box-shadow var(--sm-dur-1) var(--sm-ease-out), transform var(--sm-dur-1) var(--sm-ease-out),
+    background-color var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.sm-scene-tabs__pill:hover:not(:disabled) {
+  background: var(--riso-paper-raised);
+  box-shadow: inset 0 0 0 1px var(--riso-rule-strong), var(--sm-shadow-card-hover);
+  transform: translateY(-1px);
+}
+
+.mode-card-art {
+  grid-column: 1;
+  grid-row: 1 / span 3;
+  width: 56px;
+  height: 56px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--sm-code-tint);
+}
+
+.mode-card-art .pixel-art {
+  width: 100%;
+  height: 100%;
+}
+
+.mode-btn[data-mode="working"] .mode-card-art {
+  background: var(--sm-cowork-tint);
+}
+
+.mode-card-title {
+  grid-column: 2;
+  grid-row: 2;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 22px;
+  letter-spacing: -0.01em;
+}
+
+.mode-card-text {
+  grid-column: 2;
+  grid-row: 3;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+  color: var(--riso-ink-3);
+}
+
+/* The product's name, small, above what it is for. */
+.mode-card-tag {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: start;
+  color: var(--sm-code-text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.mode-btn[data-mode="working"] .mode-card-tag {
+  color: var(--sm-cowork-text);
+}
+
+.sm-scene-tabs__pill--active,
+.sm-scene-tabs__pill--active:hover:not(:disabled) {
+  background: var(--riso-paper-raised);
+  color: var(--riso-ink);
+  font-weight: 500;
+  box-shadow: inset 0 0 0 2px var(--sm-code), 0 8px 22px color-mix(in srgb, var(--sm-code) 18%, transparent);
+}
+
+.mode-btn[data-mode="working"].sm-scene-tabs__pill--active,
+.mode-btn[data-mode="working"].sm-scene-tabs__pill--active:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 2px var(--sm-cowork), 0 8px 22px color-mix(in srgb, var(--sm-cowork) 18%, transparent);
+}
+
+/* The cards say what each product is for; the longer line stays for screen readers. */
+.mode-note {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+/* The message box: one round white box with a soft shadow; the ring comes on focus. */
+.sm-home-composer__card {
+  border: 0;
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 1px var(--riso-rule), var(--sm-shadow-1);
+  transition: box-shadow var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.sm-home-composer__card:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--riso-blue), var(--sm-focus-ring), var(--sm-shadow-1);
+}
+
+#chat-input {
+  padding: 16px 18px 8px;
+  caret-color: var(--riso-blue);
+}
+
+.sm-home-composer__toolbar {
+  padding: 8px 10px 10px;
+  border-top: 0;
+}
+
+.composer-chip {
+  height: 32px;
+  padding: 0 11px;
+  gap: 6px;
+  border-color: transparent;
+  border-radius: 999px;
+  background: var(--riso-ink-tint);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.composer-chip:hover {
+  border-color: transparent;
+  background: var(--riso-ink-tint-strong);
+}
+
+.composer-icon-button {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+}
+
+.mode-chip[data-mode="coding"] {
+  background: var(--sm-code-tint);
+  color: var(--sm-code-text);
+}
+
+.mode-chip[data-mode="working"] {
+  background: var(--sm-cowork-tint);
+  color: var(--sm-cowork-text);
+}
+
+/* Send and Stop are one round button in one place (app.js renderReplyState shows one at a time),
+   so the toolbar never moves when a reply starts or ends. Their words stay for screen readers. */
+.send-actions .send-slot {
+  flex: 0 0 38px;
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  gap: 0;
+}
+
+.send-actions .send-slot > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+#send-btn.send-slot svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.2;
+}
+
+/* Stop: a filled square on a soft red disc, the one control that halts work. */
+#cancel-btn.send-slot {
+  border-color: transparent;
+  background: var(--riso-red-wash);
+  color: var(--riso-red-text);
+}
+
+#cancel-btn.send-slot svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+  stroke: none;
+}
+
+/* "Schedule a task" sits under the two product cards with air around it. */
+.home-schedule {
+  margin: 4px 0 20px;
+}
+
+.starter-section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.tag-chip {
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--riso-paper-raised);
+  box-shadow: inset 0 0 0 1px var(--riso-rule);
+  color: var(--riso-ink-2);
+  font-size: 13px;
+  font-weight: 500;
+  transition: box-shadow var(--sm-dur-1) var(--sm-ease-out), color var(--sm-dur-1) var(--sm-ease-out),
+    background-color var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.tag-chip:hover {
+  background: var(--riso-blue-wash);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--riso-blue) 40%, transparent);
+  color: var(--riso-blue-text);
+}
+
+/* Folder and model prompts on an empty task: one short row each, what to do on the left and
+   the button on the right, so the message box stays on the page. */
+.folder-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "title open" "text open" "recent recent";
+  column-gap: 16px;
+  row-gap: 1px;
+  align-items: center;
+  width: min(100%, 640px);
+  max-width: 640px;
+  margin-top: 12px;
+  padding: 12px 14px 12px 18px;
+  border-radius: 14px;
+  background: var(--riso-paper-raised);
+  box-shadow: inset 0 0 0 1px var(--riso-rule), var(--sm-shadow-1);
+  text-align: left;
+}
+
+.folder-picker-title {
+  grid-area: title;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.folder-picker-text {
+  grid-area: text;
+  max-width: none;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--riso-ink-3);
+}
+
+.folder-picker-open {
+  grid-area: open;
+  height: 36px;
+  margin-top: 0;
+}
+
+.folder-picker-recent {
+  grid-area: recent;
+  margin-top: 10px;
+  padding-top: 10px;
+}
+
+.sm-home-page.needs-folder .folder-picker {
+  margin-top: 12px;
+}
+
+.sm-home-header .folder-picker:first-of-type {
+  margin-top: 18px;
+}
+
+/* Settings, Assistant and the other form pages: each group is a white card. */
+.settings-card {
+  border: 0;
+  border-radius: 16px;
+  background: var(--riso-paper-raised);
+  box-shadow: inset 0 0 0 1px var(--riso-rule), var(--sm-shadow-1);
+  padding: 22px 24px 24px;
+  margin: 0 0 16px;
+}
+
+.expert-card,
+.skill-card,
+.connector-card {
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--riso-rule), var(--sm-shadow-1);
+  transition: box-shadow var(--sm-dur-1) var(--sm-ease-out), transform var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.expert-card:hover,
+.skill-card:hover,
+.connector-card:hover {
+  box-shadow: inset 0 0 0 1px var(--riso-rule-strong), var(--sm-shadow-card-hover);
+  transform: translateY(-1px);
+}
+
+/* ------------------------------------------------------------------ */
+/* Menus and dialogs                                                   */
+/* ------------------------------------------------------------------ */
+
+dialog {
+  border: 0;
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 1px var(--riso-rule), var(--sm-shadow-2);
+}
+
+dialog::backdrop {
+  background: var(--riso-backdrop);
+  backdrop-filter: blur(2px);
+}
+
+.composer-menu,
+.mention-menu {
+  padding: 6px;
+  border: 0;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px var(--riso-rule), var(--sm-shadow-2);
+}
+
+.composer-menu-option {
+  border-radius: 9px;
+}
+
+/* Open with a short rise; closing is instant so nothing lingers under the pointer. */
+@keyframes sm-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes sm-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+dialog[open] {
+  animation: sm-rise var(--sm-dur-2) var(--sm-ease-out);
+}
+
+dialog[open]::backdrop {
+  animation: sm-fade var(--sm-dur-2) ease-out;
+}
+
+.composer-menu:popover-open {
+  animation: sm-rise var(--sm-dur-2) var(--sm-ease-out);
+}
+
+.view.active {
+  animation: sm-fade var(--sm-dur-2) ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog[open],
+  dialog[open]::backdrop,
+  .composer-menu:popover-open,
+  .view.active {
+    animation: none;
+  }
+
+  .button:active:not(:disabled),
+  .new-task-btn:active,
+  .sm-scene-tabs__pill:hover:not(:disabled),
+  .expert-card:hover,
+  .skill-card:hover,
+  .connector-card:hover {
+    transform: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Any window size                                                     */
+/* ------------------------------------------------------------------ */
+
+/* The window goes from 900 x 700 (main.js minWidth, minHeight) to a whole wide screen, and the
+   rail can be hidden. Two rules keep every size whole:
+     - WIDTH is asked of the page area itself (a container query on #main-content), so a layout
+       answers to the room it really has: window width less the rail, whatever the rail does.
+     - HEIGHT is asked of the window (the page area is always the window less the title bar and
+       the status line, 72px).
+   Nothing here hides a control; things get closer, smaller, or move onto one row. */
+#main-content {
+  container: main / inline-size;
+}
+
+/* A narrow window: the rail gives the page 28px back. */
+@media (max-width: 1000px) {
+  #sidebar {
+    width: 228px;
+  }
+}
+
+/* --- The rail's task rows ----------------------------------------- */
+
+/* A task's product is a tiny pixel mark in the slot under the folder icon (the briefcase is
+   ScaleMax Cowork, the terminal is ScaleMax Code), so the row's width goes to the task's name.
+   The word stays in the markup for screen readers and as the hover title. A working or unread
+   task shows its mini robot in the same slot instead. The two pictures are productMarkCssUrl()
+   of src/pixel-characters.mjs, kept the same by test/pixel-characters.test.mjs. */
+:root {
+  --mark-working: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%231B1830' d='M4 1h4v1h-4zM3 2h2v1h-2zM7 2h2v1h-2zM1 3h10v1h-10zM0 4h1v1h-1zM11 4h1v1h-1zM0 5h1v1h-1zM11 5h1v1h-1zM0 6h5v1h-5zM7 6h5v1h-5zM0 7h1v1h-1zM11 7h1v1h-1zM0 8h1v1h-1zM11 8h1v1h-1zM0 9h1v1h-1zM11 9h1v1h-1zM1 10h10v1h-10z'/%3E%3Cpath fill='%2314B8A6' d='M1 4h10v1h-10zM1 5h8v1h-8zM1 7h4v1h-4zM7 7h3v1h-3zM1 8h8v1h-8z'/%3E%3Cpath fill='%230D8F84' d='M9 5h2v1h-2zM10 7h1v1h-1zM9 8h2v1h-2zM1 9h10v1h-10z'/%3E%3Cpath fill='%23FFC531' d='M5 6h2v1h-2zM5 7h2v1h-2z'/%3E%3C/svg%3E");
+  --mark-coding: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%231B1830' d='M1 1h10v1h-10zM0 2h1v1h-1zM11 2h1v1h-1zM0 3h1v1h-1zM11 3h1v1h-1zM0 4h12v1h-12zM0 5h1v1h-1zM11 5h1v1h-1zM0 6h1v1h-1zM11 6h1v1h-1zM0 7h1v1h-1zM11 7h1v1h-1zM0 8h1v1h-1zM11 8h1v1h-1zM0 9h1v1h-1zM11 9h1v1h-1zM1 10h10v1h-10z'/%3E%3Cpath fill='%237C3AED' d='M1 2h10v1h-10zM1 3h1v1h-1zM3 3h1v1h-1zM5 3h6v1h-6z'/%3E%3Cpath fill='%23FFFFFF' d='M2 3h1v1h-1zM4 3h1v1h-1zM5 8h3v1h-3z'/%3E%3Cpath fill='%232A2542' d='M1 5h10v1h-10zM1 6h1v1h-1zM3 6h8v1h-8zM1 7h2v1h-2zM4 7h7v1h-7zM1 8h1v1h-1zM3 8h2v1h-2zM8 8h3v1h-3zM1 9h10v1h-10z'/%3E%3Cpath fill='%235AD6A6' d='M2 6h1v1h-1zM3 7h1v1h-1zM2 8h1v1h-1z'/%3E%3C/svg%3E");
+}
+
+/* On the dark rail the ink outline would vanish, so the small marks get a lighter one. */
+[data-theme="dark"] {
+  --mark-working: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%236A6399' d='M4 1h4v1h-4zM3 2h2v1h-2zM7 2h2v1h-2zM1 3h10v1h-10zM0 4h1v1h-1zM11 4h1v1h-1zM0 5h1v1h-1zM11 5h1v1h-1zM0 6h5v1h-5zM7 6h5v1h-5zM0 7h1v1h-1zM11 7h1v1h-1zM0 8h1v1h-1zM11 8h1v1h-1zM0 9h1v1h-1zM11 9h1v1h-1zM1 10h10v1h-10z'/%3E%3Cpath fill='%2314B8A6' d='M1 4h10v1h-10zM1 5h8v1h-8zM1 7h4v1h-4zM7 7h3v1h-3zM1 8h8v1h-8z'/%3E%3Cpath fill='%230D8F84' d='M9 5h2v1h-2zM10 7h1v1h-1zM9 8h2v1h-2zM1 9h10v1h-10z'/%3E%3Cpath fill='%23FFC531' d='M5 6h2v1h-2zM5 7h2v1h-2z'/%3E%3C/svg%3E");
+  --mark-coding: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%236A6399' d='M1 1h10v1h-10zM0 2h1v1h-1zM11 2h1v1h-1zM0 3h1v1h-1zM11 3h1v1h-1zM0 4h12v1h-12zM0 5h1v1h-1zM11 5h1v1h-1zM0 6h1v1h-1zM11 6h1v1h-1zM0 7h1v1h-1zM11 7h1v1h-1zM0 8h1v1h-1zM11 8h1v1h-1zM0 9h1v1h-1zM11 9h1v1h-1zM1 10h10v1h-10z'/%3E%3Cpath fill='%237C3AED' d='M1 2h10v1h-10zM1 3h1v1h-1zM3 3h1v1h-1zM5 3h6v1h-6z'/%3E%3Cpath fill='%23FFFFFF' d='M2 3h1v1h-1zM4 3h1v1h-1zM5 8h3v1h-3z'/%3E%3Cpath fill='%232A2542' d='M1 5h10v1h-10zM1 6h1v1h-1zM3 6h8v1h-8zM1 7h2v1h-2zM4 7h7v1h-7zM1 8h1v1h-1zM3 8h2v1h-2zM8 8h3v1h-3zM1 9h10v1h-10z'/%3E%3Cpath fill='%235AD6A6' d='M2 6h1v1h-1zM3 7h1v1h-1zM2 8h1v1h-1z'/%3E%3C/svg%3E");
+}
+
+[data-theme="dark"] .product-btn-art path[fill="#1B1830" i],
+[data-theme="dark"] .composer-chip .pixel-art path[fill="#1B1830" i] {
+  fill: #6A6399;
+}
+
+/* The companion as well: with an ink outline its head, antenna and feet would float apart on the
+   dark page. Its face stays dark; that is drawn on its own light screen (.mascot-face). */
+[data-theme="dark"] .mascot-body path[fill="#1B1830" i] {
+  fill: #6A6399;
+}
+
+.task-item > .task-product-tag {
+  order: -1;
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  margin-inline: -23px 1px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--mark-working) center / contain no-repeat;
+  color: transparent;
+  font-size: 0;
+  line-height: 0;
+  overflow: hidden;
+  image-rendering: pixelated;
+}
+
+.task-item > .task-product-tag[data-mode="coding"] {
+  background-image: var(--mark-coding);
+}
+
+.task-item > .task-status ~ .task-product-tag {
+  display: none;
+}
+
+/* --- New task ------------------------------------------------------ */
+
+/* One column for the whole page: greeting, the two prompts, the two cards. */
+.sm-home-page {
+  --home-column: min(100% - 48px, 640px);
+}
+
+.sm-scene-tabs,
+.sm-home-page:not(.has-transcript) .sm-home-composer__card {
+  width: var(--home-column);
+}
+
+/* The message box never leaves the window. On an empty task it stays at the bottom of the page
+   and whatever is above it scrolls behind, should a window be too short to show it all. */
+.sm-home-page:not(.has-transcript) {
+  padding-bottom: 0;
+}
+
+.sm-home-page:not(.has-transcript) .sm-home-composer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding-bottom: 20px;
+  background: var(--riso-paper);
+}
+
+.sm-home-page:not(.has-transcript) .sm-home-composer::before {
+  content: "";
+  position: absolute;
+  inset: -18px 0 auto;
+  height: 18px;
+  background: linear-gradient(to bottom, transparent, var(--riso-paper));
+  pointer-events: none;
+}
+
+/* The message box is as tall as what is typed in it: a short box while a conversation is on the
+   page (the reply gets the room), growing line by line up to a third of the window. */
+#chat-input {
+  field-sizing: content;
+  max-height: min(34vh, 320px);
+}
+
+.sm-home-page.has-transcript #chat-input {
+  min-height: 52px;
+}
+
+/* Too narrow for two cards side by side (the rail open in a browser preview): they stack. */
+@container main (max-width: 560px) {
+  .sm-scene-tabs {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* A shorter window: the greeting robot stands beside the words instead of above them. */
+@media (max-height: 900px) {
+  .sm-home-page:not(.has-transcript) .sm-home-header {
+    padding-top: 18px;
+    margin-bottom: 14px;
+  }
+
+  .sm-home-page:not(.has-transcript) .sm-home-header__title-wrap {
+    display: grid;
+    grid-template-columns: auto auto;
+    grid-template-areas: "bot title" "bot slogan";
+    justify-content: center;
+    align-items: center;
+    column-gap: 14px;
+    row-gap: 2px;
+    width: auto;
+    text-align: left;
+  }
+
+  .sm-home-page:not(.has-transcript) .home-companion {
+    grid-area: bot;
+    width: 48px;
+    height: 48px;
+    margin-bottom: 0;
+  }
+
+  .sm-home-page:not(.has-transcript) .home-companion .mascot {
+    --px: 3px;
+  }
+
+  .sm-home-page:not(.has-transcript) .sm-home-header__title {
+    grid-area: title;
+    font-size: 26px;
+    line-height: 32px;
+  }
+
+  .sm-home-page:not(.has-transcript) .sm-home-header__slogan {
+    grid-area: slogan;
+    margin-top: 0;
+    font-size: 15px;
+  }
+
+  body.companion-off .sm-home-page:not(.has-transcript) .sm-home-header__title-wrap {
+    grid-template-columns: auto;
+    grid-template-areas: "title" "slogan";
+    text-align: center;
+  }
+
+  .sm-home-page.needs-folder .folder-picker,
+  .folder-picker {
+    margin-top: 10px;
+  }
+
+  .sm-home-header .folder-picker:first-of-type {
+    margin-top: 14px;
+  }
+
+  .home-schedule {
+    margin: 2px 0 12px;
+  }
+
+  .sm-home-page:not(.has-transcript) #chat-input {
+    min-height: 56px;
+  }
+}
+
+/* The shortest window (700 to 760 tall): everything a little closer, still on one page. */
+@media (max-height: 760px) {
+  .view-toolbar {
+    min-height: 48px;
+    padding-block: 6px;
+  }
+
+  .sm-home-page:not(.has-transcript) .sm-home-header {
+    padding-top: 8px;
+    margin-bottom: 10px;
+  }
+
+  .sm-home-page:not(.has-transcript) .sm-home-header__title {
+    font-size: 22px;
+    line-height: 28px;
+  }
+
+  .sm-home-page:not(.has-transcript) .sm-home-header__slogan {
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .sm-home-page:not(.has-transcript) .home-companion {
+    width: 40px;
+    height: 40px;
+  }
+
+  .sm-home-page:not(.has-transcript) .home-companion .mascot {
+    --px: 2.5px;
+  }
+
+  .folder-picker {
+    padding-block: 9px;
+  }
+
+  .sm-scene-tabs {
+    gap: 10px;
+    margin-bottom: 8px;
+  }
+
+  .sm-scene-tabs__pill {
+    grid-template-columns: 44px 1fr;
+    column-gap: 12px;
+    min-height: 76px;
+    padding: 10px 14px;
+  }
+
+  .mode-card-art {
+    width: 44px;
+    height: 44px;
+    padding: 8px;
+    border-radius: 12px;
+  }
+
+  .mode-card-title {
+    font-size: 16px;
+    line-height: 20px;
+  }
+
+  .home-schedule {
+    margin: 0 0 8px;
+  }
+
+  .sm-home-page:not(.has-transcript) .sm-home-composer {
+    padding-bottom: 12px;
+  }
+
+  .sm-home-page:not(.has-transcript) #chat-input {
+    min-height: 48px;
+    padding-top: 12px;
+  }
+
+  .sm-home-page.has-transcript #chat-input {
+    min-height: 44px;
+    padding-top: 12px;
+  }
+
+  .sm-home-page.has-transcript {
+    padding-bottom: 12px;
+  }
+
+  /* The rail: shorter rows, and Top up moves beside the name, so the task list keeps its room. */
+  .product-switch {
+    margin-bottom: 6px;
+  }
+
+  .new-task-btn {
+    height: 40px;
+  }
+
+  .sm-sidebar-nav__item {
+    height: 34px;
+  }
+
+  #sidebar-nav .sidebar-item[data-view="assistant"],
+  #sidebar-nav .sidebar-item[data-view="experts"],
+  #sidebar-nav .sidebar-item[data-view="more"] {
+    height: 30px;
+  }
+
+  #tasks-section {
+    margin: 6px 0 4px;
+    padding-top: 2px;
+  }
+
+  #sidebar-bottom {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 8px 8px 8px 12px;
+  }
+
+  #sidebar-bottom .local-mark {
+    display: none;
+  }
+
+  .topup-btn {
+    flex: 0 0 auto;
+    gap: 4px;
+    height: 28px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+
+  .topup-btn svg {
+    width: 12px;
+    height: 12px;
+  }
+}
+
+
+/* --- First steps: a folder, a model -------------------------------- */
+
+/* Both showing: the second is a card of its own, not a section ruled off under the first
+   (src/reply.css), so it is padded the same on every side. */
+.folder-picker:not([hidden]) + .model-picker {
+  padding-top: 12px;
+  border-top: 0;
+}
+
+/* The greeting, the cards and the message box stay together in the middle of the page, as they
+   do once the first steps are done, instead of dropping to the bottom of a tall window. */
+.sm-home-page.needs-folder:not(.has-transcript) .sm-home-composer {
+  margin-bottom: auto;
+}
+
+/* While a new task still asks for a folder or a model, the page carries up to two extra cards.
+   In a short window they take less room, so the two products and the message box stay in view:
+   a recent folder is one line (its place is still in the tooltip), and "Schedule a task" waits
+   in the rail under Schedule. */
+@media (max-height: 900px) {
+  .sm-home-page.needs-folder .home-schedule {
+    display: none;
+  }
+
+  .sm-home-page.needs-folder .sm-scene-tabs {
+    margin-bottom: 12px;
+  }
+
+  .folder-picker-recent {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+
+  .folder-picker-recent-item {
+    padding-block: 5px;
+  }
+
+  .folder-picker-recent-text {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .folder-picker-recent-name {
+    flex: 0 1 auto;
+  }
+
+  .folder-picker-recent-path {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+
+@media (max-height: 760px) {
+  /* With both cards showing, "Connect a model" is its title and its button, on one line. */
+  #folder-picker:not([hidden]) ~ .model-picker {
+    grid-template-areas: "title open";
+  }
+
+  #folder-picker:not([hidden]) ~ .model-picker .folder-picker-text {
+    display: none;
+  }
+
+  .sm-home-page.needs-folder .sm-scene-tabs {
+    margin-bottom: 8px;
+  }
+
+  .folder-picker:not([hidden]) + .model-picker {
+    padding-top: 9px;
+  }
+}

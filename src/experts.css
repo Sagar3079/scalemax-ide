@@ -9,7 +9,7 @@
   gap: 8px;
   padding: 16px;
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background: var(--riso-paper-raised, #FAFAF8);
   box-shadow: none;
   transition: border-color var(--sm-dur-1, 120ms) var(--sm-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
@@ -58,7 +58,7 @@
   height: 28px;
   padding: 0 12px;
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised, #FAFAF8);
   color: var(--riso-ink, #1A1B1F);
   font-size: 12px;
@@ -86,7 +86,7 @@
   margin-inline-start: 8px;
   padding: 2px 6px;
   border: 1px solid color-mix(in srgb, var(--riso-ink-3, #6B6F78) 70%, transparent);
-  border-radius: 3px;
+  border-radius: var(--sm-r-xs);
   font-family: var(--sm-font-display, "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif);
   font-size: 11px;
   font-weight: 600;
@@ -98,17 +98,20 @@
 
 /* ---- The avatar ---------------------------------------------------------------------------- */
 
-/* Section 07 styles .expert-avatar as a 32px initials circle; cards show a character badge. */
+/* Section 07 styles .expert-avatar as a 32px initials circle; cards show a pixel portrait
+   (avatars.js, pixel-characters.mjs) on a soft tile in the expert's colour. */
 .expert-card .expert-avatar {
-  width: 48px;
-  height: 48px;
+  width: 56px;
+  height: 56px;
+  border-radius: 0;
   background: none;
   overflow: visible;
 }
 
 .expert-avatar-svg {
   display: block;
-  overflow: visible;
+  overflow: hidden;
+  border-radius: 22%;
 }
 
 .expert-card .expert-avatar-svg {
@@ -116,101 +119,59 @@
   height: 100%;
 }
 
-/* Two-ink duotone: every coloured part paints with its reprint in the riso blue and pink over
-   paper (avatars.js risoDuotone, set per part by renderAvatar), the deep-stock press in dark mode.
-   :where() keeps these below the badge rule that follows. */
-.expert-avatar-svg [fill^="#"] {
-  fill: var(--riso-fill);
-}
-
-.expert-avatar-svg [stroke^="#"] {
-  stroke: var(--riso-stroke);
-}
-
-:where([data-theme="dark"]) .expert-avatar-svg [fill^="#"] {
-  fill: var(--riso-fill-dark);
-}
-
-:where([data-theme="dark"]) .expert-avatar-svg [stroke^="#"] {
-  stroke: var(--riso-stroke-dark);
-}
-
-/* The badge behind each character: blue ink at a low strength, edged with the rule. */
-.expert-avatar-svg .avatar-badge {
-  fill: var(--riso-blue, #0078BF);
-  fill-opacity: 0.12;
-  stroke: var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  stroke-width: 1;
-}
-
-.expert-card.selected .expert-avatar-svg .avatar-badge {
-  fill-opacity: 0.22;
-}
-
-[data-theme="dark"] .expert-avatar-svg .avatar-badge {
+/* The tile: a wash of the expert's colour, a little stronger on the dark cards so the dark
+   outline of the character still reads. */
+.avatar-tile {
   fill-opacity: 0.2;
 }
 
-[data-theme="dark"] .expert-card.selected .expert-avatar-svg .avatar-badge {
-  fill-opacity: 0.32;
+[data-theme="dark"] .avatar-tile {
+  fill-opacity: 0.34;
 }
 
-/* Animated parts move around their own centre. */
-.avatar-bob,
-.avatar-head,
+/* Pixel characters move in whole steps. The eyes close for a moment every few seconds (a
+   closed-eye line sits under them in the face layer); on hover the character hops one step
+   and whatever it wears or holds gives a little shake. */
+.avatar-eyes {
+  animation: avatar-blink 5.2s steps(1, end) infinite;
+  animation-delay: var(--blink-delay, 0s);
+}
+
+.avatar-bust,
+.avatar-face,
 .avatar-eyes,
-.avatar-prop,
-.avatar-waves {
+.avatar-hair,
+.avatar-back,
+.avatar-wear {
   transform-box: fill-box;
   transform-origin: center;
 }
 
-/* Idle: gentle bob, blinks staggered by --blink-delay (set per character in avatars.js). */
-.avatar-bob {
-  animation: avatar-bob 3.6s ease-in-out var(--bob-delay, 0s) infinite;
+.expert-card:hover .expert-avatar-svg,
+.expert-card:focus-within .expert-avatar-svg {
+  animation: avatar-hop 0.48s steps(2, end) 1;
 }
 
-.avatar-eyes {
-  animation: avatar-blink 5.2s linear var(--blink-delay, 0s) infinite;
-}
-
-/* Hover or keyboard focus: a little hop and a prop wiggle. */
-.expert-card:hover .avatar-head,
-.expert-card:focus-within .avatar-head {
-  animation: avatar-hop 0.6s ease-out;
-}
-
-.expert-card:hover .avatar-prop,
-.expert-card:focus-within .avatar-prop {
-  animation: avatar-wiggle 0.9s ease-in-out;
-}
-
-.expert-card:hover .avatar-waves,
-.expert-card:focus-within .avatar-waves {
-  animation: avatar-pulse 0.45s ease-in-out 2;
-}
-
-@keyframes avatar-bob {
-  50% { transform: translateY(-1.2px); }
+.expert-card:hover .avatar-wear,
+.expert-card:focus-within .avatar-wear {
+  animation: avatar-shake 0.48s steps(2, end) 1;
 }
 
 @keyframes avatar-blink {
-  0%, 92%, 100% { transform: scaleY(1); }
-  95% { transform: scaleY(0.1); }
+  0%, 94% { opacity: 1; }
+  95%, 100% { opacity: 0; }
 }
 
 @keyframes avatar-hop {
-  40% { transform: translateY(-2px); }
+  0% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+  100% { transform: translateY(0); }
 }
 
-@keyframes avatar-wiggle {
-  25% { transform: rotate(-8deg); }
-  50% { transform: rotate(6deg); }
-  75% { transform: rotate(-3deg); }
-}
-
-@keyframes avatar-pulse {
-  50% { opacity: 0.25; }
+@keyframes avatar-shake {
+  0% { transform: translateX(0); }
+  50% { transform: translateX(1px); }
+  100% { transform: translateX(0); }
 }
 
 @media (prefers-reduced-motion: reduce) {

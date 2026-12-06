@@ -8,7 +8,6 @@ import { deleteTaskQuestion } from './sessions.mjs';
 const CATALOGS = [
   { selector: '#experts-grid', trigger: '.expert-use', idKey: 'expertId', entries: (app) => app.allExperts() },
   { selector: '#skills-list', trigger: '.skill-toggle', idKey: 'id', entries: (app) => app.allSkills() },
-  { selector: '#connectors-list', trigger: '[data-connector-action]', idKey: 'connectorAction', entries: () => CONNECTORS },
   { selector: '#community-list', trigger: '[data-detail-id]', idKey: 'detailId', entries: () => COMMUNITY_SKILLS },
 ];
 const THEMES = ['light', 'dark', 'system'];
@@ -57,7 +56,7 @@ function populateCategories(app) {
   if (!select) return;
   const previous = select.value;
   const categories = [...new Set(
-    [...app.allExperts(), ...app.allSkills(), ...CONNECTORS].map((entry) => entry.category).filter(Boolean),
+    [...app.allExperts(), ...app.allSkills()].map((entry) => entry.category).filter(Boolean),
   )].sort((a, b) => a.localeCompare(b));
   const current = [...select.options].map((node) => node.value).join('\n');
   // Rebuilding the options on every catalog render would reset keyboard focus; only rebuild on change.
@@ -450,6 +449,11 @@ function decorateConnectors(app) {
     if (!entry) continue;
     const record = connectorCredentials[entry.id];
     const server = mcpServerFor(entry.id);
+    // The Connectors page (hub-ui.js) leaves out a card that repeats an app of the ScaleMax list,
+    // unless it is signed in here.
+    const card = slot.closest('.connector-card');
+    const signedIn = String(Boolean(server || record?.connected));
+    if (card && card.dataset.localConnected !== signedIn) card.dataset.localConnected = signedIn;
     slot.replaceChildren();
     if (server) {
       const chip = element('span', 'connector-chip');

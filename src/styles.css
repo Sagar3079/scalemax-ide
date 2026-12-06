@@ -436,7 +436,7 @@ kbd {
 kbd {
   padding: 0 4px;
   border: 1px solid var(--riso-rule);
-  border-radius: 3px;
+  border-radius: var(--sm-r-xs);
   background: var(--riso-paper-raised);
 }
 
@@ -490,7 +490,7 @@ textarea,
   background: var(--riso-paper-raised);
   color: var(--riso-blue-text);
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
 }
 
 .skip-link:focus {
@@ -554,7 +554,7 @@ textarea,
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: transparent;
   color: var(--riso-ink-2);
   transition: background-color var(--sm-dur-1) var(--sm-ease-out),
@@ -593,7 +593,7 @@ textarea,
   margin-inline-start: 16px;
   padding: 0 12px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised);
   color: var(--riso-ink-3);
   font-size: 12px;
@@ -728,7 +728,7 @@ textarea,
   padding: 0 12px;
   margin-bottom: 8px;
   border: 1px solid var(--riso-ink);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised);
   color: var(--riso-ink);
   font-family: var(--sm-font-display);
@@ -804,7 +804,7 @@ textarea,
   height: 32px;
   padding: 0 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: none;
   color: var(--riso-ink-2);
   font-size: 13px;
@@ -898,7 +898,7 @@ textarea,
   display: flex;
   align-items: center;
   height: 32px;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   transition: background-color var(--sm-dur-1) var(--sm-ease-out);
 }
 
@@ -915,7 +915,7 @@ textarea,
   height: 32px;
   padding: 0 4px 0 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: none;
   color: var(--riso-ink);
   font-family: var(--sm-font-display);
@@ -972,7 +972,7 @@ textarea,
   margin-inline-end: 4px;
   padding: 0;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--sm-r-sm);
   background: none;
   color: var(--riso-ink-2);
   opacity: 0.6;
@@ -1013,7 +1013,7 @@ textarea,
   min-height: 32px;
   padding: 4px 8px 4px 32px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: none;
   color: var(--riso-ink-2);
   font-size: 13px;
@@ -1074,7 +1074,7 @@ body:not(.companion-off) .task-item > .task-status.has-mascot:first-child {
   display: inline-block;
   padding: 0 4px;
   border: 1px solid var(--riso-rule-strong);
-  border-radius: 3px;
+  border-radius: var(--sm-r-xs);
   color: var(--riso-rail-ink-3);
   /* A printed tag like the state tags: the display face on the type scale (mono is for code). */
   font-family: var(--sm-font-display);
@@ -1090,7 +1090,7 @@ body:not(.companion-off) .task-item > .task-status.has-mascot:first-child {
   flex-shrink: 0;
   padding: 0 4px;
   border: 1px solid var(--sm-app-border);
-  border-radius: 3px;
+  border-radius: var(--sm-r-xs);
   color: var(--riso-rail-ink-3);
   font-family: var(--sm-font-display);
   font-size: 11px;
@@ -1282,7 +1282,7 @@ body:not(.companion-off) .task-item > .task-status.has-mascot:first-child {
   height: 32px;
   padding: 0 12px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: transparent;
   font-size: 13px;
   font-weight: 500;
@@ -1413,7 +1413,7 @@ textarea {
   color: var(--riso-ink);
   background: var(--riso-paper-raised);
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   padding: 4px 12px;
   min-height: 32px;
   transition: border-color var(--sm-dur-1) var(--sm-ease-out);
@@ -1503,7 +1503,7 @@ input[type="range"] {
   height: 20px;
   padding: 0 6px;
   border: 1px solid var(--riso-rule);
-  border-radius: 3px;
+  border-radius: var(--sm-r-xs);
   background: transparent;
   color: var(--riso-ink-2);
   font-size: 11px;
@@ -1520,7 +1520,7 @@ input[type="range"] {
   flex-shrink: 0;
   padding: 2px 6px;
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: var(--sm-r-xs);
   background: transparent;
   color: var(--riso-ink-2);
   font-family: var(--sm-font-display);
@@ -1669,7 +1669,7 @@ input[type="range"] {
   max-width: none;
   padding: 8px 12px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
 }
 
 .danger-notice {
@@ -2084,7 +2084,7 @@ input[type="range"] {
   height: 36px;
   padding: 2px;
   margin-bottom: 24px;
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background-color: var(--riso-ink-tint);
 }
 
@@ -2094,7 +2094,7 @@ input[type="range"] {
   height: 32px;
   padding: 0 16px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: transparent;
   color: var(--riso-ink-2);
   font-size: 13px;
@@ -2217,7 +2217,7 @@ input[type="range"] {
 .chat-bubble.user .msg-text {
   padding: 8px 16px;
   border: 1px solid var(--riso-rule);
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background: var(--riso-paper-raised);
   color: var(--riso-ink);
 }
@@ -2245,7 +2245,7 @@ input[type="range"] {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--riso-rule-strong);
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background: var(--riso-paper-raised);
   box-shadow: none;
   overflow: hidden;
@@ -2302,7 +2302,7 @@ input[type="range"] {
   max-width: 100%;
   padding: 0 8px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: transparent;
   color: var(--riso-ink-2);
   font-size: 11px;
@@ -2339,7 +2339,7 @@ input[type="range"] {
   max-width: 172px;
   padding: 0 8px 0 12px;
   border: 1px solid color-mix(in srgb, var(--riso-blue) 34%, transparent);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-blue-wash);
   color: var(--riso-blue-text);
   font-size: 12px;
@@ -2367,7 +2367,7 @@ input[type="range"] {
   height: 28px;
   padding: 0 12px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-blue-fill);
   color: var(--riso-on-blue);
   font-size: 12px;
@@ -2382,7 +2382,7 @@ input[type="range"] {
 .model-pill {
   margin-inline: auto;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-ink-tint);
   color: var(--riso-ink-2);
   font-size: 12px;
@@ -2457,7 +2457,7 @@ input[type="range"] {
   margin-inline-start: auto;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--sm-r-sm);
   background: none;
   color: var(--riso-ink-2);
   font-size: 15px;
@@ -2513,7 +2513,7 @@ input[type="range"] {
   height: 28px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: none;
   color: var(--riso-ink-2);
   transition: background-color var(--sm-dur-1) var(--sm-ease-out),
@@ -2545,7 +2545,7 @@ input[type="range"] {
   height: 28px;
   padding: 0 8px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: transparent;
   color: var(--riso-ink-2);
   font-size: 12px;
@@ -2654,7 +2654,7 @@ input[type="range"] {
   overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--riso-rule);
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background: var(--riso-paper-raised);
   box-shadow: var(--sm-shadow-lift);
   color: var(--riso-ink);
@@ -2696,7 +2696,7 @@ input[type="range"] {
   width: 100%;
   padding: 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: none;
   text-align: left;
   color: inherit;
@@ -2845,7 +2845,7 @@ input[type="range"] {
 .segmented {
   display: inline-flex;
   padding: 2px;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-ink-tint);
 }
 
@@ -2853,7 +2853,7 @@ input[type="range"] {
   height: 24px;
   padding: 0 12px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--sm-r-sm);
   background: none;
   color: var(--riso-ink-2);
   font-size: 12px;
@@ -3136,7 +3136,7 @@ input[type="range"] {
   min-width: 0;
   padding: 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: none;
   color: var(--riso-ink);
   text-align: left;
@@ -3328,7 +3328,7 @@ input[type="range"] {
   min-height: 28px;
   padding: 0 8px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised);
   color: var(--riso-ink);
   font-size: 12px;
@@ -3367,7 +3367,7 @@ input[type="range"] {
 .media-source-thumb {
   width: 28px;
   height: 28px;
-  border-radius: 4px;
+  border-radius: var(--sm-r-sm);
   object-fit: cover;
 }
 
@@ -3436,7 +3436,7 @@ input[type="range"] {
   max-width: 100%;
   max-height: 420px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-ink-tint);
   object-fit: contain;
 }
@@ -3585,7 +3585,7 @@ input[type="range"] {
   height: 28px;
   padding: 0 12px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: transparent;
   color: var(--riso-ink-2);
   font-size: 12px;
@@ -3615,7 +3615,7 @@ input[type="range"] {
   padding: 8px 12px;
   max-height: none;
   overflow: auto;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: color-mix(in srgb, var(--riso-ink) 4%, var(--riso-paper-raised));
   font-family: var(--sm-font-mono);
   font-size: 12px;
@@ -3722,7 +3722,7 @@ input[type="range"] {
   gap: 8px;
   padding: 16px;
   border: 1px solid var(--riso-rule);
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background: var(--riso-paper-raised);
   box-shadow: none;
   transition: border-color var(--sm-dur-1) var(--sm-ease-out);
@@ -3777,7 +3777,7 @@ input[type="range"] {
   margin-inline-start: 8px;
   padding: 0 6px;
   border: 1px dashed color-mix(in srgb, var(--riso-blue) 55%, transparent);
-  border-radius: 3px;
+  border-radius: var(--sm-r-xs);
   color: var(--riso-blue-text);
   font-family: var(--sm-font-ui);
   font-size: 11px;
@@ -3790,7 +3790,7 @@ input[type="range"] {
   height: 28px;
   padding: 0 12px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised);
   color: var(--riso-ink-2);
   font-size: 12px;
@@ -3858,7 +3858,7 @@ input[type="range"] {
   height: 28px;
   padding: 0 12px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised);
   color: var(--riso-ink);
   font-size: 12px;
@@ -3930,7 +3930,7 @@ input[type="range"] {
   height: 28px;
   padding: 0 8px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: transparent;
   font-size: 12px;
   color: var(--riso-ink-2);
@@ -3951,7 +3951,7 @@ input[type="range"] {
   height: 28px;
   padding: 0 12px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised);
   color: var(--riso-ink-2);
   font-size: 12px;
@@ -4085,7 +4085,7 @@ input[type="range"] {
   align-items: center;
   justify-content: center;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised);
   color: var(--riso-ink-2);
   font-size: 12px;
@@ -4149,7 +4149,7 @@ input[type="range"] {
   align-items: center;
   gap: 12px;
   padding: 8px;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   transition: background-color var(--sm-dur-1) var(--sm-ease-out);
 }
 
@@ -4184,7 +4184,7 @@ input[type="range"] {
   height: 24px;
   padding: 0 8px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised);
   color: var(--riso-ink-2);
   font-size: 12px;
@@ -4218,7 +4218,7 @@ input[type="range"] {
   min-height: 32px;
   padding: 4px 12px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised);
   color: var(--riso-ink);
   font-size: 13px;
@@ -4264,7 +4264,7 @@ input[type="range"] {
   overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--riso-rule);
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background: var(--riso-paper-raised);
   box-shadow: var(--sm-shadow-lift);
 }
@@ -4285,7 +4285,7 @@ input[type="range"] {
   width: 100%;
   padding: 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: none;
   text-align: left;
 }
@@ -4471,7 +4471,7 @@ input[type="range"] {
 .mcp-server.is-new {
   margin: 0 -8px;
   padding: 12px 8px;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: color-mix(in srgb, var(--riso-blue) 7%, transparent);
   outline: 2px solid var(--riso-blue);
   outline-offset: 0;
@@ -4509,7 +4509,7 @@ input[type="range"] {
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 4px 8px;
-  border-radius: 4px;
+  border-radius: var(--sm-r-sm);
   background: var(--riso-ink-tint);
   font-family: var(--sm-font-mono);
   font-size: 11px;
@@ -4545,7 +4545,7 @@ input[type="range"] {
   height: 24px;
   padding: 0 8px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised);
   color: var(--riso-ink-2);
   font-size: 12px;
@@ -4651,7 +4651,7 @@ input[type="range"] {
   height: 24px;
   padding: 0 8px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: transparent;
   color: var(--riso-ink-2);
   font-size: 12px;
@@ -4705,7 +4705,7 @@ input[type="range"] {
 
 .msg-copy {
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--sm-r-sm);
   padding: 2px 8px;
   background: transparent;
   color: var(--riso-ink-3);
@@ -4735,7 +4735,7 @@ dialog {
   color: var(--riso-ink);
   background-color: var(--riso-paper-raised);
   border: 1px solid var(--riso-rule);
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   box-shadow: var(--sm-shadow-lift);
 }
 
@@ -4749,7 +4749,7 @@ dialog::backdrop {
   margin: 12vh auto auto;
   padding: 0;
   border: 1px solid var(--riso-rule);
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background-color: var(--riso-paper-raised);
   color: var(--riso-ink);
   box-shadow: var(--sm-shadow-lift);
@@ -4762,7 +4762,7 @@ dialog::backdrop {
   margin: 8vh auto auto;
   padding: 0;
   border: 1px solid var(--riso-rule);
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background-color: var(--riso-paper-raised);
   color: var(--riso-ink);
   box-shadow: var(--sm-shadow-lift);
@@ -4775,7 +4775,7 @@ dialog::backdrop {
   margin: 6vh auto auto;
   padding: 0;
   border: 1px solid var(--riso-rule);
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background-color: var(--riso-paper-raised);
   color: var(--riso-ink);
   box-shadow: var(--sm-shadow-lift);
@@ -4793,7 +4793,7 @@ dialog::backdrop {
   margin: 14vh auto auto;
   padding: 0;
   border: 1px solid var(--riso-rule);
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background-color: var(--riso-paper-raised);
   color: var(--riso-ink);
   box-shadow: var(--sm-shadow-lift);
@@ -4925,7 +4925,7 @@ dialog::backdrop {
   min-height: 40px;
   margin: 12px 24px 0;
   padding: 4px 4px 4px 12px;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-yellow-wash);
   /* Ink, never grey, on the highlighter. */
   color: var(--riso-ink);
@@ -4977,7 +4977,7 @@ dialog::backdrop {
   margin: 0 0 16px;
   padding: 12px 12px 0;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
 }
 
 .custom-avatar-fieldset legend {
@@ -5004,13 +5004,9 @@ dialog::backdrop {
   padding: 0;
   border: 2px solid var(--riso-paper-raised);
   border-radius: 50%;
-  background-color: var(--riso-fill);
+  background-color: var(--swatch);
   box-shadow: 0 0 0 1px var(--riso-rule-strong);
   cursor: pointer;
-}
-
-[data-theme="dark"] .custom-color {
-  background-color: var(--riso-fill-dark);
 }
 
 .custom-color[aria-checked="true"] {
@@ -5036,7 +5032,7 @@ dialog::backdrop {
   margin: 0 0 12px;
   padding: 8px 12px;
   border: 1px solid color-mix(in srgb, var(--riso-green) 45%, transparent);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-green-wash);
   color: var(--riso-green-text);
   font-size: 12px;
@@ -5086,7 +5082,7 @@ dialog::backdrop {
 
 .connector-steps code {
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--sm-r-sm);
   background: var(--riso-ink-tint);
 }
 
@@ -5256,7 +5252,7 @@ dialog::backdrop {
   width: 100%;
   padding: 8px 12px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: none;
   color: var(--riso-ink);
   font-size: 13px;
@@ -5313,7 +5309,7 @@ dialog::backdrop {
   max-width: min(480px, calc(100vw - 32px));
   padding: 8px 16px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-ink);
   color: var(--riso-paper);
   font-size: 12px;
@@ -5408,7 +5404,7 @@ dialog::backdrop {
 .chat-crumb-context {
   padding: 0 6px;
   border: 1px solid var(--riso-rule-strong);
-  border-radius: 3px;
+  border-radius: var(--sm-r-xs);
   color: var(--riso-ink-2);
 }
 

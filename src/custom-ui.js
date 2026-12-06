@@ -1,5 +1,5 @@
 /** ScaleMax IDE: create, edit and delete custom experts and skills. */
-import { renderAvatar, risoDuotone, AVATAR_STYLES, AVATAR_COLORS } from './avatars.js';
+import { renderAvatar, AVATAR_STYLES, AVATAR_COLORS } from './avatars.js';
 import { validateCustomExpert, validateCustomSkill } from './custom-catalog.js';
 
 const KINDS = {
@@ -63,9 +63,8 @@ function renderColors() {
     swatch.setAttribute('aria-checked', String(checked));
     swatch.tabIndex = checked ? 0 : -1;
     // CSSOM is CSP-safe; inline style attributes in markup are not. The swatch shows the colour
-    // as the avatar prints it, in the two riso inks (styles.css .custom-color).
-    swatch.style.setProperty('--riso-fill', risoDuotone(color, 'light'));
-    swatch.style.setProperty('--riso-fill-dark', risoDuotone(color, 'dark'));
+    // the character's clothes will be (styles.css .custom-color).
+    swatch.style.setProperty('--swatch', color);
     return swatch;
   }));
 }

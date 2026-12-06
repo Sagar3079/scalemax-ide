@@ -6,21 +6,13 @@ import {
   companionStateFor, taskMascotState, taskStateTag, mascotCaption,
 } from '../src/mascot.js';
 import { createReply, applyProgress } from '../src/reply-ui.js';
+import { companionSprite, COMPANION_LIGHTS } from '../src/pixel-characters.mjs';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-
-function flatten(shapes, out = []) {
-  for (const shape of shapes) {
-    out.push(shape);
-    if (shape.children) flatten(shape.children, out);
-  }
-  return out;
-}
-const byClass = (shapes, className) => flatten(shapes).filter((shape) => shape.className.split(' ').includes(className));
-const layer = (spec, ink) => spec.shapes.find((shape) => shape.className === 'mascot-figure').children
-  .find((child) => child.className.split(' ').includes(`mascot-ink-${ink}`));
-// The face's shapes without their positions: what kind of eyes, mouth and brows it draws.
-const faceOf = (spec, ink = 'a') => byClass([layer(spec, ink)], 'mascot-face')[0];
+const OUTLINE = '#1B1830';
+// A path is rows of squares and nothing else: "M<x> <y>h<length>v1h-<length>z", repeated.
+const RUNS = /^(?:M\d+ \d+h\d+v1h-\d+z)+$/;
+const group = (spec, className) => spec.groups.find((item) => item.className === className);
 
 /* ---------------------------------------------------------------- */
 /* A fake DOM: just enough for renderMascot and setMascotState       */
@@ -116,8 +108,9 @@ test('exports the states, variants and their words', () => {
   assert.ok(Object.isFrozen(MASCOT_STATES) && Object.isFrozen(MASCOT_LABELS));
 });
 
-test('every state and variant is the same character printed twice, in ink A and ink B', () => {
+test('every state and variant is the same robot: a body, a face on its screen and a light', () => {
   for (const variant of MASCOT_VARIANTS) {
+    const idle = mascotSpec({ variant });
     for (const state of MASCOT_STATES) {
       const spec = mascotSpec({ state, variant });
       assert.equal(spec.state, state);
@@ -125,76 +118,60 @@ test('every state and variant is the same character printed twice, in ink A and 
       assert.deepEqual(spec.classes, ['mascot', `mascot--${state}`, `mascot--${variant}`]);
       assert.equal(spec.className, `mascot mascot--${state} mascot--${variant}`);
       assert.equal(spec.label, MASCOT_LABELS[state]);
-      assert.match(spec.viewBox, variant === 'companion' ? /^0 0 64 64$/ : /^0 0 32 32$/);
-      // Highlighter at the back, the two inks in one figure, the red dot on top.
-      assert.deepEqual(spec.shapes.map((shape) => shape.className), ['mascot-highlight', 'mascot-figure', 'mascot-alert']);
-      assert.deepEqual(spec.layers.map((item) => item.ink), ['a', 'b']);
-      assert.deepEqual(spec.layers.map((item) => item.className), ['mascot-ink mascot-ink-a', 'mascot-ink mascot-ink-b']);
-      const a = layer(spec, 'a');
-      const b = layer(spec, 'b');
-      assert.deepEqual(spec.layers[0].shapes, a.children, 'layers are the drawn ink groups');
-      // Same body, antenna and face in both inks: registered, they read as one print.
-      for (const className of ['mascot-body', 'mascot-antenna', 'mascot-antenna-ball', 'mascot-face']) {
-        assert.deepEqual(byClass([a], className), byClass([b], className), `${variant} ${state} ${className}`);
-        assert.equal(byClass([a], className).length, 1, `${variant} ${state} has one ${className}`);
-      }
-      assert.equal(byClass([a], 'mascot-eyes').length, 1);
-      assert.equal(byClass([a], 'mascot-blink').length, 1, 'eyes blink inside a group of their own');
-      // Inks are currentColor: mascot.css gives each layer its ink.
-      for (const shape of flatten([a, b])) {
-        if (shape.tag === 'g') continue;
-        assert.ok(shape.attrs.fill === 'currentColor' || shape.attrs.stroke === 'currentColor', `${shape.className} uses currentColor`);
-      }
+      assert.equal(spec.view, variant === 'companion' ? 16 : 8);
+      assert.equal(spec.viewBox, variant === 'companion' ? '0 0 16 16' : '0 0 8 8');
+      // Back to front: the body, the face on the screen, the antenna light on top.
+      assert.deepEqual(spec.groups.map((item) => item.className), ['mascot-body', 'mascot-face', 'mascot-light']);
+      assert.equal(group(spec, 'mascot-body').paths, spec.body);
+      assert.equal(group(spec, 'mascot-face').paths, spec.face);
+      assert.deepEqual(group(spec, 'mascot-light').paths, [spec.light]);
+      // The drawing is the sprite from pixel-characters.mjs, nothing added.
+      const sprite = companionSprite(variant, state);
+      assert.deepEqual({ body: spec.body, face: spec.face, light: spec.light }, { body: sprite.body, face: sprite.face, light: sprite.light });
+      assert.deepEqual(spec.body, idle.body, `${variant}: the body is the same in every state`);
     }
   }
 });
 
-test('the companion has arms, cheeks in pink only and a chest light in blue only; the small ones are heads', () => {
+test('the companion has a body, arms and feet; the small ones are its head', () => {
+  const squares = (spec) => spec.body.reduce((sum, path) => sum + path.squares, 0);
   const companion = mascotSpec({ variant: 'companion' });
-  assert.equal(byClass([layer(companion, 'a')], 'mascot-arm').length, 2);
-  assert.equal(byClass([layer(companion, 'a')], 'mascot-arm-l').length, 1);
-  assert.equal(byClass([layer(companion, 'a')], 'mascot-arm-r').length, 1);
-  assert.equal(byClass([layer(companion, 'a')], 'mascot-cheek').length, 2);
-  assert.equal(byClass([layer(companion, 'b')], 'mascot-cheek').length, 0);
-  assert.equal(byClass([layer(companion, 'b')], 'mascot-chest').length, 1);
-  assert.equal(byClass([layer(companion, 'a')], 'mascot-chest').length, 0);
+  const rows = (spec) => new Set(spec.body.flatMap((path) => [...path.d.matchAll(/M\d+ (\d+)h/g)].map((match) => Number(match[1]))));
+  assert.ok(rows(companion).has(15), 'feet on the bottom row');
+  assert.ok(rows(companion).size >= 13, 'a head and a body');
   for (const variant of ['teammate', 'mini']) {
-    const spec = mascotSpec({ variant });
-    assert.equal(byClass(spec.shapes, 'mascot-arm').length, 0, `${variant} is head only`);
-    assert.equal(byClass(spec.shapes, 'mascot-brows').length, 0);
+    const small = mascotSpec({ variant });
+    assert.ok(squares(companion) > squares(small) * 3, `${variant} is head only`);
+    assert.ok(rows(small).size <= 6);
   }
-  assert.equal(byClass(mascotSpec({ variant: 'mini' }).shapes, 'mascot-mouth').length, 0, 'mini shows the eyes only');
-  assert.equal(byClass([layer(mascotSpec({ variant: 'teammate' }), 'a')], 'mascot-mouth').length, 1);
+  assert.deepEqual(mascotSpec({ variant: 'teammate', state: 'working' }).groups, mascotSpec({ variant: 'mini', state: 'working' }).groups);
+  // Violet with a dark outline and a light screen.
+  assert.deepEqual(companion.body.map((path) => path.fill), [OUTLINE, '#7C3AED', '#5B21B6', '#C4B5FD', '#F4F2FA']);
 });
 
-test('the face follows the state: happy arcs when done, X eyes and worried brows on an error', () => {
-  const eyes = (state, variant = 'companion') => mascotSpec({ state, variant }).eyes;
-  assert.equal(eyes('idle'), 'dot');
-  assert.equal(eyes('working'), 'focus');
-  assert.equal(eyes('done'), 'happy');
-  assert.equal(eyes('error'), 'x');
-  assert.equal(eyes('queued'), 'closed');
-  assert.equal(eyes('stopped'), 'flat');
-  assert.deepEqual(mascotSpec({ state: 'error' }).face, { eyes: 'x', mouth: 'frown', brows: 'worried' });
-  assert.deepEqual(mascotSpec({ state: 'waiting' }).face, { eyes: 'dot', mouth: 'open', brows: 'raised' });
-  assert.deepEqual(mascotSpec({ state: 'error', variant: 'mini' }).face, { eyes: 'x', mouth: '', brows: '' });
-  // Dot eyes are filled; happy, X, closed and flat eyes are lines.
-  const blink = (state) => byClass([faceOf(mascotSpec({ state }))], 'mascot-blink')[0].children;
-  assert.deepEqual(blink('idle').map((shape) => shape.tag), ['ellipse', 'ellipse']);
-  assert.deepEqual(blink('working').map((shape) => shape.tag), ['ellipse', 'ellipse'], 'focused: narrower dots');
-  for (const state of ['done', 'error', 'queued', 'stopped']) {
-    assert.ok(blink(state).every((shape) => shape.tag === 'path' && shape.attrs.fill === 'none'), state);
+test('the face and the light follow the state', () => {
+  for (const variant of MASCOT_VARIANTS) {
+    const faces = MASCOT_STATES.map((state) => JSON.stringify(mascotSpec({ state, variant }).face));
+    assert.equal(new Set(faces).size, MASCOT_STATES.length, `${variant}: every state has its own face`);
+    for (const state of MASCOT_STATES) {
+      const spec = mascotSpec({ state, variant });
+      assert.deepEqual(spec.face.map((path) => path.fill), [OUTLINE], 'the face is drawn dark on the light screen');
+      assert.equal(spec.light.fill, COMPANION_LIGHTS[state]);
+    }
   }
-  assert.equal(byClass([faceOf(mascotSpec({ state: 'error' }))], 'mascot-brows').length, 1);
-  assert.equal(byClass([faceOf(mascotSpec({ state: 'idle' }))], 'mascot-brows').length, 0);
-  // Every state draws a different face on the companion.
-  const faces = MASCOT_STATES.map((state) => JSON.stringify(faceOf(mascotSpec({ state }))));
-  assert.equal(new Set(faces).size, MASCOT_STATES.length);
+  // The light uses the state colours: blue working, amber waiting for you, green done, red failed.
+  const light = (state) => mascotSpec({ state }).light.fill;
+  assert.equal(light('working'), '#2563EB');
+  assert.equal(light('waiting'), '#F5B83D');
+  assert.equal(light('done'), '#12A676');
+  assert.equal(light('error'), '#E5484D');
+  assert.equal(light('queued'), light('stopped'), 'both rest');
+  assert.equal(new Set(['idle', 'thinking', 'working', 'waiting', 'done', 'error', 'queued'].map(light)).size, 7);
 });
 
 test('sizes default per variant, settle on request, and bad input falls back to an idle companion', () => {
-  assert.equal(mascotSpec({ variant: 'companion' }).size, 56);
-  assert.equal(mascotSpec({ variant: 'teammate' }).size, 20);
+  assert.equal(mascotSpec({ variant: 'companion' }).size, 48);
+  assert.equal(mascotSpec({ variant: 'teammate' }).size, 16);
   assert.equal(mascotSpec({ variant: 'mini' }).size, 16);
   assert.equal(mascotSpec({ size: 40 }).size, 40);
   assert.equal(mascotSpec({ size: '24' }).size, 24);
@@ -212,26 +189,24 @@ test('sizes default per variant, settle on request, and bad input falls back to 
     const spec = mascotSpec(input);
     assert.equal(spec.state, 'idle');
     assert.equal(spec.variant, 'companion');
-    assert.equal(spec.size, 56);
+    assert.equal(spec.size, 48);
   }
   assert.deepEqual(mascotSpec({ state: 'working', variant: 'teammate' }), mascotSpec({ state: 'working', variant: 'teammate' }));
 });
 
 test('shapes are plain, safe SVG data', () => {
-  const tags = new Set(['g', 'circle', 'ellipse', 'path']);
   for (const variant of MASCOT_VARIANTS) {
     for (const state of MASCOT_STATES) {
-      for (const shape of flatten(mascotSpec({ state, variant }).shapes)) {
-        assert.ok(tags.has(shape.tag), shape.tag);
-        assert.match(shape.className, /^[a-z -]*$/);
-        for (const [name, value] of Object.entries(shape.attrs)) {
-          assert.match(name, /^[a-z][a-zA-Z-]*$/);
-          assert.notEqual(name, 'id', 'no element ids (many mascots share a page)');
-          assert.ok(!name.startsWith('on'), 'no event handlers');
-          assert.ok(['string', 'number'].includes(typeof value));
-          const text = String(value);
-          assert.ok(!text.includes('<') && !text.includes('>') && !text.includes('url('), `${name}=${text}`);
-          assert.ok(!/NaN|undefined|Infinity/.test(text), `${name}=${text}`);
+      const spec = mascotSpec({ state, variant });
+      for (const item of spec.groups) {
+        assert.match(item.className, /^mascot-[a-z]+$/);
+        assert.ok(item.paths.length > 0, `${variant} ${state} ${item.className} draws something`);
+        for (const path of item.paths) {
+          assert.match(path.fill, /^#[0-9A-F]{6}$/i, `${item.className} fill`);
+          assert.match(path.d, RUNS, `${item.className} d`);
+          for (const [, x, y, length] of path.d.matchAll(/M(\d+) (\d+)h(\d+)v1/g)) {
+            assert.ok(Number(x) + Number(length) <= spec.view && Number(y) < spec.view, `${variant} ${state} stays on its grid`);
+          }
         }
       }
     }
@@ -247,7 +222,10 @@ test('mascot.js builds nodes without markup strings', () => {
   for (const banned of ['inner' + 'HTML', 'outer' + 'HTML', 'insertAdjacent' + 'HTML', 'DOM' + 'Parser', 'createContextual' + 'Fragment', 'document.' + 'write', '.style']) {
     assert.ok(!source.includes(banned), `mascot.js must not use ${banned}`);
   }
-  assert.match(source, /createElementNS\(/);
+  // The nodes come from pixel-characters.mjs (pixelSvg, pathNodes), which test/pixel-characters.test.mjs covers.
+  assert.match(source, /import \{ companionSprite, pathNodes, pixelSvg \} from '\.\/pixel-characters\.mjs';/);
+  assert.match(source, /return pixelSvg\(/);
+  assert.doesNotMatch(source, /document\./, 'it never reaches for the page itself');
 });
 
 test('renderMascot creates namespaced, decorative SVG with setAttribute only', () => {
@@ -255,64 +233,74 @@ test('renderMascot creates namespaced, decorative SVG with setAttribute only', (
     const spec = mascotSpec({ state: 'working', variant: 'teammate', size: 22 });
     const svg = renderMascot(spec);
     assert.equal(svg.tag, 'svg');
-    assert.equal(svg.getAttribute('viewBox'), '0 0 32 32');
+    assert.equal(svg.getAttribute('viewBox'), '0 0 8 8');
     assert.equal(svg.getAttribute('width'), '22');
     assert.equal(svg.getAttribute('height'), '22');
     assert.equal(svg.getAttribute('aria-hidden'), 'true');
     assert.equal(svg.getAttribute('focusable'), 'false');
-    assert.equal(svg.getAttribute('class'), 'mascot mascot--working mascot--teammate');
+    assert.equal(svg.getAttribute('shape-rendering'), 'crispEdges');
+    assert.equal(svg.getAttribute('class'), 'pixel-art mascot mascot--working mascot--teammate');
     assert.ok(created.every((node) => node.namespace === SVG_NS));
     assert.ok(created.every((node) => !node.attributes.has('id') && !node.attributes.has('style')));
-    assert.equal(created.length, flatten(spec.shapes).length + 1, 'one node per shape');
-    assert.equal(svg.querySelectorAll('.mascot-ink').length, 2);
+    const paths = spec.groups.reduce((sum, item) => sum + item.paths.length, 0);
+    assert.equal(created.length, 1 + spec.groups.length + paths, 'the svg, a group per layer, a node per path');
+    assert.deepEqual(svg.children.map((node) => [node.tag, node.getAttribute('class')]), [['g', 'mascot-body'], ['g', 'mascot-face'], ['g', 'mascot-light']]);
+    assert.deepEqual(svg.querySelectorAll('.mascot-light')[0].children.map((node) => [node.tag, node.getAttribute('fill'), node.getAttribute('d')]),
+      [['path', spec.light.fill, spec.light.d]]);
     // Options work in place of a spec.
     const companion = renderMascot({ state: 'waiting' });
-    assert.equal(companion.getAttribute('class'), 'mascot mascot--waiting mascot--companion');
-    assert.equal(companion.getAttribute('width'), '56');
-    assert.equal(renderMascot(null).getAttribute('class'), 'mascot mascot--idle mascot--companion');
+    assert.equal(companion.getAttribute('class'), 'pixel-art mascot mascot--waiting mascot--companion');
+    assert.equal(companion.getAttribute('viewBox'), '0 0 16 16');
+    assert.equal(companion.getAttribute('width'), '48');
+    assert.equal(renderMascot(null).getAttribute('class'), 'pixel-art mascot mascot--idle mascot--companion');
+    assert.equal(mascotStateOf(companion), 'waiting');
   });
 });
 
-test('setMascotState swaps the state class and redraws each ink\'s face in place', () => {
+test('setMascotState swaps the state class and redraws the face and the light in place', () => {
   withFakeDocument(() => {
     const svg = renderMascot(mascotSpec({ state: 'working', variant: 'companion', settled: true }));
-    const inks = svg.querySelectorAll('.mascot-ink');
-    const faces = svg.querySelectorAll('.mascot-face');
-    assert.equal(faces.length, 2);
+    const [body] = svg.querySelectorAll('.mascot-body');
+    const [face] = svg.querySelectorAll('.mascot-face');
+    const [light] = svg.querySelectorAll('.mascot-light');
+    const bodyNodes = [...body.children];
     assert.equal(mascotStateOf(svg), 'working');
+    assert.match(svg.getAttribute('class'), /\bmascot--settled\b/);
 
     assert.equal(setMascotState(svg, 'done'), true);
-    assert.equal(svg.getAttribute('class'), 'mascot mascot--companion mascot--done', 'settled is dropped so the snap plays');
+    assert.equal(svg.getAttribute('class'), 'pixel-art mascot mascot--companion mascot--done', 'settled is dropped so the jump plays');
     assert.equal(mascotStateOf(svg), 'done');
-    // The ink layers are the same nodes (CSS animates them); only the faces were redrawn.
-    assert.deepEqual(svg.querySelectorAll('.mascot-ink'), inks);
-    assert.ok(faces.every((face) => face.replaced === 1));
+    // The body is the same nodes (CSS animates the sprite); only the face and the light were redrawn.
+    assert.deepEqual(svg.children, [body, face, light]);
+    assert.deepEqual(body.children, bodyNodes);
+    assert.equal(body.replaced, undefined);
+    assert.equal(face.replaced, 1);
+    assert.equal(light.replaced, 1);
     const drawn = mascotSpec({ state: 'done' });
-    for (const face of faces) {
-      const blink = face.querySelectorAll('.mascot-blink')[0];
-      assert.deepEqual(blink.children.map((node) => node.getAttribute('d')),
-        byClass([faceOf(drawn)], 'mascot-blink')[0].children.map((shape) => shape.attrs.d), 'happy eyes');
-      assert.ok(allFakes(face).every((node) => node.namespace === SVG_NS));
-    }
+    assert.deepEqual(face.children.map((node) => [node.getAttribute('fill'), node.getAttribute('d')]), drawn.face.map((path) => [path.fill, path.d]), 'the happy face');
+    assert.deepEqual(light.children.map((node) => [node.getAttribute('fill'), node.getAttribute('d')]), [[drawn.light.fill, drawn.light.d]], 'the green light');
+    assert.ok(allFakes(svg).every((node) => node.namespace === SVG_NS));
 
     // Already there: nothing changes (no restarted animation).
     assert.equal(setMascotState(svg, 'done'), true);
-    assert.ok(faces.every((face) => face.replaced === 1));
+    assert.equal(face.replaced, 1);
     // An unknown state rests.
     setMascotState(svg, 'exploded');
     assert.equal(mascotStateOf(svg), 'idle');
-    // The variant decides the face: a mini has no mouth.
+    assert.equal(face.replaced, 2);
+    // The variant decides the drawing: a mini keeps its 8x8 head.
     const mini = renderMascot(mascotSpec({ state: 'working', variant: 'mini' }));
     setMascotState(mini, 'error');
-    assert.equal(mini.getAttribute('class'), 'mascot mascot--mini mascot--error');
-    assert.equal(mini.querySelectorAll('.mascot-mouth').length, 0);
-    assert.equal(mini.querySelectorAll('.mascot-face')[0].querySelectorAll('.mascot-blink')[0].children.length, 2);
+    assert.equal(mini.getAttribute('class'), 'pixel-art mascot mascot--mini mascot--error');
+    const small = mascotSpec({ state: 'error', variant: 'mini' });
+    assert.deepEqual(mini.querySelectorAll('.mascot-face')[0].children.map((node) => node.getAttribute('d')), small.face.map((path) => path.d));
+    assert.equal(mini.querySelectorAll('.mascot-light')[0].children[0].getAttribute('fill'), COMPANION_LIGHTS.error);
   });
   // Not a mascot: refused, untouched.
   const other = new FakeElement(SVG_NS, 'svg');
-  other.setAttribute('class', 'expert-avatar-svg');
+  other.setAttribute('class', 'pixel-art expert-avatar-svg');
   assert.equal(setMascotState(other, 'done'), false);
-  assert.equal(other.getAttribute('class'), 'expert-avatar-svg');
+  assert.equal(other.getAttribute('class'), 'pixel-art expert-avatar-svg');
   assert.equal(setMascotState(null, 'done'), false);
   assert.equal(setMascotState({}, 'done'), false);
   assert.equal(mascotStateOf(other), null);
@@ -392,37 +380,46 @@ test('captions say the state and the time', () => {
 /* mascot.css                                                        */
 /* ---------------------------------------------------------------- */
 
-test('mascot.css animates only transform and opacity, and goes still when asked', () => {
+test('mascot.css moves the sprite in whole steps, animates only transform and opacity, and goes still when asked', () => {
   const css = readFileSync(new URL('../src/mascot.css', import.meta.url), 'utf8');
   const keyframes = [...css.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)];
-  assert.ok(keyframes.length >= 12);
+  assert.deepEqual(keyframes.map(([, name]) => name).sort(), ['mascot-blink', 'mascot-bob', 'mascot-hop', 'mascot-jump', 'mascot-shake']);
   for (const [, name, body] of keyframes) {
     for (const [, property] of body.matchAll(/([a-z-]+)\s*:/g)) {
       assert.ok(['transform', 'opacity'].includes(property), `${name} animates ${property}`);
     }
     assert.match(css, new RegExp(`animation:\\s*${name}\\b`), `${name} is used`);
   }
+  // A game sprite: every loop jumps from frame to frame, none slides.
+  const running = [...css.matchAll(/animation:\s*(mascot-[a-z-]+)([^;]*);/g)];
+  assert.ok(running.length >= 8);
+  for (const [, name, rest] of running) assert.match(rest, /\bsteps\(1, end\)/, `${name} moves in whole steps`);
+  // Steps land on the sprite's own pixel grid.
+  assert.match(css, /\.mascot \{[^}]*--px: 3px;/);
+  assert.match(css, /\.mascot--teammate,\s*\.mascot--mini \{\s*--px: 2px;/);
+  for (const [, , body] of keyframes) {
+    for (const [, amount] of body.matchAll(/translate[XY]\(([^;]+)\);/g)) {
+      assert.match(amount, /^(?:0|var\(--px\)|calc\(var\(--px\) \* -?\d+\))$/, `a step is a whole number of squares (${amount})`);
+    }
+  }
   for (const [, property] of css.matchAll(/transition:\s*([a-z-]+)/g)) {
     assert.ok(['transform', 'opacity', 'none'].includes(property), `transition on ${property}`);
   }
-  // Reduced motion stops everything; the states read from static offsets, faces and colours.
+  // Reduced motion stops everything; each state still reads from its face and its light.
   const reducedAt = css.indexOf('@media (prefers-reduced-motion: reduce)');
   assert.ok(reducedAt >= 0);
-  assert.match(css.slice(reducedAt), /\.mascot \*\s*\{\s*animation:\s*none !important;\s*transition:\s*none !important;/);
-  assert.match(css, /\.mascot--working \.mascot-ink-a \{\s*transform: translate\(/, 'working is out of register without motion too');
-  assert.match(css, /\.mascot--error \.mascot-ink-b \{\s*transform: translate\(/);
-  assert.match(css, /\.mascot--error \.mascot-alert \{\s*opacity: 1;/);
-  assert.match(css, /\.mascot--waiting \.mascot-highlight \{\s*opacity: 1;/);
-  // Off, hidden window, the snap that plays once, and the overprint in both themes.
+  assert.match(css.slice(reducedAt), /\.mascot,\s*\.mascot \*\s*\{\s*animation:\s*none !important;\s*transition:\s*none !important;/);
+  // Off, a hidden window, and the moves that play once (not again on a redraw).
   assert.match(css, /body\.companion-off \.mascot,/);
-  assert.match(css, /body\.mascots-paused \.mascot \*\s*\{\s*animation-play-state: paused !important;/);
-  assert.match(css, /\.mascot--done:not\(\.mascot--settled\) \.mascot-ink-a \{\s*animation: mascot-snap-a/);
-  assert.match(css, /\.mascot-ink \{\s*mix-blend-mode: multiply;/);
-  assert.match(css, /\[data-theme="dark"\] \.mascot-ink \{\s*mix-blend-mode: screen;/);
-  // The shared riso tokens, each with a fallback while they are not defined.
-  for (const token of ['--riso-pink', '--riso-blue', '--riso-yellow', '--riso-red', '--sm-mascot-ink-a', '--sm-mascot-ink-b', '--sm-ease-out', '--sm-font-display']) {
-    assert.match(css, new RegExp(`var\\(${token},`), `${token} has a fallback`);
-  }
+  assert.match(css, /body\.mascots-paused \.mascot,\s*body\.mascots-paused \.mascot \*\s*\{\s*animation-play-state: paused !important;/);
+  assert.match(css, /\.mascot--done:not\(\.mascot--settled\) \{\s*animation: mascot-jump [^;]* 1;/);
+  assert.match(css, /\.mascot--error:not\(\.mascot--settled\) \{\s*animation: mascot-shake [^;]* 1;/);
+  assert.match(css, /\.mascot--waiting \.mascot-light \{\s*animation: mascot-blink/);
+  // The brand mark is the companion standing still, and stays when the companion is off.
+  assert.match(css, /\.brand-mascot \.mascot,\s*\.brand-mascot \.mascot \* \{\s*animation: none !important;/);
+  assert.match(css, /body\.companion-off \.brand-mascot \.mascot \{\s*display: block !important;/);
+  // The old two-ink print is gone.
+  assert.doesNotMatch(css, /mascot-ink|mix-blend-mode|mascot-highlight|mascot-alert/);
   assert.match(css, /\.reply-companion-caption \{[^}]*font-size: 11px;/);
 });
 

@@ -9,6 +9,7 @@ import {
   MODE_IDS, PERMISSION_MODES, REASONING_EFFORTS, effectivePermission, folderName, isTaskLocked,
   modeInfo, modeSummary, normalizeMode, storedTaskMode, isTaskModeFixed,
 } from './domain.mjs';
+import { renderProductMark } from './pixel-characters.mjs';
 
 // Where a file is shown: the Finder on a Mac, File Explorer on Windows, Files on Linux.
 const FILE_MANAGER = { win32: 'File Explorer', linux: 'Files' }[globalThis.window?.scalemaxAPI?.getPlatform?.()] || 'the Finder';
@@ -688,13 +689,24 @@ export function renderMode(app) {
   for (const button of document.querySelectorAll('#mode-switch .mode-btn[data-mode]')) {
     const pill = modeInfo(button.dataset.mode);
     const selected = pill.id === mode;
-    button.textContent = pill.label;
+    renderModeCard(button, pill);
     button.classList.toggle('sm-scene-tabs__pill--active', selected);
     button.setAttribute('aria-pressed', String(selected));
     button.title = pill.note;
     button.setAttribute('aria-label', `${pill.label}: ${pill.note}`);
     // The pills show on an empty task only; a task with messages keeps its product.
     button.disabled = fixed;
+  }
+  // The rail's switch shows the same product. On an empty task it changes the task's product; on
+  // a task with messages it starts a new task in the other one (app.js switchProduct).
+  for (const button of document.querySelectorAll('#product-switch .product-btn[data-product]')) {
+    const item = modeInfo(button.dataset.product);
+    const selected = item.id === mode;
+    button.setAttribute('aria-pressed', String(selected));
+    button.title = `${item.label}: ${item.note}`;
+    button.setAttribute('aria-label', selected ? `${item.label}, the product of this task`
+      : fixed ? `New task in ${item.label}` : `Switch to ${item.label}`);
+    drawProductMark(button.querySelector?.('.product-btn-art'), item.id);
   }
   const note = $('#mode-note');
   if (note) note.textContent = info.purpose;
@@ -705,6 +717,30 @@ export function renderMode(app) {
     status.title = `This task works in ${info.label}`;
   }
   if ($('#mode-menu')?.matches(':popover-open')) renderModeMenu(app);
+}
+
+// A product's pixel mark (pixel-characters.mjs), drawn once into its holder.
+function drawProductMark(holder, id) {
+  if (!holder || holder.firstChild) return;
+  const mark = renderProductMark(id);
+  if (mark) holder.append(mark);
+}
+
+// A product card on an empty task: its pixel mark, what it is for in a few words, one plain line
+// and its name. A button without the card's parts (an older page) shows the name alone.
+function renderModeCard(button, pill) {
+  const part = (name) => (typeof button.querySelector === 'function' ? button.querySelector(`.mode-card-${name}`) : null);
+  const title = part('title');
+  if (!title) {
+    button.textContent = pill.label;
+    return;
+  }
+  title.textContent = pill.title;
+  const text = part('text');
+  if (text) text.textContent = pill.blurb;
+  const tag = part('tag');
+  if (tag) tag.textContent = pill.label;
+  drawProductMark(part('art'), pill.id);
 }
 
 // The empty task's three example prompts for the product on screen. Drawn again only when the
@@ -1728,11 +1764,11 @@ export function renderFolderMenu(app) {
   if (locked) {
     nodes.push(folderOption('new-here', 'New task in this folder'),
       folderOption('new-other', 'New task in another folder…'),
-      folderOption('show', 'Show in Workspace'),
+      folderOption('show', 'Show in Files'),
       notesOption(app));
   } else {
     nodes.push(folderOption('open', 'Open folder…', 'Choose the folder this task works in'));
-    if (root) nodes.push(folderOption('show', 'Show in Workspace'), notesOption(app));
+    if (root) nodes.push(folderOption('show', 'Show in Files'), notesOption(app));
   }
   const recent = locked ? [] : (Array.isArray(app.workspace?.recent) ? app.workspace.recent : [])
     .filter((item) => typeof item?.path === 'string' && item.path && item.path !== root && item.path !== folder?.path)

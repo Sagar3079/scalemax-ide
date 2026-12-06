@@ -264,7 +264,7 @@
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: transparent;
   color: var(--riso-ink-2, #4A4D55);
 }
@@ -312,7 +312,7 @@
 .ws-filter input[type="search"] {
   min-height: 28px;
   padding: 4px 8px 4px 28px;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   font-size: 12px;
 }
 
@@ -641,7 +641,7 @@
   justify-content: center;
   flex-shrink: 0;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--sm-r-sm);
   background: transparent;
   color: var(--riso-ink-3, #6B6F78);
   font-size: 15px;
@@ -807,7 +807,7 @@
   margin: 0 0 0 4px;
   padding: 0 8px;
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised, #FAFAF8);
   color: var(--riso-ink, #1A1B1F);
   font-family: var(--ws-ui-font);
@@ -856,7 +856,7 @@
 /* Popovers in the editor (autocomplete, hover info): the shell's popover. */
 .ws-code .cm-editor .cm-tooltip {
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised, #FAFAF8);
   color: var(--riso-ink, #1A1B1F);
   box-shadow: var(--sm-shadow-lift, 0 8px 24px color-mix(in srgb, #1A1B1F 14%, transparent), 0 1px 0 color-mix(in srgb, #1A1B1F 14%, transparent));
@@ -937,7 +937,7 @@
   margin: 0;
   padding: 4px 8px;
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised, #FAFAF8);
   color: var(--riso-ink, #1A1B1F);
   font-family: var(--ws-code-font);
@@ -978,7 +978,7 @@
   margin: 0;
   padding: 0 12px;
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised, #FAFAF8);
   background-image: none;
   color: var(--riso-ink, #1A1B1F);
@@ -1045,7 +1045,7 @@
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: transparent;
   color: var(--riso-ink-2, #4A4D55);
   font-family: var(--ws-ui-font);
@@ -1157,7 +1157,7 @@
   min-width: 20px;
   padding: 0 4px;
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 3px;
+  border-radius: var(--sm-r-xs);
   background: var(--riso-paper, #F3F4F1);
   color: var(--riso-ink-2, #4A4D55);
   font-family: var(--ws-code-font);
@@ -1240,7 +1240,7 @@
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
-  border-radius: 3px;
+  border-radius: var(--sm-r-xs);
   background: var(--riso-ink-tint-strong, color-mix(in srgb, #1A1B1F 9%, transparent));
   color: var(--riso-ink-2, #4A4D55);
   font-family: var(--ws-code-font);
@@ -1389,7 +1389,7 @@
   min-width: 0;
   min-height: 28px;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   font-family: var(--ws-code-font);
   font-size: 12px;
   /* A narrow panel ends the long placeholder with an ellipsis, not mid-letter. */
@@ -1417,7 +1417,7 @@
   min-height: 28px;
   padding: 4px 8px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--sm-r-sm);
   background: none;
   color: var(--riso-ink-2, #4A4D55);
   font-size: 13px;

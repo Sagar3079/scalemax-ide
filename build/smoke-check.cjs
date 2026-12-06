@@ -603,7 +603,8 @@ async function runFeatureChecks(win, port) {
           const pill = (mode) => document.querySelector('.mode-btn[data-mode="' + mode + '"]');
           pill('coding').click();
           await until(() => pill('coding').getAttribute('aria-pressed') === 'true', 3000);
-          const pills = [...document.querySelectorAll('.mode-btn')].map((node) => node.textContent.trim() + ':' + node.getAttribute('aria-pressed')).join(',');
+          // A product card is a picture, a title, a line of text and the product's name: the name is the tag.
+          const pills = [...document.querySelectorAll('.mode-btn')].map((node) => (node.querySelector('.mode-card-tag')?.textContent || '').trim() + ':' + node.getAttribute('aria-pressed')).join(',');
           const chip = document.querySelector('#mode-chip-label')?.textContent || '';
           const status = document.querySelector('#statusbar-mode')?.textContent || '';
           const examples = document.querySelectorAll('#tag-row > *').length;
@@ -774,7 +775,7 @@ async function runFeatureChecks(win, port) {
           }
         });
 
-        // "Scheduled tasks" wherever automations show.
+        // "Schedule" in the rail and "Scheduled tasks" in Settings, wherever automations show.
         await section('wording', async () => {
           const texts = {
             sidebar: (document.querySelector('.sidebar-item[data-view="automation"]')?.textContent || '').trim(),
@@ -1033,6 +1034,15 @@ async function run(win) {
         vmMethods: ['status','setEnabled','setup','cancel','stop','remove','onChanged','onNeeded'].filter((m) => typeof api.vm?.[m] === 'function'),
         vmSize: Object.keys(api.vm || {}).length,
         vmControls: ['#vm-card', '#vm-enabled-toggle', '#vm-enabled-desc', '#vm-state', '#vm-setup-btn', '#vm-stop-btn', '#vm-remove-btn'].every((selector) => Boolean(document.querySelector(selector))),
+        // The Connectors page (the apps connected to the ScaleMax key): its bridge namespace and
+        // its parts, with the connectors of this computer under it. Nothing is asked of ScaleMax.
+        hubMethods: ['status','list','connect','cancel','saveToken','setEnabled','disconnect','addCustom','removeCustom','onChanged'].filter((m) => typeof api.hub?.[m] === 'function'),
+        hubSize: Object.keys(api.hub || {}).length,
+        hubControls: ['#view-connectors', '.sidebar-item[data-view="connectors"]', '#hub-notice', '#hub-search', '#hub-chips', '#hub-mine', '#hub-list', '#hub-refresh', '#hub-add-custom',
+          '#hub-dialog', '#hub-token-form', '#hub-custom-form', '#view-connectors #connectors-list'].every((selector) => Boolean(document.querySelector(selector))),
+        hubLocalCards: document.querySelectorAll('#view-connectors #connectors-list .connector-card').length,
+        // Each of them shows the brand's logo, a file of the app that loaded.
+        hubLocalLogos: [...document.querySelectorAll('#view-connectors #connectors-list .connector-card .hub-logo')].filter((picture) => picture.complete && picture.naturalWidth > 0).length,
         // Each namespace has exactly these: a method added without a check here shows up.
         newNamespaceSizes: ['updates','google','sandboxGuard','skills','plugins','browser','background'].map((name) => name + ':' + Object.keys(api[name] || {}).length).join(','),
         extensionControls: ['#skills-prefs-panel', '#skills-prefs-refresh', '#plugins-panel', '#plugins-add-folder', '#plugins-git-form', '#plugins-market-form', '#plugins-market']
@@ -2232,7 +2242,7 @@ async function run(win) {
     chatInputEnabled: probe.chatInputDisabled === false,
     // No chat without a folder: Send stays off and the folder picker is shown.
     sendNeedsFolder: probe.sendDisabledAfterTyping === true && probe.folderPickerShown === true,
-    views: probe.viewCount === 6,
+    views: probe.viewCount === 7,
     communityCards: probe.communityCards === 7,
     catalogCategories: probe.catalogCategories > 1,
     schedulerStatusText: typeof probe.schedulerStatus === 'string' && probe.schedulerStatus.length > 0,
@@ -2430,6 +2440,11 @@ async function run(win) {
     // Present only: the Cowork virtual machine's bridge namespace (exactly its 8 methods) and its
     // Preferences section exist. Nothing here starts, sets up or uses a machine.
     vmPresent: probe.vmMethods.length === 8 && probe.vmSize === 8 && probe.vmControls === true,
+    // The Connectors page and its bridge (exactly its 10 methods); the 40 connectors of this
+    // computer are drawn under it.
+    hubPresent: probe.hubMethods.length === 10 && probe.hubSize === 10 && probe.hubControls === true && probe.hubLocalCards === 40,
+    // The logo files are in the package and load: one on each of the 40 cards.
+    hubLogos: probe.hubLocalLogos === 40,
     // Every feature section ran to its end (a section that threw is named in features.values.sections).
     featureSectionsRan: Boolean(features && !features.error && features.values && Object.keys(features.values.sections || {}).length === 0),
     // The two products: Code picked on an empty task shows on the pills, the chip and the status bar.
@@ -2504,7 +2519,7 @@ async function run(win) {
       && feature('background').savedByMain && feature('background').text === SLOW_TEXT
       && (feature('background').finished || '').split(',').includes('smoke-background-let-go')),
     // "Scheduled tasks" in the sidebar, Preferences and the empty Cowork task; no "Automation" left.
-    scheduledTaskWording: Boolean((feature('wording').sidebar || '').includes('Scheduled tasks') && feature('wording').prefs === 'Scheduled tasks'
+    scheduledTaskWording: Boolean(feature('wording').sidebar === 'Schedule' && feature('wording').prefs === 'Scheduled tasks'
       && /scheduled tasks/.test(feature('wording').background || '') && feature('wording').schedule === 'Schedule a task' && feature('wording').oldWord === false),
     // Presence only: the updates view answers with its method field (null, since the smoke run
     // never checks for updates, main.js scheduleUpdateChecks) and the package version.

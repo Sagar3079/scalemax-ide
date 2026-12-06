@@ -43,7 +43,7 @@ function render() {
     button.setAttribute('aria-label', browserButtonLabel(state.tabs));
     button.title = state.enabled
       ? 'Show the ScaleMax Browser, where the assistant opens web pages'
-      : 'Show the ScaleMax Browser (the assistant may not use it: Preferences > Browser)';
+      : 'Show the ScaleMax Browser (the assistant may not use it: Settings > Browser)';
   }
   const count = $('#browser-btn-count');
   if (count) {

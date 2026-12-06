@@ -59,7 +59,7 @@
   align-self: center;
   padding: 0 4px;
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 3px;
+  border-radius: var(--sm-r-xs);
   font-size: 11px;
   line-height: 16px;
   color: var(--riso-ink-3, #6B6F78);
@@ -76,7 +76,7 @@
   margin: 14vh auto auto;
   padding: 0;
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background: var(--riso-paper-raised, #FAFAF8);
   color: var(--riso-ink, #1A1B1F);
   box-shadow: var(--sm-shadow-lift, 0 8px 24px color-mix(in srgb, #1A1B1F 14%, transparent), 0 1px 0 color-mix(in srgb, #1A1B1F 14%, transparent));
