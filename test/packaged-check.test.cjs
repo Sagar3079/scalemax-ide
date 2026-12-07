@@ -61,7 +61,7 @@ test('F2 I3: it runs only in the packaged app, only when asked for with an absol
   const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
   assert.match(main, /require\('\.\/lib\/packaged-check\.cjs'\)\.wanted\(\{ isPackaged: app\.isPackaged \}\)/);
   const workflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
-  assert.equal((workflow.match(/node build\/ci-launch\.cjs --packaged /g) || []).length, 3, 'Windows, macOS and Linux');
+  assert.equal((workflow.match(/node build\/ci-launch\.cjs --packaged /g) || []).length, 4, 'Windows, macOS on Apple silicon and on Intel, and Linux');
   const launch = fs.readFileSync(path.join(ROOT, 'build', 'ci-launch.cjs'), 'utf8');
   assert.match(launch, /SCALEMAX_PACKAGED_CHECK/);
 });

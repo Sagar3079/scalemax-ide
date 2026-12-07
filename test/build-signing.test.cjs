@@ -99,3 +99,31 @@ test('the entitlements file exists and package.json points the hardened runtime 
   assert.doesNotMatch(plist, /allow-unsigned-executable-memory<\/key>/, 'allow-jit is enough for current Electron');
   assert.ok(pkg.build.mac.target.includes('zip'), 'the -mac.zip is what Update now installs in place');
 });
+
+test('the Mac app is built for Apple silicon and for Intel, and the Intel one is started on an Intel Mac', () => {
+  const root = path.join(__dirname, '..');
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.equal(pkg.scripts.build, 'node build/build.cjs --mac --arm64 --x64');
+  // The names Update now asks a release for (lib/updates.cjs) are the names the build writes.
+  const { assetName } = require('../lib/updates.cjs');
+  const written = (arch, ext) => (ext === 'dmg' ? pkg.build.dmg.artifactName : pkg.build.mac.artifactName)
+    .replace('${version}', '1.2.3').replace('${arch}', arch).replace('${ext}', ext);
+  for (const arch of ['arm64', 'x64']) {
+    assert.equal(written(arch, 'dmg'), assetName('1.2.3', { platform: 'darwin', arch }));
+    assert.equal(written(arch, 'zip'), assetName('1.2.3', { platform: 'darwin', arch, inPlace: true }));
+  }
+  const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
+  const build = workflow.slice(workflow.indexOf('\n  build:'), workflow.indexOf('\n  mac-intel:'));
+  const intel = workflow.slice(workflow.indexOf('\n  mac-intel:'), workflow.indexOf('\n  release:'));
+  const release = workflow.slice(workflow.indexOf('\n  release:'));
+  assert.match(build, /- os: macos-latest\n\s+target: --mac\n\s+arches: --arm64 --x64\n/);
+  assert.match(build, /run: node build\/build\.cjs \$\{\{ matrix\.target \}\} \$\{\{ matrix\.arches \}\}\n/);
+  // `target` stays the bare system: the lines that hand the signing secrets to the build compare it.
+  assert.equal((build.match(/matrix\.target == '--mac' && github\.event_name != 'pull_request' && secrets\./g) || []).length, 5);
+  for (const file of ['arm64.dmg', 'arm64-mac.zip', 'x64.dmg', 'x64-mac.zip']) assert.ok(build.includes(`"ScaleMax-IDE-$version-${file}"`), file);
+  assert.match(intel, /needs: build\n\s+runs-on: macos-26-intel\n/);
+  assert.match(intel, /test "\$\(uname -m\)" = x86_64/);
+  assert.match(intel, /ditto -x -k "files\/ScaleMax-IDE-\$version-x64-mac\.zip" app/);
+  assert.match(intel, /node build\/ci-launch\.cjs "\$binary"\n\s+node build\/ci-launch\.cjs --packaged "\$binary"/);
+  assert.match(release, /needs: \[test, build, mac-intel\]/, 'no release without the Intel app having started');
+});

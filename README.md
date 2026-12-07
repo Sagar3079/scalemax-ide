@@ -17,7 +17,7 @@ The screenshots were taken before the two products, the ScaleMax Browser and the
 ## Install the app
 
 Download the newest version from [Releases](https://github.com/Sagar3079/scalemax-ide/releases):
-- **Mac:** the `.dmg`, for Macs with Apple silicon (M1 or later). From 1.0.0 beta 8 it needs **macOS 13 (Ventura) or later**; up to 1.0.0 beta 7, macOS 11 was enough.
+- **Mac:** the `.dmg` for your Mac's processor: `-arm64.dmg` for Apple silicon (M1 or later), `-x64.dmg` for an Intel Mac ( → About This Mac says which). From 1.0.0 beta 8 it needs **macOS 13 (Ventura) or later**; up to 1.0.0 beta 7, macOS 11 was enough.
 - **Windows:** `ScaleMax-IDE-Setup-<version>-x64.exe`, for 64-bit Windows 10 or 11. See [Windows](#windows) for what differs there.
 - **Linux (new in this version, not yet released):** `ScaleMax-IDE-<version>-x86_64.AppImage` or `-arm64.AppImage`, or the `.deb` for your architecture. See [Linux](#linux).
 
@@ -206,7 +206,7 @@ In browser preview, tasks, settings and automations persist to `localStorage` in
 ## Building a distributable
 
 ```bash
-npm run build       # on a Mac: the .dmg and .zip
+npm run build       # on a Mac: the .dmg and .zip, for Apple silicon and for Intel
 ```
 
 ```bash
@@ -218,7 +218,7 @@ npm run build:linux # on Linux: the AppImage and .deb, x64 and arm64 (new in thi
 ```
 
 Everything is written to `dist/`:
-- **Mac:** `ScaleMax IDE.app`, `ScaleMax-IDE-<version>-arm64.dmg` and `ScaleMax-IDE-<version>-arm64-mac.zip`.
+- **Mac:** `ScaleMax IDE.app` twice (`mac-arm64/` for Apple silicon, `mac/` for Intel), with `ScaleMax-IDE-<version>-arm64.dmg` and `-arm64-mac.zip`, and `ScaleMax-IDE-<version>-x64.dmg` and `-x64-mac.zip`. An Apple silicon Mac builds both; `npm run build:dir` makes only the unpacked app for the Mac it runs on.
 - **Windows:** `ScaleMax-IDE-Setup-<version>-x64.exe`.
 - **Linux:** `ScaleMax-IDE-<version>-<arch>.AppImage` and `.deb`.
 

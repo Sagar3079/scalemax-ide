@@ -95,6 +95,10 @@ APPLE_API_KEY=~/keys/AuthKey_XXXXXXXXXX.p8 APPLE_API_KEY_ID=XXXXXXXXXX APPLE_API
 npm run build
 ```
 
+`npm run build` makes the app twice, for Apple silicon (`dist/mac-arm64`) and for Intel
+(`dist/mac`). Each is signed and sent to Apple for notarization on its own, so a signed build
+waits for two answers.
+
 ## Update now on a signed Mac
 
 A build that records `developer-id` installs updates in place: Update now downloads the release's
