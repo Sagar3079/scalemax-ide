@@ -108,9 +108,9 @@ const MODE_TEXT = {
     detail: 'Files, commands, the web, the browser, documents and Google.',
     purpose: 'Cowork does everyday work with you: research, documents, files and errands on this computer.',
     examples: Object.freeze([
-      Object.freeze({ label: 'Research and cite', prompt: 'Research the current options for this and save a short comparison with sources as a Markdown file: ' }),
-      Object.freeze({ label: 'Tidy a folder', prompt: 'Look through the files in this folder and suggest a cleaner structure before moving anything.' }),
-      Object.freeze({ label: 'Draft a document', prompt: 'Draft a one-page document in this folder about ' }),
+      Object.freeze({ label: 'Research and cite', icon: 'search', prompt: 'Research the current options for this and save a short comparison with sources as a Markdown file: ' }),
+      Object.freeze({ label: 'Tidy a folder', icon: 'folder', prompt: 'Look through the files in this folder and suggest a cleaner structure before moving anything.' }),
+      Object.freeze({ label: 'Draft a document', icon: 'document', prompt: 'Draft a one-page document in this folder about ' }),
     ]),
   },
   coding: {
@@ -123,9 +123,9 @@ const MODE_TEXT = {
     detail: 'Your files, commands, the web and the browser; runs your tests.',
     purpose: 'Code is a coding agent in your project: it reads the code, makes focused changes and runs your tests.',
     examples: Object.freeze([
-      Object.freeze({ label: 'Fix a bug', prompt: 'Find and fix this bug, then run the tests: ' }),
-      Object.freeze({ label: 'Explain this project', prompt: 'Read this project and explain how it is structured and where the main pieces live.' }),
-      Object.freeze({ label: 'Add tests', prompt: 'Add tests for the code that has none yet, starting with ' }),
+      Object.freeze({ label: 'Fix a bug', icon: 'bug', prompt: 'Find and fix this bug, then run the tests: ' }),
+      Object.freeze({ label: 'Explain this project', icon: 'map', prompt: 'Read this project and explain how it is structured and where the main pieces live.' }),
+      Object.freeze({ label: 'Add tests', icon: 'check', prompt: 'Add tests for the code that has none yet, starting with ' }),
     ]),
   },
 };

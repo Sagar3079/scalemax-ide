@@ -778,6 +778,7 @@ function renderModeExamples(info) {
   row.replaceChildren(...info.examples.map((example, index) => {
     const chip = element('button', 'tag-chip', example.label);
     chip.dataset.example = String(index);
+    if (example.icon) chip.dataset.icon = example.icon;
     chip.title = example.prompt.trim();
     return chip;
   }));

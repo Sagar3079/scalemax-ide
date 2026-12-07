@@ -180,12 +180,12 @@ function createWindow() {
     // macOS draws its traffic lights over the page's title bar. Elsewhere a hidden title bar would
     // take the minimize, maximize and close buttons with it, so the window keeps the system's own
     // frame, and its menu bar shows when Alt is pressed.
-    // The lights sit in the middle of the page's 44px title bar (src/theme.css #titlebar).
+    // The lights sit in the middle of the rail's 48px top (src/theme.css #titlebar).
     ...(process.platform === 'darwin'
-      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 15 } }
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 17 } }
       : { autoHideMenuBar: true }),
     // The rail colour of the light theme (src/theme.css --riso-rail): what shows before the page paints.
-    backgroundColor: '#EFEDF8',
+    backgroundColor: '#F6F6F8',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

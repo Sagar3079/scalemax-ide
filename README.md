@@ -391,6 +391,7 @@ scalemax-ide/
 │   ├── picker-ui.js      # the date and time pickers, the number stepper and the slider's filled track
 │   ├── tooltip-ui.js     # the tooltip: every title is moved out of the page and shown in the app's look
 │   ├── controls-ui.js    # starts them for every control in the page, now and as controls are added
+│   ├── settings-ui.js    # the Settings page: the list of groups beside it, and More on long explanations
 │   ├── questions-ui.js   # questions the main process asks (close, reload, quit, keep working, save a download) shown in the app's own sheet
 │   ├── controls.css      # their look, plus checkbox, radio, search clear, progress and the textarea grip (linked before theme.css)
 │   ├── data.js           # experts, skills, community references, connectors

@@ -25,6 +25,7 @@ import { bindLongTaskSettings, renderLongTaskSettings, renderScheduleAction } fr
 import { renderChangesCard, bindChangesUi } from './changes-ui.js';
 import { bindJobsUi, renderJobsBar, renderCommandSettings } from './jobs-ui.js';
 import { bindUpdatesUi } from './updates-ui.js';
+import { bindSettingsPage } from './settings-ui.js';
 import { bindReportUi, openReportDialog, reportAvailable, REPORT_ACTION } from './report-ui.js';
 import { bindSpecsUi, renderSpecsChip, renderPlanCard } from './specs-ui.js';
 import { bindGitFlowUi, renderGitFlow, refreshGitHeader, wantsWorktree, prepareWorktree } from './gitflow-ui.js';
@@ -340,6 +341,7 @@ const app = {
     bindJobsUi(this);
     bindSandboxGuardUi();
     bindUpdatesUi(this);
+    bindSettingsPage();
     bindReportUi(this);
     bindSpecsUi(this);
     bindGitFlowUi(this);

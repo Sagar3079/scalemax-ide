@@ -1191,6 +1191,18 @@ The owner, with a picture of the chat screen: "work on provider not conifgured a
 5. **Not checked:** Windows and Linux fonts (the widths are measured, not assumed, so the fit follows the font), a screen reader on the words that are left out, the packaged smoke check.
 6. **Tests:** `test/composer-fit.test.mjs` (13).
 
+### 2026-12-07 — the redesign, and 1.0.0 beta 9 (`feat/hub-connectors`)
+
+The owner: "ui of app still looks so improfessional , can you improve it", then, about a first polish, "bad ui . use mobibn in my chrome to get good idea". After seeing it in the real Mac app: "commit and push it", "and deploy" (read as: release it as a new version).
+
+1. **The look (`src/theme.css`, rewritten).** Neutral greys instead of the lilac page (light `#FFFFFF` on `#F6F6F8`, dark `#1C1C1F` on `#131315`). The rail runs to the top of the window with the title bar floating over it, and the page is a rounded sheet beside it. The window is dragged by the top strip (`#main-content::before`, with no-drag on dialogs, popovers and buttons). The pixel-art characters stayed, smaller; the `--mark-*` addresses are unchanged.
+2. **Home page.** The greeting, one message box, a row of example chips with icons (each example in `src/domain.mjs` carries an `icon`, `src/composer-ui.js` puts it on the chip). `#folder-picker` and `#model-picker` moved under the message box into `.home-steps`; "Schedule a task" is a chip. Search moved from the title bar into the rail.
+3. **Settings (`src/settings-ui.js`).** A list of groups beside the page that follows the scroll, and long explanations cut to two lines with a More button (the whole text stays in the page for screen readers). `groupOnScreen` is the tested part; nothing is measured while the page is hidden.
+4. **No ids were removed** from `src/index.html`, so `build/smoke-check.cjs` needed no change.
+5. **Checked:** every page in the dev app on macOS, light and dark, and in a browser pane at several sizes. **Not checked:** the app cards of Connected apps with a real key (made-up cards only), Windows and Linux on screen, an Intel Mac.
+6. **Tests:** `test/settings-ui.test.mjs`. Full suite on the Linux container: 1,665 tests, 1,643 passed, 21 skipped, 1 failed (the known `test/mcp.test.cjs` flake).
+7. **Release.** The entries above that say "not pushed" went out with this one: the whole branch, plus the Intel Mac build that was already on `main`, is 1.0.0 beta 9.
+
 ### Suggested next session
 
 0. **First, §0 → Next steps:** a real-app pass by a person, the virtual machine's probe on a Windows PC and a Linux host, then the owner's Apple enrolment and Google verification; on `main`, deploy the relay, set `REPORT_URL`, test one real report and release 1.0.0-beta.8. The items below are the older backlog.

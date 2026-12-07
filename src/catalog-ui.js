@@ -539,7 +539,7 @@ function decorateConnectors(app) {
     if (!record?.connected) {
       // Says what happens: one-click connectors go straight to the provider's consent page in the
       // browser; the others open the dialog (own OAuth app or an access token).
-      const connect = element('button', 'button secondary', oneClick ? 'Connect in browser' : 'Connect…');
+      const connect = element('button', 'button secondary', oneClick ? 'Connect in browser' : 'Connect');
       connect.title = oneClick ? `Opens ${entry.name} in your browser to sign in` : 'Choose how to sign in: your own OAuth app or an access token';
       connect.setAttribute('aria-label', oneClick ? `Connect ${entry.name}: opens ${entry.name} in your browser to sign in`
         : `Connect ${entry.name}: choose how to sign in`);
