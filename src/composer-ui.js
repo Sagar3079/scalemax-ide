@@ -9,6 +9,8 @@ import {
   MODE_IDS, PERMISSION_MODES, REASONING_EFFORTS, effectivePermission, folderName, isTaskLocked,
   modeInfo, modeSummary, normalizeMode, storedTaskMode, isTaskModeFixed,
 } from './domain.mjs';
+import { renderProductMark } from './pixel-characters.mjs';
+import { bindComposerFit } from './composer-fit.js';
 
 // Where a file is shown: the Finder on a Mac, File Explorer on Windows, Files on Linux.
 const FILE_MANAGER = { win32: 'File Explorer', linux: 'Files' }[globalThis.window?.scalemaxAPI?.getPlatform?.()] || 'the Finder';
@@ -78,6 +80,28 @@ export function effectiveEffort(model, wanted) {
     - Math.abs(REASONING_EFFORTS.indexOf(b) - index))[0] || 'medium';
 }
 
+/** No provider is set up: the button beside Send is then the way to connect one. */
+export function needsProvider(app) {
+  return !app?.provider?.configured;
+}
+
+// The model button as "Connect a model" (it opens Assistant, so it is no menu button then).
+function setConnectState(button, on) {
+  button.classList.toggle('needs-provider', on);
+  if (on) button.removeAttribute('aria-haspopup');
+  else button.setAttribute('aria-haspopup', 'dialog');
+}
+
+/** The note beside the model's name ("Thinking · High", "Image"). `kind` marks the one word that
+    says what the button picks (Image, Video): an empty task's narrow box keeps it, where it
+    leaves the reasoning note out (styles.css .model-button-reasoning). */
+function setButtonNote(note, text, kind = false) {
+  if (!note) return;
+  note.hidden = !text;
+  note.textContent = text;
+  note.classList.toggle('is-kind', kind && !!text);
+}
+
 export function renderModelButton(app) {
   const name = $('#model-button-name');
   const reasoning = $('#model-button-reasoning');
@@ -90,10 +114,8 @@ export function renderModelButton(app) {
     const label = mode === 'image' ? 'Image' : 'Video';
     name.textContent = media?.displayName || `Choose a ${mode} model`;
     button.classList.toggle('empty', !media);
-    if (reasoning) {
-      reasoning.hidden = false;
-      reasoning.textContent = label;
-    }
+    setConnectState(button, false);
+    setButtonNote(reasoning, label, true);
     button.title = media ? `${label} model: ${media.id}. Click to change.` : `Choose a ${mode} model`;
     button.setAttribute('aria-label', `${label} model: ${media?.displayName || 'none'}. Change model`);
     if ($('#model-menu')?.matches(':popover-open')) renderModelMenu(app);
@@ -102,23 +124,24 @@ export function renderModelButton(app) {
   // The context meter beside this button reads the model's published window.
   app.renderContextMeter?.();
   const model = currentModel(app);
-  const configured = Boolean(app.provider?.configured);
   const id = app.provider?.model || '';
-  name.textContent = model?.displayName || id || (configured ? 'No model selected' : 'No provider connected');
-  button.classList.toggle('empty', !id);
+  // Without a provider the button says what to do, and does it (bindComposerUi).
+  const connect = needsProvider(app);
+  name.textContent = connect ? 'Connect a model' : model?.displayName || id || 'No model selected';
+  button.classList.toggle('empty', !connect && !id);
+  setConnectState(button, connect);
   const support = reasoningSupport(model);
   let suffix = '';
-  if (support.supported) {
+  if (support.supported && !connect) {
     suffix = app.settings.thinking === false
       ? 'Thinking off'
       : `Thinking · ${EFFORT_LABELS[effectiveEffort(model, app.settings.reasoningEffort)]}`;
   }
-  if (reasoning) {
-    reasoning.hidden = !suffix;
-    reasoning.textContent = suffix;
-  }
-  button.title = id ? `Model: ${id}${suffix ? ` (${suffix})` : ''}. Click to change.` : 'Choose a model';
-  button.setAttribute('aria-label', `Model: ${model?.displayName || id || 'none'}${suffix ? `, ${suffix}` : ''}. Change model and reasoning`);
+  setButtonNote(reasoning, suffix);
+  button.title = connect ? 'Open Assistant to connect a model'
+    : id ? `Model: ${id}${suffix ? ` (${suffix})` : ''}. Click to change.` : 'Choose a model';
+  button.setAttribute('aria-label', connect ? 'Connect a model. Opens Assistant'
+    : `Model: ${model?.displayName || id || 'none'}${suffix ? `, ${suffix}` : ''}. Change model and reasoning`);
   if ($('#model-menu')?.matches(':popover-open')) renderModelMenu(app);
 }
 
@@ -307,7 +330,7 @@ function renderModelMenu(app) {
   const extras = menuExtras(app);
   if (empty) {
     empty.hidden = total > 0;
-    empty.textContent = !app.provider?.configured ? 'Test and save a provider in Assistant first.'
+    empty.textContent = !app.provider?.configured ? 'Connect a model in Assistant first.'
       : `No ${menuTab} models are available with ${several ? 'these providers' : 'this key'}.`;
   }
   if (extras.open) extras.open.hidden = total > 0 || Boolean(app.provider?.configured);
@@ -454,7 +477,10 @@ export async function refreshCatalog(app) {
 // Opens above the button when it fits (the composer usually sits at the bottom), otherwise on
 // whichever side has more room; the menu never extends past the window and scrolls instead.
 function placeAbove(menu, anchor, align) {
-  const rect = anchor.getBoundingClientRect();
+  // A chip that is not on screen (the product chip on an empty task, opened by "/mode"): the
+  // menu opens over the message box's row instead of in the window's corner.
+  const shown = anchor.getClientRects().length ? anchor : $('#chat-toolbar') || anchor;
+  const rect = shown.getBoundingClientRect();
   const margin = 8;
   const gap = 6;
   const spaceAbove = rect.top - gap - margin;
@@ -688,13 +714,24 @@ export function renderMode(app) {
   for (const button of document.querySelectorAll('#mode-switch .mode-btn[data-mode]')) {
     const pill = modeInfo(button.dataset.mode);
     const selected = pill.id === mode;
-    button.textContent = pill.label;
+    renderModeCard(button, pill);
     button.classList.toggle('sm-scene-tabs__pill--active', selected);
     button.setAttribute('aria-pressed', String(selected));
     button.title = pill.note;
     button.setAttribute('aria-label', `${pill.label}: ${pill.note}`);
     // The pills show on an empty task only; a task with messages keeps its product.
     button.disabled = fixed;
+  }
+  // The rail's switch shows the same product. On an empty task it changes the task's product; on
+  // a task with messages it starts a new task in the other one (app.js switchProduct).
+  for (const button of document.querySelectorAll('#product-switch .product-btn[data-product]')) {
+    const item = modeInfo(button.dataset.product);
+    const selected = item.id === mode;
+    button.setAttribute('aria-pressed', String(selected));
+    button.title = `${item.label}: ${item.note}`;
+    button.setAttribute('aria-label', selected ? `${item.label}, the product of this task`
+      : fixed ? `New task in ${item.label}` : `Switch to ${item.label}`);
+    drawProductMark(button.querySelector?.('.product-btn-art'), item.id);
   }
   const note = $('#mode-note');
   if (note) note.textContent = info.purpose;
@@ -707,6 +744,30 @@ export function renderMode(app) {
   if ($('#mode-menu')?.matches(':popover-open')) renderModeMenu(app);
 }
 
+// A product's pixel mark (pixel-characters.mjs), drawn once into its holder.
+function drawProductMark(holder, id) {
+  if (!holder || holder.firstChild) return;
+  const mark = renderProductMark(id);
+  if (mark) holder.append(mark);
+}
+
+// A product card on an empty task: its pixel mark, what it is for in a few words, one plain line
+// and its name. A button without the card's parts (an older page) shows the name alone.
+function renderModeCard(button, pill) {
+  const part = (name) => (typeof button.querySelector === 'function' ? button.querySelector(`.mode-card-${name}`) : null);
+  const title = part('title');
+  if (!title) {
+    button.textContent = pill.label;
+    return;
+  }
+  title.textContent = pill.title;
+  const text = part('text');
+  if (text) text.textContent = pill.blurb;
+  const tag = part('tag');
+  if (tag) tag.textContent = pill.label;
+  drawProductMark(part('art'), pill.id);
+}
+
 // The empty task's three example prompts for the product on screen. Drawn again only when the
 // product changes, so a focused example keeps its focus while the rest of the window redraws.
 function renderModeExamples(info) {
@@ -717,6 +778,7 @@ function renderModeExamples(info) {
   row.replaceChildren(...info.examples.map((example, index) => {
     const chip = element('button', 'tag-chip', example.label);
     chip.dataset.example = String(index);
+    if (example.icon) chip.dataset.icon = example.icon;
     chip.title = example.prompt.trim();
     return chip;
   }));
@@ -1728,11 +1790,11 @@ export function renderFolderMenu(app) {
   if (locked) {
     nodes.push(folderOption('new-here', 'New task in this folder'),
       folderOption('new-other', 'New task in another folder…'),
-      folderOption('show', 'Show in Workspace'),
+      folderOption('show', 'Show in Files'),
       notesOption(app));
   } else {
     nodes.push(folderOption('open', 'Open folder…', 'Choose the folder this task works in'));
-    if (root) nodes.push(folderOption('show', 'Show in Workspace'), notesOption(app));
+    if (root) nodes.push(folderOption('show', 'Show in Files'), notesOption(app));
   }
   const recent = locked ? [] : (Array.isArray(app.workspace?.recent) ? app.workspace.recent : [])
     .filter((item) => typeof item?.path === 'string' && item.path && item.path !== root && item.path !== folder?.path)
@@ -1807,6 +1869,15 @@ function bindFolderMenu(app) {
 export function bindComposerUi(app) {
   if (!app || bound.has(app)) return;
   bound.add(app);
+  // Which words the toolbar's one row has room for (src/composer-fit.js).
+  bindComposerFit();
+  // Before the menu's own listener: with no provider there is nothing to choose from, so the
+  // button goes straight to Assistant instead of opening a menu that only points there.
+  $('#model-button')?.addEventListener('click', (event) => {
+    if (!needsProvider(app) || typeof app.openAssistant !== 'function') return;
+    event.stopImmediatePropagation();
+    app.openAssistant();
+  });
   bindPopover('#model-menu', '#model-button', 'end', () => {
     menuTab = ['image', 'video'].includes(app.settings.composerMode) ? app.settings.composerMode : 'chat';
     menuError = '';

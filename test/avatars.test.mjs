@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  avatarSpec, renderAvatar, risoPlates, risoDuotone, AVATAR_STYLES, AVATAR_COLORS, AVATAR_ACCESSORY_PRESETS, ACCESSORY_IDS,
+  avatarSpec, renderAvatar, AVATAR_STYLES, AVATAR_COLORS, AVATAR_ACCESSORY_PRESETS, ACCESSORY_IDS,
 } from '../src/avatars.js';
+import { SKIN_TONES, HAIR_COLORS, HAIR_STYLES, TORSO_STYLES, MOUTH_STYLES } from '../src/pixel-characters.mjs';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const BUILT_INS = {
@@ -17,22 +18,14 @@ const BUILT_INS = {
   'product-manager': 'clipboard',
 };
 const HEX = /^#[0-9a-f]{6}$/;
+// A path is rows of squares and nothing else: "M<x> <y>h<length>v1h-<length>z", repeated.
+const RUNS = /^(?:M\d+ \d+h\d+v1h-\d+z)+$/;
+const LAYERS = ['back', 'bust', 'face', 'eyes', 'hair', 'wear'];
 
-function flatten(shapes, out = []) {
-  for (const shape of shapes) {
-    out.push(shape);
-    if (shape.children) flatten(shape.children, out);
-  }
-  return out;
-}
-
-/** All shapes inside prop groups (head or hand). */
-function propShapes(spec) {
-  const groups = flatten(spec.shapes).filter((shape) => shape.className.split(' ').includes('avatar-prop'));
-  return groups.flatMap((prop) => flatten(prop.children));
-}
-
-const findClass = (spec, className) => flatten(spec.shapes).find((shape) => shape.className === className);
+const layerNamed = (spec, name) => spec.layers.find((layer) => layer.name === name);
+const fillsOf = (spec, name) => (layerNamed(spec, name)?.paths || []).map((path) => path.fill);
+/** How many squares the thing an expert wears or holds is drawn with (0: nothing). */
+const propSquares = (spec) => (layerNamed(spec, 'wear')?.paths || []).reduce((sum, path) => sum + path.squares, 0);
 
 const BAD_INPUTS = [
   undefined, null, 0, 42, -1.5, NaN, Infinity, true, false, '', 'unknown-id', '__proto__', 'constructor',
@@ -69,41 +62,65 @@ test('the eight built-in experts are distinct characters with their role prop', 
     const spec = avatarSpec(id);
     assert.equal(spec.key, id);
     assert.equal(spec.accessory, accessory, id);
-    assert.ok(propShapes(spec).length > 0, `${id} draws its prop`);
-    assert.equal(findClass(spec, 'avatar-torso').attrs.fill, spec.base);
+    assert.ok(propSquares(spec) > 0, `${id} draws its prop`);
+    assert.ok(fillsOf(spec, 'bust').includes(spec.base), `${id} wears its colour`);
+    // Headphones, a beret, a megaphone and a shield come in the expert's accent colour; the
+    // other tools (glasses, a hard hat, a pencil, a clipboard) have colours of their own.
+    if (['headphones', 'beret', 'megaphone', 'shield'].includes(accessory)) {
+      assert.ok(fillsOf(spec, 'wear').includes(spec.accent), `${id}: ${accessory} in the accent colour`);
+    }
     return spec;
   });
-  assert.equal(new Set(specs.map((spec) => JSON.stringify(spec.shapes))).size, 8);
+  assert.equal(new Set(specs.map((spec) => JSON.stringify(spec.layers))).size, 8);
   assert.equal(new Set(specs.map((spec) => spec.base)).size, 8);
   assert.ok(new Set(specs.map((spec) => spec.skin)).size >= 6, 'varied skin tones');
   assert.equal(new Set(specs.map((spec) => spec.hairStyle)).size, 8, 'a different hair style each');
   assert.equal(new Set(specs.map((spec) => spec.blinkDelay)).size, 8, 'blinks are staggered');
+  // The security auditor: hood up, a visor for eyes.
+  const auditor = avatarSpec('security-auditor');
+  assert.equal(auditor.hood, true);
+  assert.equal(auditor.visor, true);
+  assert.deepEqual(auditor.layers.map((layer) => layer.name), ['bust', 'face', 'wear']);
+  assert.equal(specs.filter((spec) => spec.hood || spec.visor).length, 1, 'only the auditor');
 });
 
-test('every character has the bust parts', () => {
-  for (const input of [...Object.keys(BUILT_INS), { seed: 'custom-a', base: '#64748b', accessory: null }]) {
+test('every character is a 16x16 portrait in layers, back to front', () => {
+  for (const input of [...Object.keys(BUILT_INS), { seed: 'custom-a', base: '#64748b', accessory: null }, 'some-seed']) {
     const spec = avatarSpec(input);
-    for (const className of ['avatar-badge', 'avatar-bob', 'avatar-head', 'avatar-eyes', 'avatar-torso']) {
-      assert.ok(findClass(spec, className), `${className} in ${spec.key}`);
-    }
-    const head = findClass(spec, 'avatar-head');
-    assert.ok(flatten(head.children).some((shape) => shape.attrs.fill === spec.skin), 'skin-toned head');
-    assert.ok(flatten(head.children).some((shape) => shape.attrs.fill === spec.hair), 'hair');
+    assert.equal(spec.size, 16);
+    const names = spec.layers.map((layer) => layer.name);
+    assert.deepEqual(names, LAYERS.filter((name) => names.includes(name)), `${spec.key} is layered back to front`);
+    assert.ok(names.includes('bust') && names.includes('face'), `${spec.key} has a head and a face`);
+    if (!spec.visor) assert.ok(names.includes('eyes'), `${spec.key} has eyes that can blink`);
+    if (!spec.hood) assert.ok(names.includes('hair'), `${spec.key} has hair`);
+    assert.ok(fillsOf(spec, 'bust').includes(spec.skin), 'skin-toned head');
+    assert.ok(fillsOf(spec, 'bust').includes(spec.base), 'clothes in the expert colour');
+    if (!spec.hood) assert.ok(fillsOf(spec, 'hair').includes(spec.hair), 'hair in its colour');
+    assert.ok(SKIN_TONES.includes(spec.skin) && HAIR_COLORS.includes(spec.hair));
+    assert.ok(HAIR_STYLES.includes(spec.hairStyle) && TORSO_STYLES.includes(spec.torso) && MOUTH_STYLES.includes(spec.mouth));
+    assert.match(spec.tile, HEX);
+    assert.ok(spec.blinkDelay >= 0 && spec.blinkDelay < 5.2, 'the blink starts inside its 5.2s cycle');
   }
 });
 
 test('a custom config honours its base colour and accessory', () => {
   const spec = avatarSpec({ seed: 'custom-expert-1', base: '#10b981', accessory: 'shield' });
   assert.equal(spec.base, '#10b981');
+  assert.equal(spec.tile, '#10b981');
   assert.equal(spec.accessory, 'shield');
-  assert.equal(findClass(spec, 'avatar-torso').attrs.fill, '#10b981');
-  assert.ok(propShapes(spec).length > 0);
+  assert.ok(fillsOf(spec, 'bust').includes('#10b981'));
+  assert.ok(propSquares(spec) > 0);
+  assert.ok(fillsOf(spec, 'wear').includes(spec.accent), 'the shield is in the accent colour');
+  assert.match(spec.accent, HEX);
+  assert.notEqual(spec.accent, spec.base, 'which stands out from the clothes');
 
   const plain = avatarSpec({ seed: 'custom-expert-1', base: '#10b981', accessory: null });
   assert.equal(plain.accessory, null);
-  assert.equal(propShapes(plain).length, 0);
+  assert.equal(propSquares(plain), 0);
+  assert.equal(layerNamed(plain, 'wear'), undefined);
   assert.equal(plain.skin, spec.skin, 'seed, not accessory, picks the skin tone');
   assert.equal(plain.hairStyle, spec.hairStyle);
+  assert.notEqual(plain.key, spec.key);
 
   assert.equal(avatarSpec({ seed: 'a', base: '#ABC' }).base, '#aabbcc');
   assert.equal(avatarSpec({ seed: 'a', base: '#10B981cc' }).base, '#10b981');
@@ -123,8 +140,10 @@ test('different seeds vary skin tone and hair', () => {
   assert.ok(new Set(specs.map((spec) => spec.skin)).size >= 4, 'skin tones vary');
   assert.ok(new Set(specs.map((spec) => spec.hairStyle)).size >= 4, 'hair styles vary');
   assert.ok(new Set(specs.map((spec) => spec.hair)).size >= 4, 'hair colours vary');
+  assert.ok(new Set(specs.map((spec) => spec.torso)).size >= 3, 'clothes vary');
   assert.ok(new Set(specs.map((spec) => spec.base)).size >= 12, 'fallback colours vary');
   assert.equal(new Set(specs.map((spec) => spec.key)).size, 24, 'keys differ per seed');
+  assert.ok(new Set(specs.map((spec) => JSON.stringify(spec.layers))).size >= 16, 'so do the drawings');
 });
 
 test('bad input falls back to a valid character without throwing', () => {
@@ -132,7 +151,8 @@ test('bad input falls back to a valid character without throwing', () => {
     const spec = avatarSpec(input);
     assert.match(spec.base, HEX);
     assert.ok(spec.accessory === null || ACCESSORY_IDS.includes(spec.accessory));
-    assert.ok(findClass(spec, 'avatar-head'));
+    assert.ok(layerNamed(spec, 'bust'));
+    assert.ok(layerNamed(spec, 'face'));
   }
   assert.equal(avatarSpec({ seed: 'x', base: 'red' }).base, avatarSpec({ seed: 'x' }).base);
   assert.equal(avatarSpec({ seed: 'x', accessory: 'crown' }).accessory, null);
@@ -146,10 +166,13 @@ test('every accessory in AVATAR_STYLES draws its prop with every colour', () => 
       const spec = avatarSpec({ seed: `custom-${style.id}-${base}`, base, accessory: style.accessory });
       assert.equal(spec.accessory, style.accessory);
       assert.equal(spec.base, base);
-      if (style.accessory) assert.ok(propShapes(spec).length >= 2, `${style.id} prop`);
-      else assert.equal(propShapes(spec).length, 0);
+      if (style.accessory) assert.ok(propSquares(spec) >= 6, `${style.id} prop`);
+      else assert.equal(propSquares(spec), 0);
     }
   }
+  // Each accessory is its own drawing on the same person.
+  const worn = AVATAR_STYLES.map((style) => JSON.stringify(layerNamed(avatarSpec({ seed: 'same', base: '#3b82f6', accessory: style.accessory }), 'wear') || null));
+  assert.equal(new Set(worn).size, AVATAR_STYLES.length);
 });
 
 test('shapes are plain, safe SVG data', () => {
@@ -158,20 +181,22 @@ test('shapes are plain, safe SVG data', () => {
     ...AVATAR_STYLES.map((style) => ({ seed: `safe-${style.id}`, base: '#8b5cf6', accessory: style.accessory })),
     ...BAD_INPUTS,
   ];
-  const tags = new Set(['g', 'circle', 'ellipse', 'rect', 'path']);
   for (const input of inputs) {
-    for (const shape of flatten(avatarSpec(input).shapes)) {
-      assert.ok(tags.has(shape.tag), shape.tag);
-      assert.match(shape.className, /^[a-z -]*$/);
-      for (const [name, value] of Object.entries(shape.attrs)) {
-        assert.match(name, /^[a-z][a-zA-Z-]*$/);
-        assert.notEqual(name, 'id', 'no element ids');
-        assert.ok(!name.startsWith('on'), 'no event handlers');
-        assert.ok(['string', 'number'].includes(typeof value));
-        const text = String(value);
-        assert.ok(!text.includes('<') && !text.includes('>'), `${name}=${text}`);
-        assert.ok(!text.toLowerCase().includes('javascript:'), `${name}=${text}`);
-        assert.ok(!text.includes('url('), 'no references');
+    const spec = avatarSpec(input);
+    for (const layer of spec.layers) {
+      assert.ok(LAYERS.includes(layer.name), layer.name);
+      assert.equal(layer.className, `avatar-${layer.name}`);
+      assert.deepEqual(Object.keys(layer), ['name', 'className', 'paths'], 'no ids, no handlers, nothing else');
+      assert.ok(layer.paths.length > 0);
+      for (const path of layer.paths) {
+        assert.deepEqual(Object.keys(path), ['key', 'fill', 'd', 'squares']);
+        assert.match(path.key, /^[a-zA-Z]$/);
+        assert.match(path.fill, /^#[0-9a-f]{6}$/i, `fill ${path.fill}`);
+        assert.match(path.d, RUNS, `d ${path.d}`);
+        assert.ok(Number.isInteger(path.squares) && path.squares > 0);
+        for (const [, x, y, length] of path.d.matchAll(/M(\d+) (\d+)h(\d+)v1/g)) {
+          assert.ok(Number(x) + Number(length) <= spec.size && Number(y) < spec.size, 'stays on the 16x16 grid');
+        }
       }
     }
   }
@@ -179,10 +204,12 @@ test('shapes are plain, safe SVG data', () => {
 
 test('avatars.js builds nodes without markup strings', () => {
   const source = readFileSync(new URL('../src/avatars.js', import.meta.url), 'utf8');
-  for (const banned of ['inner' + 'HTML', 'outer' + 'HTML', 'insertAdjacent' + 'HTML', 'DOM' + 'Parser', 'createContextual' + 'Fragment', 'document.' + 'write']) {
+  for (const banned of ['inner' + 'HTML', 'outer' + 'HTML', 'insertAdjacent' + 'HTML', 'DOM' + 'Parser', 'createContextual' + 'Fragment', 'document.' + 'write', 'createElement(']) {
     assert.ok(!source.includes(banned), `avatars.js must not use ${banned}`);
   }
-  assert.match(source, /createElementNS\(/);
+  // The nodes come from pixel-characters.mjs (pixelSvg), which test/pixel-characters.test.mjs covers.
+  assert.match(source, /portraitLayers, pixelSvg,\n\} from '\.\/pixel-characters\.mjs';/);
+  assert.match(source, /const svg = pixelSvg\(\{/);
 });
 
 test('renderAvatar creates namespaced nodes with setAttribute only', () => {
@@ -226,39 +253,40 @@ test('renderAvatar creates namespaced nodes with setAttribute only', () => {
   const previous = globalThis.document;
   globalThis.document = fakeDocument;
   try {
-    const svg = renderAvatar({ seed: 'custom-expert-7', base: '#ec4899', accessory: 'clipboard' }, { size: 56 });
+    const config = { seed: 'custom-expert-7', base: '#ec4899', accessory: 'clipboard' };
+    const svg = renderAvatar(config, { size: 56 });
     assert.equal(svg.tag, 'svg');
-    assert.equal(svg.attributes.get('viewBox'), '0 0 64 64');
+    assert.equal(svg.attributes.get('viewBox'), '0 0 16 16');
     assert.equal(svg.attributes.get('width'), '56');
     assert.equal(svg.attributes.get('height'), '56');
     assert.equal(svg.attributes.get('aria-hidden'), 'true');
     assert.equal(svg.attributes.get('focusable'), 'false');
-    assert.match(svg.attributes.get('class'), /\bexpert-avatar-svg\b/);
+    assert.equal(svg.attributes.get('shape-rendering'), 'crispEdges');
+    assert.equal(svg.attributes.get('class'), 'pixel-art expert-avatar-svg');
     assert.match(svg.styles.get('--blink-delay'), /^-?\d+(\.\d+)?s$/);
     assert.ok(created.every((node) => node.namespace === SVG_NS));
-    assert.ok(created.every((node) => !node.attributes.has('id')));
+    assert.ok(created.every((node) => !node.attributes.has('id') && !node.attributes.has('style')));
 
-    const spec = avatarSpec({ seed: 'custom-expert-7', base: '#ec4899', accessory: 'clipboard' });
-    assert.equal(created.length, flatten(spec.shapes).length + 1, 'one node per shape');
-    const torso = created.find((node) => node.attributes.get('class') === 'avatar-torso');
-    assert.equal(torso.attributes.get('fill'), '#ec4899');
-    // The two-ink reprint rides along as CSS custom properties; the drawing keeps its colours.
-    assert.equal(torso.styles.get('--riso-fill'), risoDuotone('#ec4899'));
-    assert.equal(torso.styles.get('--riso-fill-dark'), risoDuotone('#ec4899', 'dark'));
-    for (const node of created) {
-      for (const [attr, prop] of [['fill', '--riso-fill'], ['stroke', '--riso-stroke']]) {
-        const value = node.attributes.get(attr);
-        if (typeof value === 'string' && value.startsWith('#')) {
-          assert.match(node.styles.get(prop), /^#[0-9a-f]{6}$/, `${attr} ${value} is reprinted`);
-          assert.match(node.styles.get(`${prop}-dark`), /^#[0-9a-f]{6}$/);
-        } else {
-          assert.equal(node.styles.has(prop), false, `${attr} ${value} is left alone`);
-        }
-      }
-    }
+    const spec = avatarSpec(config);
+    const paths = spec.layers.reduce((sum, layer) => sum + layer.paths.length, 0);
+    assert.equal(created.length, 2 + spec.layers.length + paths, 'the svg, its tile, a group per layer, a node per path');
+    // The soft tile in the expert's colour sits behind the character.
+    const [tile, ...groups] = svg.children;
+    assert.equal(tile.tag, 'rect');
+    assert.deepEqual(Object.fromEntries(tile.attributes), { class: 'avatar-tile', x: '0', y: '0', width: '16', height: '16', rx: '3', fill: '#ec4899' });
+    assert.deepEqual(groups.map((node) => [node.tag, node.attributes.get('class')]), spec.layers.map((layer) => ['g', layer.className]));
+    groups.forEach((node, index) => {
+      assert.deepEqual(node.children.map((child) => [child.tag, child.attributes.get('fill'), child.attributes.get('d')]),
+        spec.layers[index].paths.map((path) => ['path', path.fill, path.d]));
+    });
+    // Only the svg carries a style property (when its eyes blink); the drawing keeps its own colours.
+    assert.deepEqual(created.filter((node) => node.styles.size).map((node) => node.tag), ['svg']);
+    assert.deepEqual([...svg.styles.keys()], ['--blink-delay']);
 
     assert.equal(renderAvatar('data-analyst').attributes.get('width'), '32', 'default size');
     assert.equal(renderAvatar('data-analyst', { size: 42 }).attributes.get('width'), '42');
+    assert.equal(renderAvatar('data-analyst', { size: 2 }).attributes.get('width'), '8');
+    assert.equal(renderAvatar('data-analyst', { size: 9000 }).attributes.get('width'), '512');
     for (const input of BAD_INPUTS) assert.equal(renderAvatar(input).tag, 'svg');
     for (const options of [null, undefined, {}, { size: -4 }, { size: 'big' }, { size: Symbol('s') }, 7]) {
       assert.equal(renderAvatar('copywriter', options).attributes.get('width'), '32');
@@ -269,72 +297,28 @@ test('renderAvatar creates namespaced nodes with setAttribute only', () => {
   }
 });
 
-test('the two-ink duotone prints skin light pink, dark hair navy-purple and clothes blue or pink by hue', () => {
-  const rgb = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
-  const luma = (hex) => { const [r, g, b] = rgb(hex); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255; };
-  // White is unprinted paper on either press.
-  assert.deepEqual(risoPlates('#ffffff'), { blue: 0, pink: 0 });
-  assert.equal(risoDuotone('#fff'), '#f3f4f1');
-  assert.equal(risoDuotone('#ffffff', 'dark'), '#d4d6d0');
-  // Skin: mostly the pink plate, light.
-  for (const skin of ['#ffe3cc', '#f6cba4', '#e8b088', '#d09565']) {
-    const plates = risoPlates(skin);
-    assert.ok(plates.pink > plates.blue && plates.pink >= 0.15 && plates.pink <= 0.45, `${skin} ${JSON.stringify(plates)}`);
-    assert.ok(luma(risoDuotone(skin)) > 0.7, `${skin} stays light`);
-    const [r, , b] = rgb(risoDuotone(skin));
-    assert.ok(r > b, `${skin} reads pink`);
-  }
-  // Dark hair and outlines take both plates: a dark blue-purple, blue over red.
-  for (const dark of ['#2b2227', '#2a2530']) {
-    const plates = risoPlates(dark);
-    assert.ok(plates.blue > 0.9 && plates.pink > 0.6, `${dark} ${JSON.stringify(plates)}`);
-    const [r, , b] = rgb(risoDuotone(dark));
-    assert.ok(luma(risoDuotone(dark)) < 0.3 && b > r, `${dark} prints navy`);
-  }
-  // Clothes by hue: cool colours on the blue plate, warm ones on the pink plate.
-  for (const cool of ['#3b82f6', '#06b6d4', '#10b981']) {
-    const plates = risoPlates(cool);
-    assert.ok(plates.blue >= 0.7 && plates.pink === 0, `${cool} ${JSON.stringify(plates)}`);
-  }
-  for (const warm of ['#ec4899', '#ef4444', '#f59e0b']) {
-    const plates = risoPlates(warm);
-    assert.ok(plates.pink >= 0.6 && plates.pink > plates.blue * 3, `${warm} ${JSON.stringify(plates)}`);
-  }
-  // Violets overprint both.
-  const violet = risoPlates('#a855f7');
-  assert.ok(violet.blue > 0.3 && violet.pink > 0.3);
-  // Every reprint is a colour the press can make: never past the paper.
-  for (const color of [...AVATAR_COLORS, '#2a2530', '#ffe3cc', '#dcb462', '#8d929c']) {
-    for (const theme of ['light', 'dark']) {
-      const out = risoDuotone(color, theme);
-      assert.match(out, /^#[0-9a-f]{6}$/);
-      const paper = theme === 'dark' ? [212, 214, 208] : [243, 244, 241];
-      rgb(out).forEach((channel, i) => assert.ok(channel <= paper[i], `${color} ${theme}`));
-    }
-  }
-  // On deep stock dark parts print lighter, so they stay readable on the dark cards.
-  assert.ok(luma(risoDuotone('#2b2227', 'dark')) > luma(risoDuotone('#2b2227')) + 0.05);
-  // Not a hex colour: no plates, passed through.
-  for (const odd of ['none', 'currentColor', '', '#12', '#12345', 'red', null, undefined, 7]) {
-    assert.equal(risoPlates(odd), null);
-    assert.equal(risoDuotone(odd), odd);
-  }
-});
-
-test('experts.css animates only transform and opacity and honours reduced motion', () => {
+test('experts.css moves the portraits in whole steps and honours reduced motion', () => {
   const css = readFileSync(new URL('../src/experts.css', import.meta.url), 'utf8');
-  const keyframes = [...css.matchAll(/@keyframes\s+[\w-]+\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)];
-  assert.ok(keyframes.length >= 3);
-  for (const [, body] of keyframes) {
+  const keyframes = [...css.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)];
+  assert.deepEqual(keyframes.map(([, name]) => name).sort(), ['avatar-blink', 'avatar-hop', 'avatar-shake']);
+  for (const [, name, body] of keyframes) {
     for (const [, property] of body.matchAll(/([a-z-]+)\s*:/g)) {
-      assert.ok(['transform', 'opacity'].includes(property), `keyframes animate ${property}`);
+      assert.ok(['transform', 'opacity'].includes(property), `${name} animates ${property}`);
     }
+    // Pixel characters jump from frame to frame.
+    assert.match(css, new RegExp(`animation: ${name} [\\d.]+s steps\\(\\d, end\\)`), `${name} is used, in steps`);
   }
   const reducedAt = css.indexOf('@media (prefers-reduced-motion: reduce)');
   assert.ok(reducedAt >= 0, 'has a reduced-motion block');
   assert.match(css.slice(reducedAt), /\.expert-avatar-svg \*[^{]*\{\s*animation:\s*none !important;/);
   assert.match(css, /transform-box:\s*fill-box;\s*transform-origin:\s*center;/);
-  assert.match(css, /\.expert-card:hover \.avatar-prop/);
-  assert.match(css, /\.expert-card:focus-within \.avatar-prop/);
-  assert.match(css, /var\(--blink-delay/);
+  // The eyes blink out of step with the next card; on hover the character hops and its tool shakes.
+  assert.match(css, /\.avatar-eyes \{\s*animation: avatar-blink 5\.2s steps\(1, end\) infinite;\s*animation-delay: var\(--blink-delay, 0s\);/);
+  assert.match(css, /\.expert-card:hover \.expert-avatar-svg,\s*\.expert-card:focus-within \.expert-avatar-svg \{\s*animation: avatar-hop/);
+  assert.match(css, /\.expert-card:hover \.avatar-wear,\s*\.expert-card:focus-within \.avatar-wear \{\s*animation: avatar-shake/);
+  // The tile is a wash of the expert's colour, stronger on the dark cards.
+  assert.match(css, /\.avatar-tile \{\s*fill-opacity: 0\.2;/);
+  assert.match(css, /\[data-theme="dark"\] \.avatar-tile \{\s*fill-opacity: 0\.34;/);
+  // The old two-ink reprint is gone.
+  assert.doesNotMatch(css, /--riso-fill|avatar-prop|avatar-bob/);
 });

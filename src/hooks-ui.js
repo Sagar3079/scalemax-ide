@@ -107,7 +107,7 @@ export async function reviewProjectHooks(app, folder) {
       app.showToast?.(answer?.ok ? 'This project\'s hooks are allowed' : answer?.error?.message || 'The hooks were not allowed');
     } else {
       state.dismissed.set(folder, scope.hash);
-      app.showToast?.('This project\'s hooks will not run. You can allow them in Preferences > Hooks.');
+      app.showToast?.('This project\'s hooks will not run. You can allow them in Settings > Hooks.');
     }
   } finally {
     state.busy = false;

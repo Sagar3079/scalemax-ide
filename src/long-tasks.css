@@ -9,7 +9,7 @@
   margin-top: 4px;
   padding: 8px 12px;
   border: 1px solid var(--sm-app-border);
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background: var(--sm-app-muted);
   color: var(--sm-text-medium);
   font-size: 12px;

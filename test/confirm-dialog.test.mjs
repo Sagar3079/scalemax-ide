@@ -25,7 +25,7 @@ class FakeNode {
 }
 globalThis.HTMLElement ??= FakeNode;
 const doc = { activeElement: null };
-const parts = Object.fromEntries(['confirm-title', 'confirm-context', 'confirm-message', 'confirm-details', 'confirm-note', 'confirm-cancel', 'confirm-accept']
+const parts = Object.fromEntries(['confirm-title', 'confirm-context', 'confirm-message', 'confirm-details', 'confirm-note', 'confirm-cancel', 'confirm-other', 'confirm-accept']
   .map((id) => [id, new FakeNode(id, { doc })]));
 const dialog = new FakeNode('confirm-dialog', { doc });
 dialog.open = false;
@@ -37,12 +37,14 @@ dialog.close = () => {
   dialog.open = false;
   queueMicrotask(() => dialog.dispatch('close'));
 };
+// `sheet.missing`: a page without the sheet.
+const sheet = { missing: false };
 globalThis.document = {
-  getElementById: (id) => (id === 'confirm-dialog' ? dialog : null),
+  getElementById: (id) => (id === 'confirm-dialog' && !sheet.missing ? dialog : null),
   createElement: (tag) => new FakeNode('', { tag, doc }),
   get activeElement() { return doc.activeElement; },
 };
-const { askConfirm } = await import('../src/confirm-dialog.js');
+const { askConfirm, askChoice, dismissQuestion } = await import('../src/confirm-dialog.js');
 
 test('the confirmation names what it is about, focuses Cancel and answers true only for the action', async () => {
   const opener = new FakeNode('delete-task-btn', { doc });
@@ -86,4 +88,71 @@ test('Cancel, Escape (the dialog closing by itself) and a newer question all ans
   assert.equal(parts['confirm-title'].textContent, 'Second?');
   parts['confirm-accept'].dispatch('click');
   assert.equal(await second, true);
+});
+
+test('a question with two answers shows nothing extra: the second action stays hidden', async () => {
+  const asked = askConfirm({ title: 'Remove?', confirmLabel: 'Remove', otherLabel: 'Something else' });
+  assert.equal(parts['confirm-other'].hidden, true, 'askConfirm has two answers only');
+  assert.equal(parts['confirm-other'].textContent, '');
+  parts['confirm-accept'].dispatch('click');
+  assert.equal(await asked, true);
+});
+
+test('askChoice has a second action between Cancel and the main one, and says which was chosen', async () => {
+  const question = {
+    title: 'Keep working in the background?', message: 'A reply is still running.',
+    confirmLabel: 'Keep working', otherLabel: 'Stop and close', cancelLabel: 'Cancel',
+  };
+  const other = askChoice(question);
+  assert.equal(dialog.open, true);
+  assert.equal(parts['confirm-other'].hidden, false);
+  assert.equal(parts['confirm-other'].textContent, 'Stop and close');
+  assert.equal(parts['confirm-accept'].textContent, 'Keep working');
+  assert.equal(parts['confirm-accept'].classList.contains('primary'), true);
+  assert.equal(doc.activeElement, parts['confirm-cancel'], 'Cancel has the focus here too');
+  parts['confirm-other'].dispatch('click');
+  assert.equal(await other, 'other');
+  assert.equal(dialog.open, false);
+
+  const kept = askChoice(question);
+  parts['confirm-accept'].dispatch('click');
+  assert.equal(await kept, 'confirm');
+
+  const cancelled = askChoice(question);
+  parts['confirm-cancel'].dispatch('click');
+  assert.equal(await cancelled, 'cancel');
+
+  const escaped = askChoice(question);
+  dialog.close();
+  assert.equal(await escaped, 'cancel');
+
+  // The next question without a second action does not inherit it.
+  const plain = askChoice({ title: 'Quit ScaleMax?', confirmLabel: 'Quit', danger: true });
+  assert.equal(parts['confirm-other'].hidden, true);
+  assert.equal(parts['confirm-other'].textContent, '');
+  assert.equal(parts['confirm-accept'].classList.contains('danger'), true);
+  parts['confirm-accept'].dispatch('click');
+  assert.equal(await plain, 'confirm');
+});
+
+test('a question taken back closes the sheet and is answered "cancel"; with none open nothing happens', async () => {
+  const asked = askChoice({ title: 'Save report.pdf?', confirmLabel: 'Save' });
+  assert.equal(dialog.open, true);
+  dismissQuestion();
+  assert.equal(await asked, 'cancel');
+  assert.equal(dialog.open, false);
+  dismissQuestion();
+  assert.equal(dialog.open, false);
+});
+
+test('a page with no sheet: askChoice answers null so the caller asks another way', async () => {
+  sheet.missing = true;
+  try {
+    assert.equal(await askChoice({ title: 'Quit ScaleMax?' }), null);
+    dismissQuestion();
+    // askConfirm falls back to the page's own question; with none either, nothing is confirmed.
+    assert.equal(await askConfirm({ title: 'Delete?' }), false);
+  } finally {
+    sheet.missing = false;
+  }
 });

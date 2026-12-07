@@ -8,7 +8,6 @@ import { deleteTaskQuestion } from './sessions.mjs';
 const CATALOGS = [
   { selector: '#experts-grid', trigger: '.expert-use', idKey: 'expertId', entries: (app) => app.allExperts() },
   { selector: '#skills-list', trigger: '.skill-toggle', idKey: 'id', entries: (app) => app.allSkills() },
-  { selector: '#connectors-list', trigger: '[data-connector-action]', idKey: 'connectorAction', entries: () => CONNECTORS },
   { selector: '#community-list', trigger: '[data-detail-id]', idKey: 'detailId', entries: () => COMMUNITY_SKILLS },
 ];
 const THEMES = ['light', 'dark', 'system'];
@@ -57,7 +56,7 @@ function populateCategories(app) {
   if (!select) return;
   const previous = select.value;
   const categories = [...new Set(
-    [...app.allExperts(), ...app.allSkills(), ...CONNECTORS].map((entry) => entry.category).filter(Boolean),
+    [...app.allExperts(), ...app.allSkills()].map((entry) => entry.category).filter(Boolean),
   )].sort((a, b) => a.localeCompare(b));
   const current = [...select.options].map((node) => node.value).join('\n');
   // Rebuilding the options on every catalog render would reset keyboard focus; only rebuild on change.
@@ -450,6 +449,11 @@ function decorateConnectors(app) {
     if (!entry) continue;
     const record = connectorCredentials[entry.id];
     const server = mcpServerFor(entry.id);
+    // The Connectors page (hub-ui.js) leaves out a card that repeats an app of the ScaleMax list,
+    // unless it is signed in here.
+    const card = slot.closest('.connector-card');
+    const signedIn = String(Boolean(server || record?.connected));
+    if (card && card.dataset.localConnected !== signedIn) card.dataset.localConnected = signedIn;
     slot.replaceChildren();
     if (server) {
       const chip = element('span', 'connector-chip');
@@ -535,7 +539,7 @@ function decorateConnectors(app) {
     if (!record?.connected) {
       // Says what happens: one-click connectors go straight to the provider's consent page in the
       // browser; the others open the dialog (own OAuth app or an access token).
-      const connect = element('button', 'button secondary', oneClick ? 'Connect in browser' : 'Connect…');
+      const connect = element('button', 'button secondary', oneClick ? 'Connect in browser' : 'Connect');
       connect.title = oneClick ? `Opens ${entry.name} in your browser to sign in` : 'Choose how to sign in: your own OAuth app or an access token';
       connect.setAttribute('aria-label', oneClick ? `Connect ${entry.name}: opens ${entry.name} in your browser to sign in`
         : `Connect ${entry.name}: choose how to sign in`);
@@ -969,7 +973,13 @@ async function forgetConnectorOAuth(app) {
   const bridge = connectorBridge();
   const entry = activeConnector;
   if (!bridge?.disconnectOAuth || !entry) return;
-  if (!window.confirm(`Remove the saved OAuth app settings for ${entry.name} and disconnect it?`)) return;
+  const sure = await askConfirm({
+    title: `Remove the app settings for ${entry.name}?`,
+    message: `The saved OAuth app settings are removed and ${entry.name} is disconnected.`,
+    confirmLabel: 'Remove and disconnect',
+    danger: true,
+  });
+  if (!sure) return;
   const result = await bridge.disconnectOAuth({ id: entry.id, forgetClient: true });
   if (!result?.ok) { setOAuthStatus(result?.error?.message || 'Could not remove the app settings.'); return; }
   setOAuthStatus('App settings removed.');

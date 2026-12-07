@@ -28,6 +28,8 @@ const { createWorkspaceTools, combineToolSources } = require('./lib/workspace-to
 const { createWebTools } = require('./lib/web-tools.cjs');
 const { createComputerTools } = require('./lib/computer-tools.cjs');
 const { createGoogleTools, toolCounts: googleToolCounts } = require('./lib/google-tools.cjs');
+const { createHubConnectors } = require('./lib/hub-connectors.cjs');
+const { createTopupLink } = require('./lib/topup-link.cjs');
 const { hostedClients } = require('./lib/hosted-oauth.cjs');
 const { normalizeMode, modeFamilies, modeInstructions, modeMaxRounds, planInstructions } = require('./lib/modes.cjs');
 const { createSpecStore, createSpecTools, DOCS: SPEC_DOCS } = require('./lib/specs.cjs');
@@ -178,8 +180,12 @@ function createWindow() {
     // macOS draws its traffic lights over the page's title bar. Elsewhere a hidden title bar would
     // take the minimize, maximize and close buttons with it, so the window keeps the system's own
     // frame, and its menu bar shows when Alt is pressed.
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' } : { autoHideMenuBar: true }),
-    backgroundColor: '#fafafa',
+    // The lights sit in the middle of the rail's 48px top (src/theme.css #titlebar).
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 17 } }
+      : { autoHideMenuBar: true }),
+    // The rail colour of the light theme (src/theme.css --riso-rail): what shows before the page paints.
+    backgroundColor: '#F6F6F8',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -195,25 +201,21 @@ function createWindow() {
   const win = mainWindow;
   const contentsId = win.webContents.id;
 
-  // Leaving with unsaved editor tabs or a reply still running asks first (the page cancels its
-  // unload in either case; Electron then asks here instead of silently refusing to close).
+  // Leaving with unsaved editor tabs or a reply still running asks first. The page cancels its
+  // unload in either case, and it stays: the question is asked in the page's own sheet
+  // (askToLeave), not in a system box. "Leave anyway" asks for the close, quit or reload again,
+  // and that one is let through here.
   mainWindow.webContents.on('will-prevent-unload', (event) => {
-    if (process.env.SCALEMAX_SMOKE === '1') {
+    const confirmed = Number(win.scalemaxLeaveConfirmedUntil) > Date.now();
+    win.scalemaxLeaveConfirmedUntil = 0;
+    if (process.env.SCALEMAX_SMOKE === '1' || confirmed) {
+      // preventDefault here lets the unload go ahead.
       event.preventDefault();
       return;
     }
-    const choice = dialog.showMessageBoxSync(mainWindow, {
-      type: 'warning',
-      buttons: ['Leave anyway', 'Cancel'],
-      defaultId: 1,
-      cancelId: 1,
-      message: 'Unsaved changes or a reply is still running.',
-      detail: 'Leaving discards unsaved editor changes. Replies that keep working in the background (Preferences > Long tasks) go on and are saved in their tasks; any other running reply stops, and what it wrote so far is kept. Cancel to go back.',
-    });
-    // preventDefault here lets the unload go ahead.
-    if (choice === 0) event.preventDefault();
-    // Cancelled: a close that was to leave replies working in the background keeps them here.
-    else keepWindowReplies(win);
+    const intent = leaveIntent({ quitting: quitGate.active(), closing: win.scalemaxCloseAsked === true });
+    win.scalemaxCloseAsked = false;
+    askToLeave(win, intent);
   });
 
   // Links in replies open in the browser (web and mail links only); the app window itself never
@@ -228,17 +230,26 @@ function createWindow() {
     if (webLink(url)) void shell.openExternal(url);
   });
 
+  // Back from the browser: an app connected on the website meanwhile is picked up before the next message.
+  mainWindow.on('focus', () => hubConnectors.revalidate());
+
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
+    // The tools of the connected apps are loaded now, so the first message already has them.
+    // Without a ScaleMax key nothing is asked.
+    hubConnectors.revalidate();
   });
 
-  // A reload or a crashed renderer can never answer a pending approval, nor show, stop or review
-  // the replies it started: they stop too (stopWindowWork).
-  mainWindow.webContents.on('did-start-loading', () => stopWindowWork({ contentsId }));
+  // A page that was reloaded or whose renderer crashed can never answer a pending approval, nor
+  // show, stop or review the replies it started: they stop too (stopWindowWork). Only once the
+  // page is really replaced: a reload the page holds back (unsaved files, a running reply) starts
+  // loading too, and Cancel must leave that page's replies running (watchPageReplaced).
+  watchPageReplaced(mainWindow.webContents, () => stopWindowWork({ contentsId }));
   mainWindow.webContents.on('render-process-gone', () => stopWindowWork({ contentsId }));
 
   // Closing it while replies run can leave them working in the background (lib/background.cjs).
-  mainWindow.on('close', (event) => closeWithReplies(event, win));
+  // (What the page's held unload is then asked about is a close: see will-prevent-unload above.)
+  mainWindow.on('close', (event) => { win.scalemaxCloseAsked = !closeWithReplies(event, win); });
   mainWindow.on('closed', () => {
     stopWindowWork({ contentsId, closed: true });
     if (mainWindow === win) mainWindow = null;
@@ -304,6 +315,7 @@ function mcpServerName(serverId) {
   if (serverId === webTools.SERVER_ID) return 'Web';
   if (serverId === computerTools.SERVER_ID) return 'Computer';
   if (serverId === googleTools.SERVER_ID) return 'Google';
+  if (serverId === hubConnectors.SERVER_ID) return 'ScaleMax Connectors';
   if (serverId === BROWSER_SERVER_ID) return 'ScaleMax Browser';
   if (serverId === documentTools.SERVER_ID) return 'Documents';
   try {
@@ -482,6 +494,19 @@ const computerTools = createComputerTools({ getWorkspace: () => modelWorkspace()
 const skillsLib = require('./lib/skills.cjs');
 // Gmail, Drive and Calendar (Working mode): tokens stay in the connector store (lib/google-tools.cjs).
 const googleTools = createGoogleTools({ connectors, getWorkspace: () => modelWorkspace() });
+// ScaleMax Connectors (lib/hub-connectors.cjs): the apps connected to the ScaleMax key, the same
+// ones as on dashboard.scalemax.pro/connectors, in both products. The connections live on
+// ScaleMax's servers; this computer stores nothing about them and the key stays in lib/provider.cjs.
+const hubConnectors = createHubConnectors({
+  provider,
+  openExternal: (url) => shell.openExternal(url),
+  onChange: () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('hub:changed');
+  },
+});
+// The rail's Top up (lib/topup-link.cjs): the ScaleMax top-up page in the user's browser, signed
+// in through a one-time link. The key stays in lib/provider.cjs and the link never reaches the window.
+const topupLink = createTopupLink({ provider, openExternal: (url) => shell.openExternal(url) });
 // The ScaleMax Browser (lib/browser.cjs, lib/browser-tools.cjs): a window of its own that the
 // assistant drives in both modes and the user can watch and use. Each reply works on its own task's
 // tabs (openChatSession). Preferences > "Let the assistant use the browser" is the main-only state
@@ -504,17 +529,17 @@ function browserEnabled() {
  */
 async function confirmBrowserDownload({ fileName, size, host }, parent) {
   if (process.env.SCALEMAX_SMOKE === '1') return false;
-  const megabytes = size > 0 ? ` (${size >= 1024 * 1024 ? `${(size / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(size / 1024))} KB`})` : '';
-  const options = {
-    type: 'question',
-    buttons: ['Save', 'Cancel'],
-    defaultId: 1,
-    cancelId: 1,
-    message: `Save ${fileName}${megabytes}${host ? ` from ${host}` : ''}?`,
-    detail: 'It goes into your Downloads folder. Open a downloaded file only if you trust the site it came from.',
-  };
-  const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
-  return answer?.response === 0;
+  const question = downloadQuestion({ fileName, size, host });
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  // The browser's own window shows web pages only, so the question is asked in the app window's
+  // sheet (it comes to the front). With no app window: a system box on the browser's window.
+  if (!win) return (await askNatively(parent, question)) === 'confirm';
+  const choice = await askInWindow(win, question, { nativeParent: parent || win });
+  // Back to the browser window the download came from.
+  try {
+    if (parent && !parent.isDestroyed?.()) parent.focus?.();
+  } catch { /* it closed meanwhile */ }
+  return choice === 'confirm';
 }
 let browserNotifyTimer = null;
 function notifyBrowser() {
@@ -563,7 +588,7 @@ const runParse = createUtilityRunner({
 const documentTools = createDocumentTools({ getWorkspace: () => modelWorkspace(), renderPdf, runParse });
 const BUILTIN_TOOLS = {
   workspace: workspaceTools, web: webTools, computer: computerTools,
-  skills: skillsLib.createSkillTools(), google: googleTools,
+  skills: skillsLib.createSkillTools(), google: googleTools, connectors: hubConnectors,
   browser: createBrowserTools({ browser: agentBrowser, owner: 'window', enabled: browserEnabled }),
   documents: documentTools,
 };
@@ -660,6 +685,8 @@ const chatRequests = new Map();
  * video generation, whose result the new page could not show.
  */
 function stopWindowWork({ contentsId = null, closed = false } = {}) {
+  // A question main asked in this page's sheet went with the page: it is answered "cancel".
+  if (contentsId !== null) windowQuestions.gone(contentsId);
   // Closed (not reloaded, not crashed): the replies it agreed to let go of keep working, and main
   // saves them (lib/background.cjs). Replies main already owned keep working too, unless this
   // window was showing them: a reload or crash stops those as before, and main saves them.
@@ -873,6 +900,8 @@ async function openChatSession(input) {
     computer: createComputerTools({ getWorkspace: getSession, clipboard, shell }),
     // Uploads come from this reply's task folder.
     google: createGoogleTools({ connectors, getWorkspace: getSession }),
+    // The connected apps are the account's, the same for every reply.
+    connectors: hubConnectors,
     // The task's own browser tabs (each subagent has its own); a download a page starts is held
     // until browser_download saves it through this reply's session, recorded with its changes.
     browser: createBrowserTools({
@@ -1509,7 +1538,7 @@ const providerChannels = {
   // An app-owned no-tools call for exact `/compact`: text is validated, bounded and separated
   // from normal chat/tool context before the provider sees it.
   'provider:compact': async (_event, input) => {
-    if (!provider.get().configured) throw bridgeError('PROVIDER_NOT_CONFIGURED', 'Configure a provider before compacting a conversation.');
+    if (!provider.get().configured) throw bridgeError('PROVIDER_NOT_CONFIGURED', 'Connect a model in Assistant before compacting a conversation.');
     const { requestId, messages } = compactInput(input);
     await shellPathReady;
     // PreCompact hooks (lib/hooks.cjs) of the task's folder: told before the summary is made.
@@ -1548,12 +1577,93 @@ const providerChannels = {
 const { Notification, powerSaveBlocker } = require('electron');
 const {
   createBackgroundReplies, shouldNotify, createSleepGuard, noticeText, createWindowGate, createQuitGate, keepsRepliesOnClose,
-  createReplyRunner, shouldConfirmQuit,
+  createReplyRunner, shouldConfirmQuit, watchPageReplaced,
 } = require('./lib/background.cjs');
 // The window that may be asked for approvals (only once its page called background:attach), and
 // a quit that may still be cancelled.
 const windowGate = createWindowGate();
 const quitGate = createQuitGate();
+
+// Questions asked in the app window's own sheet instead of a system message box: leaving with
+// unsaved work, quitting while replies work, keep working in the background, saving a download
+// (lib/window-questions.cjs). A page that cannot show the sheet is not waited for: the system
+// box asks then, as it always did.
+const {
+  createWindowQuestions, nativeBox, leaveQuestion, quitQuestion, keepWorkingQuestion, downloadQuestion, leaveIntent, LEAVE_CONFIRMED_MS,
+} = require('./lib/window-questions.cjs');
+const windowQuestions = createWindowQuestions({ randomId: randomUUID });
+
+/** The question in a system message box: 'confirm', 'other' or 'cancel'. */
+async function askNatively(parent, question) {
+  const { options, choices } = nativeBox(question);
+  const usable = parent && !parent.isDestroyed?.() ? parent : null;
+  const answer = await dialog.showMessageBox(...(usable ? [usable, options] : [options]));
+  return choices[answer?.response] || 'cancel';
+}
+
+/**
+ * Asks in the app window's own sheet: 'confirm', 'other' or 'cancel'. The window comes to the
+ * front first (a question in a minimised or hidden window would never be seen). `nativeParent`
+ * is the window the system box goes on when the sheet cannot be shown.
+ */
+async function askInWindow(win, question, { nativeParent = win } = {}) {
+  // A window that went away while the question waited has answered "cancel".
+  const fallback = () => (win && win.isDestroyed() ? 'cancel' : askNatively(nativeParent, question));
+  if (!win || win.isDestroyed()) return askNatively(nativeParent, question);
+  try {
+    // A window made a moment ago (no page yet) shows itself when it is ready (ready-to-show).
+    if (win.webContents.getURL()) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+  } catch { /* asked all the same */ }
+  return windowQuestions.ask(win.webContents, question, { fallback });
+}
+
+// One "leave?" question per window: another close or quit while it shows asks nothing new.
+const leaveAsks = new Map(); // window → what is being left ('close', 'quit' or 'reload')
+function askToLeave(win, intent) {
+  if (leaveAsks.has(win)) {
+    // A quit asked for while "close?" is showing: the answer stands for the quit.
+    if (intent === 'quit') leaveAsks.set(win, 'quit');
+    return;
+  }
+  leaveAsks.set(win, intent);
+  void askInWindow(win, leaveQuestion(intent)).then((choice) => {
+    const wanted = leaveAsks.get(win) || intent;
+    leaveAsks.delete(win);
+    if (win.isDestroyed()) return;
+    if (choice !== 'confirm') {
+      // Cancelled: a close that was to leave replies working in the background keeps them here.
+      keepWindowReplies(win);
+      return;
+    }
+    // Asked for again, and let through this time (will-prevent-unload).
+    win.scalemaxLeaveConfirmedUntil = Date.now() + LEAVE_CONFIRMED_MS;
+    if (wanted === 'quit' || quitGate.active()) app.quit();
+    else if (wanted === 'reload') win.webContents.reload();
+    else win.close();
+  }, () => {
+    leaveAsks.delete(win);
+    if (!win.isDestroyed()) keepWindowReplies(win);
+  });
+}
+
+/**
+ * "N replies are still working. Quit anyway?", which is asked with no window open: the window is
+ * opened to ask in its own sheet. Resolves true to quit.
+ */
+async function askToQuit(working) {
+  const question = quitQuestion(working);
+  showWindow();
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  if (!win) return (await askNatively(null, question)) === 'confirm';
+  if ((await askInWindow(win, question)) !== 'confirm') return false;
+  // The window that was opened to ask is not asked again as it closes.
+  if (!win.isDestroyed()) win.scalemaxLeaveConfirmedUntil = Date.now() + LEAVE_CONFIRMED_MS;
+  return true;
+}
 const backgroundReplies = createBackgroundReplies({
   windowContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),
 });
@@ -1638,21 +1748,17 @@ function closeWithReplies(event, win) {
   if (!keepsRepliesOnClose({
     quitting: quitting || quitGate.active(), closing: win.scalemaxClosing === true,
     enabled: longTaskSetting('repliesInBackground'), running: ids.length,
-  })) return;
+  })) return false;
   event.preventDefault();
+  // Already held (the question is showing, or the replies are being let go of): nothing new.
+  if (win.scalemaxHoldingClose === true) return true;
+  win.scalemaxHoldingClose = true;
   void (async () => {
     if (process.platform !== 'darwin') {
-      const count = ids.length === 1 ? 'A reply is' : `${ids.length} replies are`;
-      const { response } = await dialog.showMessageBox(win, {
-        type: 'question',
-        buttons: ['Keep working', 'Stop and close', 'Cancel'],
-        defaultId: 0,
-        cancelId: 2,
-        message: 'Keep working in the background?',
-        detail: `${count} still running. ScaleMax can keep working without a window and save the results in their tasks; open ScaleMax again to see them.`,
-      });
-      if (win.isDestroyed() || response === 2) return;
-      if (response === 1) {
+      // Asked in the window's own sheet (askInWindow).
+      const choice = await askInWindow(win, keepWorkingQuestion(ids.length));
+      if (win.isDestroyed() || choice === 'cancel') return;
+      if (choice === 'other') {
         win.scalemaxClosing = true;
         win.close();
         return;
@@ -1664,7 +1770,8 @@ function closeWithReplies(event, win) {
     if (win.isDestroyed()) return;
     win.scalemaxClosing = true;
     win.close();
-  })();
+  })().finally(() => { win.scalemaxHoldingClose = false; });
+  return true;
 }
 // The window stops showing the replies as its own (it would save them as cut off when it goes);
 // it answers through background:detached. Without an answer nothing is detached.
@@ -1826,12 +1933,27 @@ for (const [channel, run] of Object.entries(backgroundChannels)) {
   ipcMain.handle(channel, wrap(run, { code: 'BACKGROUND_ERROR', message: 'Background replies are not available.' }));
 }
 
+// The window's answers to the questions main asked in its sheet (askInWindow).
+const questionChannels = {
+  'app:question-shown': (event, input) => ({
+    accepted: windowQuestions.shown(typeof input?.token === 'string' ? input.token : '', event.sender.id),
+  }),
+  'app:question-answer': (event, input) => ({
+    accepted: windowQuestions.answer(typeof input?.token === 'string' ? input.token : '', event.sender.id, input?.choice),
+  }),
+};
+for (const [channel, run] of Object.entries(questionChannels)) {
+  ipcMain.handle(channel, wrap(run, { code: 'QUESTION_ERROR', message: 'The answer could not be taken.' }));
+}
+
 // Quitting stops replies in the background too; what they wrote is saved as cut off.
 // Quitting with no window while replies work in the background asks first: on the first quit
 // attempt only, and never once teardown began (shouldConfirmQuit).
 let quitAsked = false;
+let quitAttempts = 0;
 app.on('before-quit', (event) => {
   quitGate.begin();
+  quitAttempts += 1;
   const working = backgroundReplies.releasedCount();
   const ask = shouldConfirmQuit({
     quitting, asked: quitAsked, windows: mainWindow && !mainWindow.isDestroyed() ? 1 : 0, released: working,
@@ -1839,16 +1961,17 @@ app.on('before-quit', (event) => {
   quitAsked = true;
   if (!ask) return;
   event.preventDefault();
-  void dialog.showMessageBox({
-    type: 'question',
-    buttons: ['Quit', 'Cancel'],
-    defaultId: 1,
-    cancelId: 1,
-    message: `${working === 1 ? '1 reply is' : `${working} replies are`} still working. Quit anyway?`,
-    detail: 'Quitting stops them; what they wrote so far is kept in their tasks.',
-  }).then(({ response }) => {
-    if (response === 0) app.quit();
-    else cancelQuit();
+  const attempt = quitAttempts;
+  void askToQuit(working).then((quit) => {
+    if (quit) {
+      app.quit();
+      return;
+    }
+    // Not "Quit". Unless a second quit was asked for meanwhile (that one goes ahead, and the
+    // question went with its window), this quit is over.
+    if (!quitting && quitAttempts === attempt) cancelQuit();
+  }, () => {
+    if (!quitting && quitAttempts === attempt) cancelQuit();
   });
 });
 app.on('will-quit', () => {
@@ -1923,6 +2046,31 @@ ipcMain.handle('google:status', wrap(() => {
   const hosted = connectors.getOAuthConfig({ id: 'gmail' }).hosted === true;
   return { hosted, toolCounts: googleToolCounts() };
 }, CONNECTOR_FALLBACK));
+
+// ScaleMax Connectors: the catalog, this key's connections and sign-ins in progress. Sign-in pages
+// open in the user's browser; a pasted token goes to ScaleMax and is never read back. The key and
+// the apps' own sign-ins never cross the bridge.
+const HUB_FALLBACK = { code: 'HUB_ERROR', message: 'The request to your connected apps failed.' };
+
+const hubChannels = {
+  'hub:status': () => hubConnectors.status(),
+  'hub:list': (_event, input) => hubConnectors.list(input),
+  'hub:connect': (_event, input) => hubConnectors.connect(input),
+  'hub:cancel': (_event, input) => hubConnectors.cancel(input),
+  'hub:token': (_event, input) => hubConnectors.saveToken(input),
+  'hub:enable': (_event, input) => hubConnectors.setEnabled(input),
+  'hub:disconnect': (_event, input) => hubConnectors.disconnect(input),
+  'hub:custom-add': (_event, input) => hubConnectors.addCustom(input),
+  'hub:custom-remove': (_event, input) => hubConnectors.removeCustom(input)
+};
+
+for (const [channel, run] of Object.entries(hubChannels)) {
+  ipcMain.handle(channel, wrap(run, HUB_FALLBACK));
+}
+
+// Top up: opens the browser on the ScaleMax top-up page. The window learns only what happened
+// (signed in or not, and one sentence to show); never the link.
+ipcMain.handle('account:topup', wrap(() => topupLink.open(), { code: 'TOPUP_ERROR', message: 'Top up could not open your browser.' }));
 
 // OAuth channels. The client secret is written here and never read back: the
 // renderer only ever sees whether one is stored. Access and refresh tokens never

@@ -1,5 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Questions from main (the `questions` part of the bridge): the page's handler, and the ones
+// that came before the page had one.
+let questionHandler = null;
+const waitingQuestions = [];
+
 /**
  * Secure bridge exposed to the renderer.
  *
@@ -506,6 +511,50 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     }
   },
 
+  /**
+   * The ScaleMax account behind the saved key (lib/topup-link.cjs). topUp opens the top-up page in
+   * the browser, signed in through a one-time link; neither the key nor the link crosses here.
+   */
+  account: {
+    /** @returns {Promise<{ok: boolean, data?: {signedIn: boolean, outcome: string, message: string}, error?: object}>} */
+    topUp: () => ipcRenderer.invoke('account:topup')
+  },
+
+  /**
+   * ScaleMax Connectors (lib/hub-connectors.cjs): the apps connected to the ScaleMax key, shared
+   * with dashboard.scalemax.pro/connectors. Connect opens the app's sign-in page in the browser;
+   * a pasted token is sent to ScaleMax and never read back. The ScaleMax key never crosses here.
+   */
+  hub: {
+    /** @returns {Promise<{ok: boolean, data?: {available: boolean, reason: string, pending: string[], connected: number|null}}>} */
+    status: () => ipcRenderer.invoke('hub:status'),
+    /**
+     * @param {{refresh?: boolean}} [input]
+     * @returns {Promise<{ok: boolean, data?: {available: boolean, reason: string, connectors: object[], pending: string[], toolCounts: object, toolsError: string}, error?: object}>}
+     */
+    list: (input) => ipcRenderer.invoke('hub:list', input),
+    /** @param {{id: string}} input @returns {Promise<{ok: boolean, data?: {connected?: boolean, pending?: boolean}, error?: object}>} */
+    connect: (input) => ipcRenderer.invoke('hub:connect', input),
+    /** @param {{id: string}} input  stops waiting for a sign-in */
+    cancel: (input) => ipcRenderer.invoke('hub:cancel', input),
+    /** @param {{id: string, token: string}} input */
+    saveToken: (input) => ipcRenderer.invoke('hub:token', input),
+    /** @param {{id: string, enabled: boolean}} input */
+    setEnabled: (input) => ipcRenderer.invoke('hub:enable', input),
+    /** @param {{id: string}} input */
+    disconnect: (input) => ipcRenderer.invoke('hub:disconnect', input),
+    /** @param {{name: string, url: string, token?: string}} input */
+    addCustom: (input) => ipcRenderer.invoke('hub:custom-add', input),
+    /** @param {{id: string}} input */
+    removeCustom: (input) => ipcRenderer.invoke('hub:custom-remove', input),
+    onChanged: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = () => callback();
+      ipcRenderer.on('hub:changed', listener);
+      return () => ipcRenderer.removeListener('hub:changed', listener);
+    }
+  },
+
   jobs: {
     /** @returns {Promise<{ok: boolean, data?: {sandboxAvailable: boolean, policy: object}}>} */
     info: () => ipcRenderer.invoke('jobs:info'),
@@ -769,8 +818,41 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     onFocus: (callback) => listen('background:focus', callback)
   },
 
+  /**
+   * Questions main asks in the window's own sheet instead of a system message box
+   * (lib/window-questions.cjs): leaving with unsaved work, quitting while replies work, keeping
+   * replies working after the window closes, saving a download of the ScaleMax Browser. The page
+   * shows the question (onQuestion), says so (shown) and sends the choice (answer); main may take
+   * a question back (onCancel).
+   */
+  questions: {
+    /** A question that came before the page subscribed is handed over now. @param {(ask: {token: string, question: object}) => void} callback */
+    onQuestion: (callback) => {
+      if (typeof callback !== 'function') return;
+      questionHandler = callback;
+      for (const ask of waitingQuestions.splice(0)) callback(ask);
+    },
+    /** @param {(event: {token: string}) => void} callback @returns {() => void} */
+    onCancel: (callback) => listen('app:question-cancel', callback),
+    /** @param {string} token */
+    shown: (token) => ipcRenderer.invoke('app:question-shown', { token }),
+    /** @param {string} token @param {'confirm' | 'other' | 'cancel'} choice */
+    answer: (token, choice) => ipcRenderer.invoke('app:question-answer', { token, choice })
+  },
+
   /** @returns {string} e.g. 'darwin' | 'win32' | 'linux' */
   getPlatform: () => process.platform
+});
+
+// Main's questions are kept until the page asks for them: one sent while the page was still
+// starting is not lost (a new window opened only to ask "Quit?").
+ipcRenderer.on('app:question', (_event, ask) => {
+  if (questionHandler) questionHandler(ask);
+  else if (waitingQuestions.length < 8) waitingQuestions.push(ask);
+});
+ipcRenderer.on('app:question-cancel', (_event, event) => {
+  const index = waitingQuestions.findIndex((ask) => ask?.token === event?.token);
+  if (index !== -1) waitingQuestions.splice(index, 1);
 });
 
 // One main-process message, for a callback; returns the unsubscribe.

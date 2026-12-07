@@ -1,0 +1,2275 @@
+/* ScaleMax IDE: the theme (2026-12).
+   Linked LAST in index.html. It does two things:
+
+   1. Re-points the palette. styles.css still declares an older palette under the names --riso-*;
+      every rule in the app reads colour through those names (and the --sm-* names mapped onto
+      them), so giving them new values here recolours every view and dialog, in both themes. The
+      names stay because 5,000 lines use them; read --riso-blue as "brand", --riso-pink as
+      "working" and --riso-yellow as "waiting for you".
+   2. Shapes the surfaces: the rail, the sheet beside it, the new-task page, the conversation, the
+      form pages, menus and dialogs. Dense tool panels (editor, diff, terminal) keep their sizes.
+
+   The rules of the look, so the next change stays inside it:
+     - Neutral ground. The rail is a light grey; the page is one white sheet set into it. Colour is
+       for meaning: violet on Send, the main button of a page and links; the four state colours on
+       state; the product marks and the companion in their own pixel colours. Nothing else.
+     - Quiet rail. Every row is text with an icon, 32px, grey when selected. No filled slabs.
+     - One thing per page. A new task is a greeting and one large message box.
+     - Lists are hairline rows inside one bordered group, with the control at the right.
+     - Sizes: 13px for controls and rows, 15px for reading, 22px for a page's name. Weights 400,
+       500 and 600. Corners: 8px controls, 12px groups and menus, 16px the message box.
+     - Shadow only on what floats: the message box, menus, dialogs. Hover 120ms, open 160ms. */
+
+:root {
+  --riso-paper: #FFFFFF;
+  --riso-paper-raised: #FFFFFF;
+  --riso-rail: #F6F6F8;
+  --riso-ink: #18181B;
+  --riso-ink-2: #3F3F47;
+  --riso-ink-3: #62626D;
+  --riso-rule: #E8E8EC;
+  --riso-rule-strong: #D6D6DD;
+  --riso-blue: #6D28D9;
+  --riso-blue-text: #5B21B6;
+  --riso-pink: #2563EB;
+  --riso-pink-text: #1D4ED8;
+  --riso-yellow: #F0AE2E;
+  --riso-yellow-text: #8A5200;
+  --riso-red: #E5484D;
+  --riso-red-text: #B42318;
+  --riso-green: #12A676;
+  --riso-green-text: #0B6E4F;
+  --riso-diff-add-bg: color-mix(in srgb, #12A676 14%, transparent);
+  --riso-diff-del-bg: color-mix(in srgb, #E5484D 12%, transparent);
+
+  --riso-rail-rule: transparent;
+  --riso-rail-ink-3: #62626D;
+  --riso-rail-dot: transparent;
+  --riso-rail-screen: none;
+  --riso-rail-patch: #E8E8ED;
+  --riso-rail-active-text: #18181B;
+  --riso-ink-black: #18181B;
+  --riso-blue-fill: #6D28D9;
+  --riso-blue-fill-hover: #5B21B6;
+  --riso-on-blue: #FFFFFF;
+  --riso-danger-fill: #C9342C;
+  --riso-on-danger: #FFFFFF;
+  --riso-thumb: #FFFFFF;
+  --riso-ink-tint: rgb(24 24 27 / 0.045);
+  --riso-ink-tint-strong: rgb(24 24 27 / 0.085);
+  --riso-blue-tint: color-mix(in srgb, var(--riso-blue) 11%, transparent);
+  --riso-blue-wash: #F4F0FD;
+  --riso-red-wash: #FDEEEC;
+  --riso-green-wash: #E8F6F0;
+  --riso-yellow-wash: #FDF4E1;
+  --riso-highlight: color-mix(in srgb, var(--riso-yellow) 40%, transparent);
+  --riso-shadow-ink: rgb(16 16 20 / 0.12);
+  --riso-backdrop: rgb(16 16 20 / 0.36);
+  --riso-grain: none;
+
+  /* The two products. */
+  --sm-code: #6D28D9;
+  --sm-code-text: #5B21B6;
+  --sm-code-tint: #F2EDFD;
+  --sm-cowork: #0D6B64;
+  --sm-cowork-text: #0D6B64;
+  --sm-cowork-tint: #E2F4F1;
+  --sm-info-wash: #EAF1FE;
+
+  /* State. */
+  --sm-state-working: var(--riso-pink);
+  --sm-state-waiting: var(--riso-yellow);
+  --sm-state-done: var(--riso-green);
+  --sm-state-failed: var(--riso-red);
+  --sm-state-queued: var(--riso-ink-3);
+  --sm-mascot-ink-a: var(--riso-blue);
+  --sm-mascot-ink-b: var(--riso-ink);
+
+  /* Shape and depth. */
+  --sm-r-xs: 4px;
+  --sm-r-sm: 6px;
+  --sm-r-ctl: 8px;
+  --sm-r-card: 12px;
+  --sm-radius-md: 8px;
+  --sm-radius-lg: 10px;
+  --sm-radius-xl: 12px;
+  --sm-radius-2xl: 16px;
+  --sm-edge: 0 0 0 1px rgb(16 16 20 / 0.08);
+  --sm-shadow-1: 0 1px 2px rgb(16 16 20 / 0.05);
+  --sm-shadow-2: 0 4px 12px rgb(16 16 20 / 0.08), 0 16px 48px rgb(16 16 20 / 0.14);
+  --sm-shadow-box: 0 1px 2px rgb(16 16 20 / 0.04), 0 6px 24px rgb(16 16 20 / 0.06);
+  --sm-shadow-lift: var(--sm-shadow-2);
+  --sm-shadow-sm: var(--sm-shadow-1);
+  --sm-shadow-card: none;
+  --sm-shadow-card-soft: none;
+  --sm-shadow-card-hover: none;
+  --sm-focus-ring: 0 0 0 3px color-mix(in srgb, var(--riso-blue) 20%, transparent);
+
+  /* Motion. */
+  --sm-dur-1: 120ms;
+  --sm-dur-2: 160ms;
+  --sm-dur-3: 260ms;
+
+  /* The rail, and the sheet set into it. */
+  --rail-w: 248px;
+  --bar-h: 48px;
+  --sheet-gap: 8px;
+
+  /* One face for headings and text: the system's. (No font is downloaded or bundled.) */
+  --sm-font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --sm-font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --sm-font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --sm-font-family: var(--sm-font-ui);
+  --sm-font-code-family: var(--sm-font-mono);
+}
+
+[data-theme="dark"] {
+  --riso-paper: #1C1C1F;
+  --riso-paper-raised: #26262A;
+  --riso-rail: #131315;
+  --riso-ink: #F2F2F4;
+  --riso-ink-2: #CFCFD6;
+  --riso-ink-3: #9C9CA7;
+  --riso-rule: #303036;
+  --riso-rule-strong: #43434B;
+  --riso-blue: #8B5CF6;
+  --riso-blue-text: #C4B5FD;
+  --riso-pink: #6C9BFF;
+  --riso-pink-text: #93B4FF;
+  --riso-yellow: #F4BE55;
+  --riso-yellow-text: #F4BE55;
+  --riso-red: #FF6F66;
+  --riso-red-text: #FF9A8F;
+  --riso-green: #34C997;
+  --riso-green-text: #5AD6A6;
+  --riso-diff-add-bg: color-mix(in srgb, #34C997 18%, transparent);
+  --riso-diff-del-bg: color-mix(in srgb, #FF6F66 16%, transparent);
+
+  --riso-rail-rule: transparent;
+  --riso-rail-ink-3: #9C9CA7;
+  --riso-rail-dot: transparent;
+  --riso-rail-patch: #26262B;
+  --riso-rail-active-text: #F2F2F4;
+  --riso-blue-fill: #7C3AED;
+  --riso-blue-fill-hover: #8B5CF6;
+  --riso-on-blue: #FFFFFF;
+  --riso-danger-fill: #D9453C;
+  --riso-on-danger: #FFFFFF;
+  --riso-thumb: #FFFFFF;
+  --riso-ink-tint: rgb(255 255 255 / 0.055);
+  --riso-ink-tint-strong: rgb(255 255 255 / 0.1);
+  --riso-blue-tint: color-mix(in srgb, var(--riso-blue) 22%, transparent);
+  --riso-blue-wash: #2B2640;
+  --riso-red-wash: #3A2224;
+  --riso-green-wash: #1A332A;
+  --riso-yellow-wash: #372E1A;
+  --riso-highlight: color-mix(in srgb, var(--riso-yellow) 30%, transparent);
+  --riso-shadow-ink: rgb(0 0 0 / 0.45);
+  --riso-backdrop: rgb(0 0 0 / 0.55);
+  --riso-grain: none;
+
+  --sm-code: #8B5CF6;
+  --sm-code-text: #C4B5FD;
+  --sm-code-tint: #2E2845;
+  --sm-cowork: #2DD4BF;
+  --sm-cowork-text: #5EEAD4;
+  --sm-cowork-tint: #17353A;
+  --sm-info-wash: #202B45;
+
+  --sm-edge: 0 0 0 1px rgb(255 255 255 / 0.09);
+  --sm-shadow-1: 0 1px 2px rgb(0 0 0 / 0.3);
+  --sm-shadow-2: 0 4px 12px rgb(0 0 0 / 0.4), 0 16px 48px rgb(0 0 0 / 0.5);
+  --sm-shadow-box: 0 1px 2px rgb(0 0 0 / 0.2), 0 6px 24px rgb(0 0 0 / 0.22);
+  --sm-focus-ring: 0 0 0 3px color-mix(in srgb, var(--riso-blue) 36%, transparent);
+}
+
+/* ------------------------------------------------------------------ */
+/* Base                                                                */
+/* ------------------------------------------------------------------ */
+
+body {
+  font-family: var(--sm-font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Pixel art never blurs: drawn as whole squares at any size. */
+.pixel-art {
+  display: block;
+  shape-rendering: crispEdges;
+  image-rendering: pixelated;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--riso-blue) 22%, transparent);
+}
+
+/* ------------------------------------------------------------------ */
+/* Shell: the rail, and the sheet beside it                            */
+/* ------------------------------------------------------------------ */
+
+#app-shell {
+  position: relative;
+  background: var(--riso-rail);
+}
+
+/* The title bar is the top of the rail: the traffic lights, then the button that hides the rail.
+   It floats, so the rail and the sheet both reach the top of the window. */
+#titlebar {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 4;
+  width: var(--rail-w);
+  height: var(--bar-h);
+  gap: 2px;
+  padding: 0 10px 0 82px;
+  background: none;
+  border-bottom: 0;
+}
+
+.titlebar-btn,
+.titlebar-browser {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--sm-r-ctl);
+  background: transparent;
+  color: var(--riso-ink-3);
+}
+
+.titlebar-btn:hover,
+.titlebar-browser:hover {
+  background: var(--riso-ink-tint-strong);
+  color: var(--riso-ink);
+}
+
+.titlebar-btn svg,
+.titlebar-browser svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.6;
+}
+
+.titlebar-title {
+  display: none;
+}
+
+/* The ScaleMax Browser: its globe, and how many pages it has open on the corner. */
+.titlebar-browser {
+  position: relative;
+  margin-inline-start: auto;
+}
+
+.titlebar-browser > span:not(.titlebar-browser-count) {
+  display: none;
+}
+
+.titlebar-browser-count {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  font-size: 9px;
+  line-height: 14px;
+}
+
+/* With the rail hidden the bar is as wide as its buttons, over the sheet's own top bar. */
+#app-shell:has(#sidebar.collapsed) #titlebar {
+  width: auto;
+}
+
+.status-label {
+  margin-inline-start: 0;
+  max-width: 260px;
+  font-size: 12px;
+}
+
+#sidebar {
+  width: var(--rail-w);
+  gap: 1px;
+  padding: var(--bar-h) 10px 0;
+  background-color: var(--riso-rail);
+  background-image: none;
+  border-right: 0;
+}
+
+/* The rail reads top to bottom: product, what to start, places, tasks, quiet places, account.
+   The seven places stay one <nav> in the markup (one list for the keyboard and the code);
+   display: contents lets its buttons take their places among the rail's other parts. */
+#sidebar-nav,
+#sidebar-nav > .sm-sidebar-nav__section {
+  display: contents;
+}
+
+/* On screen the order says what the headings would; they stay for screen readers. */
+#sidebar-nav .sm-sidebar-nav__section-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+#brand { order: 0; }
+#product-switch { order: 1; }
+#new-task-btn,
+#search-btn { order: 2; }
+#sidebar-nav .sidebar-item { order: 3; }
+#tasks-section { order: 4; }
+#sidebar-nav .sidebar-item[data-view="assistant"],
+#sidebar-nav .sidebar-item[data-view="experts"],
+#sidebar-nav .sidebar-item[data-view="more"] { order: 5; }
+#sidebar-bottom { order: 6; }
+
+#brand {
+  display: none;
+}
+
+/* Code or Cowork: one two-way switch. */
+.product-switch {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 3px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: var(--riso-ink-tint-strong);
+}
+
+.product-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--riso-ink-3);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color var(--sm-dur-1) var(--sm-ease-out), color var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.product-btn:hover {
+  color: var(--riso-ink);
+}
+
+.product-btn-art {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.product-btn-art .pixel-art {
+  width: 100%;
+  height: 100%;
+}
+
+.product-btn[aria-pressed="false"] .product-btn-art {
+  opacity: 0.65;
+}
+
+.product-btn[aria-pressed="true"] {
+  background: var(--riso-paper-raised);
+  color: var(--riso-ink);
+  box-shadow: 0 0 0 0.5px rgb(16 16 20 / 0.06), 0 1px 3px rgb(16 16 20 / 0.12);
+}
+
+[data-theme="dark"] .product-btn[aria-pressed="true"] {
+  background: #3A3A41;
+  box-shadow: none;
+}
+
+.product-btn:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: -2px;
+}
+
+/* A row of the rail: an icon and a word. */
+.new-task-btn,
+.titlebar-search,
+.sm-sidebar-nav__item {
+  flex: 0 0 32px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--sm-r-ctl);
+  background: none;
+  box-shadow: none;
+  color: var(--riso-ink-2);
+  font-family: var(--sm-font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-align: start;
+  transition: background-color var(--sm-dur-1) var(--sm-ease-out), color var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.new-task-btn:hover,
+.titlebar-search:hover,
+.sm-sidebar-nav__item:hover {
+  border: 0;
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink);
+}
+
+.new-task-btn:active,
+.titlebar-search:active,
+.sm-sidebar-nav__item:active {
+  background: var(--riso-ink-tint-strong);
+}
+
+.titlebar-search:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: -2px;
+}
+
+.new-task-btn svg,
+.titlebar-search svg,
+.sm-sidebar-nav__item-icon,
+.sm-sidebar-nav__item-icon svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+.titlebar-search svg,
+.sm-sidebar-nav__item-icon svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* New task is the row to find first: the plus sits on the brand's own disc. */
+.new-task-btn {
+  color: var(--riso-ink);
+}
+
+.new-task-btn svg {
+  box-sizing: border-box;
+  margin: 0 -1.5px;
+  width: 20px;
+  height: 20px;
+  padding: 4px;
+  border-radius: 50%;
+  background: var(--riso-blue-fill);
+  color: var(--riso-on-blue);
+  stroke-width: 3;
+}
+
+/* The keys of a row show while it is pointed at. */
+.rail-keys {
+  margin-inline-start: auto;
+  font-family: var(--sm-font-ui);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--riso-ink-3);
+  opacity: 0;
+  transition: opacity var(--sm-dur-1) var(--sm-ease-out);
+}
+
+:is(.new-task-btn, .titlebar-search):is(:hover, :focus-visible) .rail-keys {
+  opacity: 1;
+}
+
+.sm-sidebar-nav__item.active {
+  background: var(--riso-rail-patch);
+  color: var(--riso-ink);
+  font-weight: 500;
+}
+
+/* One selected row: in a chat the task's own, on another page that page's. */
+#sidebar:has(.task-item.active) .sidebar-item[data-view="chat"].active:not(:hover),
+#sidebar:has(.sidebar-item.active:not([data-view="chat"])) .task-item.active:not(:hover) {
+  background: none;
+}
+
+/* The first place keeps a little air above it. */
+#sidebar-nav .sidebar-item[data-view="chat"] {
+  margin-top: 8px;
+}
+
+#tasks-section {
+  flex: 1 1 auto;
+  min-height: 72px;
+  margin: 12px 0 8px;
+  padding: 0;
+  border-top: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+#tasks-section .sm-sidebar-nav__section-title {
+  padding: 6px 8px 4px;
+  font-family: var(--sm-font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--riso-ink-3);
+}
+
+#tasks-list {
+  gap: 4px;
+}
+
+.task-group-header,
+.task-group-toggle {
+  height: 30px;
+}
+
+.task-group-header {
+  border-radius: var(--sm-r-ctl);
+}
+
+.task-group-toggle {
+  gap: 10px;
+  font-family: var(--sm-font-ui);
+  font-weight: 500;
+  color: var(--riso-ink-2);
+}
+
+/* Room for the tails of g, j, p and y: the name's box cuts what is taller than its line. */
+.task-group-name {
+  line-height: 20px;
+}
+
+.task-group-add {
+  opacity: 0;
+}
+
+.task-item {
+  min-height: 30px;
+  padding-block: 3px;
+  border-radius: var(--sm-r-ctl);
+}
+
+/* Times and counts in the rail are plain text in even-width numerals; the code face is for code
+   and paths only. */
+.task-time,
+#task-count {
+  font-family: var(--sm-font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+/* The account: one plain row under a hairline. */
+#sidebar-bottom {
+  flex-wrap: nowrap;
+  gap: 10px;
+  margin: 8px -10px 0;
+  padding: 10px 12px 10px 16px;
+  border-top: 1px solid var(--riso-rule);
+}
+
+.local-mark {
+  display: none;
+}
+
+.user-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.user-name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 17px;
+}
+
+.user-email {
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+.sidebar-connect-link {
+  color: var(--riso-blue-text);
+  text-decoration: none;
+}
+
+.sidebar-connect-link:hover {
+  text-decoration: underline;
+}
+
+.topup-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--riso-rule-strong);
+  border-radius: var(--sm-r-ctl);
+  background: var(--riso-paper-raised);
+  color: var(--riso-ink);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--sm-dur-1) var(--sm-ease-out), border-color var(--sm-dur-1) var(--sm-ease-out),
+    color var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.topup-btn:hover {
+  border-color: color-mix(in srgb, var(--riso-blue) 45%, transparent);
+  color: var(--riso-blue-text);
+}
+
+.topup-btn:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: 1px;
+}
+
+.topup-btn[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.topup-btn svg {
+  display: none;
+}
+
+/* The page: one sheet, set into the rail's grey with a hairline around it. */
+#main-content {
+  position: relative;
+  margin: var(--sheet-gap) var(--sheet-gap) var(--sheet-gap) 0;
+  border-radius: 12px;
+  background-color: var(--riso-paper);
+  background-image: none;
+  box-shadow: 0 0 0 1px var(--riso-rule), 0 1px 3px rgb(16 16 20 / 0.04);
+}
+
+#sidebar.collapsed + #main-content {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* The top of the sheet moves the window, like a title bar; what can be clicked there says so. */
+#main-content::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--bar-h) - 4px);
+  pointer-events: none;
+  -webkit-app-region: drag;
+}
+
+#global-error,
+#approval-notice,
+.chat-crumb,
+dialog,
+[popover],
+:is(.view-toolbar, .ws-toolbar) :is(button, input, .sm-select) {
+  -webkit-app-region: no-drag;
+}
+
+/* The status line repeats what the account row and the message box say, so it takes no room. It
+   stays in the page for screen readers (its provider line is a live region) and comes back as a
+   strip when an update is waiting, because the Update button lives in it. */
+#statusbar {
+  height: 0;
+  min-height: 0;
+  gap: 12px;
+  padding: 0 14px;
+  background: var(--riso-rail);
+  border-top: 0;
+  font-size: 12px;
+  overflow: hidden;
+}
+
+#statusbar:has(#statusbar-update:not([hidden])) {
+  height: 28px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Controls                                                            */
+/* ------------------------------------------------------------------ */
+
+.button {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--sm-r-ctl);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.button.primary {
+  box-shadow: none;
+}
+
+.button.secondary {
+  border-color: var(--riso-rule-strong);
+  box-shadow: none;
+}
+
+.button.danger {
+  border-color: var(--riso-rule-strong);
+}
+
+.button.danger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--riso-red) 45%, transparent);
+}
+
+.button.compact {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+.button.icon-only {
+  width: 32px;
+}
+
+.button.compact.icon-only {
+  width: 28px;
+}
+
+/* A slider's value is a label, not code. */
+.range-row output {
+  font-family: var(--sm-font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+input[type="text"],
+input[type="url"],
+input[type="password"],
+input[type="search"],
+input[type="number"],
+input[type="time"],
+input[type="date"],
+select,
+.sm-select {
+  min-height: 34px;
+  padding: 5px 10px;
+  border-color: var(--riso-rule-strong);
+  border-radius: var(--sm-r-ctl);
+  font-size: 13px;
+  transition: border-color var(--sm-dur-1) var(--sm-ease-out), box-shadow var(--sm-dur-1) var(--sm-ease-out);
+}
+
+textarea {
+  border-color: var(--riso-rule-strong);
+  border-radius: var(--sm-r-ctl);
+  transition: border-color var(--sm-dur-1) var(--sm-ease-out), box-shadow var(--sm-dur-1) var(--sm-ease-out);
+}
+
+[data-theme="dark"] :is(input[type="text"], input[type="url"], input[type="password"], input[type="search"],
+  input[type="number"], input[type="time"], input[type="date"], select, .sm-select, textarea:not(#chat-input)) {
+  background-color: rgb(255 255 255 / 0.04);
+}
+
+.sm-select.media-select {
+  min-height: 28px;
+  padding: 0 6px 0 9px;
+  font-size: 12px;
+}
+
+.form-group label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--riso-ink);
+}
+
+.form-group {
+  gap: 6px;
+}
+
+.status-text {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--riso-ink-3);
+}
+
+/* A connection that was not tested has no state to show. */
+#provider-test-dot:not(.ok, .fail, .pending) {
+  display: none;
+}
+
+.switch[aria-checked="true"] {
+  background: var(--riso-blue-fill);
+}
+
+.segmented {
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--riso-ink-tint-strong);
+}
+
+.segmented-option {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.segmented-option:is([aria-checked="true"], [aria-selected="true"]) {
+  box-shadow: 0 1px 2px rgb(16 16 20 / 0.12);
+}
+
+/* State chips: a soft tint and a dot, the same four everywhere. */
+.sm-state-tag {
+  gap: 6px;
+  padding: 2px 8px 2px 7px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink-2);
+  font-family: var(--sm-font-ui);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 16px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.sm-state-tag::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.sm-state-tag[data-state="working"],
+.sm-state-tag.is-working {
+  background: var(--sm-info-wash);
+  color: var(--riso-pink-text);
+}
+
+.sm-state-tag[data-state="waiting"],
+.sm-state-tag.is-waiting {
+  background: var(--riso-yellow-wash);
+  color: var(--riso-yellow-text);
+}
+
+.sm-state-tag[data-state="done"],
+.sm-state-tag.is-done {
+  background: var(--riso-green-wash);
+  color: var(--riso-green-text);
+}
+
+.sm-state-tag[data-state="failed"],
+.sm-state-tag.is-failed {
+  background: var(--riso-red-wash);
+  color: var(--riso-red-text);
+}
+
+.sm-state-tag[data-state="queued"],
+.sm-state-tag[data-state="stopped"],
+.sm-state-tag.is-queued,
+.sm-state-tag.is-stopped {
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink-2);
+}
+
+.custom-tag {
+  border: 0;
+  border-radius: 999px;
+  background: var(--sm-code-tint);
+}
+
+/* A category on a card: a soft grey pill. */
+.badge {
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink-3);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.connector-recommended .badge {
+  background: var(--sm-code-tint);
+  color: var(--sm-code-text);
+}
+
+/* ------------------------------------------------------------------ */
+/* The conversation                                                    */
+/* ------------------------------------------------------------------ */
+
+/* The sheet's top bar: where you are on the left, what to do with it on the right. */
+.view-toolbar {
+  min-height: calc(var(--bar-h) - 4px);
+  padding: 0 10px 0 20px;
+  border-bottom: 0;
+}
+
+.chat-crumb {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--riso-ink-3);
+}
+
+.chat-crumb-folder {
+  font-weight: 500;
+}
+
+.chat-actions {
+  gap: 2px;
+}
+
+.chat-actions .button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--riso-ink-3);
+}
+
+.chat-actions .button svg {
+  width: 17px;
+  height: 17px;
+}
+
+.chat-actions .button:hover:not(:disabled),
+.chat-actions .button[aria-expanded="true"] {
+  border-color: transparent;
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink);
+}
+
+.chat-actions .button.danger:hover:not(:disabled) {
+  background: var(--riso-red-wash);
+  color: var(--riso-red-text);
+}
+
+/* A task with no messages has nothing to export or delete, and its page says what it is. */
+.view:has(> .sm-home-page:not(.has-transcript)) > .view-toolbar .chat-crumb {
+  visibility: hidden;
+}
+
+.view:has(> .sm-home-page:not(.has-transcript)) > .view-toolbar :is(#export-menu-btn, #delete-task-btn) {
+  display: none;
+}
+
+/* With the rail hidden, the window's own buttons and the rail's sit over the left of the bar. */
+#sidebar.collapsed + #main-content :is(.view-toolbar, .ws-toolbar, #global-error, #approval-notice) {
+  padding-left: 156px;
+}
+
+:root[data-platform="other"] #sidebar.collapsed + #main-content :is(.view-toolbar, .ws-toolbar, #global-error, #approval-notice) {
+  padding-left: 88px;
+}
+
+/* What you said: a soft grey bubble on the right. What ScaleMax said: plain text on the page. */
+.chat-transcript {
+  gap: 24px;
+}
+
+.chat-bubble.user {
+  max-width: 78%;
+}
+
+.chat-bubble.user .msg-text {
+  padding: 9px 15px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--riso-ink-tint);
+}
+
+[data-theme="dark"] .chat-bubble.user .msg-text {
+  background: var(--riso-paper-raised);
+}
+
+/* Its time and its buttons share one line under it, and show while it is pointed at. */
+.chat-bubble.user {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  justify-items: end;
+  gap: 2px 8px;
+  /* That line is empty most of the time: the reply may start a little inside it. */
+  margin-bottom: -16px;
+}
+
+.chat-bubble.user > * {
+  grid-column: 1 / -1;
+}
+
+.chat-bubble.user > .msg-time {
+  order: 2;
+  grid-column: 2;
+  align-self: center;
+  opacity: 0;
+  transition: opacity var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.chat-bubble.user > .msg-actions {
+  order: 1;
+  grid-column: 1;
+}
+
+.chat-bubble.user:is(:hover, :focus-within) > .msg-time {
+  opacity: 1;
+}
+
+/* Under the newest reply the companion, how the reply ended, the time and Copy share one quiet
+   line. A grid, so the two neighbours can sit side by side while every other part of the reply
+   keeps the full width. */
+.chat-bubble.assistant {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 4px;
+}
+
+.chat-bubble.assistant > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.chat-bubble.assistant > .reply-companion.is-finished:has(+ .msg-footer) {
+  grid-column: 1;
+  align-self: center;
+  gap: 6px;
+  margin-top: 0;
+}
+
+.chat-bubble.assistant > .reply-companion.is-finished + .msg-footer {
+  grid-column: 2;
+  align-self: center;
+}
+
+.chat-bubble.assistant > .reply-companion.is-finished:has(+ .msg-footer) .reply-companion-figure {
+  width: 24px;
+  height: 24px;
+}
+
+.chat-bubble.assistant > .reply-companion.is-finished:has(+ .msg-footer) .reply-companion-caption {
+  align-self: center;
+}
+
+.reply-companion-caption {
+  font-family: var(--sm-font-ui);
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+.msg-time,
+.msg-copy {
+  font-size: 12px;
+}
+
+/* Times are read, not compared: the page's own face, with even-width digits. */
+.msg-time,
+.reply-step-time,
+.reply-agent-meta,
+.msg-footer > .msg-duration,
+.msg-footer > .msg-time {
+  font-family: var(--sm-font-ui);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+/* A step's time follows its name; no dotted line leads the eye across the page. */
+.reply-step-row:has(> .reply-step-time)::after {
+  border-bottom: 0;
+}
+
+/* --- The message box ------------------------------------------------ */
+
+.sm-home-composer__card {
+  border: 0;
+  border-radius: 16px;
+  box-shadow: var(--sm-edge), var(--sm-shadow-box);
+  transition: box-shadow var(--sm-dur-2) var(--sm-ease-out);
+}
+
+.sm-home-composer__card:focus-within {
+  box-shadow: 0 0 0 1px rgb(16 16 20 / 0.17), var(--sm-shadow-box);
+}
+
+[data-theme="dark"] .sm-home-composer__card:focus-within {
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.2), var(--sm-shadow-box);
+}
+
+/* It is as tall as what is typed in it, up to a third of the window. */
+#chat-input {
+  field-sizing: content;
+  min-height: 48px;
+  max-height: min(34vh, 320px);
+  padding: 15px 18px 4px;
+  caret-color: var(--riso-blue);
+}
+
+#chat-input::placeholder {
+  color: var(--riso-ink-3);
+}
+
+.sm-home-composer__toolbar {
+  --chip-gap: 2px;
+  padding: 6px 8px 8px;
+  border-top: 0;
+}
+
+/* Everything in the row is plain text or an icon until pointed at; Send is the one filled thing. */
+.composer-chip {
+  --chip-gap: 6px;
+  --chip-pad: 9px;
+  height: 32px;
+  padding: 0 var(--chip-pad);
+  gap: var(--chip-gap);
+  border-color: transparent;
+  border-radius: var(--sm-r-ctl);
+  background: transparent;
+  color: var(--riso-ink-3);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.composer-chip:hover,
+.composer-chip[aria-expanded="true"] {
+  border-color: transparent;
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink);
+}
+
+.composer-icon-button {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--sm-r-ctl);
+  color: var(--riso-ink-3);
+}
+
+.composer-icon-button svg {
+  width: 17px;
+  height: 17px;
+}
+
+.model-button-name {
+  font-weight: 400;
+  color: var(--riso-ink-2);
+}
+
+.mode-chip[data-mode="coding"],
+.mode-chip[data-mode="working"] {
+  background: transparent;
+  color: var(--riso-ink-3);
+}
+
+.mode-chip-label {
+  color: inherit;
+  font-weight: 400;
+}
+
+.mode-chip:is(:hover, [aria-expanded="true"]) {
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink);
+}
+
+.composer-chip.is-bypass {
+  border-color: transparent;
+  background: var(--riso-red-wash);
+  color: var(--riso-red-text);
+}
+
+.send-actions {
+  gap: 4px;
+}
+
+/* The narrowest boxes (styles.css, the same step): the chips sit a little closer inside. */
+@container composer (max-width: 659px) {
+  .composer-chip {
+    --chip-pad: 7px;
+  }
+}
+
+/* A picture or video model's options: one quiet row between the message and the buttons. */
+.media-bar {
+  gap: 6px 10px;
+  padding: 4px 12px;
+  border-top: 0;
+  background: none;
+}
+
+.media-field {
+  gap: 6px;
+}
+
+.media-field-label {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.media-modes .segmented-option {
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.media-cost {
+  font-family: var(--sm-font-ui);
+  color: var(--riso-ink-3);
+  white-space: nowrap;
+}
+
+/* On a new task the rail's switch says the product; the box says it only while the rail is hidden,
+   and once the conversation has started. */
+#app-body:has(> #sidebar:not(.collapsed)) .sm-home-page:not(.has-transcript) #mode-chip {
+  display: none;
+}
+
+/* No model yet, or no folder: the words ask, in the brand's colour. */
+.model-button.needs-provider,
+.model-button.needs-provider:hover,
+.folder-chip.is-empty,
+.folder-chip.is-empty:hover {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--riso-blue-text);
+  font-weight: 500;
+}
+
+.model-button.needs-provider:hover,
+.folder-chip.is-empty:hover {
+  background: var(--riso-blue-tint);
+}
+
+.model-button.needs-provider .model-button-name {
+  font-weight: 500;
+}
+
+/* While a step under the box asks for the same thing, the box does not ask too. */
+.sm-home-page:has(#folder-picker:not([hidden])):not(.has-transcript) .folder-chip.is-empty,
+.sm-home-page:has(.home-steps .model-picker:not([hidden])):not(.has-transcript) .model-button.needs-provider {
+  display: none;
+}
+
+/* Send and Stop are one round button in one place (app.js renderReplyState shows one at a time),
+   so the row never moves when a reply starts or ends. Their words stay for screen readers. */
+.send-actions .send-slot {
+  flex: 0 0 32px;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  margin-inline-start: 4px;
+  border-radius: 50%;
+  gap: 0;
+}
+
+.send-actions .send-slot > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+#send-btn.send-slot svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2.2;
+}
+
+#send-btn.send-slot:disabled {
+  background: var(--riso-ink-tint-strong);
+  color: var(--riso-ink-3);
+  opacity: 1;
+}
+
+/* Stop: a square on the page's own ink, the one control that halts work. */
+#cancel-btn.send-slot {
+  border-color: transparent;
+  background: var(--riso-ink);
+  color: var(--riso-paper);
+}
+
+#cancel-btn.send-slot svg {
+  width: 15px;
+  height: 15px;
+  fill: currentColor;
+  stroke: none;
+}
+
+/* --- A new task ----------------------------------------------------- */
+
+.sm-home-page {
+  --chat-measure: 720px;
+  --home-column: min(100% - 48px, 680px);
+}
+
+.sm-home-page.has-transcript {
+  padding: 0 0 16px;
+}
+
+/* The greeting, the box and what is under it stand together, a little above the middle. */
+.sm-home-page:not(.has-transcript) {
+  padding: 0;
+}
+
+.sm-home-page:not(.has-transcript)::before,
+.sm-home-page:not(.has-transcript)::after {
+  content: "";
+  flex: 1 1 0;
+  min-height: 12px;
+}
+
+.sm-home-page:not(.has-transcript)::after {
+  flex-grow: 1.5;
+  min-height: 24px;
+}
+
+.sm-home-page:not(.has-transcript) > * {
+  flex-shrink: 0;
+}
+
+.sm-home-page:not(.has-transcript) .sm-home-header {
+  margin: 0;
+  padding: 0;
+}
+
+.sm-home-header__title-wrap {
+  gap: 0;
+}
+
+.home-companion {
+  width: 48px;
+  height: 48px;
+  margin-bottom: 14px;
+}
+
+.sm-home-header__title {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 34px;
+  letter-spacing: -0.02em;
+}
+
+.sm-home-header__slogan,
+.sm-scene-tabs {
+  display: none;
+}
+
+/* One line on what this product does, under the greeting. */
+.mode-note {
+  max-width: var(--home-column);
+  margin: 6px 0 24px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--riso-ink-3);
+  text-wrap: balance;
+}
+
+.sm-home-page:not(.has-transcript) .sm-home-composer {
+  gap: 0;
+}
+
+.sm-home-page:not(.has-transcript) .sm-home-composer__card {
+  width: var(--home-column);
+}
+
+.sm-home-page:not(.has-transcript) #chat-input {
+  min-height: 76px;
+}
+
+/* Examples: what to try, in a row under the box. */
+.sm-home-page:not(.has-transcript) .starter-section {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: var(--home-column);
+  margin: 0;
+  padding-top: 16px;
+}
+
+.starter-section > .small-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.tag-row,
+.home-schedule:not([hidden]) {
+  display: contents;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 14px 0 12px;
+  border: 1px solid var(--riso-rule);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--riso-ink-2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.tag-chip:hover {
+  border-color: var(--riso-rule);
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink);
+}
+
+.tag-chip:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: 1px;
+}
+
+/* A chip's small drawing, in its own colour (the page's only other colour besides Send). */
+.tag-chip[data-icon]::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: var(--chip-ink, currentColor);
+  mask: var(--chip-icon) center / contain no-repeat;
+}
+
+.tag-chip[data-icon="search"] {
+  --chip-ink: #2F7DE1;
+  --chip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='m15.5 15.5 5 5'/%3E%3C/svg%3E");
+}
+
+.tag-chip[data-icon="folder"] {
+  --chip-ink: #D98A0B;
+  --chip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'/%3E%3C/svg%3E");
+}
+
+.tag-chip[data-icon="document"] {
+  --chip-ink: #7C4DE0;
+  --chip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 3h8l4 4v14H6Z'/%3E%3Cpath d='M14 3v4h4M9 12h6M9 16h4'/%3E%3C/svg%3E");
+}
+
+.tag-chip[data-icon="clock"] {
+  --chip-ink: #0E9F7E;
+  --chip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.5'/%3E%3Cpath d='M12 7.5V12l3 2'/%3E%3C/svg%3E");
+}
+
+.tag-chip[data-icon="bug"] {
+  --chip-ink: #DB4B4B;
+  --chip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8' y='9' width='8' height='11' rx='4'/%3E%3Cpath d='M9.5 9V7a2.5 2.5 0 0 1 5 0v2M8 12H4M8 16H4.5M16 12h4M16 16h3.5M9 5 7.5 3.5M15 5l1.500-1.500'/%3E%3C/svg%3E");
+}
+
+.tag-chip[data-icon="map"] {
+  --chip-ink: #2F7DE1;
+  --chip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3.500' y='4' width='7' height='6' rx='1.500'/%3E%3Crect x='13.500' y='14' width='7' height='6' rx='1.500'/%3E%3Cpath d='M7 10v4a3 3 0 0 0 3 3h3.500'/%3E%3C/svg%3E");
+}
+
+.tag-chip[data-icon="check"] {
+  --chip-ink: #0E9F7E;
+  --chip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.500'/%3E%3Cpath d='m8.500 12 2.500 2.500 4.500-5'/%3E%3C/svg%3E");
+}
+
+[data-theme="dark"] .tag-chip[data-icon]::before {
+  filter: brightness(1.25);
+}
+
+/* First steps, under the box while they are still to do: one group, a row for each. */
+.home-steps {
+  width: var(--home-column);
+  margin-top: 14px;
+}
+
+.home-steps:not(:has(> .folder-picker:not([hidden]))),
+.sm-home-page.has-transcript .home-steps {
+  display: none;
+}
+
+.folder-picker,
+.sm-home-page.needs-folder .folder-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "title open" "text open" "recent recent";
+  column-gap: 16px;
+  row-gap: 1px;
+  align-items: center;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 12px 12px 12px 16px;
+  border: 1px solid var(--riso-rule);
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+
+.home-steps > .folder-picker:not([hidden]) ~ .folder-picker {
+  border-top: 0;
+}
+
+.home-steps > .folder-picker:nth-child(1 of :not([hidden])) {
+  border-start-start-radius: 12px;
+  border-start-end-radius: 12px;
+}
+
+.home-steps > .folder-picker:nth-last-child(1 of :not([hidden])) {
+  border-end-start-radius: 12px;
+  border-end-end-radius: 12px;
+}
+
+.folder-picker-title {
+  grid-area: title;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.folder-picker-text {
+  grid-area: text;
+  max-width: none;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--riso-ink-3);
+}
+
+.folder-picker-open {
+  grid-area: open;
+  height: 32px;
+  min-width: 132px;
+  margin: 0;
+  padding: 0 12px;
+}
+
+.folder-picker-open svg {
+  display: none;
+}
+
+/* Recent folders: a line of names, one click each (the place is in the tooltip). */
+.folder-picker-recent {
+  grid-area: recent;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 10px 0 0;
+  padding: 0;
+  border-top: 0;
+}
+
+.folder-picker-recent-title {
+  flex: none;
+  padding: 0;
+  font-family: var(--sm-font-ui);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--riso-ink-3);
+}
+
+.folder-picker-recent-list,
+.folder-picker-recent-list:has(> :nth-child(2)) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-picker-recent-item {
+  gap: 6px;
+  max-width: 220px;
+  height: 26px;
+  padding: 0 9px 0 8px;
+  border-radius: 7px;
+  background: var(--riso-ink-tint);
+}
+
+.folder-picker-recent-item:hover {
+  background: var(--riso-ink-tint-strong);
+}
+
+.folder-picker-recent-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.folder-picker-recent-name {
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.folder-picker-recent-path {
+  display: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* Files                                                               */
+/* ------------------------------------------------------------------ */
+
+.ws-toolbar {
+  height: calc(var(--bar-h) - 4px);
+}
+
+.ws-toolbar-actions {
+  margin-inline-start: auto;
+}
+
+/* ------------------------------------------------------------------ */
+/* Pages                                                               */
+/* ------------------------------------------------------------------ */
+
+/* A page starts under the sheet's top bar, so what scrolls never slides beneath the bar's drag
+   area. */
+.view > .page {
+  --page-measure: 680px;
+  --page-gutter: 32px;
+  flex: 1;
+  margin-top: calc(var(--bar-h) - 4px);
+  padding-block: 4px 56px;
+}
+
+.view > .page-wide {
+  --page-measure: 960px;
+}
+
+.page-header {
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.page-title {
+  margin: 0 0 2px;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 30px;
+  letter-spacing: -0.018em;
+}
+
+.page-sub {
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--riso-ink-3);
+}
+
+/* A group: its name in small type, then one bordered box of rows. The name is laid out above the
+   box (the markup keeps it inside, where its label and its landmark are). */
+.settings-card {
+  position: relative;
+  margin: 60px 0 0;
+  padding: 2px 16px;
+  border: 1px solid var(--riso-rule);
+  border-radius: 12px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.page-header + .settings-card {
+  margin-top: 52px;
+}
+
+.settings-nav + .settings-card {
+  margin-top: 52px;
+}
+
+.settings-card > h2,
+.settings-card > .card-heading:not(.mcp-heading) {
+  position: absolute;
+  inset: auto 0 100%;
+  margin: 0 0 8px;
+}
+
+.settings-card h2 {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: 0;
+}
+
+.settings-card > h2 + .status-text {
+  margin-bottom: 0;
+}
+
+.settings-card > :not(h2, .card-heading, .preference-row) {
+  margin-block: 14px;
+}
+
+.settings-card > .preference-row {
+  margin: 0;
+  padding: 13px 0;
+}
+
+.settings-card > .preference-row + :not(.preference-row) {
+  margin-top: 0;
+}
+
+.preference-text {
+  gap: 2px;
+}
+
+.preference-text > label,
+.preference-row .form-group > label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--riso-ink);
+}
+
+.preference-row .sm-select {
+  width: 160px;
+}
+
+/* A long explanation is two lines, and "More" (settings-ui.js). */
+.status-text.is-short {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.settings-more {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--riso-blue-text);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.settings-more:hover {
+  text-decoration: underline;
+}
+
+.settings-more:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--riso-blue);
+  outline-offset: 2px;
+}
+
+.settings-card > .status-text + .settings-more:not([hidden]) {
+  display: block;
+  margin-top: 2px;
+}
+
+/* The groups of Settings, listed beside the page while there is room. */
+.settings-nav {
+  display: none;
+}
+
+@container main (min-width: 860px) {
+  #view-more > .page {
+    padding-inline: calc((100% - 820px) / 2 + 180px) calc((100% - 820px) / 2);
+  }
+
+  .settings-nav + .settings-card {
+    margin-top: 32px;
+  }
+
+  .settings-nav {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    width: 152px;
+    height: 0;
+    margin-left: -180px;
+    z-index: 1;
+  }
+
+  .settings-nav-item {
+    flex: 0 0 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--sm-r-ctl);
+    background: none;
+    color: var(--riso-ink-3);
+    font-size: 13px;
+    font-weight: 500;
+    text-align: start;
+    transition: background-color var(--sm-dur-1) var(--sm-ease-out), color var(--sm-dur-1) var(--sm-ease-out);
+  }
+
+  .settings-nav-item:hover {
+    background: var(--riso-ink-tint);
+    color: var(--riso-ink);
+  }
+
+  .settings-nav-item[aria-current] {
+    background: var(--riso-ink-tint-strong);
+    color: var(--riso-ink);
+  }
+
+  .settings-nav-item:focus-visible {
+    outline: 2px solid var(--riso-blue);
+    outline-offset: -2px;
+  }
+}
+
+/* Cards of a catalogue: a logo or a letter, a name, a line, and the one thing to do. */
+.catalog-section {
+  margin-top: 32px;
+}
+
+.catalog-heading {
+  margin-bottom: 10px;
+}
+
+.catalog-heading :is(h2, h3) {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: 0;
+}
+
+.catalog-heading .small-label,
+.catalog-heading-actions .small-label {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--riso-ink-3);
+}
+
+.catalog-grid {
+  gap: 10px;
+}
+
+.expert-card,
+.skill-card,
+.connector-card {
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--riso-rule);
+  border-radius: 12px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.expert-card:hover,
+.skill-card:hover,
+.connector-card:hover {
+  border-color: var(--riso-rule-strong);
+  box-shadow: none;
+}
+
+.expert-name,
+.skill-name,
+.connector-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.expert-desc,
+.skill-desc,
+.connector-desc {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--riso-ink-3);
+}
+
+.expert-role {
+  font-weight: 400;
+  color: var(--riso-ink-3);
+}
+
+/* An expert: the portrait, the name and the field beside it, what they do under both. */
+.expert-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto 1fr auto;
+  column-gap: 12px;
+  row-gap: 0;
+}
+
+.expert-card > * {
+  grid-column: 1 / -1;
+}
+
+.expert-card > .expert-card-top {
+  grid-area: 1 / 1 / 3 / 2;
+  align-items: center;
+}
+
+.expert-card > .expert-name {
+  grid-area: 1 / 2;
+  align-self: end;
+}
+
+.expert-card > .expert-role {
+  color: var(--riso-ink-3);
+  grid-area: 2 / 2;
+  align-self: start;
+  line-height: 18px;
+}
+
+.expert-card > .badge {
+  display: none;
+}
+
+.expert-card > .expert-desc {
+  margin: 12px 0 14px;
+}
+
+.expert-card > .expert-actions {
+  margin-top: 0;
+}
+
+/* An app: its logo, its name over one line, and its button at the right. Once there is more to
+   say than "Connect" (a state, a sign-in, a switch) the buttons take a line of their own. */
+:is(#connectors-list, #hub-mine, #hub-list) {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
+}
+
+.connector-card,
+.hub-card {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  grid-template-rows: 1fr auto auto 1fr;
+  column-gap: 12px;
+  row-gap: 0;
+  align-content: center;
+  min-height: 72px;
+  padding: 12px 14px;
+}
+
+.connector-card > * {
+  grid-column: 2 / -1;
+}
+
+.connector-card > :is(.connector-card-head, .hub-card-head) {
+  display: contents;
+}
+
+.connector-card .hub-avatar {
+  grid-area: 1 / 1 / 5 / 2;
+  align-self: center;
+  width: 36px;
+  height: 36px;
+}
+
+.connector-card :is(.connector-card-head > .connector-name, .hub-card-title) {
+  grid-area: 2 / 2;
+}
+
+.connector-card > .connector-desc {
+  grid-area: 3 / 2;
+  margin: 0;
+  -webkit-line-clamp: 2;
+}
+
+.connector-card > .connector-card-foot {
+  grid-area: 1 / 3 / 5 / 4;
+  align-self: center;
+  margin: 0;
+}
+
+.connector-card .badge:not(.hub-state),
+.connector-card .hub-state[data-state="coming_soon"],
+.connector-card .hub-card-category:not([title]),
+.connector-auth-hint {
+  display: none;
+}
+
+.connector-card:has(.hub-state:not([data-state="coming_soon"]), .hub-status, .connector-chip, .hub-switch) {
+  grid-template-rows: auto auto auto auto;
+}
+
+.connector-card:has(.hub-state:not([data-state="coming_soon"]), .hub-status, .connector-chip, .hub-switch) .hub-avatar {
+  grid-row: 1 / 3;
+  align-self: start;
+}
+
+.connector-card:has(.hub-state:not([data-state="coming_soon"]), .hub-status, .connector-chip, .hub-switch) :is(.connector-card-head > .connector-name, .hub-card-title) {
+  grid-row: 1;
+  align-self: center;
+}
+
+.connector-card .hub-state {
+  grid-area: 1 / 3;
+  align-self: center;
+}
+
+.connector-card:has(.hub-state:not([data-state="coming_soon"]), .hub-status, .connector-chip, .hub-switch) > .connector-desc {
+  grid-row: 2;
+  grid-column: 2 / -1;
+}
+
+.connector-card > .hub-status {
+  grid-row: 3;
+  margin-top: 6px;
+}
+
+.connector-card:has(.hub-state:not([data-state="coming_soon"]), .hub-status, .connector-chip, .hub-switch) > .connector-card-foot {
+  grid-row: 4;
+  grid-column: 2 / -1;
+  align-self: start;
+  justify-self: stretch;
+  margin-top: 10px;
+}
+
+.expert-use,
+.skill-run,
+.skill-toggle {
+  border-radius: 7px;
+}
+
+/* A list of services, one button a row: each is quiet, so the page keeps its one filled button. */
+#hub-list .connector-actions .button.primary,
+.mcp-preset-action .button.primary {
+  border-color: var(--riso-rule-strong);
+  background: transparent;
+  color: var(--riso-ink);
+}
+
+#hub-list .connector-actions .button.primary:hover:not(:disabled),
+.mcp-preset-action .button.primary:hover:not(:disabled) {
+  background: var(--riso-ink-tint);
+}
+
+/* ------------------------------------------------------------------ */
+/* Menus and dialogs                                                   */
+/* ------------------------------------------------------------------ */
+
+dialog {
+  border: 0;
+  border-radius: 14px;
+  box-shadow: var(--sm-edge), var(--sm-shadow-2);
+}
+
+dialog::backdrop,
+:is(#changes-dialog, #confirm-dialog, #hooks-dialog, #specs-dialog, #jobs-dialog)::backdrop {
+  background: var(--riso-backdrop);
+  backdrop-filter: none;
+}
+
+/* Search is one line to type in, and what it finds under it. */
+#search-dialog {
+  overflow: hidden;
+  border: 0;
+  border-radius: 14px;
+  box-shadow: var(--sm-edge), var(--sm-shadow-2);
+}
+
+#search-dialog[open] {
+  animation: sm-rise var(--sm-dur-2) var(--sm-ease-out);
+}
+
+#search-dialog .dialog-header {
+  position: absolute;
+  inset: 11px 12px auto auto;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+}
+
+#search-dialog .dialog-header h2,
+#search-dialog .dialog-search label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+#search-dialog .dialog-header .button {
+  height: 30px;
+  border-color: transparent;
+  background: none;
+  color: var(--riso-ink-3);
+  font-weight: 400;
+}
+
+#search-dialog .dialog-header .button:hover {
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink);
+}
+
+#search-dialog .dialog-search {
+  padding: 0;
+}
+
+#search-dialog #search-input {
+  height: 52px;
+  padding: 0 88px 0 18px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  caret-color: var(--riso-blue);
+  font-size: 15px;
+}
+
+#search-results {
+  max-height: min(380px, 52vh);
+  padding: 6px;
+  border-top: 1px solid var(--riso-rule);
+}
+
+#search-results:empty {
+  display: none;
+}
+
+.search-result {
+  padding: 8px 12px;
+}
+
+.search-result.is-active {
+  background: var(--riso-ink-tint-strong);
+  box-shadow: none;
+}
+
+.composer-menu,
+.mention-menu,
+.sm-select-list,
+.sm-panel {
+  padding: 5px;
+  border: 0;
+  border-radius: 12px;
+  box-shadow: var(--sm-edge), var(--sm-shadow-2);
+}
+
+.composer-menu-option {
+  border-radius: 8px;
+}
+
+/* The choice in use: the same grey as a selected row, its name in the brand's colour. */
+.composer-menu-option[aria-checked="true"],
+.composer-menu-option[aria-checked="true"]:hover {
+  background: var(--riso-ink-tint-strong);
+}
+
+/* Open with a short rise; closing is instant so nothing lingers under the pointer. */
+@keyframes sm-rise {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes sm-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+dialog[open] {
+  animation: sm-rise var(--sm-dur-2) var(--sm-ease-out);
+}
+
+dialog[open]::backdrop {
+  animation: sm-fade var(--sm-dur-2) ease-out;
+}
+
+.composer-menu:popover-open {
+  animation: sm-rise var(--sm-dur-2) var(--sm-ease-out);
+}
+
+.view.active {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog[open],
+  dialog[open]::backdrop,
+  .composer-menu:popover-open {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Any window size                                                     */
+/* ------------------------------------------------------------------ */
+
+/* The window goes from 900 x 700 (main.js minWidth, minHeight) to a whole wide screen, and the
+   rail can be hidden. WIDTH is asked of the page area itself (a container query on
+   #main-content), so a layout answers to the room it really has; HEIGHT of the window. */
+#main-content {
+  container: main / inline-size;
+}
+
+/* A narrow window: the rail gives the page some room back. */
+@media (max-width: 1000px) {
+  :root {
+    --rail-w: 224px;
+  }
+}
+
+/* A short window: shorter rows, so the task list keeps its room. */
+@media (max-height: 760px) {
+  .new-task-btn,
+  .titlebar-search,
+  .sm-sidebar-nav__item {
+    flex-basis: 30px;
+    height: 30px;
+  }
+
+  #tasks-section {
+    margin-top: 8px;
+  }
+
+  .mode-note {
+    margin-bottom: 20px;
+  }
+}
+
+/* --- The rail's task rows ----------------------------------------- */
+
+/* A task's product is a tiny pixel mark in the slot under the folder icon (the briefcase is
+   ScaleMax Cowork, the terminal is ScaleMax Code), so the row's width goes to the task's name.
+   The word stays in the markup for screen readers and as the hover title. A working or unread
+   task shows its mini robot in the same slot instead. The two pictures are productMarkCssUrl()
+   of src/pixel-characters.mjs, kept the same by test/pixel-characters.test.mjs. */
+:root {
+  --mark-working: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%231B1830' d='M4 1h4v1h-4zM3 2h2v1h-2zM7 2h2v1h-2zM1 3h10v1h-10zM0 4h1v1h-1zM11 4h1v1h-1zM0 5h1v1h-1zM11 5h1v1h-1zM0 6h5v1h-5zM7 6h5v1h-5zM0 7h1v1h-1zM11 7h1v1h-1zM0 8h1v1h-1zM11 8h1v1h-1zM0 9h1v1h-1zM11 9h1v1h-1zM1 10h10v1h-10z'/%3E%3Cpath fill='%2314B8A6' d='M1 4h10v1h-10zM1 5h8v1h-8zM1 7h4v1h-4zM7 7h3v1h-3zM1 8h8v1h-8z'/%3E%3Cpath fill='%230D8F84' d='M9 5h2v1h-2zM10 7h1v1h-1zM9 8h2v1h-2zM1 9h10v1h-10z'/%3E%3Cpath fill='%23FFC531' d='M5 6h2v1h-2zM5 7h2v1h-2z'/%3E%3C/svg%3E");
+  --mark-coding: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%231B1830' d='M1 1h10v1h-10zM0 2h1v1h-1zM11 2h1v1h-1zM0 3h1v1h-1zM11 3h1v1h-1zM0 4h12v1h-12zM0 5h1v1h-1zM11 5h1v1h-1zM0 6h1v1h-1zM11 6h1v1h-1zM0 7h1v1h-1zM11 7h1v1h-1zM0 8h1v1h-1zM11 8h1v1h-1zM0 9h1v1h-1zM11 9h1v1h-1zM1 10h10v1h-10z'/%3E%3Cpath fill='%237C3AED' d='M1 2h10v1h-10zM1 3h1v1h-1zM3 3h1v1h-1zM5 3h6v1h-6z'/%3E%3Cpath fill='%23FFFFFF' d='M2 3h1v1h-1zM4 3h1v1h-1zM5 8h3v1h-3z'/%3E%3Cpath fill='%232A2542' d='M1 5h10v1h-10zM1 6h1v1h-1zM3 6h8v1h-8zM1 7h2v1h-2zM4 7h7v1h-7zM1 8h1v1h-1zM3 8h2v1h-2zM8 8h3v1h-3zM1 9h10v1h-10z'/%3E%3Cpath fill='%235AD6A6' d='M2 6h1v1h-1zM3 7h1v1h-1zM2 8h1v1h-1z'/%3E%3C/svg%3E");
+}
+
+/* On the dark rail the ink outline would vanish, so the small marks get a lighter one. */
+[data-theme="dark"] {
+  --mark-working: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%236A6399' d='M4 1h4v1h-4zM3 2h2v1h-2zM7 2h2v1h-2zM1 3h10v1h-10zM0 4h1v1h-1zM11 4h1v1h-1zM0 5h1v1h-1zM11 5h1v1h-1zM0 6h5v1h-5zM7 6h5v1h-5zM0 7h1v1h-1zM11 7h1v1h-1zM0 8h1v1h-1zM11 8h1v1h-1zM0 9h1v1h-1zM11 9h1v1h-1zM1 10h10v1h-10z'/%3E%3Cpath fill='%2314B8A6' d='M1 4h10v1h-10zM1 5h8v1h-8zM1 7h4v1h-4zM7 7h3v1h-3zM1 8h8v1h-8z'/%3E%3Cpath fill='%230D8F84' d='M9 5h2v1h-2zM10 7h1v1h-1zM9 8h2v1h-2zM1 9h10v1h-10z'/%3E%3Cpath fill='%23FFC531' d='M5 6h2v1h-2zM5 7h2v1h-2z'/%3E%3C/svg%3E");
+  --mark-coding: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%236A6399' d='M1 1h10v1h-10zM0 2h1v1h-1zM11 2h1v1h-1zM0 3h1v1h-1zM11 3h1v1h-1zM0 4h12v1h-12zM0 5h1v1h-1zM11 5h1v1h-1zM0 6h1v1h-1zM11 6h1v1h-1zM0 7h1v1h-1zM11 7h1v1h-1zM0 8h1v1h-1zM11 8h1v1h-1zM0 9h1v1h-1zM11 9h1v1h-1zM1 10h10v1h-10z'/%3E%3Cpath fill='%237C3AED' d='M1 2h10v1h-10zM1 3h1v1h-1zM3 3h1v1h-1zM5 3h6v1h-6z'/%3E%3Cpath fill='%23FFFFFF' d='M2 3h1v1h-1zM4 3h1v1h-1zM5 8h3v1h-3z'/%3E%3Cpath fill='%232A2542' d='M1 5h10v1h-10zM1 6h1v1h-1zM3 6h8v1h-8zM1 7h2v1h-2zM4 7h7v1h-7zM1 8h1v1h-1zM3 8h2v1h-2zM8 8h3v1h-3zM1 9h10v1h-10z'/%3E%3Cpath fill='%235AD6A6' d='M2 6h1v1h-1zM3 7h1v1h-1zM2 8h1v1h-1z'/%3E%3C/svg%3E");
+}
+
+[data-theme="dark"] .product-btn-art path[fill="#1B1830" i],
+[data-theme="dark"] .composer-chip .pixel-art path[fill="#1B1830" i] {
+  fill: #6A6399;
+}
+
+/* The companion as well: with an ink outline its head, antenna and feet would float apart on the
+   dark page. Its face stays dark; that is drawn on its own light screen (.mascot-face). */
+[data-theme="dark"] .mascot-body path[fill="#1B1830" i] {
+  fill: #6A6399;
+}
+
+.task-item > .task-product-tag {
+  order: -1;
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  margin-inline: -23px 1px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--mark-working) center / contain no-repeat;
+  color: transparent;
+  font-size: 0;
+  line-height: 0;
+  overflow: hidden;
+  image-rendering: pixelated;
+}
+
+.task-item > .task-product-tag[data-mode="coding"] {
+  background-image: var(--mark-coding);
+}
+
+.task-item > .task-status ~ .task-product-tag {
+  display: none;
+}

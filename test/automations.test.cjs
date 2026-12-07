@@ -197,9 +197,9 @@ test('a failed run records the error and adds nothing to the task', async (t) =>
 test('without a provider a run is recorded as skipped, with a code the window recognises', async (t) => {
   const { scheduler, sent, record } = setup(t, { configured: false });
   const result = await scheduler.runNow('a1');
-  assert.deepEqual(result, { status: 'error', code: 'PROVIDER_NOT_CONFIGURED', message: 'Provider not configured; scheduled run skipped.' });
+  assert.deepEqual(result, { status: 'error', code: 'PROVIDER_NOT_CONFIGURED', message: 'No model connected; scheduled run skipped.' });
   assert.equal(sent.length, 0);
-  assert.equal(record().lastError, 'Provider not configured; scheduled run skipped.');
+  assert.equal(record().lastError, 'No model connected; scheduled run skipped.');
 });
 
 test('a one-time schedule switches itself off once it has fired', async (t) => {

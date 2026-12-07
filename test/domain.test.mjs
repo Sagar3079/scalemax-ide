@@ -76,11 +76,11 @@ test('the to-do list a reply left is picked up only while something on it is ope
 test('modeSummary names the tool families the mode can use', () => {
   // Final review F3 I3: the line said "Files · Web · Clipboard · Specs" while main gave Cowork
   // skills, Google, the browser and documents. It is made from the families now.
-  assert.deepEqual([...MODE_TOOLS.working], ['Files', 'Web', 'Clipboard', 'Specs', 'Subagents', 'Skills', 'Google', 'Browser', 'Documents']);
-  assert.deepEqual([...MODE_TOOLS.coding], ['Files', 'Web', 'Specs', 'Subagents', 'Skills', 'Browser', 'Documents']);
+  assert.deepEqual([...MODE_TOOLS.working], ['Files', 'Web', 'Clipboard', 'Specs', 'Subagents', 'Skills', 'Google', 'Browser', 'Documents', 'Connected apps']);
+  assert.deepEqual([...MODE_TOOLS.coding], ['Files', 'Web', 'Specs', 'Subagents', 'Skills', 'Browser', 'Documents', 'Connected apps']);
   // Coding has no computer tools and no Google (lib/modes.cjs).
-  assert.equal(modeSummary('working'), 'Files · Web · Clipboard · Specs · Subagents · Skills · Google · Browser · Documents');
-  assert.equal(modeSummary('coding'), 'Files · Web · Specs · Subagents · Skills · Browser · Documents');
+  assert.equal(modeSummary('working'), 'Files · Web · Clipboard · Specs · Subagents · Skills · Google · Browser · Documents · Connected apps');
+  assert.equal(modeSummary('coding'), 'Files · Web · Specs · Subagents · Skills · Browser · Documents · Connected apps');
   assert.equal(modeSummary('nonsense'), modeSummary('working'));
 });
 

@@ -94,7 +94,7 @@
 /* Code: inline on a faint blue tint; blocks on the raised sheet with a 1px rule. */
 .md code {
   padding: 1px 4px;
-  border-radius: 3px;
+  border-radius: var(--sm-r-xs);
   background: color-mix(in srgb, var(--riso-blue, #0078BF) 8%, transparent);
   color: var(--riso-ink, #1A1B1F);
   font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
@@ -103,7 +103,7 @@
 .md .md-code {
   margin: 8px 0 12px;
   border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background: var(--riso-paper-raised, #FAFAF8);
   overflow: hidden;
 }
@@ -127,7 +127,7 @@
   height: 24px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: transparent;
   color: var(--riso-ink-2, #4A4D55);
   font: inherit;

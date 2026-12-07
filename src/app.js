@@ -8,7 +8,7 @@ import {
   automaticCompactionPlan, compactionBoundary, compactionMessages, compactionInput, taskMetrics, taskMetricsLabel, metricsLabel, formatUsd, COMPACTION_TAIL_MESSAGES,
   INTERRUPTIONS, normalizeChanges, DEFAULT_SETTINGS, normalizeElapsed, durationText, contextShareLabel, taskContextShare,
   retryableReply, plainPreview, taskTitleParts, storedTaskMode, modeInfo, metricCalls, normalizeLimit, picturesNotice,
-  isUserDraft, isLeftoverScheduledTask, withOneDraft, typedWords,
+  isUserDraft, isLeftoverScheduledTask, withOneDraft, typedWords, normalizeMode, isTaskModeFixed,
 } from './domain.mjs';
 import {
   createReply, applyProgress, patchReply, renderLiveReply, tickReply, partialReply, renderMessageSteps, renderTodoList,
@@ -25,15 +25,20 @@ import { bindLongTaskSettings, renderLongTaskSettings, renderScheduleAction } fr
 import { renderChangesCard, bindChangesUi } from './changes-ui.js';
 import { bindJobsUi, renderJobsBar, renderCommandSettings } from './jobs-ui.js';
 import { bindUpdatesUi } from './updates-ui.js';
+import { bindSettingsPage } from './settings-ui.js';
 import { bindReportUi, openReportDialog, reportAvailable, REPORT_ACTION } from './report-ui.js';
 import { bindSpecsUi, renderSpecsChip, renderPlanCard } from './specs-ui.js';
 import { bindGitFlowUi, renderGitFlow, refreshGitHeader, wantsWorktree, prepareWorktree } from './gitflow-ui.js';
 import { bindSessionsUi, renderMessageActions, openSessions } from './sessions-ui.js';
-import { shortcutCommand, isCommand, shortcutList, otherKeys } from './shortcuts.mjs';
+import { shortcutCommand, isCommand, shortcutList, otherKeys, VIEW_ORDER } from './shortcuts.mjs';
 import { normalizeWorktree, unsharedChangeIds, worktreeName } from './sessions.mjs';
 import { renderMarkdown, bindCopy } from './markdown.js';
 import { bindTerminal } from './terminal.js';
 import { bindCatalogUi, openResourceDetail } from './catalog-ui.js';
+import { bindHubUi } from './hub-ui.js';
+import { askConfirm } from './confirm-dialog.js';
+import { describeQuestion, describeLeave } from './questions-ui.js';
+import { connectorBadge } from './connector-badge.js';
 import {
   startScheduler, AUTOMATION_PERMISSION_LABELS, automationPermissionHint, automationStatusLine, automationHistoryLine,
   automationFolderChoices,
@@ -45,7 +50,7 @@ import { bindMcpUi } from './mcp-ui.js';
 import { bindSandboxGuardUi } from './sandbox-guard-ui.js';
 import {
   bindComposerUi, renderModelButton, renderPermission, setPermission, refreshProfiles, renderFolderMenu,
-  renderMode, setMode, syncApprovalPrompt, askBypassConsent, followTaskMode, taskModeFor, modeExamplePrompt,
+  renderMode, setMode, newTaskInMode, syncApprovalPrompt, askBypassConsent, followTaskMode, taskModeFor, modeExamplePrompt,
 } from './composer-ui.js';
 import { bindMediaUi, mediaMode, generateFromComposer, cancelGeneration, renderMediaItems, renderMediaBar } from './media-ui.js';
 import {
@@ -67,9 +72,10 @@ const EXPERT_STARTERS = {
   'product-manager': 'Turn this idea into a spec with milestones: ',
 };
 const GITHUB_REPO_PATTERN = /github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/;
+// The places in the rail, as the rail names them (index.html).
 const VIEW_NAMES = {
-  chat: 'Chat', workspace: 'Workspace', assistant: 'Assistant', experts: 'Experts',
-  automation: 'Scheduled tasks', more: 'More',
+  chat: 'Chat', workspace: 'Files', assistant: 'Assistant', experts: 'Experts', connectors: 'Apps',
+  automation: 'Schedule', more: 'Settings',
 };
 const MAX_ATTACHMENT_BYTES = 1024 * 1024;
 // A task works in one folder: chat waits until there is one, and a task's folder never changes
@@ -111,6 +117,8 @@ const isRecord = (value) => value !== null && typeof value === 'object' && !Arra
 
 // What the composer's Compact button does, in plain words (its tooltip and description).
 const COMPACT_HINT = "Summarize older messages so long chats fit the model's memory";
+// The one wording for "no provider is set up", wherever the app states it (renderProviderStatus).
+const NO_MODEL = 'No model connected';
 
 // All dynamic content is inserted as text, never interpreted as HTML.
 function element(tag, className, text) {
@@ -324,6 +332,7 @@ const app = {
     bindTerminal(this);
     bindWorkspaceUi(this);
     bindCatalogUi(this);
+    bindHubUi(this);
     bindCustomCatalogUi(this);
     bindMcpUi(this);
     bindComposerUi(this);
@@ -332,6 +341,7 @@ const app = {
     bindJobsUi(this);
     bindSandboxGuardUi();
     bindUpdatesUi(this);
+    bindSettingsPage();
     bindReportUi(this);
     bindSpecsUi(this);
     bindGitFlowUi(this);
@@ -350,6 +360,9 @@ const app = {
       event.preventDefault();
       event.returnValue = '';
     });
+    // Main asks that question in this window's own sheet (src/questions-ui.js); the page adds what
+    // only it knows: which files are unsaved and how many replies still run here.
+    describeQuestion('leave', () => describeLeave(this.leaveState()));
     // The window goes away after all: what running replies wrote and did stays in their tasks.
     window.addEventListener('pagehide', () => this.keepRunningReplies());
     // A page brought back from the back/forward cache can send again.
@@ -667,8 +680,10 @@ const app = {
     const catalog = Array.isArray(meta.models) ? meta.models : [];
     const entry = catalog.find((item) => item.id === model);
     const modelName = entry?.displayName && entry.displayName !== model ? `${entry.displayName} (${model})` : model;
+    // Read out when the provider changes; not shown (the message box, the sidebar and the status
+    // bar name the model on screen).
     if ($('#app-status')) {
-      $('#app-status').textContent = configured ? `${kindLabel}: ${model}` : 'Provider not configured';
+      $('#app-status').textContent = configured ? `${kindLabel}: ${model}` : NO_MODEL;
     }
     if ($('#provider-status')) {
       const count = catalog.length;
@@ -678,7 +693,7 @@ const app = {
           ? 'The API key was session-only and expired after restart. Enter it again and save.'
           : meta.keyStorage === 'keychain'
             ? 'An earlier version kept your API key in the macOS keychain, which ScaleMax IDE no longer uses. Enter the key again and save.'
-            : 'Provider not configured. Choose a provider, add your API key, and test the connection.';
+            : `${NO_MODEL}. Choose a provider, add your API key, and test the connection.`;
     }
     if ($('#provider-detected-base')) {
       $('#provider-detected-base').textContent = this.providerBase || 'Not connected';
@@ -686,22 +701,27 @@ const app = {
     this.renderKeyPlaceholder();
     // The local-first shell reuses the sidebar identity slot for the open folder and provider state.
     this.renderSidebarFolder();
-    if ($('#user-email')) $('#user-email').textContent = configured ? model : 'Provider not configured';
+    if ($('#user-email')) $('#user-email').textContent = configured ? model : NO_MODEL;
     // The statusbar mirrors provider state at a glance.
     if ($('#statusbar-provider')) {
       $('#statusbar-provider').textContent = configured
         ? `${kindLabel} · ${baseUrl || 'endpoint not set'}`
-        : 'Provider not configured';
+        : NO_MODEL;
     }
     this.renderModelPill();
-    // The Automation view's "Connect a provider…" line follows the provider too.
+    // The Automation view's "Connect a model…" line follows the provider too.
     window.scalemaxScheduler?.refreshStatus?.();
   },
 
   // The active model is the button next to Send (src/composer-ui.js) and the statusbar.
   renderModelPill() {
     const model = this.provider?.model || '';
-    if ($('#statusbar-model')) $('#statusbar-model').textContent = model || 'No model';
+    // Without one the status bar says so once, on its left (renderProviderStatus).
+    const status = $('#statusbar-model');
+    if (status) {
+      status.textContent = model;
+      status.hidden = !model;
+    }
     renderModelButton(this);
     this.renderModelSetup();
   },
@@ -709,15 +729,17 @@ const app = {
   // ---- Without a model ------------------------------------------------------------------
   // The desktop app never answers without a model: Send waits, Enter says how to connect one
   // (showConnectModel), the empty task lists it as a first step next to the folder, and the
-  // sidebar footer and the status bar open Assistant. The browser preview keeps its demo reply.
+  // button beside Send (src/composer-ui.js), the sidebar footer and the status bar open Assistant.
+  // The state is said in one wording ("No model connected") and the way out in one other
+  // ("Connect a model"). The browser preview keeps its demo reply.
 
   /** Brings the "connect a model" places up to date with the provider (renderProviderStatus). */
   renderModelSetup() {
     const missing = !this.canReply() && !this.isBrowserPreview();
     if (missing) {
-      // renderProviderStatus wrote "Provider not configured" in both just before.
+      // renderProviderStatus wrote "No model connected" in both just before.
       const status = $('#statusbar-provider');
-      if (status) status.replaceChildren(this.assistantLink('Provider not configured', 'statusbar-link'));
+      if (status) status.replaceChildren(this.assistantLink(NO_MODEL, 'statusbar-link'));
       const footer = $('#user-email');
       if (footer) footer.replaceChildren(this.assistantLink('Connect a model', 'sidebar-connect-link'));
     }
@@ -804,7 +826,14 @@ const app = {
     });
     $('#profile-remove')?.addEventListener('click', async () => {
       const active = this.providerProfiles?.find((item) => item.id === this.provider?.profileId);
-      if (!active || !window.confirm(`Remove the provider "${active.name}" and its stored key?`)) return;
+      if (!active) return;
+      const sure = await askConfirm({
+        title: `Remove ${active.name}?`,
+        message: 'The provider and its stored key are removed from this computer.',
+        confirmLabel: 'Remove provider',
+        danger: true,
+      });
+      if (!sure) return;
       const result = await bridge?.removeProfile?.({ id: active.id });
       await this.afterProfileChange(result, `Removed ${active.name}`);
     });
@@ -859,13 +888,11 @@ const app = {
       : folder ? `Folder for this task: ${folder.name}. Change folder` : 'Choose a project folder for this task');
   },
 
-  // "<folder> / Chat" above the conversation, "Workspace / Chat" without a folder.
+  // The line above the conversation: the task's folder, or "New task" before one is chosen.
   renderChatCrumb() {
     const crumb = $('#chat-crumb');
     if (!crumb) return;
     const folder = this.taskFolderShown();
-    const separator = element('span', 'chat-crumb-separator', '/');
-    separator.setAttribute('aria-hidden', 'true');
     const task = this.currentTask();
     const cost = taskMetricsLabel(task);
     const compacted = normalizeCompaction(task?.compaction);
@@ -881,10 +908,10 @@ const app = {
       ].filter(Boolean).join(' · ');
     }
     const context = compacted ? element('span', 'chat-crumb-context', 'Context compacted') : null;
-    crumb.replaceChildren(element('span', folder ? 'chat-crumb-folder' : '', folder?.name || 'Workspace'), ' ', separator, ' Chat',
+    crumb.replaceChildren(element('span', folder ? 'chat-crumb-folder' : '', folder?.name || 'New task'),
       ...(metrics ? [metrics] : []), ...(context ? [context] : []));
-    if (folder) crumb.title = folder.path;
-    else crumb.removeAttribute('title');
+    // An empty title clears the hint (src/tooltip-ui.js keeps hints out of the title attribute).
+    crumb.title = folder ? folder.path : '';
     // The /cost summary follows the same totals.
     this.renderCostPanel();
   },
@@ -977,8 +1004,7 @@ const app = {
     if (!node) return;
     const folder = this.taskFolderShown();
     node.textContent = folder?.name || 'Local workspace';
-    if (folder) node.title = folder.path;
-    else node.removeAttribute('title');
+    node.title = folder ? folder.path : '';
   },
 
   // The chat's first steps on an empty task: a folder while none is chosen (open one, or pick a
@@ -1338,7 +1364,13 @@ const app = {
   async clearProvider() {
     const bridge = this.getProviderBridge();
     if (!bridge?.clear) { this.showToast('Provider connections require the desktop app'); return; }
-    if (!window.confirm('Clear the saved provider settings and API key?')) return;
+    const sure = await askConfirm({
+      title: 'Clear this provider?',
+      message: 'The saved provider settings and the API key are removed from this computer.',
+      confirmLabel: 'Clear provider',
+      danger: true,
+    });
+    if (!sure) return;
     const result = await bridge.clear();
     if (!result?.ok) { this.showToast(result?.error?.message || 'Provider could not be cleared'); return; }
     this.provider = result.data;
@@ -1895,6 +1927,7 @@ const app = {
       if (row) this.selectTask(row.dataset.taskId);
     });
     $('#new-task-btn')?.addEventListener('click', () => this.newTask());
+    $('#topup-btn')?.addEventListener('click', () => void this.topUp());
     $('#folder-picker-open')?.addEventListener('click', () => void this.openWorkspace());
     $('#folder-picker-recent-list')?.addEventListener('click', (event) => {
       const item = event.target.closest('.folder-picker-recent-item[data-folder-path]');
@@ -1941,6 +1974,11 @@ const app = {
       const button = event.target.closest('.mode-btn[data-mode]');
       if (!button || button.disabled) return;
       void setMode(this, button.dataset.mode);
+    });
+    // The rail's product switch: Code or Cowork, from anywhere in the window.
+    $('#product-switch')?.addEventListener('click', (event) => {
+      const button = event.target.closest('.product-btn[data-product]');
+      if (button) void this.switchProduct(button.dataset.product);
     });
     // The empty task's example prompts, for the product on screen (src/composer-ui.js renderMode).
     $('#tag-row')?.addEventListener('click', (event) => {
@@ -2039,6 +2077,43 @@ const app = {
     });
   },
 
+  // The rail's Top up: the ScaleMax top-up page in the browser, already signed in with the saved
+  // key through a one-time link (lib/topup-link.cjs). The main process says what happened in one
+  // sentence; the link and the key never come here.
+  async topUp() {
+    const button = $('#topup-btn');
+    if (button?.getAttribute('aria-busy') === 'true') return;
+    const open = window.scalemaxAPI?.account?.topUp;
+    if (typeof open !== 'function') {
+      this.showToast('Top up needs the desktop app');
+      return;
+    }
+    button?.setAttribute('aria-busy', 'true');
+    try {
+      const result = await open();
+      this.showToast(result?.ok && result.data?.message ? result.data.message : (result?.error?.message || 'Top up could not open your browser.'));
+    } catch {
+      this.showToast('Top up could not open your browser.');
+    } finally {
+      button?.removeAttribute('aria-busy');
+    }
+  },
+
+  // The rail's product switch. It always ends on the chat page in that product: an empty task
+  // takes the product; a task with messages keeps its own, so a new task starts in the other one.
+  async switchProduct(product) {
+    const next = normalizeMode(product);
+    const task = this.currentTask();
+    if (!$('#view-chat')?.classList.contains('active')) this.switchView('chat');
+    if (taskModeFor(this, task) === next && (isTaskModeFixed(task) || normalizeMode(this.settings.mode) === next)) {
+      renderMode(this);
+      return;
+    }
+    if (isTaskModeFixed(task)) await newTaskInMode(this, next);
+    else await setMode(this, next);
+    $('#chat-input')?.focus();
+  },
+
   switchView(view) {
     if (!Object.hasOwn(VIEW_NAMES, view)) return;
     $$('#sidebar-nav .sidebar-item[data-view]').forEach((item) => {
@@ -2076,8 +2151,9 @@ const app = {
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (MAC_KEYS.test(node.nodeValue)) node.nodeValue = otherKeys(node.nodeValue);
     }
-    for (const element of document.querySelectorAll('[title], [placeholder], [aria-label]')) {
-      for (const name of ['title', 'placeholder', 'aria-label']) {
+    // data-sm-tip: a title the app's own tooltip already took over (src/tooltip-ui.js).
+    for (const element of document.querySelectorAll('[title], [placeholder], [aria-label], [data-sm-tip], [aria-description]')) {
+      for (const name of ['title', 'placeholder', 'aria-label', 'data-sm-tip', 'aria-description']) {
         const value = element.getAttribute(name);
         if (value && MAC_KEYS.test(value)) element.setAttribute(name, otherKeys(value));
       }
@@ -2110,9 +2186,12 @@ const app = {
       node?.setAttribute('aria-keyshortcuts', `${mod}+${key}`);
       if (node && label) node.title = `${label} (${sign(key)})`;
     }
-    $$('#sidebar-nav .sidebar-item[data-view]').forEach((item, index) => {
-      item.setAttribute('aria-keyshortcuts', `${mod}+${index + 1}`);
-      item.title = `${item.textContent.trim()} (${sign(index + 1)})`;
+    // A view's key is its place in VIEW_ORDER, which is not always its place in the sidebar.
+    $$('#sidebar-nav .sidebar-item[data-view]').forEach((item) => {
+      const digit = VIEW_ORDER.indexOf(item.dataset.view) + 1;
+      if (!digit) return;
+      item.setAttribute('aria-keyshortcuts', `${mod}+${digit}`);
+      item.title = `${item.textContent.trim()} (${sign(digit)})`;
     });
     this.renderShortcutList();
   },
@@ -2620,8 +2699,14 @@ const app = {
     const info = taskContextShare(this.currentTask(), (model) => this.contextWindowOf(model), this.provider?.model || '');
     meter.hidden = !info;
     if (!info) return;
+    // "38%" and " of context" apart, so a narrow message box keeps the figure alone (styles.css).
     const label = $('#context-meter-label');
-    if (label) label.textContent = info.label;
+    if (label) {
+      const words = ' of context';
+      const figure = info.label.endsWith(words) ? info.label.slice(0, -words.length) : info.label;
+      label.replaceChildren(element('span', 'context-meter-figure', figure),
+        ...(figure === info.label ? [] : [element('span', 'context-meter-words', words)]));
+    }
     // The window filled so far in blue; the newest reply's own part overprinted in pink from where
     // the reply before it left off (styles.css .sm-meter).
     $('#context-meter-bar')?.style.setProperty('--sm-meter-value', String(info.percent / 100));
@@ -2967,7 +3052,7 @@ const app = {
       busy: 'Wait for the current reply or compaction to finish.',
       'nothing-old': 'There is not enough earlier conversation to compact yet.',
       'source-too-large': 'One older turn is too large to compact safely. Start a new task or shorten that turn.',
-      'not-configured': 'Configure a provider before compacting a conversation.',
+      'not-configured': 'Connect a model in Assistant before compacting a conversation.',
     };
     this.showToast(messages[result.reason] || result.reason || 'The conversation could not be compacted.');
     return false;
@@ -3141,6 +3226,18 @@ const app = {
     const dirty = this.workspace?.dirty || (Array.isArray(this.workspace?.tabs) && this.workspace.tabs.some((tab) => tab.dirty));
     const working = [...this.replies.values()].some((reply) => !reply.detached && !reply.mainOwned);
     return Boolean(dirty || working || this.compactingTasks.size);
+  },
+
+  /** What holds the unload back, for the question about leaving: the same things holdsUnload counts. */
+  leaveState() {
+    const tabs = Array.isArray(this.workspace?.tabs) ? this.workspace.tabs : [];
+    const unsaved = tabs.filter((tab) => tab?.dirty && typeof tab.path === 'string').map((tab) => tab.path);
+    if (!unsaved.length && this.workspace?.dirty && this.workspace.openPath) unsaved.push(this.workspace.openPath);
+    return {
+      unsaved,
+      replies: [...this.replies.values()].filter((reply) => !reply.detached && !reply.mainOwned).length,
+      compacting: this.compactingTasks.size,
+    };
   },
 
   /** Whether a model is connected, so a message gets a real reply. */
@@ -3507,10 +3604,13 @@ const app = {
     for (const retry of $$('.msg-retry-btn')) retry.disabled = this.retryBusy(retry.dataset.taskId);
     const compact = $('#compact-btn');
     if (compact) {
-      compact.disabled = busy || !ready || !this.provider?.configured || !compactionBoundary(this.currentTask());
-      // What Compact does, in plain words; while it cannot, why not.
-      compact.title = compact.disabled && !compactionBoundary(this.currentTask())
-        ? `Nothing to compact yet. ${COMPACT_HINT}.` : `${COMPACT_HINT} (or type /compact)`;
+      // Beside the context meter only while there is something to summarize: a button that can
+      // never do anything on a short conversation is not shown at all.
+      const nothing = !this.provider?.configured || !compactionBoundary(this.currentTask());
+      compact.hidden = nothing;
+      compact.disabled = busy || !ready || nothing;
+      // What Compact does, in plain words.
+      compact.title = `${COMPACT_HINT} (or type /compact)`;
       compact.setAttribute('aria-description', COMPACT_HINT);
     }
     // The product chip, pills and menu follow the task on screen.
@@ -3551,7 +3651,7 @@ const app = {
 
   // The browser preview's answer without a model (src/web-shim.js); the desktop app never gives one.
   localDemoReply(text) {
-    return `Local demo response — configure a provider in Assistant for real AI replies.\n\n${this.simulateResponse(text)}`;
+    return `Local demo response — connect a model in Assistant for real AI replies.\n\n${this.simulateResponse(text)}`;
   },
 
   simulateResponse(text) {
@@ -3591,12 +3691,11 @@ const app = {
     $('#auto-compact-toggle')?.setAttribute('aria-checked', String(this.settings.autoCompact !== false));
   },
 
-  // The sidebar and About marks are the companion printed still: idle, both inks in register,
-  // no motion (mascot.css .brand-mascot). The one-ink agent mark in index.html stays as the
-  // fallback until this runs.
+  // The sidebar and About marks are the companion standing still: idle, no motion (mascot.css
+  // .brand-mascot). The plain agent mark in index.html stays as the fallback until this runs.
   renderBrandMarks() {
     for (const mark of document.querySelectorAll('.brand-mark')) {
-      const size = mark.closest('.about-card') ? 48 : 28;
+      const size = mark.closest('.about-card') ? 48 : 32;
       mark.classList.add('brand-mascot');
       mark.replaceChildren(renderMascot(mascotSpec({ state: 'idle', variant: 'companion', settled: true, size })));
     }
@@ -3697,6 +3796,8 @@ const app = {
       const head = element('div', `${kind}-card-head`);
       const name = element('strong', `${kind}-name`, entry.name);
       if (entry.custom) name.append(element('span', 'custom-tag', 'Custom'));
+      // A connector's card starts with the brand's logo, as the cards of the ScaleMax key do.
+      if (kind === 'connector') head.append(connectorBadge(entry.id, entry.name));
       head.append(name, element('span', 'badge', entry.category));
       const foot = element('div', `${kind}-card-foot`);
       if (kind === 'skill') {
@@ -3730,7 +3831,7 @@ const app = {
     if (!button) return false;
     const { customKind, customId } = button.dataset;
     if (button.classList.contains('custom-edit')) openCustomDialog(this, customKind, customId);
-    else deleteCustom(this, customKind, customId);
+    else void deleteCustom(this, customKind, customId);
     return true;
   },
 
@@ -4207,8 +4308,21 @@ const app = {
     const action = button.dataset.action;
     if (action === 'delete') {
       // Deleting one that runs now stops its run too (main sees it gone, lib/automations.cjs).
-      const running = Boolean(window.scalemaxScheduler?.isRunning?.(automation.id));
-      if (!window.confirm(running ? `"${automation.name}" is running now. Stop it and delete it?` : `Delete the scheduled task "${automation.name}"?`)) return;
+      const isRunning = () => Boolean(window.scalemaxScheduler?.isRunning?.(automation.id));
+      const sure = await askConfirm(isRunning() ? {
+        title: `Stop and delete “${automation.name}”?`,
+        message: 'It is running now. Its run is stopped and the scheduled task is deleted.',
+        confirmLabel: 'Stop and delete',
+        danger: true,
+      } : {
+        title: `Delete “${automation.name}”?`,
+        message: 'The scheduled task is deleted and does not run again.',
+        confirmLabel: 'Delete',
+        danger: true,
+      });
+      if (!sure) return;
+      // Read again: the run may have ended while the question was open.
+      const running = isRunning();
       this.automations = this.automations.filter((item) => item.id !== automation.id);
       if ($('#automation-edit-id')?.value === automation.id) this.resetAutomationForm();
       this.showToast(running ? `Stopped and deleted ${automation.name}` : 'Scheduled task deleted');

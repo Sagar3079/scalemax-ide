@@ -9,8 +9,11 @@
  * Mac, Ctrl keys are left alone (Ctrl+K, Ctrl+N and Ctrl+L edit text there).
  */
 
-/** The views in sidebar order: ⌘1 … ⌘6. */
-export const VIEW_ORDER = Object.freeze(['chat', 'workspace', 'assistant', 'experts', 'automation', 'more']);
+/**
+ * The views by their key: ⌘1 … ⌘7. The first six are in sidebar order and keep the keys they
+ * have always had; Connectors came later (it sits under Experts in the sidebar) and is ⌘7.
+ */
+export const VIEW_ORDER = Object.freeze(['chat', 'workspace', 'assistant', 'experts', 'automation', 'more', 'connectors']);
 
 /** The commands the keys and the native menu run (src/app.js runCommand). */
 export const COMMANDS = Object.freeze([
@@ -39,7 +42,7 @@ export function shortcutCommand(event, { mac = true, typing = false, inEditor = 
     return plain && key === '/' && !typing ? 'focus-composer' : '';
   }
   if (event.altKey) return '';
-  // ⌘1–⌘6 by the digit key (code), with or without Shift: layouts such as AZERTY type the
+  // ⌘1–⌘7 by the digit key (code), with or without Shift: layouts such as AZERTY type the
   // digits with Shift.
   const digit = /^Digit([1-9])$/.exec(event.code || '')?.[1] || (/^[1-9]$/.test(key) ? key : '');
   if (digit) return VIEW_ORDER[Number(digit) - 1] ? `view:${VIEW_ORDER[Number(digit) - 1]}` : '';
@@ -85,9 +88,9 @@ export function shortcutList({ mac = true } = {}) {
     { label: 'Search workspace', keys: [k('K'), k('F')], note: `${k('F')} finds in the file while you are in the editor` },
     { label: 'Focus the message box', keys: [k('L'), '/'], note: '/ works while you are not typing in a field' },
     { label: 'Recent sessions', keys: [k('O', { shift: true })] },
-    { label: 'Preferences', keys: [k(',')] },
-    { label: 'Chat, Workspace, Assistant, Experts, Scheduled tasks, Preferences', keys: [`${k('1')}–${k('6')}`] },
+    { label: 'Settings', keys: [k(',')] },
+    { label: 'Chat, Files, Assistant, Experts, Schedule, Settings, Apps', keys: [`${k('1')}–${k('7')}`] },
     { label: 'Send the message', keys: [mac ? '↩' : 'Enter'], note: `${mac ? '⇧↩' : 'Shift+Enter'} starts a new line` },
-    { label: 'Save the file (Workspace)', keys: [k('S')] },
+    { label: 'Save the file (Files)', keys: [k('S')] },
   ];
 }

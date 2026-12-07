@@ -181,7 +181,7 @@ test('run now goes through main, after the window\'s queued saves', async (t) =>
   assert.deepEqual(bridge.calls.runNow, [{ id: 'a1' }]);
   bridge.api.runNow = async () => ({ ok: true, data: { status: 'error', code: 'PROVIDER_NOT_CONFIGURED' } });
   assert.equal(await scheduler.runNow('a1'), 'error');
-  assert.equal(app.toasts.at(-1), 'Connect a provider in Assistant first');
+  assert.equal(app.toasts.at(-1), 'Connect a model in Assistant first');
   bridge.api.runNow = async () => ({ ok: false, error: { message: 'That automation no longer exists.' } });
   assert.equal(await scheduler.runNow('a1'), 'error');
   assert.equal(app.toasts.at(-1), 'That automation no longer exists.');
@@ -251,7 +251,7 @@ test('the status line can be redrawn on its own, and the window knows which auto
   t.after(() => scheduler.stop());
   await scheduler.ready;
   const rendered = app.rendered;
-  assert.equal(node.textContent, 'Connect a provider in Assistant to run schedules.');
+  assert.equal(node.textContent, 'Connect a model in Assistant to run schedules.');
   // A provider connected in Assistant: the line follows without a scheduler event.
   app.provider = { configured: true };
   scheduler.refreshStatus();

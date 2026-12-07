@@ -11,7 +11,7 @@
   flex-shrink: 0;
   padding: 0 10px;
   border: 1px solid var(--riso-rule);
-  border-radius: 6px;
+  border-radius: var(--sm-r-ctl);
   background: var(--riso-paper-raised);
   color: var(--riso-ink-2);
   font-size: 12px;
@@ -37,7 +37,7 @@
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
-  border-radius: 8px;
+  border-radius: var(--sm-r-card);
   background: var(--riso-blue-fill);
   color: var(--riso-on-blue);
   font-size: 10px;

@@ -45,8 +45,8 @@ test('the menus list the window\'s commands with their shortcuts, and a click se
   assert.equal(find('command:search').item.accelerator, 'CmdOrCtrl+K');
   assert.equal(find('command:recent-sessions').item.accelerator, 'CmdOrCtrl+Shift+O');
   assert.equal(find('command:focus-composer').menu, 'View');
-  assert.deepEqual(['chat', 'workspace', 'assistant', 'experts', 'automation', 'more'].map((view) => find(`command:view:${view}`).item.accelerator),
-    ['CmdOrCtrl+1', 'CmdOrCtrl+2', 'CmdOrCtrl+3', 'CmdOrCtrl+4', 'CmdOrCtrl+5', 'CmdOrCtrl+6']);
+  assert.deepEqual(['chat', 'workspace', 'assistant', 'experts', 'automation', 'more', 'connectors'].map((view) => find(`command:view:${view}`).item.accelerator),
+    ['CmdOrCtrl+1', 'CmdOrCtrl+2', 'CmdOrCtrl+3', 'CmdOrCtrl+4', 'CmdOrCtrl+5', 'CmdOrCtrl+6', 'CmdOrCtrl+7']);
   // The View menu keeps Electron's own items (reload, zoom, full screen).
   const view = template.find((menu) => menu.role === 'viewMenu');
   for (const role of ['reload', 'toggleDevTools', 'zoomIn', 'togglefullscreen']) assert.ok(view.submenu.some((item) => item.role === role), role);
