@@ -12,6 +12,7 @@
 import { taskMetrics, taskMetricsLabel, MODE_IDS, modeInfo, isModeWord, normalizeMode } from './domain.mjs';
 import { setPermission, setMode } from './composer-ui.js';
 import { openReportDialog, reportAvailable } from './report-ui.js';
+import { RECIPES, recipeFor } from './recipes.js';
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -35,7 +36,7 @@ export const BUILTIN_COMMANDS = Object.freeze([
 const BUILTIN_NAMES = new Set(BUILTIN_COMMANDS.map((command) => command.name));
 // Commands handled elsewhere: their text goes through the normal send path as typed.
 const PASSED_ON = new Set(['compact', 'init', 'review']);
-const SOURCE_LABELS = { 'built-in': 'ScaleMax', project: 'This project', user: 'Yours', plugin: 'Plugin', skill: 'Skill' };
+const SOURCE_LABELS = { 'built-in': 'ScaleMax', project: 'This project', user: 'Yours', plugin: 'Plugin', skill: 'Skill', recipe: 'Starter' };
 const CUSTOM_SOURCES = new Set(['project', 'user', 'plugin', 'skill']);
 // "/name" or "/name arguments"; namespaces with ":" (/frontend:component). "/usr/bin" is no command.
 const COMMAND_TEXT = /^\/([A-Za-z0-9][\w.-]{0,63}(?::[A-Za-z0-9][\w.-]{0,63}){0,2})(?:\s+([\s\S]*))?$/;
@@ -99,6 +100,11 @@ export function mergeCommands(custom) {
   return [...BUILTIN_COMMANDS, ...extra];
 }
 
+/** With the ready-made starts (src/recipes.js) no command has the name of. */
+function withRecipes(commands) {
+  return [...commands, ...RECIPES.filter((recipe) => !commands.some((command) => command.name.toLowerCase() === recipe.name))];
+}
+
 const count = (value) => (Number.isFinite(value) ? Math.round(value).toLocaleString('en-US') : '0');
 /** "/cost": what this task used so far, from its stored replies (src/domain.mjs taskMetrics). */
 export function costSummary(task) {
@@ -126,7 +132,7 @@ async function commandList(app) {
     if (result?.ok && Array.isArray(result.data?.commands)) custom = result.data.commands;
   } catch { /* the app's own commands still work */ }
   // /bug only while this build sends reports (src/report-ui.js).
-  const commands = mergeCommands(custom).filter((command) => command.name !== 'bug' || reportAvailable());
+  const commands = withRecipes(mergeCommands(custom)).filter((command) => command.name !== 'bug' || reportAvailable());
   state.cache = { folder, at: now, commands };
   return commands;
 }
@@ -215,8 +221,16 @@ export async function runSlashCommand(app, text) {
     default:
       break;
   }
+  // A ready-made start with its subject is sent as its words; without one they go in the box.
+  const recipe = () => {
+    const found = recipeFor(parsed.name);
+    if (!found) return null;
+    if (parsed.args) return { prompt: `${found.prompt}${parsed.args}` };
+    fill(found.prompt);
+    return { handled: true };
+  };
   const bridge = window.scalemaxAPI?.slash;
-  if (!bridge?.expand) return null;
+  if (!bridge?.expand) return recipe();
   const folder = folderOf(app);
   let result;
   try {
@@ -225,7 +239,7 @@ export async function runSlashCommand(app, text) {
     result = null;
   }
   // No such command: the text goes as typed ("/tmp is full" is a message).
-  if (result?.ok === false && result.error?.code === 'NO_COMMAND') return null;
+  if (result?.ok === false && result.error?.code === 'NO_COMMAND') return recipe();
   if (!result?.ok || typeof result.data?.prompt !== 'string' || !result.data.prompt.trim()) {
     app.showToast?.(result?.error?.message || `/${parsed.name} could not be run`);
     return { handled: true };
@@ -364,6 +378,18 @@ function updateMenu() {
   openMenu(match[1]);
 }
 
+/** Puts words in the message box, the caret after them. */
+function fill(text) {
+  const input = $('#chat-input');
+  if (!input) return;
+  closeMenu();
+  input.value = text;
+  input.setSelectionRange?.(text.length, text.length);
+  input.focus?.();
+  input.scrollTop = input.scrollHeight || 0;
+  state.app?.updateSendEnabled?.();
+}
+
 /** Puts the picked command in the box; `run` sends it at once when it takes no argument. */
 function pick(name, { run = false } = {}) {
   const input = $('#chat-input');
@@ -373,6 +399,10 @@ function pick(name, { run = false } = {}) {
   const space = input.value.search(/\s/);
   const rest = space < 0 ? '' : input.value.slice(space).trim();
   closeMenu();
+  if (command.source === 'recipe') {
+    fill(`${command.prompt}${rest}`);
+    return;
+  }
   const runs = command.source === 'built-in' ? command.run : !command.argumentHint;
   if (run && runs && !rest) {
     input.value = `/${command.name}`;
