@@ -2771,7 +2771,10 @@ const app = {
    * how the reply ended and how long it took ("done · 1m 12s").
    */
   renderCompanionMoment(task, message) {
-    const ended = REPLY_OUTCOMES[message.interrupted] || 'done';
+    // A picture or video that was not made says so on its card; its mascot agrees.
+    const job = message.mediaJob?.failed ? message.mediaJob : null;
+    const how = message.interrupted || (job ? { CANCELLED: 'stopped', CLOSED: 'closed' }[job.code] || 'failed' : '');
+    const ended = REPLY_OUTCOMES[how] || 'done';
     const took = durationText(message.elapsedMs);
     const caption = took ? `${ended} · ${took}` : ended;
     const moment = this.companionMoments.get(task?.id);
@@ -2779,7 +2782,7 @@ const app = {
     if (since >= COMPANION_MOMENT_MS) {
       return renderReplyCompanion({ state: 'idle', outcome: ended.replace(' ', '-'), caption, settled: true });
     }
-    const state = companionStateFor({ outcome: message.interrupted || 'done' });
+    const state = companionStateFor({ outcome: how || 'done' });
     // Its entrance plays once; a redraw within the moment shows the state without replaying it.
     const row = renderReplyCompanion({ state, outcome: ended.replace(' ', '-'), caption, settled: moment.shown === true });
     moment.shown = true;

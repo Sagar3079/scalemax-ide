@@ -12,7 +12,7 @@ function fakeElement(extra = {}) {
     addEventListener(type, listener) { (listeners[type] ||= []).push(listener); },
     removeEventListener() {}, setAttribute() {}, removeAttribute() {}, focus() {}, blur() {}, matches() { return false; }, contains() { return false; },
     append(...items) { this.children.push(...items); }, replaceChildren(...items) { this.children = items; }, setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
-    querySelector() { return null; }, getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }; },
+    querySelector() { return null; }, closest() { return null; }, getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }; },
     click() { for (const listener of listeners.click || []) listener({ currentTarget: this, stopPropagation() {}, preventDefault() {} }); },
     ...extra,
   };
@@ -61,12 +61,12 @@ test('a toast can carry buttons; one press runs it and the toast goes', (t) => {
   t.after(() => { app.placeToast = placeToast; });
   let ran = 0;
   app.showToast('Saved report.docx', { actions: [{ label: 'Open', run: () => { ran += 1; } }, { label: 'Show in folder', run() {} }] });
-  assert.equal(toast.textContent, 'Saved report.docx');
-  assert.deepEqual(toast.children.map((button) => button.textContent), ['Open', 'Show in folder']);
+  assert.equal(toast.children[0], 'Saved report.docx');
+  assert.deepEqual(toast.children.slice(1).map((button) => button.textContent), ['Open', 'Show in folder']);
   assert.equal(toast.classList.contains('show'), true);
-  t.mock.timers.tick(7000);
+  t.mock.timers.tick(6500);
   assert.equal(toast.classList.contains('show'), true, 'it waits long enough to be used');
-  toast.children[0].click();
+  toast.children[1].click();
   assert.equal(ran, 1);
   assert.equal(toast.classList.contains('show'), false);
 
@@ -80,10 +80,10 @@ test('a toast can carry buttons; one press runs it and the toast goes', (t) => {
   t.mock.timers.tick(2000);
   assert.equal(toast.classList.contains('show'), false);
 
-  // Plain ones go by themselves, and the buttons of the one before are gone from sight.
+  // Plain ones go by themselves, without the buttons of the one before.
   app.showToast('Short');
-  assert.equal(toast.classList.contains('has-actions'), false);
-  t.mock.timers.tick(2300);
+  assert.deepEqual(toast.children, ['Short']);
+  t.mock.timers.tick(2700);
   assert.equal(toast.classList.contains('show'), false);
 });
 
