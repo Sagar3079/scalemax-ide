@@ -11,6 +11,7 @@ import {
 } from './domain.mjs';
 import { renderProductMark } from './pixel-characters.mjs';
 import { bindComposerFit } from './composer-fit.js';
+import { moveDraft } from './drafts.js';
 
 // Where a file is shown: the Finder on a Mac, File Explorer on Windows, Files on Linux.
 const FILE_MANAGER = { win32: 'File Explorer', linux: 'Files' }[globalThis.window?.scalemaxAPI?.getPlatform?.()] || 'the Finder';
@@ -504,7 +505,7 @@ function placeAbove(menu, anchor, align) {
 // `start` picks the element the keyboard lands on when the menu opens (default: the checked
 // option, else the first button). The chip's click, Enter and the slash commands (/model, /mode)
 // all open it through here, so they behave the same.
-function bindPopover(menuSelector, buttonSelector, align, onOpen, start = null) {
+export function bindPopover(menuSelector, buttonSelector, align, onOpen, start = null) {
   const menu = $(menuSelector);
   const button = $(buttonSelector);
   if (!menu || !button || typeof menu.showPopover !== 'function') return;
@@ -557,7 +558,7 @@ export function menuKeyIndex(key, index, count) {
 }
 
 // Arrow keys, Home and End move between the options of a menu.
-function bindArrowKeys(menu, selector) {
+export function bindArrowKeys(menu, selector) {
   menu?.addEventListener('keydown', (event) => {
     const items = [...menu.querySelectorAll(selector)].filter((node) => !node.disabled);
     const next = menuKeyIndex(event.key, items.indexOf(document.activeElement), items.length);
@@ -863,7 +864,10 @@ export async function newTaskInMode(app, mode) {
   const before = app.settings.mode;
   // Set first: the new task shows and takes the window's product as it opens.
   app.settings.mode = next;
+  const from = app.currentTaskId;
   const task = app.newTask?.(folder ? { folder } : {}) || null;
+  // What was being written goes along: it is the product that was wrong, not the words.
+  if (task) moveDraft(app, from, task.id);
   if (!task) {
     app.settings.mode = before;
     renderMode(app);
@@ -1833,16 +1837,9 @@ function writeProjectNotes(app) {
     renderModelButton(app);
     window.dispatchEvent(new CustomEvent('scalemax:composer-mode'));
   }
-  const draft = input.value;
-  const attachment = app.attachment;
-  input.value = '/init';
-  // Main only recognises a message that is exactly "/init", so no attachment rides along.
-  app.attachment = null;
-  // handleSend takes the text before its first await; as an internal message it leaves the
-  // pictures waiting in the message box for the user's own next message.
-  void app.handleSend({ internal: true });
-  app.attachment = attachment;
-  input.value = draft;
+  // Main only recognises a message that is exactly "/init": as an app-written message it leaves
+  // the draft, pictures and files waiting in the message box for the user's own next message.
+  void app.handleSend({ internal: true, given: '/init' });
   app.updateSendEnabled();
 }
 

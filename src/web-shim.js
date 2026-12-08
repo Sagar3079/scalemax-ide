@@ -326,6 +326,37 @@
         return failure('UNAVAILABLE', 'Hooks require the desktop app.');
       }
     },
+    // Files attached to a message: main copies and reads them (lib/attachments.cjs). The preview
+    // keeps the text of text files in memory, and its picker always offers the same two files.
+    attachments: (function () {
+      var kept = {};
+      var count = 0;
+      function keep(name, bytes, text, facts) {
+        count += 1;
+        var id = 'a-' + ('0000000000000000' + count.toString(16)).slice(-16);
+        var file = { id: id, name: name, bytes: bytes, read: text.length };
+        if (facts) file.facts = facts;
+        kept[id] = { file: file, text: text };
+        return { ok: true, data: { file: file } };
+      }
+      return {
+        pick: async function () {
+          return { ok: true, data: { files: [{ ticket: 'report', name: 'Quarterly report.pdf', bytes: 412000 }, { ticket: 'sales', name: 'Sales 2026.xlsx', bytes: 38400 }], left: 0 } };
+        },
+        add: async function (input) {
+          await delay(900);
+          if (input.ticket === 'report') return keep('Quarterly report.pdf', 412000, '## Page 1\nA good quarter. Sales grew in every region.\n\n## Page 2\nWhat comes next.\n', '12 pages');
+          if (input.ticket === 'sales') return keep('Sales 2026.xlsx', 38400, '## Sheet: Sales\nMonth\tTotal\nJanuary\t120\nFebruary\t134\n', '3 sheets');
+          if (/\.(exe|app|dmg|msi)$/i.test(input.name)) return failure('PROGRAM', '"' + input.name + '" is a program, and programs cannot be attached.');
+          return keep(input.name, input.data.length, new TextDecoder().decode(input.data));
+        },
+        view: async function (input) {
+          var found = kept[input.id];
+          if (!found) return failure('NOT_FOUND', 'This file is no longer on this computer. Attach it again to use it.');
+          return { ok: true, data: Object.assign({ text: found.text, more: false }, found.file) };
+        }
+      };
+    })(),
     mentions: {
       resolve: async function () {
         return failure('UNAVAILABLE', 'Folders, web pages and background commands go along in the desktop app.');

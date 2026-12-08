@@ -225,7 +225,6 @@ export function renderMediaBar(app) {
       : kind === 'video' ? 'Describe the video: scene, motion, camera, style…'
         : 'Describe an idea, ask a question, or plan your next step…';
   }
-  $('#attach-btn')?.toggleAttribute('hidden', Boolean(kind));
   if (!bar) return;
   if (!kind) {
     bar.hidden = true;
@@ -368,6 +367,26 @@ function useAsSource(app, item, kind) {
   renderMediaBar(app);
   $('#chat-input')?.focus();
   app.showToast(`Describe the change to make with ${model.displayName}`);
+}
+
+/**
+ * A picture added in the message box while an image or a video is being made: it becomes the one
+ * to start from (edit the image, or animate it). False, with the reason said, when the model
+ * cannot start from a picture.
+ */
+export function startFromPicture(app, picture) {
+  const kind = mediaMode(app);
+  const model = kind ? currentMediaModel(app, kind) : null;
+  const able = kind === 'image' ? model?.media?.edit : model?.media?.imageToVideo;
+  if (!able) {
+    app.showToast(`${model?.displayName || 'This model'} cannot start from a picture. Pick another ${kind || 'image'} model to use one.`);
+    return false;
+  }
+  const media = state(app)[kind];
+  media.mode = kind === 'image' ? 'edit' : 'animate';
+  media.source = { id: picture.id, kind: 'image', label: picture.name || 'Your picture' };
+  renderMediaBar(app);
+  return true;
 }
 
 /** The images / videos of a reply, each with Download and Edit. */

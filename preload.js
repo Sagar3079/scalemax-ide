@@ -180,6 +180,15 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     }
   },
 
+  attachments: {
+    /** The file picker, several at once: { files: [{ ticket, name, bytes }], left } (no paths). */
+    pick: (input) => ipcRenderer.invoke('attachments:pick', input),
+    /** Reads and keeps one file: { ticket } from pick, or { name, data: Uint8Array } → { file } or { picture }. */
+    add: (input) => ipcRenderer.invoke('attachments:add', input),
+    /** What was read of a file: { id } → { name, text, cut, … }. */
+    view: (input) => ipcRenderer.invoke('attachments:view', input)
+  },
+
   approvals: {
     /**
      * Subscribes to tool calls that wait for the user's approval (`subagent`: the description of

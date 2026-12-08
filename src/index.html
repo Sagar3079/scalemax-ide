@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="browser.css" />
   <link rel="stylesheet" href="long-tasks.css" />
   <link rel="stylesheet" href="hub.css" />
+  <link rel="stylesheet" href="attachments.css" />
   <!-- The app's own dropdown, pickers, checkbox, slider and tooltip (src/controls-ui.js starts them). -->
   <link rel="stylesheet" href="controls.css" />
   <!-- Last: the calm theme re-points the palette and reshapes the main surfaces (see its header). -->
@@ -234,17 +235,15 @@
                 </div>
                 <!-- /cost: this task's usage so far, until closed (src/app.js renderCostPanel). Not a message: never sent or saved. -->
                 <section id="cost-panel" class="cost-panel" aria-label="Cost of this task" hidden></section>
+                <!-- Pictures that go with the next message (src/context-ui.js). -->
+                <div id="image-row" class="image-row" aria-label="Pictures for this message" hidden></div>
+                <!-- Files that go with the next message (src/attachments-ui.js). -->
+                <div id="attachment-row" class="attachment-row" role="group" aria-label="Files for this message" aria-live="polite" hidden></div>
                 <textarea id="chat-input" rows="3" placeholder="Describe an idea, ask a question, or plan your next step… (@ names a file, and you can paste a picture)" aria-label="Message"></textarea>
                 <!-- Files of the open folder while typing "@name" (src/context-ui.js). -->
                 <div id="mention-menu" class="mention-menu" role="listbox" aria-label="Files and background commands in this folder" hidden></div>
                 <!-- Commands while typing "/" at the start of a message (src/slash-ui.js). -->
                 <div id="slash-menu" class="mention-menu slash-menu" role="listbox" aria-label="Commands" hidden></div>
-                <!-- Pictures that go with the next message (src/context-ui.js). -->
-                <div id="image-row" class="image-row" aria-label="Pictures for this message" hidden></div>
-                <div id="attachment-row" class="attachment-row" hidden>
-                  <span id="attachment-status" class="attachment-chip"></span>
-                  <button id="remove-attachment-btn" class="button secondary" type="button" hidden>Remove</button>
-                </div>
                 <!-- Image / video generation options for the selected model (src/media-ui.js). -->
                 <div id="media-bar" class="media-bar" role="group" aria-label="Generation options" hidden></div>
                 <!-- One row: what goes with the message (file, picture, specs), how the task runs
@@ -252,11 +251,8 @@
                      way sit in a .chip-fit wrapper: they show when the row has room for them and
                      step aside before it ever breaks in two (styles.css .sm-home-composer__toolbar). -->
                 <div id="chat-toolbar" class="sm-home-composer__toolbar">
-                  <button id="attach-btn" class="composer-icon-button" type="button" aria-label="Attach file" title="Attach file">
+                  <button id="attach-btn" class="composer-icon-button" type="button" aria-label="Attach files or pictures" title="Attach files or pictures (or drop them here)" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu">
                     <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m21 11.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9" /></svg>
-                  </button>
-                  <button id="image-btn" class="composer-icon-button" type="button" aria-label="Add a picture" title="Add a picture (or paste one)">
-                    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="m20.5 16-5-5-8 8" /></svg>
                   </button>
                   <!-- Feature specs of this folder (src/specs-ui.js). -->
                   <button id="specs-open" class="composer-chip specs-chip" type="button" aria-haspopup="dialog" aria-controls="specs-dialog" hidden>
@@ -317,6 +313,21 @@
                     </button>
                   </div>
                 </div>
+              </div>
+              <!-- What can go with a message (src/attachments-ui.js). -->
+              <div id="attach-menu" class="composer-menu attach-menu" popover role="menu" aria-label="Attach">
+                <button id="attach-files" class="composer-menu-option" type="button" role="menuitem">
+                  <span class="composer-menu-option-name">Files</span>
+                  <span class="composer-menu-option-desc">PDF, Word, Excel, PowerPoint, code, text or ZIP</span>
+                </button>
+                <button id="image-btn" class="composer-menu-option" type="button" role="menuitem">
+                  <span class="composer-menu-option-name">Pictures</span>
+                  <span class="composer-menu-option-desc">You can also paste one, or drop it anywhere</span>
+                </button>
+                <button id="attach-open-file" class="composer-menu-option" type="button" role="menuitem" hidden>
+                  <span class="composer-menu-option-name">The file you have open</span>
+                  <span class="composer-menu-option-desc"></span>
+                </button>
               </div>
               <div id="permission-menu" class="composer-menu" popover role="menu" aria-label="Tool permissions">
                 <p class="composer-menu-title">Tool permissions</p>

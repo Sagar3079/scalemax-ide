@@ -2,6 +2,7 @@
  * What goes with a message besides its text:
  *   - pictures: pasted, dropped or picked, kept in the app's media folder by id (main reads them
  *     and gives the model image parts, main.js withImages);
+ *   - files (src/attachments-ui.js), kept in the app's own data by id the same way;
  *   - files named with @: typing "@" opens a menu of the open folder's files (workspace:find)
  *     and its running background commands ("job:j1 · npm run dev"); on send, each file still
  *     named in the text goes along as its contents (read through the workspace service, so
@@ -11,11 +12,14 @@
  *     recent output (only one of this folder): main resolves them (mention:resolve).
  * DOM is built with createElement and textContent only (no HTML).
  */
-import { normalizeMessageImages } from './domain.mjs';
+import { normalizeMessageImages, normalizeMessageFiles } from './domain.mjs';
+import { draftOf, noteDraft, loadDrafts } from './drafts.js';
+import { bindAttachments, renderFiles, takeFiles, putFiles, readyFiles, filesReading, filesFailed, pickFiles } from './attachments-ui.js';
+import { activeTabContent } from './workspace-ui.js';
+import { mediaMode, startFromPicture } from './media-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
 const MEDIA_ID = /^m-[a-f0-9]{16}$/;
-const IMAGE_TYPES = /^image\/(png|jpeg|webp|gif)$/;
 const MAX_PENDING_IMAGES = 8;
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 // A file named with @ is sent up to this size, and all of a message's files together up to
@@ -34,7 +38,7 @@ const MAX_FOLDER_SUGGESTIONS = 5;
 // Running background commands offered in the menu besides the files.
 const MAX_JOB_SUGGESTIONS = 5;
 
-const state = { app: null, images: [], busy: 0, menu: null, results: [], details: new Map(), running: new Set(), active: 0, token: 0, timer: null };
+const state = { app: null, busy: new Map(), sendFor: '', menu: null, results: [], details: new Map(), running: new Set(), active: 0, token: 0, timer: null };
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -69,82 +73,129 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
-function renderPending() {
+// The pictures waiting in the message box of the task on screen (each task has its own, src/drafts.js).
+const pending = () => draftOf(state.app?.currentTaskId).images;
+
+/** Draws what waits in the message box of the task on screen: its pictures and its files. */
+export function renderPending() {
+  renderFiles();
   const row = $('#image-row');
-  if (!row) return;
-  row.hidden = !state.images.length && !state.busy;
-  row.replaceChildren(...state.images.map((picture) => {
-    const item = element('div', 'composer-image');
-    const img = element('img', 'composer-image-thumb');
-    img.src = mediaUrl(picture.id);
-    img.alt = picture.name || 'Attached picture';
-    const remove = element('button', 'composer-image-remove', '×');
-    remove.setAttribute('aria-label', `Remove ${picture.name || 'the picture'}`);
-    remove.addEventListener('click', () => {
-      state.images = state.images.filter((item) => item.id !== picture.id);
-      renderPending();
-      $('#chat-input')?.focus();
-    });
-    item.append(img, remove);
-    return item;
-  }), ...(state.busy ? [element('span', 'composer-image-busy', 'Adding the picture…')] : []));
+  if (row) {
+    const adding = state.busy.get(state.app?.currentTaskId) || 0;
+    row.hidden = !pending().length && !adding;
+    row.replaceChildren(...pending().map((picture) => {
+      const item = element('div', 'composer-image');
+      const img = element('img', 'composer-image-thumb');
+      img.src = mediaUrl(picture.id);
+      img.alt = picture.name || 'Attached picture';
+      const remove = element('button', 'composer-image-remove', '×');
+      remove.setAttribute('aria-label', `Remove ${picture.name || 'the picture'}`);
+      remove.addEventListener('click', () => {
+        const draft = draftOf(state.app?.currentTaskId);
+        draft.images = draft.images.filter((item) => item.id !== picture.id);
+        noteDraft(state.app?.currentTaskId);
+        renderPending();
+        $('#chat-input')?.focus();
+      });
+      item.append(img, remove);
+      return item;
+    }), ...(adding ? [element('span', 'composer-image-busy', adding > 1 ? 'Adding the pictures…' : 'Adding the picture…')] : []));
+  }
   state.app?.updateSendEnabled?.();
 }
 
-function accept(item) {
+function accept(taskId, item) {
   if (!item || !MEDIA_ID.test(item.id)) return false;
-  if (state.images.length >= MAX_PENDING_IMAGES) {
-    state.app?.showToast?.(`At most ${MAX_PENDING_IMAGES} pictures go with one message`);
+  const { app } = state;
+  if (modelRefusesPictures(app) && !mediaMode(app)) {
+    app.showToast?.('This model cannot read pictures. Pick another model to send one.');
     return false;
   }
-  if (!state.images.some((picture) => picture.id === item.id)) state.images.push({ id: item.id, ...(item.name ? { name: item.name } : {}) });
+  // Making an image or a video: the picture is the one to start from.
+  if (mediaMode(app) && taskId === app.currentTaskId) return startFromPicture(app, item);
+  const { images } = draftOf(taskId);
+  if (images.length >= MAX_PENDING_IMAGES) {
+    app?.showToast?.(`A message can carry ${MAX_PENDING_IMAGES} pictures. Send these first, then add the rest.`);
+    return false;
+  }
+  if (!images.some((picture) => picture.id === item.id)) images.push({ id: item.id, ...(item.name ? { name: item.name } : {}) });
+  noteDraft(taskId);
   return true;
 }
 
-async function addFiles(files) {
+async function addPictures(files) {
   const app = state.app;
   const api = window.scalemaxAPI?.media;
   if (!api?.importImage) { app?.showToast?.('Pictures need the desktop app'); return; }
-  if (modelRefusesPictures(app)) { app.showToast('This model cannot read pictures. Pick another model to send one.'); return; }
-  // A picture belongs to the task it was added in: one that finishes after a switch is dropped.
+  if (modelRefusesPictures(app) && !mediaMode(app)) { app.showToast('This model cannot read pictures. Pick another model to send one.'); return; }
+  // A picture belongs to the task it was added in, also when another one is open by then.
   const taskId = app.currentTaskId;
-  for (const file of files) {
-    if (!IMAGE_TYPES.test(file.type)) { app.showToast('Use a PNG, JPEG, WebP or GIF picture'); continue; }
-    if (file.size > MAX_IMAGE_BYTES) { app.showToast('That picture is larger than 20 MB'); continue; }
-    state.busy += 1;
+  const count = (by) => {
+    state.busy.set(taskId, Math.max(0, (state.busy.get(taskId) || 0) + by));
     renderPending();
+    sendIfReady(taskId);
+  };
+  for (const file of files) {
+    if (file.size > MAX_IMAGE_BYTES) { app.showToast('That picture is larger than 20 MB'); continue; }
+    count(1);
     try {
       const data = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
       const result = await api.importImage({ data, name: file.name || 'pasted picture' });
       if (!result?.ok) app.showToast(result?.error?.message || 'That picture could not be added');
-      else if (app.currentTaskId !== taskId) app.showToast('The picture was not added: another task is open now.');
-      else accept(result.data);
+      else accept(taskId, result.data);
     } catch {
       app.showToast('That picture could not be read');
     } finally {
-      state.busy -= 1;
-      renderPending();
+      count(-1);
     }
   }
 }
 
 async function pickImage() {
   const app = state.app;
+  if (modelRefusesPictures(app) && !mediaMode(app)) { app.showToast('This model cannot read pictures. Pick another model to send one.'); return; }
+  if (window.scalemaxAPI?.attachments?.pick) { await pickFiles({ pictures: true }); return; }
   const api = window.scalemaxAPI?.media;
   if (!api?.pickImage) { app?.showToast?.('Pictures need the desktop app'); return; }
-  if (modelRefusesPictures(app)) { app.showToast('This model cannot read pictures. Pick another model to send one.'); return; }
+  const taskId = app.currentTaskId;
   const result = await api.pickImage();
   if (!result?.ok) { app.showToast(result?.error?.message || 'That picture could not be added'); return; }
-  if (result.data && accept(result.data)) renderPending();
+  if (result.data && accept(taskId, result.data)) renderPending();
   $('#chat-input')?.focus();
 }
 
+/** What waits in the message box of a task: { images, files }. */
+export function composerContext(taskId = state.app?.currentTaskId) {
+  return { images: normalizeMessageImages(draftOf(taskId).images), files: readyFiles(taskId) };
+}
+
 /** Takes what waits in the message box for the message being sent (and empties the box). */
-export function takeComposerContext() {
-  const images = normalizeMessageImages(state.images);
-  state.images = [];
+export function takeComposerContext(app, taskId = app?.currentTaskId) {
+  const images = normalizeMessageImages(draftOf(taskId).images);
+  draftOf(taskId).images = [];
+  const files = takeFiles(taskId);
   renderPending();
-  return { images };
+  return { images, files };
+}
+
+/** Puts a message's pictures and files back in the box of the task on screen (rewind, fork, edit). */
+export function fillComposerContext(app, { images, files } = {}) {
+  const taskId = app?.currentTaskId;
+  draftOf(taskId).images = normalizeMessageImages(images);
+  putFiles(taskId, normalizeMessageFiles(files));
+  renderPending();
+}
+
+/** Something waits in the message box besides words, so a message can go without any. */
+export function hasComposerContext(app) {
+  const { images, files } = composerContext(app?.currentTaskId);
+  return images.length > 0 || files.length > 0;
+}
+
+/** What goes out when only pictures or files do. */
+export function contextOnlyText({ images = [], files = [] } = {}) {
+  if (files.length) return files.length === 1 && !images.length ? 'Please look at the attached file.' : 'Please look at what I attached.';
+  return images.length === 1 ? 'Please look at the attached picture.' : 'Please look at the attached pictures.';
 }
 
 /** Pictures under a sent message. */
@@ -160,9 +211,21 @@ export function renderMessageImages(images) {
   return box;
 }
 
-/** True while a picture is still being added (Send waits for it). */
-export function composerBusy() {
-  return state.busy > 0;
+/** True while a picture or file of the task on screen is still being added (Send waits for it). */
+export function composerBusy(taskId = state.app?.currentTaskId) {
+  return (state.busy.get(taskId) || 0) > 0 || filesReading(taskId);
+}
+
+/** Send was pressed while something is still being added: the message goes once it is there. */
+export function sendWhenReady(app) {
+  state.sendFor = app.currentTaskId;
+  app.showToast('Sending as soon as it is read…');
+}
+function sendIfReady(taskId) {
+  if (!state.sendFor || taskId !== state.sendFor || composerBusy(taskId)) return;
+  state.sendFor = '';
+  // Another task is open now, or a file could not be read: the user decides.
+  if (state.app?.currentTaskId === taskId && !filesFailed(taskId)) void state.app.handleSend();
 }
 
 // ---- @-mentions -------------------------------------------------------------------------
@@ -529,25 +592,30 @@ export function bindComposerContext(app) {
   if (!input) return;
   input.setAttribute('aria-autocomplete', 'list');
   input.setAttribute('aria-controls', 'mention-menu');
-  // Pictures: pasted, dropped on the message box, or picked with the picture button.
-  input.addEventListener('paste', (event) => {
-    const files = [...(event.clipboardData?.files || [])].filter((file) => IMAGE_TYPES.test(file.type));
-    if (!files.length) return;
-    event.preventDefault();
-    void addFiles(files);
+  // Typing on takes a message that was waiting for its files back: it is sent when asked again.
+  input.addEventListener('input', () => { state.sendFor = ''; });
+  loadDrafts(app);
+  // Switched to making an image or a video with a picture waiting: it is the one to start from.
+  window.addEventListener?.('scalemax:composer-mode', () => {
+    const draft = draftOf(app.currentTaskId);
+    if (!mediaMode(app) || !draft.images.length || !startFromPicture(app, draft.images[0])) return;
+    draft.images = draft.images.slice(1);
+    noteDraft(app.currentTaskId);
+    renderPending();
   });
-  const card = $('#chat-card') || input.parentElement;
-  card?.addEventListener('dragover', (event) => {
-    if ([...(event.dataTransfer?.items || [])].some((item) => item.kind === 'file' && IMAGE_TYPES.test(item.type))) {
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'copy';
-    }
-  });
-  card?.addEventListener('drop', (event) => {
-    const files = [...(event.dataTransfer?.files || [])].filter((file) => IMAGE_TYPES.test(file.type));
-    if (!files.length) return;
-    event.preventDefault();
-    void addFiles(files);
+  // Pictures and files: pasted, dropped anywhere on the window, or picked (src/attachments-ui.js).
+  bindAttachments(app, {
+    addPictures,
+    acceptPicture: (taskId, item) => { if (accept(taskId, item)) renderPending(); },
+    changed: (taskId) => {
+      if (taskId === app.currentTaskId) app.updateSendEnabled?.();
+      sendIfReady(taskId);
+    },
+    openFile: () => {
+      const open = app.workspace?.openPath;
+      const content = open && app.workspace.root ? activeTabContent() : null;
+      return typeof content === 'string' && content.trim() ? { name: open.split('/').pop(), content } : null;
+    },
   });
   $('#image-btn')?.addEventListener('click', () => void pickImage());
   // @-mentions.
