@@ -164,6 +164,8 @@
    instead of squeezing the reply. */
 .md .md-table-wrap {
   margin: 8px 0 12px;
+}
+.md .md-table-scroll {
   overflow-x: auto;
 }
 .md table {
@@ -228,4 +230,282 @@
 }
 .md .md-plain {
   white-space: pre-wrap;
+}
+
+/* The small buttons of a code block: pictures drawn in the text's own colour. */
+.md .md-code-count {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+.md .md-code-count::before {
+  content: "\00b7";
+  margin-right: 8px;
+}
+.md .md-code-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.md .md-tool {
+  position: relative;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--sm-r-ctl);
+  background: transparent;
+  color: var(--riso-ink-2, #4A4D55);
+  cursor: pointer;
+}
+.md .md-tool::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: currentcolor;
+  mask: var(--md-tool) center / 14px 14px no-repeat;
+}
+.md .md-tool:hover {
+  background: var(--riso-ink-tint, color-mix(in srgb, #1A1B1F 5%, transparent));
+  color: var(--riso-ink, #1A1B1F);
+}
+.md .md-tool[aria-pressed="true"] {
+  color: var(--riso-blue-text, #005E96);
+}
+.md .md-tool:focus-visible,
+.md .md-code-more:focus-visible,
+.md .md-file:focus-visible,
+.md .md-picture-card:focus-visible {
+  outline: 2px solid var(--riso-blue, #0078BF);
+  outline-offset: 2px;
+}
+.md .md-tool[data-md-action="wrap"] {
+  --md-tool: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.5 3.5h11M2.5 8h9a2 2 0 0 1 0 4H8M9.5 10 7.5 12l2 2M2.5 12h2.5' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.md .md-tool[data-md-action="download"] {
+  --md-tool: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 2.5v7.5M4.8 7 8 10.2 11.2 7M2.8 13.2h10.4' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.md .md-tool[data-md-action="preview"] {
+  --md-tool: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8zM8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.md .md-code[data-wrap] pre {
+  white-space: pre-wrap;
+}
+.md .md-code[data-wrap] pre code {
+  overflow-wrap: anywhere;
+}
+/* A long block shows its first lines until "Show all". */
+.md .md-code.is-folded pre {
+  max-height: 372px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 72px), transparent);
+}
+.md .md-code-more {
+  display: block;
+  width: 100%;
+  height: 32px;
+  border: 0;
+  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  background: transparent;
+  color: var(--riso-blue-text, #005E96);
+  font: 500 12px/1 var(--sm-font-ui, -apple-system, BlinkMacSystemFont, sans-serif);
+  cursor: pointer;
+}
+.md .md-code-more:hover {
+  background: var(--riso-ink-tint, color-mix(in srgb, #1A1B1F 5%, transparent));
+}
+.md .md-code.has-picture > pre,
+.md .md-code.has-picture > .md-code-more {
+  display: none;
+}
+.md .md-code-picture {
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  padding: 16px;
+  background: #fff;
+  color: #4A4D55;
+  font-size: 13px;
+}
+.md .md-code-picture img {
+  max-width: 100%;
+  max-height: 420px;
+}
+/* The inks are the theme's text colours: readable in both themes. (The editor's own --tok-* are
+   only there inside the editor, src/workspace.css.) */
+.md .md-code {
+  --tok-keyword: var(--riso-blue-text);
+  --tok-string: var(--riso-green-text);
+  --tok-regexp: var(--riso-green-text);
+  --tok-comment: var(--riso-ink-3);
+  --tok-number: var(--riso-yellow-text);
+  --tok-tag: var(--riso-blue-text);
+  --tok-attr: var(--riso-yellow-text);
+  --tok-function: var(--riso-pink-text);
+  --tok-type: var(--riso-pink-text);
+  --tok-meta: var(--riso-ink-3);
+  --tok-heading: var(--riso-ink);
+  --tok-invalid: var(--riso-red-text);
+}
+.md .md-code .tok-keyword { color: var(--tok-keyword); }
+.md .md-code .tok-string { color: var(--tok-string); }
+.md .md-code .tok-regexp { color: var(--tok-regexp); }
+.md .md-code .tok-comment { color: var(--tok-comment); font-style: italic; }
+.md .md-code .tok-number { color: var(--tok-number); }
+.md .md-code .tok-tag { color: var(--tok-tag); }
+.md .md-code .tok-attr { color: var(--tok-attr); }
+.md .md-code .tok-function { color: var(--tok-function); }
+.md .md-code .tok-type { color: var(--tok-type); }
+.md .md-code .tok-meta { color: var(--tok-meta); }
+.md .md-code .tok-heading { color: var(--tok-heading); font-weight: 600; }
+.md .md-code .tok-emphasis { font-style: italic; }
+.md .md-code .tok-strong { font-weight: 600; }
+.md .md-code .tok-strikethrough { text-decoration: line-through; }
+.md .md-code .tok-link { text-decoration: underline; }
+.md .md-code .tok-invalid { color: var(--tok-invalid); }
+
+/* Under a table: Copy table, Download CSV. They show with the pointer or the keyboard on it. */
+.md .md-table-tools {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+  margin-left: -8px;
+  opacity: 0;
+  transition: opacity var(--sm-dur-1, 120ms) var(--sm-ease-out, ease-out);
+}
+.md .md-table-wrap:hover .md-table-tools,
+.md .md-table-wrap:focus-within .md-table-tools,
+.chat-bubble.assistant:last-child .md .md-table-tools {
+  opacity: 1;
+}
+
+/* Files a reply names. */
+.md .md-file {
+  cursor: pointer;
+}
+.md code.md-file {
+  color: var(--riso-blue-text, #005E96);
+}
+.md code.md-file:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Pictures. One from the web is a card that opens the browser: nothing is fetched for it. */
+.md .md-picture {
+  display: block;
+  max-width: 100%;
+  max-height: 480px;
+  border-radius: var(--sm-r-card);
+}
+.md .md-picture-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 32px;
+  margin: 2px 0;
+  padding: 4px 12px;
+  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border-radius: var(--sm-r-ctl);
+  background: var(--riso-paper-raised, #FAFAF8);
+  color: var(--riso-ink-2, #4A4D55);
+  font-size: 13px;
+  line-height: 18px;
+  text-decoration: none;
+  vertical-align: middle;
+}
+.md .md-picture-card::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: currentcolor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.5 3h11v10h-11zM2.5 11l3.2-3.2 2.6 2.6 1.8-1.8 3.4 3.4M10.2 6.2h.01' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.md a.md-picture-card:hover {
+  border-color: var(--riso-rule-strong, currentcolor);
+  color: var(--riso-ink, #1A1B1F);
+}
+.md .md-picture-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.md .md-picture-open {
+  flex: none;
+  color: var(--riso-blue-text, #005E96);
+  font-weight: 500;
+}
+.md .md-picture-card.has-picture {
+  display: block;
+  width: fit-content;
+  margin: 8px 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.md .md-picture-card.has-picture::before {
+  content: none;
+}
+
+/* Maths: MathML, laid out by the window itself in a font the computer has. */
+.md .md-math math {
+  font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", "Noto Sans Math", math;
+  font-size: 1.1em;
+}
+.md .md-math-block {
+  display: block;
+  margin: 8px 0 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+}
+.md .md-math.is-source {
+  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-size: 0.867em;
+  white-space: pre-wrap;
+  color: var(--riso-ink-2, #4A4D55);
+}
+.md .md-math menclose[notation~="box"] {
+  border: 1px solid currentcolor;
+  padding: 0.3em;
+}
+.md .md-math menclose[notation~="updiagonalstrike"] {
+  background: linear-gradient(to top right, transparent 48%, currentcolor 48% 52%, transparent 52%);
+}
+.md .md-math menclose[notation~="downdiagonalstrike"] {
+  background: linear-gradient(to bottom right, transparent 48%, currentcolor 48% 52%, transparent 52%);
+}
+.md .md-math menclose[notation~="horizontalstrike"] {
+  background: linear-gradient(to bottom, transparent 48%, currentcolor 48% 52%, transparent 52%);
+}
+.md .md-math-bold { font-weight: 700; }
+.md .md-math-italic { font-style: italic; }
+.md .md-math-monospace { font-family: var(--sm-font-mono, ui-monospace, monospace); }
+.md .md-math-sans { font-family: var(--sm-font-ui, sans-serif); }
+
+/* Footnotes */
+.md .md-footref {
+  color: var(--riso-blue-text, #005E96);
+  font-size: 0.75em;
+  font-weight: 600;
+  line-height: 1;
+}
+.md .md-footnote {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 4px;
+  color: var(--riso-ink-2, #4A4D55);
+  font-size: 13px;
+  line-height: 20px;
+}
+.md .md-footnote .md-footref {
+  flex: none;
+  min-width: 12px;
+  padding-top: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .md .md-table-tools {
+    transition: none;
+  }
 }
