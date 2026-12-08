@@ -101,6 +101,9 @@ test('anything that would run is never opened', () => {
   const stat = (mode) => ({ mode, isFile: () => true });
   assert.equal(runsWhenOpened('tool', stat(0o755), 'linux'), true);
   assert.equal(runsWhenOpened('notes', stat(0o644), 'linux'), false);
+  assert.equal(runsWhenOpened('report.docx', stat(0o777), 'darwin'), false, 'every file on a USB stick may run');
+  assert.equal(runsWhenOpened('run.sh', stat(0o644), 'linux'), true);
+  assert.equal(runsWhenOpened('odd.xyz', stat(0o755), 'linux'), true);
   assert.equal(runsWhenOpened('a.pdf.', null, 'win32'), true);
 });
 

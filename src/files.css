@@ -490,8 +490,9 @@
   white-space: nowrap;
 }
 
+/* Only on the row it is for, so a long name has the room. */
 .tree-row .tree-more {
-  display: inline-flex;
+  display: none;
   flex: none;
   align-items: center;
   justify-content: center;
@@ -503,13 +504,12 @@
   border-radius: var(--sm-r-sm);
   background: none;
   color: var(--riso-ink-2);
-  opacity: 0;
   cursor: pointer;
 }
 
 .tree-row:is(:hover, :focus, :focus-within) .tree-more,
-.tree-more[aria-expanded="true"] {
-  opacity: 1;
+.tree-row .tree-more[aria-expanded="true"] {
+  display: inline-flex;
 }
 
 .tree-more:hover,
