@@ -1034,6 +1034,7 @@ function renderCode(doc, block) {
   const tools = make(doc, 'div', 'md-code-tools');
   const name = block.lang ? `${block.lang} code` : 'code';
   if (/^svg$/i.test(block.lang) || (/^(?:xml|html)$/i.test(block.lang) && /^\s*<svg[\s>]/i.test(block.text))) tools.append(toolButton(doc, 'preview', 'Show the picture'));
+  else if (/^(?:html?|xhtml)$/i.test(block.lang) || /^\s*<!doctype html|^\s*<html[\s>]/i.test(block.text)) tools.append(toolButton(doc, 'page', 'See the page'));
   tools.append(toolButton(doc, 'wrap', 'Wrap long lines'), toolButton(doc, 'download', `Download ${name}`));
   const copy = make(doc, 'button', 'md-copy');
   copy.setAttribute('type', 'button');

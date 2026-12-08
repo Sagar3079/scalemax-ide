@@ -929,6 +929,86 @@ async function runFeatureChecks(win, port) {
   return out;
 }
 
+// A page of one line, as a PDF.
+function onePagePdf(line) {
+  const stream = `BT /F1 14 Tf 20 100 Td (${line}) Tj ET`;
+  const body = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
+    `<</Length ${stream.length}>>\nstream\n${stream}\nendstream`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>']
+    .map((object, index) => `${index + 1} 0 obj${object}endobj`).join('\n');
+  return Buffer.from(`%PDF-1.4\n${body}\ntrailer<</Root 1 0 R>>\n%%EOF\n`, 'latin1');
+}
+
+/**
+ * The viewer draws a PDF, a Word, an Excel and a PowerPoint file; a web page runs with the files
+ * next to it, and reaches neither the app, nor the network (a server of this check counts), nor
+ * another address. `dir` is the folder that is open.
+ */
+async function runFrameChecks(win, dir) {
+  const { normalizeDocument } = require('../lib/documents/blocks.cjs');
+  const { writeDocx } = require('../lib/documents/docx.cjs');
+  const { normalizeWorkbook, writeXlsx } = require('../lib/documents/xlsx.cjs');
+  const { normalizePresentation, writePptx } = require('../lib/documents/pptx.cjs');
+  let reached = 0;
+  const outside = http.createServer((_request, response) => { reached += 1; response.setHeader('access-control-allow-origin', '*'); response.end('reached'); });
+  await new Promise((resolve) => outside.listen(0, '127.0.0.1', resolve));
+  const away = `http://127.0.0.1:${outside.address().port}/`;
+  const save = (name, data) => {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), data);
+  };
+  save('paper.pdf', onePagePdf('Smoke paper'));
+  save('letter.docx', await writeDocx(normalizeDocument({ title: 'Smoke letter', blocks: [{ type: 'paragraph', text: 'Dear reader' }] })));
+  save('numbers.xlsx', await writeXlsx(normalizeWorkbook({ sheets: [{ name: 'One', rows: [['Smoke cell', 2]] }] })));
+  save('talk.pptx', await writePptx(normalizePresentation({ slides: [{ layout: 'title', title: 'Smoke slide' }] })));
+  save('site/style.css', 'body { color: rgb(1, 2, 3); }');
+  save('site/data.json', '{"word":"beside"}');
+  save('site/index.html', `<!doctype html><title>Site</title><link rel="stylesheet" href="style.css"><img src="${away}picture.png"><p>Site</p><script>
+    (async () => {
+      const ask = (address) => fetch(address).then((answer) => answer.text(), () => 'refused');
+      const beside = await ask('data.json');
+      window.result = { beside, away: await ask('${away}'), rules: document.styleSheets[0]?.cssRules.length || 0, bridge: typeof window.scalemaxAPI, own: location.origin };
+    })();
+  </script>`);
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const inFrame = (frame, code) => frame.executeJavaScript(code).catch(() => null);
+  // The frame in the window that says yes to `code`, once there is one.
+  async function frameWhere(letter, code) {
+    for (let i = 0; i < 150; i += 1) {
+      for (const frame of win.webContents.mainFrame.frames) {
+        if (!frame.url.startsWith(`scalemax-page://${letter}`)) continue;
+        const answer = await inFrame(frame, code);
+        if (answer) return { frame, answer };
+      }
+      await wait(100);
+    }
+    return { frame: null, answer: null, seen: await Promise.all(win.webContents.mainFrame.frames.map(async (frame) => `${frame.url} ${await inFrame(frame, '`${document.body?.dataset.state} ${document.body?.innerText.slice(0, 200)}`')}`)) };
+  }
+  const open = (name) => win.webContents.executeJavaScript(`import('./app.js').then(({ default: app }) => app.openFile(${JSON.stringify(name)})).then(Boolean)`);
+  const out = { documents: {}, page: null };
+  try {
+    for (const name of ['paper.pdf', 'letter.docx', 'numbers.xlsx', 'talk.pptx']) {
+      await open(name);
+      const { answer, seen } = await frameWhere('d', `document.body?.dataset.state === 'ready' && new URLSearchParams(location.search).get('name') === ${JSON.stringify(name)} && { bridge: typeof window.scalemaxAPI }`);
+      out.documents[name] = answer || { seen };
+    }
+    await open('site/index.html');
+    await win.webContents.executeJavaScript(`document.querySelector('.ws-preview-toggle')?.click()`);
+    const { frame, answer, seen } = await frameWhere('w', 'window.result');
+    out.page = answer || { seen };
+    if (frame) {
+      const before = frame.url;
+      await inFrame(frame, `void setTimeout(() => { location.href = ${JSON.stringify(away)}; }, 0)`);
+      await wait(500);
+      out.page.stayed = frame.url === before && (await inFrame(frame, 'document.title')) === 'Site';
+    }
+    out.page.reached = reached;
+  } finally {
+    await new Promise((resolve) => { outside.close(resolve); outside.closeAllConnections(); });
+  }
+  return out;
+}
+
 async function run(win) {
   removeStaleProfiles();
   // A window behind others counts as hidden: Chromium would slow its timers to one per second
@@ -944,7 +1024,9 @@ async function run(win) {
     const message = fromEvent ? event.message : args[2];
     const level = fromEvent ? event.level : args[1];
     logs.push({ level, message });
-    if (level === 'error' || level === 3) errors.push(message);
+    // A web page in a frame (scalemax-page://w…) says what it likes: that its own requests were refused.
+    const source = String((fromEvent ? event.sourceId : args[4]) || '');
+    if ((level === 'error' || level === 3) && !source.startsWith('scalemax-page://w')) errors.push(message);
   });
   win.webContents.on('preload-error', (_event, preloadPath, error) => {
     errors.push(`preload-error ${preloadPath}: ${error.message}`);
@@ -1008,6 +1090,9 @@ async function run(win) {
         worktreeMethods: ['create','info','merge','remove','reveal'].filter((m) => typeof api.worktrees?.[m] === 'function'),
         sessionMethods: ['exportTranscript'].filter((m) => typeof api.sessions?.[m] === 'function'),
         filesMethods: ['open','reveal','info','made','saveCopy','saveText','saveBytes','openSaved','revealSaved','newFile','newFolder','rename','trash','drop','drag','onSaved'].filter((m) => typeof api.files?.[m] === 'function'),
+        // Documents and web pages in the window, and whole folders.
+        pagesMethods: ['document','web','code','text','internet','version','close','onLink'].filter((m) => typeof api.pages?.[m] === 'function'),
+        folderMethods: ['pickFolder','folderPath','addFolder'].filter((m) => typeof api.attachments?.[m] === 'function'),
         gitFlowControls: ['#commit-dialog', '#branch-dialog', '#rewind-dialog', '#sessions-dialog', '#worktree-bar', '#worktree-chip', '#workspace-branch', '#git-commit', '#git-pull', '#git-switch', '#sessions-btn', '#export-transcript-btn']
           .every((selector) => Boolean(document.querySelector(selector))),
         // Slash commands, hooks and @-mentions of folders, pages and background commands.
@@ -1021,7 +1106,7 @@ async function run(win) {
         conversationSettings: document.querySelector('#auto-compact-toggle')?.getAttribute('aria-checked') === 'true',
         composerControls: ['#attach-btn svg', '#compact-btn', '#permission-button', '#model-button', '#model-menu[popover]', '#permission-menu[popover]', '#bypass-dialog', '#tool-approval-dialog']
           .every((selector) => Boolean(document.querySelector(selector))),
-        attachIsIcon: (document.querySelector('#attach-btn')?.textContent || '').trim() === '' && document.querySelector('#attach-btn')?.getAttribute('aria-label') === 'Attach file',
+        attachIsIcon: (document.querySelector('#attach-btn')?.textContent || '').trim() === '' && document.querySelector('#attach-btn')?.getAttribute('aria-label') === 'Attach files, folders or pictures',
         permissionLabel: document.querySelector('#permission-label')?.textContent || '',
         mcpMethods: ['list','save','remove','test','tools','signIn','cancelSignIn','signInStatus','resources','prompts','getPrompt'].filter((m) => typeof api.mcp?.[m] === 'function'),
         // Automations run in main (lib/automations.cjs); the window asks for Run now and hears about runs.
@@ -1709,10 +1794,9 @@ async function run(win) {
       bigTransfer.items.add(new File([bigBlob], 'noise.png', { type: 'image/png' }));
       document.querySelector('#chat-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: bigTransfer, bubbles: true, cancelable: true }));
       setValue('#chat-input', 'Please look at this big picture.');
-      // Send waits while the picture is still being added.
-      const bigSendHeld = document.querySelector('#send-btn').disabled === true;
-      await until(() => Boolean(document.querySelector('#image-row img')) && !document.querySelector('#send-btn').disabled, 15000);
+      // Send pressed while the picture is still being added: it says so and goes by itself once it is.
       document.querySelector('#send-btn').click();
+      const bigSendHeld = await until(() => (document.querySelector('#toast')?.textContent || '').includes('as soon as'), 3000) && bigTask.messages.length === 0;
       await until(() => {
         const last = bigTask.messages[bigTask.messages.length - 1];
         return Boolean(last && last.role === 'assistant' && String(last.text || '').startsWith('big picture'));
@@ -2108,6 +2192,13 @@ async function run(win) {
   } catch (error) {
     errors.push(`workspace check failed: ${error.message}`);
   }
+  // Documents and a web page in frames of their own (lib/page-frames.cjs), in that folder.
+  let framed = null;
+  try {
+    framed = await runFrameChecks(win, wsDir);
+  } catch (error) {
+    errors.push(`frame check failed: ${error.message}`);
+  }
   removeDir(wsDir);
 
   // Opt-in live check against the real ScaleMax API. The key is supplied by the
@@ -2387,6 +2478,7 @@ async function run(win) {
     specApi: probe.specMethods.length === 3 && probe.specsControls === true,
     gitFlowApi: probe.gitMethods.length === 10 && probe.worktreeMethods.length === 5 && probe.sessionMethods.length === 1 && probe.gitFlowControls === true,
     filesApi: probe.filesMethods.length === 16,
+    pagesApi: probe.pagesMethods.length === 8 && probe.folderMethods.length === 3,
     slashApi: probe.slashMethods.length === 2 && probe.mentionMethods.length === 1 && probe.slashControls === true,
     hooksApi: probe.hookMethods.length === 3,
     // An MCP server's own read-only label is a claim until the user trusts the server.
@@ -2446,8 +2538,8 @@ async function run(win) {
       && e2e.pictureShown >= 1 && e2e.pictureRowCleared),
     // That picture opens large, zooms, closes, and the focus goes back to it.
     pictureViewer: Boolean(e2e && e2e.viewerWorks === '1111'),
-    // A big picture holds Send until it is added, then goes re-encoded, small, in a request
-    // under the provider's 4 MB limit.
+    // A big picture holds Send until it is added, then goes by itself: re-encoded, small, in a
+    // request under the provider's 4 MB limit.
     bigPicture: Boolean(e2e && e2e.bigPictureBytes > 4 * 1024 * 1024 && e2e.bigSendHeld
       && e2e.bigPictureText === 'big picture: image/jpeg, small: true, request under 4 MB: true'),
     // A model that cannot read pictures: said clearly, and the task goes on without them.
@@ -2602,6 +2694,10 @@ async function run(win) {
     workspaceWrite: Boolean(workspace && workspace.wrote && workspace.after === 'updated content'),
     workspaceTerminal: Boolean(workspace && workspace.terminalOk && workspace.terminalExit === 0),
     workspaceFiles: Boolean(workspace && workspace.filesOk && workspace.picture === 1),
+    documentViewer: Boolean(framed && ['paper.pdf', 'letter.docx', 'numbers.xlsx', 'talk.pptx'].every((name) => framed.documents[name]?.bridge === 'undefined')),
+    pagePreview: Boolean(framed?.page && framed.page.beside === '{"word":"beside"}' && framed.page.rules === 1),
+    pageKeptIn: Boolean(framed?.page && framed.page.bridge === 'undefined' && framed.page.away === 'refused' && framed.page.reached === 0 && framed.page.stayed === true
+      && /^scalemax-page:\/\/w/.test(framed.page.own)),
     workspaceEditorTab: Boolean(workspace && workspace.uiTabs === 1 && workspace.uiTitle === 'hello.txt'),
     ...(liveKey ? {
       // Discover picks whichever official endpoint authenticates the key.
@@ -2615,7 +2711,7 @@ async function run(win) {
   } : { probeFailed: false };
 
   const ok = probe !== null && Object.values(checks).every(Boolean);
-  console.log('SMOKE_RESULT ' + JSON.stringify({ ok, checks, probe, e2e, features, automation, workspace, live, report, errors, logs }, null, 2));
+  console.log('SMOKE_RESULT ' + JSON.stringify({ ok, checks, probe, e2e, features, automation, workspace, live, framed, report, errors, logs }, null, 2));
   // The smoke run owns its throwaway userData directory; never leave it behind.
   try {
     fs.rmSync(path.join(os.tmpdir(), 'scalemax-smoke-' + process.pid), { recursive: true, force: true });

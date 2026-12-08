@@ -903,8 +903,8 @@ export function normalizeMessageImages(value) {
 const FILE_ID_PATTERN = /^a-[a-f0-9]{16}$/;
 const MAX_MESSAGE_FILES = 10;
 /**
- * The files a user message carries: [{ id, name, bytes, read, cut?, facts? }]. `bytes` is the
- * file's size, `read` how many bytes of text were read of it (lib/attachments.cjs keeps both, and
+ * The files (and whole folders) a user message carries: [{ id, name, bytes, read, folder?, cut?, facts? }].
+ * `bytes` is the file's size, `read` how many bytes of text were read of it (lib/attachments.cjs keeps both, and
  * main puts the text with the message when it goes to the model).
  */
 export function normalizeMessageFiles(value) {
@@ -915,7 +915,7 @@ export function normalizeMessageFiles(value) {
     if (!isRecord(item) || typeof own(item, 'id') !== 'string' || !FILE_ID_PATTERN.test(item.id) || result.some((file) => file.id === item.id)) continue;
     const name = typeof own(item, 'name') === 'string' ? item.name.trim().slice(0, 160) : '';
     const facts = typeof own(item, 'facts') === 'string' ? item.facts.trim().slice(0, 60) : '';
-    result.push({ id: item.id, name: name || 'File', bytes: whole(own(item, 'bytes')), read: whole(own(item, 'read')), ...(own(item, 'cut') === true ? { cut: true } : {}), ...(facts ? { facts } : {}) });
+    result.push({ id: item.id, name: name || 'File', bytes: whole(own(item, 'bytes')), read: whole(own(item, 'read')), ...(own(item, 'folder') === true ? { folder: true } : {}), ...(own(item, 'cut') === true ? { cut: true } : {}), ...(facts ? { facts } : {}) });
     if (result.length === MAX_MESSAGE_FILES) break;
   }
   return result;

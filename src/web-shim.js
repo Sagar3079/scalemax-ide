@@ -498,15 +498,17 @@
       open: async function () { return { ok: true, data: { opened: true } }; }
     },
     // Files attached to a message: main copies and reads them (lib/attachments.cjs). The preview
-    // keeps the text of text files in memory, and its picker always offers the same two files.
+    // keeps the text of text files in memory, and its picker always offers the same two files (or
+    // the same folder).
     attachments: (function () {
       var kept = {};
       var count = 0;
-      function keep(name, bytes, text, facts) {
+      function keep(name, bytes, text, facts, folder) {
         count += 1;
         var id = 'a-' + ('0000000000000000' + count.toString(16)).slice(-16);
         var file = { id: id, name: name, bytes: bytes, read: text.length };
         if (facts) file.facts = facts;
+        if (folder) file.folder = true;
         kept[id] = { file: file, text: text };
         return { ok: true, data: { file: file } };
       }
@@ -520,6 +522,14 @@
           if (input.ticket === 'sales') return keep('Sales 2026.xlsx', 38400, '## Sheet: Sales\nMonth\tTotal\nJanuary\t120\nFebruary\t134\n', '3 sheets');
           if (/\.(exe|app|dmg|msi)$/i.test(input.name)) return failure('PROGRAM', '"' + input.name + '" is a program, and programs cannot be attached.');
           return keep(input.name, input.data.length, new TextDecoder().decode(input.data));
+        },
+        pickFolder: async function () {
+          return { ok: true, data: { ticket: 'folder', name: 'Holiday plans', path: '' } };
+        },
+        folderPath: function () { return ''; },
+        addFolder: async function (input) {
+          await delay(900);
+          return keep(input.name || 'Holiday plans', 48200, '2 files in the folder, 1 read:\n- packing.txt\n- beach.jpg (a picture)\n\n=== packing.txt ===\nSun hat\nBook\n', '2 files', true);
         },
         view: async function (input) {
           var found = kept[input.id];

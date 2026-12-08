@@ -1,10 +1,11 @@
 /**
  * Files in the window, the way a person expects them:
- *   - the cards under a reply for what it made (a Word document, a sheet, a picture…): Open,
- *     Download, Show in folder;
+ *   - the cards under a reply for what it made (a Word document, a sheet, a picture…): Open (here,
+ *     when the window can show it: src/page-viewer.js), Download, Show in folder;
  *   - everything that is saved or downloaded: where it went, with Open and Show in folder;
  *   - a link to a file in a reply (the 'scalemax:open-file' event): code and text open in the
- *     Workspace tab, documents and pictures in their own app, folders and programs are shown.
+ *     Workspace tab, documents and pages over the window, the rest in their own app; folders and
+ *     programs are shown.
  * Main checks every path and does the work (lib/file-actions.cjs). What gets a card is decided in
  * src/file-kinds.mjs. DOM by createElement and textContent only.
  */
@@ -17,6 +18,7 @@ import { closeMenu, element, fileIcon, iconButton, openMenu } from './file-menu.
 import { bindFileTree } from './workspace-files.js';
 import { openFileInTab } from './workspace-ui.js';
 import { undoFiles } from './changes-ui.js';
+import { bindPageViewer, canView, viewFile } from './page-viewer.js';
 
 export { saveTextFile, saveBytesFile } from './file-bridge.js';
 
@@ -52,8 +54,8 @@ async function findByName(app, taskId, path) {
 
 /**
  * Opens a file a reply names: "src/app.js:12", a full path, a file: address. Code and text open
- * in the Workspace tab (at the line), a document or a picture in its own app; a folder is shown,
- * and so is anything that would run. Resolves to whether something opened.
+ * in the Workspace tab (at the line), a document or a page over the window, a picture in its own
+ * app; a folder is shown, and so is anything that would run. Resolves to whether something opened.
  */
 export async function openLocalFile(app, value, { taskId = app.currentTaskId, line = 0, column = 0 } = {}) {
   const target = parseFileTarget(value);
@@ -79,7 +81,12 @@ export async function openLocalFile(app, value, { taskId = app.currentTaskId, li
   if (isEditable(found.relative) && found.size <= MAX_EDITOR_BYTES && (at.line > 0 || !shownOutside)) {
     return openInEditor(app, taskId, found.relative, at);
   }
-  return openOutside(app, taskId, found.relative);
+  return showFile(app, taskId, found.relative, found.size);
+}
+
+// Here, when the window can show it; else in its own app.
+function showFile(app, taskId, path, size = 0, from = null) {
+  return canView(path) ? viewFile(app, taskId, path, { size, from }) : openOutside(app, taskId, path);
 }
 
 // ---------------------------------------------------------------------------
@@ -207,9 +214,11 @@ function renderCard(app, taskId, file) {
   const title = element('span', 'file-name', name);
   const meta = element('span', 'file-meta');
   words.append(title, meta);
-  words.addEventListener('click', () => void openOutside(app, taskId, file.path));
+  const seen = canView(file.path);
+  const show = (from) => void showFile(app, taskId, file.path, known.get(keyOf(app, taskId, file.path))?.size || file.size, from);
+  words.addEventListener('click', () => show(words));
   const acts = element('div', 'file-acts');
-  const open = iconButton('open', 'Open', 'file-act', () => void openOutside(app, taskId, file.path), { hint: `Open ${name}` });
+  const open = iconButton(seen ? 'eye' : 'open', 'Open', 'file-act', (_event, button) => show(button), { hint: `Open ${name}` });
   const download = iconButton('download', 'Download', 'file-act is-main', (_event, button) => void downloadFrom(app, taskId, file.path, button), { hint: `Download ${name}` });
   const folder = iconButton('folder', 'Show in folder', 'file-act is-icon', () => void revealFile(app, taskId, file.path), { iconOnly: true, hint: 'Show in folder' });
   const more = iconButton('more', 'More', 'file-act is-icon', (_event, button) => openCardMenu(app, taskId, file, { anchor: button }), { iconOnly: true, hint: 'More' });
@@ -223,9 +232,10 @@ function renderCard(app, taskId, file) {
     const place = folderOf(info?.relative || file.path);
     meta.textContent = missing ? goneWords(info) : [file.label, size, place ? `in ${place}` : ''].filter(Boolean).join(' · ');
     words.disabled = missing;
-    words.title = missing ? '' : info?.runs ? 'Show in folder' : `Open ${name}`;
+    // (A document with macros in it runs in its own app, but is only looked at here.)
+    words.title = missing ? '' : info?.runs && !seen ? 'Show in folder' : `Open ${name}`;
     acts.hidden = missing;
-    open.hidden = Boolean(info?.runs);
+    open.hidden = Boolean(info?.runs) && !seen;
   });
   return card;
 }
@@ -286,7 +296,8 @@ function openCardMenu(app, taskId, file, where) {
   const name = baseName(file.path);
   const there = !gone(info);
   const items = there ? [
-    info?.runs ? null : { label: 'Open', icon: 'open', run: () => void openOutside(app, taskId, file.path) },
+    canView(file.path) ? { label: 'Open', icon: 'eye', run: () => void showFile(app, taskId, file.path, info?.size) } : null,
+    info?.runs ? null : { label: !canView(file.path) ? 'Open' : file.kind === 'page' ? 'Open in browser' : 'Open in its app', icon: 'open', run: () => void openOutside(app, taskId, file.path) },
     isEditable(file.path) ? { label: 'Open in the editor', icon: 'edit', run: () => void openInEditor(app, taskId, info?.relative || file.path) } : null,
     { label: 'Show in folder', icon: 'folder', run: () => void revealFile(app, taskId, file.path) },
   ].filter(Boolean).concat([
@@ -381,6 +392,7 @@ async function lookUp(app, taskId) {
 
 export function bindFilesUi(app) {
   bindFileTree(app);
+  bindPageViewer(app);
   // A link to a file in a reply (src/markdown.js fires it).
   document.addEventListener('scalemax:open-file', (event) => {
     const detail = event.detail || {};

@@ -198,7 +198,7 @@ export function hasComposerContext(app) {
 
 /** What goes out when only pictures or files do. */
 export function contextOnlyText({ images = [], files = [] } = {}) {
-  if (files.length) return files.length === 1 && !images.length ? 'Please look at the attached file.' : 'Please look at what I attached.';
+  if (files.length) return files.length === 1 && !images.length ? `Please look at the attached ${files[0].folder ? 'folder' : 'file'}.` : 'Please look at what I attached.';
   return images.length === 1 ? 'Please look at the attached picture.' : 'Please look at the attached pictures.';
 }
 
@@ -609,7 +609,11 @@ export function bindComposerContext(app) {
   // Pictures and files: pasted, dropped anywhere on the window, or picked (src/attachments-ui.js).
   bindAttachments(app, {
     addPictures,
-    acceptPicture: (taskId, item) => { if (accept(taskId, item)) renderPending(); },
+    acceptPicture: (taskId, item) => {
+      const taken = accept(taskId, item);
+      if (taken) renderPending();
+      return taken;
+    },
     changed: (taskId) => {
       if (taskId === app.currentTaskId) app.updateSendEnabled?.();
       sendIfReady(taskId);

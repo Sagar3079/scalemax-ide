@@ -1,15 +1,17 @@
 /**
- * Files that go with a message: the attach menu, files dropped anywhere on the window or pasted,
+ * Files that go with a message: the attach menu, files and folders dropped anywhere on the window or pasted,
  * long pasted text as a file, the chips above the message box and under a sent message, and the
- * viewer that shows what was read of a file.
+ * viewer that shows what was read of a file (a PDF or an Office file is shown as it looks, by
+ * src/page-viewer.js).
  *
- * The window never sees a path. Main keeps a copy of each file and its text (lib/attachments.cjs)
+ * The window never sees a file's path. Main keeps a copy of each file and its text (lib/attachments.cjs)
  * and answers with an id; the text joins the message when it goes to the model. DOM is built with
  * createElement and textContent only.
  */
 import { normalizeMessageFiles } from './domain.mjs';
 import { draftOf, noteDraft, ownerOf } from './drafts.js';
 import { bindPopover, bindArrowKeys } from './composer-ui.js';
+import { canView, viewAttachment } from './page-viewer.js';
 
 const $ = (selector) => document.querySelector(selector);
 const SVG = 'http://www.w3.org/2000/svg';
@@ -52,6 +54,7 @@ const ICONS = {
   code: ['m9 8-4 4 4 4', 'm15 8 4 4-4 4'],
   zip: ['M4 8h16v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V8Z', 'M3 4h18v4H3Z', 'M10 12h4'],
   text: [...SHEET_OF_PAPER, 'M8.5 12h6M8.5 16h6'],
+  folder: ['M3 7a2 2 0 0 1 2-2h4.5l2 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'],
   bad: ['M12 8v5M12 16.5v.01', 'M12 3.5 21 19.5H3Z'],
 };
 const KINDS = [
@@ -75,7 +78,7 @@ export function fileSize(bytes) {
 }
 /** The small line of a chip: "PDF · 12 pages", "JS · 4 KB · first part only". */
 export function fileLine(file) {
-  return [fileKind(file.name).label, file.facts || fileSize(file.bytes), file.cut ? 'first part only' : ''].filter(Boolean).join(' · ');
+  return [file.folder ? 'Folder' : fileKind(file.name).label, file.facts || fileSize(file.bytes), file.cut ? 'first part only' : ''].filter(Boolean).join(' · ');
 }
 
 // ---- What waits in the message box --------------------------------------------------------
@@ -108,7 +111,7 @@ function say(message) {
 }
 
 function chip(entry, { onRemove = null, extra = null } = {}) {
-  const { kind } = fileKind(entry.name);
+  const kind = entry.folder || entry.file?.folder ? 'folder' : fileKind(entry.name).kind;
   const node = element('div', `file-chip is-${entry.status}`);
   node.dataset.kind = entry.status === 'error' ? 'bad' : kind;
   const open = element(entry.status === 'ready' ? 'button' : 'span', 'file-chip-open');
@@ -122,7 +125,7 @@ function chip(entry, { onRemove = null, extra = null } = {}) {
   if (entry.status === 'ready') {
     open.setAttribute('aria-label', `${entry.name}, ${line}. Look inside`);
     open.title = entry.name;
-    open.addEventListener('click', () => void openFileViewer(entry.file));
+    open.addEventListener('click', () => void lookInside(entry.file, open));
   }
   node.append(open);
   if (extra) node.append(extra);
@@ -177,8 +180,8 @@ function hasRoom(taskId) {
 }
 
 // One file on its way in: a chip that says "Reading…", then the file, or why it could not be read.
-async function bringIn(taskId, { name, bytes, pasted }, load) {
-  const entry = { key: `new-${state.counter += 1}`, status: 'reading', name, bytes, ...(typeof pasted === 'string' ? { pasted } : {}) };
+async function bringIn(taskId, { name, bytes, pasted, folder = false }, load) {
+  const entry = { key: `new-${state.counter += 1}`, status: 'reading', name, bytes, ...(folder ? { folder } : {}), ...(typeof pasted === 'string' ? { pasted } : {}) };
   draftOf(taskId).files.push(entry);
   changed(taskId);
   let result;
@@ -193,13 +196,18 @@ async function bringIn(taskId, { name, bytes, pasted }, load) {
   if (result?.ok && result.data?.picture) {
     drop(entry);
     state.host?.acceptPicture?.(owner, result.data.picture);
+  } else if (result?.ok && result.data?.pictures) {
+    // A folder with only pictures in it.
+    drop(entry);
+    for (const picture of result.data.pictures) if (state.host?.acceptPicture?.(owner, picture) === false) break;
+    if (result.data.left > 0) say(`Only the first ${result.data.pictures.length} pictures of "${name}" were added.`);
   } else {
     const [file] = result?.ok ? normalizeMessageFiles([result.data?.file]) : [];
     if (file) Object.assign(entry, { status: 'ready', file, name: file.name, bytes: file.bytes });
     else {
       // The chip has the name already.
-      const why = result?.error?.message || 'This file could not be read. Try attaching it again.';
-      Object.assign(entry, { status: 'error', message: why.replace(`"${name}" `, 'This file ') });
+      const why = result?.error?.message || `This ${folder ? 'folder' : 'file'} could not be read. Try attaching it again.`;
+      Object.assign(entry, { status: 'error', message: why.replace(`"${name}" `, folder ? 'This folder ' : 'This file ') });
     }
     changed(owner);
   }
@@ -270,6 +278,49 @@ export async function pickFiles({ pictures = false } = {}) {
   return Promise.all(work);
 }
 
+// One folder. `path`: where it is, when that is known: it can be the task's folder too.
+async function bringFolder(name, path, load) {
+  const { app } = state;
+  const taskId = app?.currentTaskId;
+  if (onlyPictures()) { say('Only pictures can be added while you make an image or a video.'); return null; }
+  if (!hasRoom(taskId)) return null;
+  const entry = await bringIn(taskId, { name, bytes: 0, folder: true }, load);
+  if (entry && !entry.gone && path && app.currentTaskId === ownerOf(entry) && app.workspace?.root !== path) {
+    app.showToast(entry.status === 'ready' ? `A copy of "${name}" goes with your message.` : `"${name}" can be the folder to work in.`, {
+      action: {
+        label: 'Work in it instead',
+        run: async () => {
+          const opened = await app.openFolderForTask?.(path);
+          if (opened?.ok && !entry.gone) drop(entry);
+        },
+      },
+    });
+  }
+  return entry;
+}
+
+/** Folders the user dropped or pasted. */
+export async function addFolders(folders) {
+  const api = bridge();
+  if (!folders.length) return;
+  if (!api?.addFolder) { say('Attaching folders needs the desktop app.'); return; }
+  $('#chat-input')?.focus();
+  // One after another: the toast is about one of them.
+  for (const folder of folders) await bringFolder(folder.name || 'Folder', folders.length === 1 ? api.folderPath?.(folder) : '', () => api.addFolder(folder));
+}
+
+/** The system's folder picker. */
+export async function pickFolder() {
+  const api = bridge();
+  if (!api?.pickFolder) { say('Attaching folders needs the desktop app.'); return; }
+  let picked;
+  try { picked = await api.pickFolder(); } catch { picked = null; }
+  if (!picked?.ok) { say(picked?.error?.message || 'The folder picker could not be opened. Try again.'); return; }
+  if (!picked.data) return;
+  $('#chat-input')?.focus();
+  await bringFolder(picked.data.name, picked.data.path, () => api.addFolder({ ticket: picked.data.ticket }));
+}
+
 /** Text the app already has (a long paste, the file open in the editor) as a file. */
 export async function addText(name, text, { pasted = false } = {}) {
   const taskId = state.app?.currentTaskId;
@@ -326,9 +377,10 @@ function onPaste(event) {
   const kind = pasteKind({ files, text, canAttach: Boolean(bridge()?.add) && !onlyPictures(), plain: Date.now() - state.plainPaste < 1000 });
   if (kind === 'files') {
     event.preventDefault();
-    const folder = folderNames(data.items);
-    if (folder.length) sayFolder(folder[0]);
-    void addFiles(files.filter((file) => !folder.includes(file.name)));
+    const folders = folderNames(data.items);
+    void addFolders(files.filter((file) => folders.includes(file.name)));
+    const rest = files.filter((file) => !folders.includes(file.name));
+    if (rest.length) void addFiles(rest);
   } else if (kind === 'long') {
     event.preventDefault();
     const name = pastedName(entries().map((entry) => entry.name));
@@ -348,9 +400,6 @@ function folderNames(items) {
     if (entry?.isDirectory) names.push(entry.name);
   }
   return names;
-}
-function sayFolder(name) {
-  say(`"${name}" is a folder, and folders cannot be attached. Open it with the folder button, or make it a ZIP.`);
 }
 
 function dropArea() {
@@ -374,7 +423,7 @@ function showDrop(on) {
   area.hidden = !on;
   if (!on) return;
   const pictures = onlyPictures();
-  area.querySelector('.drop-area-title').textContent = pictures ? 'Drop a picture here' : 'Drop files here';
+  area.querySelector('.drop-area-title').textContent = pictures ? 'Drop a picture here' : 'Drop files or folders here';
   area.querySelector('.drop-area-text').textContent = pictures ? 'It is the picture to start from.' : 'They go with your next message.';
 }
 const hasFiles = (event) => [...(event.dataTransfer?.types || [])].includes('Files');
@@ -400,12 +449,14 @@ function bindDrop() {
     if (!hasFiles(event)) return;
     event.preventDefault();
     if (modalOpen()) return;
-    const folders = folderNames(event.dataTransfer.items);
-    const files = [...event.dataTransfer.files].filter((file) => !folders.includes(file.name));
-    if (folders.length) sayFolder(folders[0]);
+    const names = folderNames(event.dataTransfer.items);
+    const files = [...event.dataTransfer.files];
+    const folders = files.filter((file) => names.includes(file.name));
+    const rest = files.filter((file) => !names.includes(file.name));
     if (!files.length) return;
     if (!$('#view-chat')?.classList.contains('active')) state.app?.switchView?.('chat');
-    void addFiles(files);
+    if (rest.length) void addFiles(rest);
+    void addFolders(folders);
   });
 }
 
@@ -455,6 +506,13 @@ function viewer() {
   dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
   document.body.append(dialog);
   return dialog;
+}
+
+// A PDF or an Office file as it looks; everything else as the text that was read of it.
+function lookInside(file, from) {
+  const shows = file.folder ? '' : canView(file.name);
+  if (!shows || shows === 'page') return openFileViewer(file);
+  return viewAttachment(file, { from, readText: () => void openFileViewer(file) });
 }
 
 /** Shows what was read of an attached file. The browser gives the focus back when it closes. */
@@ -515,6 +573,8 @@ export function bindAttachments(app, host) {
     bindPopover('#attach-menu', '#attach-btn', 'start', () => {
       const files = $('#attach-files');
       if (files) files.hidden = onlyPictures();
+      const folder = $('#attach-folder');
+      if (folder) folder.hidden = onlyPictures() || !bridge()?.pickFolder;
       const open = host.openFile?.() || null;
       const option = $('#attach-open-file');
       if (option) {
@@ -527,6 +587,7 @@ export function bindAttachments(app, host) {
     menu.addEventListener('click', (event) => { if (event.target.closest('.composer-menu-option')) menu.hidePopover?.(); });
   }
   $('#attach-files')?.addEventListener('click', () => void pickFiles());
+  $('#attach-folder')?.addEventListener('click', () => void pickFolder());
   $('#attach-open-file')?.addEventListener('click', () => {
     const open = host.openFile?.();
     if (open) void addText(open.name, open.content);

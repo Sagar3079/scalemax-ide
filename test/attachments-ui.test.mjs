@@ -23,6 +23,14 @@ test('the files of a message are kept as ids, names and sizes only', () => {
   assert.equal(task.messages[1].files, undefined);
 });
 
+test('a folder is one file of a message, and says it is a folder', () => {
+  const folder = { id: 'a-00000000000000ff', name: 'notes.txt', bytes: 4096, read: 900, folder: true, facts: '24 files' };
+  assert.deepEqual(normalizeMessageFiles([{ ...folder, folder: 'yes' }])[0].folder, undefined);
+  assert.deepEqual(normalizeMessageFiles([folder]), [folder]);
+  assert.equal(fileLine(folder), 'Folder · 24 files');
+  assert.equal(fileLine({ ...folder, cut: true }), 'Folder · 24 files · first part only');
+});
+
 test('files go to the model on every turn, with pictures or without, and survive rewind and fork', () => {
   const messages = [
     { role: 'user', text: 'Read it', time: 1, files: [FILE] },

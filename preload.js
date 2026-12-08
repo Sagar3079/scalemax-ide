@@ -206,6 +206,12 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     pick: (input) => ipcRenderer.invoke('attachments:pick', input),
     /** Reads and keeps one file: { ticket } from pick, or { name, data: Uint8Array } → { file } or { picture }. */
     add: (input) => ipcRenderer.invoke('attachments:add', input),
+    /** The folder picker: { ticket, name, path } or null. */
+    pickFolder: () => ipcRenderer.invoke('attachments:pick-folder'),
+    /** Where a folder the user dropped or pasted is ('' when nobody knows). */
+    folderPath: (file) => { try { return require('electron').webUtils.getPathForFile(file); } catch { return ''; } },
+    /** Reads and keeps a whole folder: { ticket } from pickFolder, or the dropped folder itself → { file } or { pictures, left }. */
+    addFolder: (from) => ipcRenderer.invoke('attachments:add-folder', typeof from?.ticket === 'string' ? { ticket: from.ticket } : { path: require('electron').webUtils.getPathForFile(from) }),
     /** What was read of a file: { id } → { name, text, cut, … }. */
     view: (input) => ipcRenderer.invoke('attachments:view', input)
   },
@@ -477,6 +483,29 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
       const listener = (_event, payload) => callback(payload);
       ipcRenderer.on('files:saved', listener);
       return () => ipcRenderer.removeListener('files:saved', listener);
+    }
+  },
+
+  /**
+   * Documents and web pages shown in a frame (lib/page-frames.cjs). Each answer has a `token` (the
+   * frame's name from then on) and the `url` the frame loads.
+   */
+  pages: {
+    /** @param {{taskId?: string, path: string}|{attachment: string}} input a PDF, Word, Excel or PowerPoint file */
+    document: (input) => ipcRenderer.invoke('pages:document', input),
+    /** @param {{taskId?: string, path: string, text?: string}} input a page of the folder (`text`: not saved yet) */
+    web: (input) => ipcRenderer.invoke('pages:web', input),
+    /** @param {{html: string, files?: Object<string, string>}} input the HTML of a code block */
+    code: (input) => ipcRenderer.invoke('pages:code', input),
+    text: (input) => ipcRenderer.invoke('pages:text', input),
+    internet: (input) => ipcRenderer.invoke('pages:internet', input),
+    version: (input) => ipcRenderer.invoke('pages:version', input),
+    close: (input) => ipcRenderer.invoke('pages:close', input),
+    /** Something in a frame tried to leave for a website. */
+    onLink: (callback) => {
+      const listener = () => callback();
+      ipcRenderer.on('pages:link', listener);
+      return () => ipcRenderer.removeListener('pages:link', listener);
     }
   },
 

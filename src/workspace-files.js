@@ -6,6 +6,7 @@
  * (lib/file-actions.cjs). DOM by createElement only.
  */
 import { baseName, folderOf, showsInWindow } from './file-kinds.mjs';
+import { canView } from './page-viewer.js';
 import { ask, bridge, copyWords, fullPath, openOutside, revealFile, saveTextFile } from './file-bridge.js';
 import { askName, element, iconButton, openMenu } from './file-menu.js';
 import { askConfirm } from './confirm-dialog.js';
@@ -131,10 +132,10 @@ function treeMenu(app, path, directory, where) {
     ...(path ? [{ label: 'Copy relative path', icon: 'copy', run: () => void copyWords(app, path, 'Path copied') }] : []),
     ...change,
   ] : [
-    // A document has nothing to show here: it opens in its own app.
-    ...(previewsOnly(path) && !showsInWindow(path)
+    // A file with nothing to show here opens in its own app.
+    ...(previewsOnly(path) && !showsInWindow(path) && !canView(path)
       ? [{ label: 'Open', icon: 'open', run: () => void openOutside(app, null, path) }, ...fileMenuItems(app, path, { opens: false })]
-      : [{ label: 'Open', icon: 'edit', run: () => void openFileInTab(app, path) }, ...fileMenuItems(app, path)]),
+      : [{ label: 'Open', icon: previewsOnly(path) ? 'eye' : 'edit', run: () => void openFileInTab(app, path) }, ...fileMenuItems(app, path)]),
     null,
     ...make,
     ...change,
@@ -142,29 +143,44 @@ function treeMenu(app, path, directory, where) {
   openMenu({ ...where, items, label: baseName(path) || 'Project files', returnFocus: () => rowOf(path) || $('#file-tree') });
 }
 
-// ---- Files dropped onto the tree -------------------------------------------------------------
+// ---- Files and folders dropped onto the tree -------------------------------------------------------------
 
 const SKIPPED = {
-  folder: 'Folders cannot be dropped here. Drop the files inside it.',
   PRIVATE: 'ScaleMax keeps that name for private files, so it was left out.',
+  HOLDS_PROJECT: 'That folder holds this one, so it cannot go inside it.',
+  TOO_BIG: 'That folder is too big to copy here: it has more than 5,000 files or 1 GB in it.',
+  FOLDER_CHANGED: 'Another folder was opened, so copying stopped.',
+  DISK_FULL: 'Your disk is full. Make some room and try again.',
+  NO_PERMISSION: 'Your computer did not let ScaleMax open it.',
 };
+const many = (count, one) => `${count.toLocaleString()} ${one}${count === 1 ? '' : 's'}`;
+/** What a drop onto the tree comes to, in words ('' when there is nothing to say). */
+export function dropWords({ added, skipped, files, left }) {
+  // Dragged around inside the tree: nothing to say.
+  const out = skipped.filter((item) => item.reason !== 'inside');
+  const why = out.length ? SKIPPED[out[0].reason] || `${out[0].name} could not be copied.` : '';
+  if (!added.length) return why;
+  if (why) return `Copied ${many(files, 'file')}. ${out[0].name} was left out: ${SKIPPED[out[0].reason] || 'it could not be copied.'}`;
+  const what = added.length === 1 ? `${baseName(added[0])} is in the folder` : `${many(files, 'file')} are in the folder`;
+  return left ? `${what}. ${left === 1 ? 'One private file or link was' : `${left.toLocaleString()} private files or links were`} left out.` : what;
+}
 
 async function dropFiles(app, folder, files) {
   const root = app.workspace.root;
   let result;
+  // A folder may take a moment.
+  const busy = window.setTimeout(() => app.showToast('Copying…'), 800);
   try {
     result = await bridge().drop(folder, ...files);
   } catch (error) {
     result = { ok: false, error };
   }
+  window.clearTimeout(busy);
   if (!result?.ok) { app.showToast(result?.error?.message || 'Those files could not be copied.'); return; }
   if (app.workspace.root !== root) return;
-  const { added, skipped } = result.data;
-  if (added.length) await refresh(app, added[0]);
-  // Dragged around inside the tree: nothing to say.
-  const left = skipped.filter((item) => item.reason !== 'inside');
-  if (left.length) app.showToast(added.length ? `Copied ${added.length}. ${left[0].name} was left out: ${SKIPPED[left[0].reason] || 'it could not be copied.'}` : SKIPPED[left[0].reason] || `${left[0].name} could not be copied.`);
-  else if (added.length) app.showToast(added.length === 1 ? `${baseName(added[0])} is in the folder` : `${added.length} files are in the folder`);
+  if (result.data.added.length) await refresh(app, result.data.added[0]);
+  const words = dropWords(result.data);
+  if (words) app.showToast(words);
 }
 
 function bindDrop(app, tree) {

@@ -31,6 +31,7 @@
 .file-chip[data-kind="sheet"] { --file-ink: var(--riso-green-text); --file-wash: var(--riso-green-wash); }
 .file-chip[data-kind="slides"] { --file-ink: var(--riso-yellow-text); --file-wash: var(--riso-yellow-wash); }
 .file-chip[data-kind="code"] { --file-ink: var(--riso-blue-text); --file-wash: var(--riso-blue-wash); }
+.file-chip[data-kind="folder"] { --file-ink: var(--riso-yellow-text); --file-wash: var(--riso-yellow-wash); }
 .file-chip[data-kind="bad"] { --file-ink: var(--riso-red-text); --file-wash: var(--riso-red-wash); }
 
 .file-chip-open {

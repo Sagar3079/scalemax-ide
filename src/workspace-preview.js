@@ -1,10 +1,10 @@
 /**
  * The Workspace tab's other ways to show a file, over the editor:
- *   - a file the editor cannot show (a Word document, a PDF, a ZIP, a program, text over 1 MB): a
- *     tidy card with Open, Download and Show in folder, in place of an error;
- *   - a picture, a sound or a video: itself;
- *   - Preview for Markdown, tables (CSV) and drawings (SVG), with the text a click away;
- *   - "Open in browser" for a web page: never inside this window.
+ *   - a file the editor cannot show (a ZIP, a program, text over 1 MB): a tidy card with Open,
+ *     Download and Show in folder, in place of an error;
+ *   - a picture, a sound, a video, a PDF, a Word, Excel or PowerPoint file: itself;
+ *   - Preview for Markdown, tables (CSV), drawings (SVG) and web pages, with the text a click away.
+ * Documents and pages are in a frame of their own (src/page-viewer.js).
  * Pictures come from main through scalemax-media: (lib/file-actions.cjs), only for files inside
  * the open folder. DOM by createElement only.
  */
@@ -12,6 +12,7 @@ import { extensionOf, fileKind, parseCsv, showsInWindow, sizeText } from './file
 import { copyWords, bridge, downloadFiles, fullPath, openOutside, revealFile, viewPictures, viewerItem } from './file-bridge.js';
 import { element, fileIcon, iconButton, openMenu } from './file-menu.js';
 import { renderMarkdown } from './markdown.js';
+import { canView, createFrame, pagesBridge } from './page-viewer.js';
 
 const $ = (selector) => document.querySelector(selector);
 const MARKDOWN = new Set(['md', 'mdx', 'markdown']);
@@ -35,12 +36,13 @@ export function previewReason(code) {
   return code === 'FILE_TOO_LARGE' ? 'large' : '';
 }
 
-/** What Preview shows for a text file: 'markdown', 'table', 'drawing', or '' when it has none. */
+/** What Preview shows for a text file: 'markdown', 'table', 'drawing', 'page', or '' when it has none. */
 export function previewMode(path) {
   const ext = extensionOf(path);
   if (MARKDOWN.has(ext)) return 'markdown';
   if (TABLES.has(ext)) return 'table';
-  return ext === 'svg' ? 'drawing' : '';
+  if (ext === 'svg') return 'drawing';
+  return canView(path) === 'page' ? 'page' : '';
 }
 
 // ---------------------------------------------------------------------------
@@ -83,7 +85,7 @@ function renderActions(app, tab, redraw) {
   const mode = tab.preview ? '' : previewMode(tab.path);
   if (mode) {
     const toggle = element('button', 'button secondary compact ws-preview-toggle', tab.previewing ? 'Edit' : 'Preview');
-    toggle.title = tab.previewing ? 'Back to the text' : mode === 'table' ? 'See it as a table' : mode === 'drawing' ? 'See the drawing' : 'See it as a page';
+    toggle.title = tab.previewing ? 'Back to the text' : mode === 'table' ? 'See it as a table' : mode === 'drawing' ? 'See the drawing' : mode === 'page' ? 'See the page' : 'See it as a page';
     toggle.addEventListener('click', () => {
       tab.previewing = !tab.previewing;
       redraw();
@@ -107,6 +109,46 @@ function renderActions(app, tab, redraw) {
 // ---------------------------------------------------------------------------
 
 let drawn = 0;
+// The document or page on screen: { path, root, kind, frame }.
+let mounted = null;
+
+function unmount() {
+  mounted?.frame.close();
+  mounted = null;
+}
+// What of a tab is in a frame: 'document', 'page' or ''.
+function framedAs(tab, mode) {
+  if (mode === 'page') return 'page';
+  const shows = tab?.preview && tab.reason === 'file' ? canView(tab.path) : '';
+  return shows && shows !== 'page' ? 'document' : '';
+}
+
+/** Puts a document or a page over the editor; false when main could not show it. */
+async function mount(app, tab, host, token, kind, text) {
+  const root = app.workspace.root;
+  // Asked for again later, it is the text of then.
+  const load = () => {
+    const words = mounted?.path === tab.path ? mounted.text : text;
+    return kind === 'page' ? pagesBridge().web({ path: tab.path, ...(typeof words === 'string' ? { text: words } : {}) }) : pagesBridge().document({ path: tab.path });
+  };
+  let result = null;
+  try { result = await load(); } catch { result = null; }
+  if (token !== drawn || !host.isConnected || app.workspace.root !== root) {
+    if (result?.ok) void pagesBridge().close({ token: result.data.token });
+    return true;
+  }
+  if (!result?.ok) return false;
+  unmount();
+  const frame = createFrame({ kind, name: tab.name, data: result.data, again: load });
+  mounted = { path: tab.path, root, kind, frame, text: typeof text === 'string' ? text : null };
+  host.classList.add('is-framed');
+  if (frame.tools) {
+    const strip = element('div', 'ws-page-strip');
+    strip.append(frame.tools);
+    host.replaceChildren(strip, frame.node);
+  } else host.replaceChildren(frame.node);
+  return true;
+}
 
 function pane() {
   const body = $('.ws-editor-body');
@@ -134,6 +176,9 @@ export function renderPreview(app, tab, { text = () => '', redraw = () => {} } =
   const view = $('#editor-view');
   const mode = tab && !tab.preview && tab.previewing ? previewMode(tab.path) : '';
   const shown = Boolean(tab && (tab.preview || mode));
+  const framed = framedAs(tab, mode);
+  const stays = Boolean(mounted && framed === mounted.kind && tab.path === mounted.path && app.workspace.root === mounted.root && mounted.frame.node.isConnected);
+  if (!stays) unmount();
   host.hidden = !shown;
   if (view) view.inert = shown;
   // A video or a sound stops when its tab goes.
@@ -144,10 +189,25 @@ export function renderPreview(app, tab, { text = () => '', redraw = () => {} } =
     return;
   }
   host.setAttribute('aria-label', `Preview of ${tab.name}`);
-  host.className = `ws-preview is-${mode || 'file'}`;
+  host.className = `ws-preview is-${mode || 'file'}${stays ? ' is-framed' : ''}`;
   const same = host.dataset.path === tab.path;
   host.dataset.path = tab.path;
-  if (mode === 'markdown') {
+  if (stays) {
+    // Saved or changed: the page follows. (A document follows its file by itself.)
+    const now = framed === 'page' && tab.dirty ? text() : null;
+    if (framed === 'page' && now !== mounted.text) {
+      mounted.text = now;
+      void mounted.frame.setText(now);
+    }
+  } else if (framed === 'page') {
+    host.replaceChildren();
+    void mount(app, tab, host, token, 'page', tab.dirty ? text() : null).then((done) => {
+      if (done || token !== drawn) return;
+      app.showToast('That page could not be shown.');
+      tab.previewing = false;
+      redraw();
+    });
+  } else if (mode === 'markdown') {
     const at = same ? host.scrollTop : 0;
     const page = element('div', 'ws-preview-page md');
     page.append(renderMarkdown(text()));
@@ -164,8 +224,8 @@ export function renderPreview(app, tab, { text = () => '', redraw = () => {} } =
     stage.append(image);
     host.replaceChildren(stage);
   } else {
-    if (!same) host.replaceChildren(card(app, tab, null));
-    void drawFile(app, tab, host, token);
+    if (!same) host.replaceChildren(...(framed ? [] : [card(app, tab, null)]));
+    void drawFile(app, tab, host, token, framed);
   }
 }
 
@@ -233,7 +293,9 @@ function card(app, tab, info) {
   return box;
 }
 
-async function drawFile(app, tab, host, token) {
+async function drawFile(app, tab, host, token, framed) {
+  if (framed && await mount(app, tab, host, token, framed)) return;
+  if (token !== drawn || !host.isConnected) return;
   let result = null;
   try { result = await bridge()?.info({ paths: [tab.path], preview: true }); } catch { result = null; }
   if (token !== drawn || !host.isConnected) return;

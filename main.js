@@ -39,11 +39,12 @@ const { createPdfRenderer } = require('./lib/documents/pdf-window.cjs');
 const { createUtilityRunner } = require('./lib/documents/isolate.cjs');
 const { createFileFinder } = require('./lib/file-find.cjs');
 const { createFileActions } = require('./lib/file-actions.cjs');
+const { createPageFrames } = require('./lib/page-frames.cjs');
 const { collectNames, restoreNames, modelNames } = require('./lib/reply-names.cjs');
 const { replyModel } = require('./lib/reply-model.cjs');
 const { readPicture } = require('./lib/reply-pictures.cjs');
 const { createProjectNotes, prepareChatRequest } = require('./lib/project-notes.cjs');
-const { guardAppData } = require('./lib/app-data-guard.cjs');
+const { guardAppData, comparablePath, isInside } = require('./lib/app-data-guard.cjs');
 const { createCliConnect } = require('./lib/cli-auth.cjs');
 const { createMediaStudio } = require('./lib/media.cjs');
 const { createMediaShare } = require('./lib/media-share.cjs');
@@ -60,7 +61,9 @@ const shellPathReady = applyShellPath().catch(() => process.env.PATH);
 // Generated images and videos are served to the renderer from the app's media folder through
 // scalemax-media://<id>/ (registered before ready so <video> can stream and seek).
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'scalemax-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
+  { scheme: 'scalemax-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  // Documents and web pages shown in a frame (lib/page-frames.cjs).
+  { scheme: 'scalemax-page', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
 ]);
 
 // The automated smoke check must never read or write the real user data.
@@ -176,12 +179,25 @@ function trustedSender(event) {
 // showing a video full screen are used, and the microphone for a few seconds after the user
 // pressed the dictation button (lib/dictation.cjs `allows`); everything else (camera, location,
 // notifications, screen capture, reading the clipboard, …) is refused without a prompt.
+// A document or a web page shown in a frame gets none of them.
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen']);
 function guardPermissions() {
-  const allowed = (contents, permission, details) => Boolean(mainWindow && contents === mainWindow.webContents
+  const allowed = (contents, permission, details) => Boolean(mainWindow && contents === mainWindow.webContents && details?.isMainFrame !== false
     && (ALLOWED_PERMISSIONS.has(permission) || dictation.allows(permission, details)));
   electronSession.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => callback(allowed(contents, permission, details)));
   electronSession.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => allowed(contents, permission, details));
+}
+
+// The window's own page asks the internet for nothing (its policy says so); a frame in it only for
+// a web page the user let use the internet (lib/page-frames.cjs). Requests of the main process
+// itself have no window.
+function guardRequests() {
+  electronSession.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (details, callback) => {
+    if (!mainWindow || mainWindow.isDestroyed() || details.webContentsId !== mainWindow.webContents.id) return callback({});
+    let origin = '';
+    try { origin = details.frame?.origin || details.frame?.url || ''; } catch { origin = ''; }
+    return callback({ cancel: !pageFrames.requestAllowed(origin, details.url) });
+  });
 }
 
 function createWindow() {
@@ -245,6 +261,14 @@ function createWindow() {
     event.preventDefault();
     if (webLink(url)) void shell.openExternal(url);
   });
+
+  // A frame stays in the document or the page it shows; a link out of it only says so.
+  mainWindow.webContents.on('will-frame-navigate', (event) => {
+    if (event.isMainFrame || pageFrames.navigationAllowed(event.url)) return;
+    event.preventDefault();
+    if (webLink(event.url) && !win.isDestroyed()) win.webContents.send('pages:link');
+  });
+  win.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
 
   // Back from the browser: an app connected on the website meanwhile is picked up before the next message.
   mainWindow.on('focus', () => hubConnectors.revalidate());
@@ -615,7 +639,8 @@ const runParse = createUtilityRunner({
 });
 const documentTools = createDocumentTools({ getWorkspace: () => modelWorkspace(), renderPdf, runParse });
 // Files attached to messages (lib/attachments.cjs): copies in <userData>/attachments, read by the same helper.
-const attachments = createAttachments({ dir: path.join(app.getPath('userData'), 'attachments'), runParse });
+const inAppData = (absolute) => isInside(comparablePath(absolute), comparablePath(app.getPath('userData')));
+const attachments = createAttachments({ dir: path.join(app.getPath('userData'), 'attachments'), runParse, blocked: inAppData });
 const BUILTIN_TOOLS = {
   workspace: workspaceTools, web: webTools, computer: computerTools,
   skills: skillsLib.createSkillTools(), google: googleTools, connectors: hubConnectors,
@@ -3295,9 +3320,19 @@ const fileActions = createFileActions({
     return icon && !icon.isEmpty() ? icon : nativeImage.createFromPath(ICON_PATH).resize({ width: 32, height: 32 });
   },
   notify: (payload) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('files:saved', payload); },
+  blocked: inAppData,
 });
 for (const [channel, run] of Object.entries(fileActions.channels)) {
   ipcMain.handle(channel, wrap(run, { code: 'FILE_ERROR', message: 'That did not work. Try again.' }));
+}
+// Documents and web pages shown in a frame of the window (lib/page-frames.cjs).
+const pageFrames = createPageFrames({
+  files: fileActions,
+  attachments,
+  forget: (origin) => electronSession.defaultSession.clearStorageData({ origin }),
+});
+for (const [channel, run] of Object.entries(pageFrames.channels)) {
+  ipcMain.handle(channel, wrap(run, { code: 'PAGE_ERROR', message: 'That could not be shown. Try again.' }));
 }
 
 app.whenReady().then(() => {
@@ -3321,7 +3356,9 @@ app.whenReady().then(() => {
     }
   }, 5000).unref?.();
   protocol.handle('scalemax-media', (request) => fileActions.serve(request) || serveMedia(request));
+  protocol.handle('scalemax-page', (request) => pageFrames.serve(request));
   guardPermissions();
+  guardRequests();
   electronSession.defaultSession.on('will-download', (event, item, contents) => fileActions.download(event, item, contents, mainWindow?.webContents));
 
   createWindow();

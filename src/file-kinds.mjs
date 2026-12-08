@@ -7,10 +7,10 @@
 
 // kind → [what a person calls it, extensions with their own name]
 const KINDS = {
-  document: ['Document', { docx: 'Word document', doc: 'Word document', odt: 'Document', rtf: 'Document', pages: 'Pages document' }],
+  document: ['Document', { docx: 'Word document', docm: 'Word document', dotx: 'Word template', dotm: 'Word template', doc: 'Word document', odt: 'Document', rtf: 'Document', pages: 'Pages document' }],
   pdf: ['PDF', { pdf: 'PDF' }],
-  sheet: ['Spreadsheet', { xlsx: 'Spreadsheet', xls: 'Spreadsheet', xlsm: 'Spreadsheet', ods: 'Spreadsheet', numbers: 'Numbers sheet', csv: 'Table (CSV)', tsv: 'Table (TSV)' }],
-  slides: ['Slides', { pptx: 'Slides', ppt: 'Slides', odp: 'Slides' }],
+  sheet: ['Spreadsheet', { xlsx: 'Spreadsheet', xls: 'Spreadsheet', xlsm: 'Spreadsheet', xltx: 'Spreadsheet template', xltm: 'Spreadsheet template', ods: 'Spreadsheet', numbers: 'Numbers sheet', csv: 'Table (CSV)', tsv: 'Table (TSV)' }],
+  slides: ['Slides', { pptx: 'Slides', pptm: 'Slides', potx: 'Slides template', ppsx: 'Slides', ppsm: 'Slides', ppt: 'Slides', odp: 'Slides' }],
   image: ['Picture', { png: 'Picture', jpg: 'Picture', jpeg: 'Picture', jfif: 'Picture', gif: 'Animated picture', webp: 'Picture', avif: 'Picture', bmp: 'Picture', ico: 'Icon', svg: 'Drawing (SVG)', heic: 'Photo', heif: 'Photo', tif: 'Picture', tiff: 'Picture', icns: 'Icon', psd: 'Photoshop file', ai: 'Illustrator file', eps: 'Drawing' }],
   audio: ['Sound', { mp3: 'Sound', wav: 'Sound', m4a: 'Sound', aac: 'Sound', flac: 'Sound', ogg: 'Sound', oga: 'Sound', opus: 'Sound', weba: 'Sound', aiff: 'Sound', mid: 'Music' }],
   video: ['Video', { mp4: 'Video', m4v: 'Video', mov: 'Video', webm: 'Video', mkv: 'Video', avi: 'Video', ogv: 'Video', wmv: 'Video' }],
@@ -26,6 +26,10 @@ const KINDS = {
 const BY_EXTENSION = new Map(Object.entries(KINDS).flatMap(([kind, [, names]]) => Object.entries(names).map(([ext, label]) => [ext, { kind, label }])));
 // Pictures, sounds and videos the window shows itself (lib/file-actions.cjs previewType).
 const SHOWN = new Set(['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'avif', 'bmp', 'ico', 'svg', 'mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'weba', 'mp4', 'm4v', 'webm', 'ogv', 'mov']);
+
+// Documents and pages the window shows in a frame (src/page-viewer.js); the same as lib/page-frames.cjs.
+const VIEWED = new Map([['pdf', 'pdf'], ['word', 'docx docm dotx dotm'], ['sheet', 'xlsx xlsm xltx xltm'], ['slides', 'pptx pptm potx ppsx ppsm'], ['page', 'html htm xhtml']]
+  .flatMap(([kind, list]) => list.split(' ').map((ext) => [ext, kind])));
 
 export function baseName(path) {
   return String(path || '').replace(/[/\\]+$/, '').split(/[/\\]/).pop() || '';
@@ -54,6 +58,11 @@ export function fileKind(path) {
 /** True when the window can show the picture, sound or video itself. */
 export function showsInWindow(path) {
   return SHOWN.has(extensionOf(path));
+}
+
+/** What the window shows a document or a page as: 'pdf', 'word', 'sheet', 'slides', 'page', or ''. */
+export function viewerKind(path) {
+  return VIEWED.get(extensionOf(path)) || '';
 }
 
 /** True for a file whose place is the editor: code and plain text. */

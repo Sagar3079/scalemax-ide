@@ -360,15 +360,49 @@ test('files dropped onto the tree are copied in, with a new name when there is o
   put('docs/a.txt', 'mine');
   const outside = path.join(base, 'a.txt');
   fs.writeFileSync(outside, 'dropped');
-  fs.mkdirSync(path.join(base, 'folder'));
   fs.writeFileSync(path.join(base, '.env'), 'x');
-  const result = await actions.tree.drop({ folder: 'docs', sources: [outside, path.join(base, 'folder'), path.join(base, '.env'), path.join(root, 'docs', 'a.txt')] });
+  const result = await actions.tree.drop({ folder: 'docs', sources: [outside, path.join(base, '.env'), path.join(root, 'docs', 'a.txt')] });
   assert.deepEqual(result.added, ['docs/a (2).txt']);
-  assert.deepEqual(result.skipped.map((item) => item.name), ['folder', '.env', 'a.txt']);
+  assert.equal(result.files, 1);
+  assert.deepEqual(result.skipped, [{ name: '.env', reason: 'PRIVATE' }, { name: 'a.txt', reason: 'inside' }]);
   assert.equal(fs.readFileSync(path.join(root, 'docs', 'a (2).txt'), 'utf8'), 'dropped');
   assert.equal(fs.readFileSync(path.join(root, 'docs', 'a.txt'), 'utf8'), 'mine');
   await assert.rejects(actions.tree.drop({ folder: '', sources: ['relative.txt'] }), refused('INVALID_DROP'));
   await assert.rejects(actions.tree.drop({ folder: '', sources: [] }), refused('INVALID_DROP'));
+});
+
+test('a whole folder dropped onto the tree is copied in, without what is private in it', async (t) => {
+  const { actions, put, base, root, ready } = setup(t);
+  await ready;
+  const from = path.join(base, 'Photos v1.2');
+  const write = (relative, content = relative) => {
+    const file = path.join(from, ...relative.split('/'));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  for (const name of ['a.txt', 'sub/deep/b.bin', '.gitignore', '.env', 'keys/id_rsa', '.git/config', 'node_modules/x/index.js', '.DS_Store']) write(name);
+  fs.mkdirSync(path.join(from, 'empty'));
+  put('docs/keep.txt');
+  const first = await actions.tree.drop({ folder: 'docs', sources: [from] });
+  assert.deepEqual(first.added, ['docs/Photos v1.2']);
+  assert.deepEqual([first.files, first.left, first.skipped], [3, 2, []]);
+  const at = path.join(root, 'docs', 'Photos v1.2');
+  assert.equal(fs.readFileSync(path.join(at, 'sub', 'deep', 'b.bin'), 'utf8'), 'sub/deep/b.bin');
+  assert.deepEqual(fs.readdirSync(at).sort(), ['.gitignore', 'a.txt', 'empty', 'keys', 'sub']);
+  assert.deepEqual(fs.readdirSync(path.join(at, 'keys')), []);
+  // Again: beside the first, never over it.
+  assert.deepEqual((await actions.tree.drop({ folder: 'docs', sources: [from] })).added, ['docs/Photos v1.2 (2)']);
+  // The folder the project is in, the project itself, and a folder of keys.
+  fs.mkdirSync(path.join(base, '.ssh'));
+  const refusedOnes = await actions.tree.drop({ folder: '', sources: [base, root, path.join(base, '.ssh')] });
+  assert.deepEqual(refusedOnes.added, []);
+  assert.deepEqual(refusedOnes.skipped.map((item) => item.reason), ['HOLDS_PROJECT', 'inside', 'PRIVATE']);
+  if (POSIX) {
+    fs.symlinkSync('/etc/hosts', path.join(from, 'hosts'));
+    const linked = await actions.tree.drop({ folder: '', sources: [from] });
+    assert.equal(linked.left, 3);
+    assert.equal(fs.existsSync(path.join(root, 'Photos v1.2', 'hosts')), false, 'no links');
+  }
 });
 
 test('a file is dragged out only after the same checks', async (t) => {

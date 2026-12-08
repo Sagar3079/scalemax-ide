@@ -137,6 +137,43 @@ function codeOf(block) {
   return block?.querySelector('pre code')?.textContent || '';
 }
 
+/**
+ * The files a page of a reply needs, from the code blocks around it: { 'style.css': text }. A block
+ * goes by its own name ("// app.js"), or by the name the page asks for when it is the only one of
+ * its language.
+ * @param blocks [{ lang, info, text }] the reply's other blocks
+ */
+export function pageFiles(html, blocks) {
+  const files = {};
+  const left = { css: [], js: [] };
+  for (const block of blocks) {
+    const name = codeFileName(block);
+    const ending = name.split('.').pop();
+    if (!/^code\./.test(name)) files[name] = block.text;
+    else if (ending === 'css' || ending === 'js') left[ending].push(block.text);
+  }
+  const wanted = [...String(html).matchAll(/<(?:link\b[^>]*?\bhref|script\b[^>]*?\bsrc)\s*=\s*["']?([^"'\s>]+)/gi)]
+    .map((match) => match[1].replace(/[?#].*$/, '').replace(/^(?:\.?\/)+/, '')).filter((name) => !/^[a-z][a-z0-9+.-]*:|^\/\//i.test(name));
+  for (const name of wanted) {
+    // "css/style.css" may be the block that says only "style.css".
+    const short = name.split('/').pop();
+    if (files[name] === undefined && files[short] !== undefined) files[name] = files[short];
+    const ending = /\.(css|m?js)$/i.exec(name)?.[1].toLowerCase().replace('mjs', 'js');
+    if (files[name] === undefined && ending && left[ending].length === 1) [files[name]] = left[ending];
+  }
+  return files;
+}
+
+// A page in a frame of its own (src/page-viewer.js), with the blocks around it.
+async function showPage(app, block, button) {
+  const { pagesBridge, viewCode } = await import('./page-viewer.js');
+  if (!pagesBridge()) { app.showToast('Seeing pages needs the desktop app.'); return; }
+  const reply = block.closest('.md') || block.parentElement;
+  const others = [...reply.querySelectorAll('.md-code')].filter((item) => item !== block).map((item) => ({ lang: item.dataset.lang || '', info: item.dataset.info || '', text: codeOf(item) }));
+  const html = codeOf(block);
+  await viewCode(app, html, pageFiles(html, others), button);
+}
+
 // An SVG drawing as a picture: an <img> cannot run or load anything.
 function togglePicture(block, button) {
   const shown = block.querySelector('.md-code-picture');
@@ -176,6 +213,7 @@ async function act(app, button) {
     button.setAttribute('aria-expanded', String(!folded));
     if (folded) block.scrollIntoView({ block: 'nearest' });
   } else if (action === 'preview' && block) togglePicture(block, button);
+  else if (action === 'page' && block) await showPage(app, block, button);
   else if (action === 'download' && block) {
     const text = codeOf(block);
     await saveText(app, codeFileName({ lang: block.dataset.lang, info: block.dataset.info, text }), text);
