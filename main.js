@@ -134,6 +134,14 @@ const stateStore = buildStateStore();
 // ---------------------------------------------------------------------------
 let mainWindow = null;
 
+// The window's place, zoom, right-click menu, theme and badge (lib/window-setup.cjs).
+const windowSetup = require('./lib/window-setup.cjs').createWindowSetup({
+  electron: require('electron'),
+  mainWindow: () => mainWindow,
+  theme: () => stateStore.get('settings')?.theme,
+  media: () => mediaStudio,
+});
+
 // The only page that may use the bridge (see trustedSender).
 const APP_PAGE = path.join(__dirname, 'src', 'index.html');
 const APP_PAGE_URL = pathToFileURL(APP_PAGE).href;
@@ -170,10 +178,11 @@ function guardPermissions() {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    minWidth: 900,
-    minHeight: 700,
+    // Where it was when it was last closed, on a screen that is still there; the colour of the
+    // theme, so nothing flashes before the page paints.
+    ...windowSetup.options(),
+    // The smoke check measures the same window on every machine.
+    ...(process.env.SCALEMAX_SMOKE === '1' ? { width: 1200, height: 800 } : {}),
     title: 'ScaleMax',
     // Windows and Linux window icon; macOS uses the bundle / Dock icon.
     icon: ICON_PATH,
@@ -184,8 +193,6 @@ function createWindow() {
     ...(process.platform === 'darwin'
       ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 17 } }
       : { autoHideMenuBar: true }),
-    // The rail colour of the light theme (src/theme.css --riso-rail): what shows before the page paints.
-    backgroundColor: '#F6F6F8',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -197,6 +204,7 @@ function createWindow() {
     }
   });
 
+  windowSetup.attach(mainWindow);
   mainWindow.loadFile(APP_PAGE);
   const win = mainWindow;
   const contentsId = win.webContents.id;
@@ -234,7 +242,7 @@ function createWindow() {
   mainWindow.on('focus', () => hubConnectors.revalidate());
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
+    windowSetup.show(mainWindow);
     // The tools of the connected apps are loaded now, so the first message already has them.
     // Without a ScaleMax key nothing is asked.
     hubConnectors.revalidate();
@@ -556,6 +564,7 @@ const agentBrowser = createBrowser({
   icon: ICON_PATH,
   onChange: notifyBrowser,
   confirmDownload: confirmBrowserDownload,
+  showMenu: (menu) => windowSetup.browserMenu(menu),
   userDownloads: app.getPath('downloads'),
   // Downloads held for a reply until browser_download saves one into the project (or the tab closes),
   // in a fresh 0700 folder with a random name made there (lib/browser.cjs heldFolderIn).
@@ -1305,6 +1314,11 @@ const REPORT_FALLBACK = { code: 'REPORT_ERROR', message: 'The report could not b
 ipcMain.handle('report:get', wrap(() => reporter.get(), REPORT_FALLBACK));
 ipcMain.handle('report:send', wrap((_event, message) => reporter.send(message), REPORT_FALLBACK));
 
+// The window's zoom and full screen as the page starts, and the badge for replies not yet seen.
+const WINDOW_FALLBACK = { code: 'WINDOW_ERROR', message: 'The window could not be changed.' };
+ipcMain.handle('window:state', wrap(() => windowSetup.state(), WINDOW_FALLBACK));
+ipcMain.handle('window:badge', wrap((_event, input) => windowSetup.badge(input), WINDOW_FALLBACK));
+
 // Provider, connector, OAuth client and MCP records are reserved: they are only
 // reachable through the provider:*/connector:*/mcp:* channels, which return
 // metadata and never a stored secret. The legacy `user` record is unreachable
@@ -1330,6 +1344,7 @@ ipcMain.handle('store:set', async (event, key, value) => {
     if (automations.merges(key)) automations.fromWindow(key, value);
     else stateStore.set(key, value);
     if (key === 'tasks') closeDeletedTaskTabs(value);
+    if (key === 'settings') windowSetup.applyTheme();
     return true;
   } catch {
     return false;
@@ -2070,6 +2085,8 @@ for (const [channel, run] of Object.entries(hubChannels)) {
 
 // Top up: opens the browser on the ScaleMax top-up page. The window learns only what happened
 // (signed in or not, and one sentence to show); never the link.
+const balance = require('./lib/balance.cjs').createBalance({ provider });
+ipcMain.handle('account:balance', wrap((_event, input) => balance.get({ fresh: input?.fresh === true }), { code: 'BALANCE_ERROR', message: 'The balance could not be read.' }));
 ipcMain.handle('account:topup', wrap(() => topupLink.open(), { code: 'TOPUP_ERROR', message: 'Top up could not open your browser.' }));
 
 // OAuth channels. The client secret is written here and never read back: the
@@ -3205,7 +3222,7 @@ for (const [channel, run] of Object.entries(mediaChannels)) {
 
 app.whenReady().then(() => {
   // "ScaleMax" menu labels, About panel and Dock icon (app.name itself stays the package name).
-  applyBranding({ app, Menu, shell });
+  applyBranding({ app, Menu, shell, zoom: (win, direction) => windowSetup.zoom(win, direction) });
   // Reopen the folder from the last run (the renderer waits for this through workspace:current).
   void restoreFolder();
   // Changes of replies are kept for 30 days (at most 500 replies).

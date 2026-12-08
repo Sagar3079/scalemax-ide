@@ -49,7 +49,9 @@ test('the menus list the window\'s commands with their shortcuts, and a click se
     ['CmdOrCtrl+1', 'CmdOrCtrl+2', 'CmdOrCtrl+3', 'CmdOrCtrl+4', 'CmdOrCtrl+5', 'CmdOrCtrl+6', 'CmdOrCtrl+7']);
   // The View menu keeps Electron's own items (reload, zoom, full screen).
   const view = template.find((menu) => menu.role === 'viewMenu');
-  for (const role of ['reload', 'toggleDevTools', 'zoomIn', 'togglefullscreen']) assert.ok(view.submenu.some((item) => item.role === role), role);
+  for (const role of ['reload', 'toggleDevTools', 'togglefullscreen']) assert.ok(view.submenu.some((item) => item.role === role), role);
+  assert.equal(find('command:find').menu, 'Edit');
+  assert.equal(find('command:shortcuts').menu, 'help');
   assert.ok(template.find((menu) => menu.role === 'fileMenu').submenu.some((item) => item.role === 'close'));
   const win = { id: 1 };
   find('command:new-task').item.click({}, win);
@@ -59,6 +61,19 @@ test('the menus list the window\'s commands with their shortcuts, and a click se
   const file = other.find((menu) => menu.role === 'fileMenu').submenu;
   assert.ok(file.some((item) => item.id === 'command:preferences'));
   assert.equal(file.at(-1).role, 'quit');
+});
+
+test('zoom is the app\'s own, so it is remembered; the Edit menu keeps every editing role', () => {
+  const zoomed = [];
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const template = buildMenuTemplate({ platform, zoom: (_win, direction) => zoomed.push(direction) });
+    const view = template.find((menu) => menu.role === 'viewMenu').submenu;
+    for (const direction of ['in', 'out', 'reset']) view.find((item) => item.id === `zoom:${direction}`).click({}, {});
+    assert.ok(!view.some((item) => ['zoomIn', 'zoomOut', 'resetZoom'].includes(item.role)));
+    const edit = template.find((menu) => menu.role === 'editMenu').submenu;
+    for (const role of ['undo', 'redo', 'cut', 'copy', 'paste', 'pasteAndMatchStyle', 'selectAll']) assert.ok(edit.some((item) => item.role === role), role);
+  }
+  assert.deepEqual(zoomed, ['in', 'out', 'reset', 'in', 'out', 'reset', 'in', 'out', 'reset']);
 });
 
 test('a menu command reaches the page as a fixed DOM event, and only a known command', async () => {
