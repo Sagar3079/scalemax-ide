@@ -285,7 +285,7 @@ export function fullTaskTitle(task) {
   const stem = named.slice(0, -1).trimEnd();
   const first = (Array.isArray(task.messages) ? task.messages : [])
     .find((message) => isRecord(message) && message.role === 'user' && typeof message.text === 'string');
-  if (!stem || !first || !flat(first.text).startsWith(stem)) return title;
+  if (!stem || !first || !flat(first.text).toLowerCase().startsWith(stem.toLowerCase())) return title;
   // The first line, unless it is too short to name anything ("Hi", then the request).
   const line = flat(String(first.text).trim().split(/\r?\n/)[0]);
   const whole = cutAtWord(line.length >= Math.min(stem.length, 20) ? line : flat(first.text), MAX_FULL_TITLE);

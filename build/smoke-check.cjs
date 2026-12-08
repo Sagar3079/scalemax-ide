@@ -1037,6 +1037,12 @@ async function run(win) {
         // The Connectors page (the apps connected to the ScaleMax key): its bridge namespace and
         // its parts, with the connectors of this computer under it. Nothing is asked of ScaleMax.
         hubMethods: ['status','list','connect','cancel','saveToken','setEnabled','disconnect','addCustom','removeCustom','onChanged'].filter((m) => typeof api.hub?.[m] === 'function'),
+        // The window's own bridge, the task rows' menu button, what is left on the key, and Copy chat.
+        windowMethods: ['state','badge','onEvent'].filter((m) => typeof api.appWindow?.[m] === 'function').length === Object.keys(api.appWindow || {}).length
+          ? Object.keys(api.appWindow || {}).length : -1,
+        windowState: await api.appWindow.state(),
+        windowControls: ['#copy-chat-btn', '#user-balance[hidden]', '#shortcuts-card'].every((selector) => Boolean(document.querySelector(selector))),
+        noBalance: await api.account.balance({}),
         hubSize: Object.keys(api.hub || {}).length,
         hubControls: ['#view-connectors', '.sidebar-item[data-view="connectors"]', '#hub-notice', '#hub-search', '#hub-chips', '#hub-mine', '#hub-list', '#hub-refresh', '#hub-add-custom',
           '#hub-dialog', '#hub-token-form', '#hub-custom-form', '#view-connectors #connectors-list'].every((selector) => Boolean(document.querySelector(selector))),
@@ -2443,6 +2449,10 @@ async function run(win) {
     // The Connectors page and its bridge (exactly its 10 methods); the 40 connectors of this
     // computer are drawn under it.
     hubPresent: probe.hubMethods.length === 10 && probe.hubSize === 10 && probe.hubControls === true && probe.hubLocalCards === 40,
+    // The window's own parts: its bridge (exactly 3 methods), its state, a right-click menu on its
+    // page, and no balance asked for without a ScaleMax key.
+    windowPresent: probe.windowMethods === 3 && probe.windowState?.ok === true && probe.windowState.data.zoom === 1 && probe.windowState.data.fullScreen === false
+      && probe.windowControls === true && probe.noBalance?.ok === true && probe.noBalance.data === null && win.webContents.listenerCount('context-menu') >= 1,
     // The logo files are in the package and load: one on each of the 40 cards.
     hubLogos: probe.hubLocalLogos === 40,
     // Every feature section ran to its end (a section that threw is named in features.values.sections).

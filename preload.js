@@ -20,6 +20,19 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     quit: () => ipcRenderer.invoke('app:quit')
   },
 
+  /** The window (lib/window-setup.cjs): its zoom and full screen, the badge, and what its right-click menu asks of the page. */
+  appWindow: {
+    state: () => ipcRenderer.invoke('window:state'),
+    /** @param {{count: number}} input replies not yet seen */
+    badge: (input) => ipcRenderer.invoke('window:badge', input),
+    onEvent: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event, event) => callback(event);
+      ipcRenderer.on('window:event', listener);
+      return () => ipcRenderer.removeListener('window:event', listener);
+    }
+  },
+
   /**
    * Updates (lib/updates.cjs): a newer release on GitHub, and Update now, which installs it on
    * Windows and opens its .dmg on macOS. State: { status, current, release, progress, error }.
@@ -517,7 +530,9 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
    */
   account: {
     /** @returns {Promise<{ok: boolean, data?: {signedIn: boolean, outcome: string, message: string}, error?: object}>} */
-    topUp: () => ipcRenderer.invoke('account:topup')
+    topUp: () => ipcRenderer.invoke('account:topup'),
+    /** What is left on the key: { kind: 'tokens' | 'credit' | 'unlimited', left, level }, or null. @param {{fresh?: boolean}} input */
+    balance: (input) => ipcRenderer.invoke('account:balance', input)
   },
 
   /**

@@ -31,10 +31,24 @@ test('⌘1–⌘7 show the views, by the digit key too; the first six keep their
   assert.equal(shortcutCommand(cmd('8', { code: 'Digit8' })), '', 'there is no eighth view');
 });
 
-test('⌘F searches the workspace except in the editor, where it stays CodeMirror\'s find', () => {
-  assert.equal(shortcutCommand(cmd('f')), 'search');
-  assert.equal(shortcutCommand(cmd('f'), { typing: true }), 'search');
+test('⌘F finds, and ⌘/ lists the shortcuts, except in the editor, where they stay CodeMirror\'s', () => {
+  assert.equal(shortcutCommand(cmd('f')), 'find');
+  assert.equal(shortcutCommand(cmd('f'), { typing: true }), 'find');
   assert.equal(shortcutCommand(cmd('f'), { typing: true, inEditor: true }), '');
+  assert.equal(shortcutCommand(cmd('/')), 'shortcuts');
+  assert.equal(shortcutCommand(cmd('/'), { typing: true, inEditor: true }), '');
+});
+
+test('⌘⇧] and ⌘⇧[ (and Ctrl+Tab) go round the tasks on every keyboard', () => {
+  assert.equal(shortcutCommand(cmd('}', { shiftKey: true, code: 'BracketRight' })), 'next-task');
+  assert.equal(shortcutCommand(cmd('{', { shiftKey: true, code: 'BracketLeft' })), 'previous-task');
+  assert.equal(shortcutCommand(cmd(']')), '', 'without Shift it is the editor\'s indent');
+  for (const mac of [true, false]) {
+    assert.equal(shortcutCommand(press('Tab', { ctrlKey: true }), { mac, typing: true }), 'next-task');
+    assert.equal(shortcutCommand(press('Tab', { ctrlKey: true, shiftKey: true }), { mac }), 'previous-task');
+    assert.equal(shortcutCommand(press('Tab'), { mac }), '', 'Tab alone moves the focus');
+  }
+  assert.equal(shortcutCommand(cmd('Tab')), '', '⌘Tab is the system\'s');
 });
 
 test('"/" focuses the message box only while nothing is being typed', () => {
@@ -65,7 +79,11 @@ test('keys are written for the platform', () => {
   const other = shortcutList({ mac: false });
   assert.deepEqual(mac.find((entry) => entry.label === 'New task').keys, ['⌘N']);
   assert.deepEqual(mac.find((entry) => entry.label === 'Focus the message box').keys, ['⌘L', '/']);
-  assert.deepEqual(other.find((entry) => entry.label === 'Search workspace').keys, ['Ctrl+K', 'Ctrl+F']);
+  assert.deepEqual(other.find((entry) => entry.label === 'Search everything').keys, ['Ctrl+K']);
+  assert.deepEqual(other.find((entry) => entry.label === 'Find in this chat').keys, ['Ctrl+F']);
+  assert.deepEqual(mac.find((entry) => entry.label === 'Next task').keys, ['⌘⇧]', '⌃Tab']);
+  assert.deepEqual(other.find((entry) => entry.label === 'Previous task').keys, ['Ctrl+Shift+[', 'Ctrl+Shift+Tab']);
+  assert.deepEqual(other.find((entry) => entry.label === 'Full screen').keys, ['F11']);
   assert.ok(mac.some((entry) => entry.keys.includes('⌘1–⌘7')));
 });
 
