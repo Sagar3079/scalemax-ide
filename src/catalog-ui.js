@@ -1,8 +1,7 @@
 import { COMMUNITY_SKILLS, CONNECTORS } from './data.js';
 import { OAUTH_SUPPORT } from './oauth-catalog.js';
 import { MCP_SIGN_IN, MCP_LISTING_NAMES } from './mcp-directory.js';
-import { askConfirm } from './confirm-dialog.js';
-import { deleteTaskQuestion } from './sessions.mjs';
+import { deleteTask } from './task-menu-ui.js';
 
 // Entries are read through the app so user-created experts and skills are included.
 const CATALOGS = [
@@ -165,18 +164,7 @@ function bindTaskActions(app) {
   document.getElementById('delete-task-btn')?.addEventListener('click', async () => {
     const task = app.tasks.find((item) => item.id === app.currentTaskId);
     if (!task) { app.showToast('No task selected'); return; }
-    // Names the task and says what happens to its folder (src/sessions.mjs deleteTaskQuestion).
-    const sure = await askConfirm(deleteTaskQuestion(task, { tasks: app.tasks, running: Boolean(app.replies?.has(task.id)) }));
-    // Gone meanwhile (deleted elsewhere): nothing left to do.
-    if (!sure || !app.tasks.includes(task)) return;
-    // A reply still working in the task stops with it, and its recorded changes are forgotten.
-    app.discardReply?.(task.id);
-    app.forgetTaskChanges?.(task);
-    app.tasks = app.tasks.filter((item) => item.id !== task.id);
-    if (!app.tasks.length) app.tasks.push(app.makeTask('New Task'));
-    void app.persist('tasks');
-    app.selectTask(app.tasks[0].id);
-    app.showToast('Task deleted');
+    await deleteTask(app, task);
   });
 }
 

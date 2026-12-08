@@ -221,9 +221,15 @@ body {
   width: var(--rail-w);
   height: var(--bar-h);
   gap: 2px;
-  padding: 0 10px 0 82px;
+  /* The traffic lights keep their size when the page is zoomed (src/window-ui.js --sm-zoom). */
+  padding: 0 10px 0 calc(82px / var(--sm-zoom, 1));
   background: none;
   border-bottom: 0;
+}
+
+/* Full screen: no lights (they come down with the menu bar when they are wanted). */
+:root[data-full-screen] #titlebar {
+  padding-left: 12px;
 }
 
 .titlebar-btn,
@@ -967,9 +973,10 @@ textarea {
 
 /* With the rail hidden, the window's own buttons and the rail's sit over the left of the bar. */
 #sidebar.collapsed + #main-content :is(.view-toolbar, .ws-toolbar, #global-error, #approval-notice) {
-  padding-left: 156px;
+  padding-left: calc(74px + 82px / var(--sm-zoom, 1));
 }
 
+:root[data-full-screen] #sidebar.collapsed + #main-content :is(.view-toolbar, .ws-toolbar, #global-error, #approval-notice),
 :root[data-platform="other"] #sidebar.collapsed + #main-content :is(.view-toolbar, .ws-toolbar, #global-error, #approval-notice) {
   padding-left: 88px;
 }

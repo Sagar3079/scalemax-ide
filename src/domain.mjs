@@ -1738,12 +1738,15 @@ export function searchItems(query, tasks, { experts = [], skills = [], actions =
   if (typeof query !== 'string' || !query.trim()) return [];
   const needle = query.trim().toLowerCase();
   const result = [];
-  for (const task of normalizeTasks(tasks)) {
-    const message = task.messages.find((item) => item.text.toLowerCase().includes(needle));
+  // (The tasks as they are: copying every conversation for each letter typed was slow.)
+  for (const task of Array.isArray(tasks) ? tasks : []) {
+    if (!isRecord(task) || typeof task.id !== 'string' || typeof task.title !== 'string' || !task.title.trim()) continue;
+    const messages = (Array.isArray(task.messages) ? task.messages : []).filter((item) => isRecord(item) && typeof item.text === 'string');
+    const message = messages.find((item) => item.text.toLowerCase().includes(needle));
     if (!task.title.toLowerCase().includes(needle) && !message) continue;
     result.push({
       kind: 'task', id: task.id, title: task.title,
-      description: boundedText(message?.text ?? task.messages.at(-1)?.text, MAX_TITLE),
+      description: boundedText(message?.text ?? messages.at(-1)?.text, MAX_TITLE),
       // The task's product, for its mark in the results (null: saved before tasks had one).
       mode: storedTaskMode(task),
     });

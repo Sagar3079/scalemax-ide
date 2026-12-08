@@ -31,6 +31,12 @@ import { bindSpecsUi, renderSpecsChip, renderPlanCard } from './specs-ui.js';
 import { bindGitFlowUi, renderGitFlow, refreshGitHeader, wantsWorktree, prepareWorktree } from './gitflow-ui.js';
 import { bindSessionsUi, renderMessageActions, openSessions } from './sessions-ui.js';
 import { shortcutCommand, isCommand, shortcutList, otherKeys, VIEW_ORDER } from './shortcuts.mjs';
+import { UnreadTasks, autoTitle, isArchived, rowsShown, startTask, taskMarks, taskSections } from './task-list.mjs';
+import { appendMatches, bindTaskList, drawTaskList, stepTask, taskRowShell } from './task-menu-ui.js';
+import { bindWindowUi } from './window-ui.js';
+import { fillToast, keepToast, toastTime } from './toast-ui.js';
+import { sessionPreview } from './sessions-ui.js';
+import { bindBalance, failureButtons } from './balance-ui.js';
 import { normalizeWorktree, unsharedChangeIds, worktreeName } from './sessions.mjs';
 import { renderMarkdown, bindCopy } from './markdown.js';
 import { bindTerminal } from './terminal.js';
@@ -140,7 +146,13 @@ const ICONS = {
   pause: 'M9 5v14M15 5v14',
   pencil: 'M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4ZM13.5 6.5l4 4',
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3',
+  pin: 'M9 4h6l-1 6 3.500 3v2h-11v-2L10 10 9 4ZM12 15v5.500',
+  archive: 'M4 5h16v4H4V5ZM5.500 9v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9M10 13h4',
 };
+
+// The sidebar's own groups among the folders (their place in collapsedFolders; no folder is named so).
+const PINNED = ':pinned';
+const ARCHIVED = ':archived';
 
 function icon(name, className) {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -170,8 +182,8 @@ function isInEditor(node) {
 
 // The same control after the task list is rebuilt: a row by its task, a group button by its folder.
 function taskListFocus(node) {
-  const row = node.closest('.task-item[data-task-id]');
-  if (row) return `.task-item[data-task-id="${CSS.escape(row.dataset.taskId)}"]`;
+  const row = node.closest('.task-item[data-task-id], .task-more[data-task-id]');
+  if (row) return `.${row.classList.contains('task-more') ? 'task-more' : 'task-item'}[data-task-id="${CSS.escape(row.dataset.taskId)}"]`;
   const group = node.closest('.task-group');
   const button = node.closest('.task-group-toggle, .task-group-add');
   if (!group || !button) return '';
@@ -279,7 +291,10 @@ const app = {
   // The folder picker and the folder notice wait for the start-up folder (settleStartFolder).
   startFolderSettled: false,
   // Sidebar projects the user folded away, by folder path ('' is "Earlier chats"); this session only.
-  collapsedFolders: new Set(),
+  // The archived tasks start folded.
+  collapsedFolders: new Set([ARCHIVED]),
+  // Long projects shown whole ("Show more"); this session only.
+  wholeFolders: new Set(),
   // Replies in progress, by task id (src/reply-ui.js): each task can work while others do.
   replies: new Map(),
   // The task whose /cost summary shows above the message box ('' while none does).
@@ -342,6 +357,9 @@ const app = {
     bindSandboxGuardUi();
     bindUpdatesUi(this);
     bindSettingsPage();
+    bindTaskList(this);
+    bindWindowUi(this);
+    bindBalance(this);
     bindReportUi(this);
     bindSpecsUi(this);
     bindGitFlowUi(this);
@@ -519,6 +537,8 @@ const app = {
       createdAt: Number.isFinite(task.createdAt) ? task.createdAt : now,
       updatedAt: Number.isFinite(task.updatedAt) ? task.updatedAt : now,
       ...taskFolderField(task.folder),
+      // Pinned, archived, named by the user, a reply not seen yet (src/task-list.mjs).
+      ...taskMarks(task),
       // The product the task belongs to (ScaleMax Cowork or ScaleMax Code), fixed at its first message.
       ...(storedTaskMode(task) ? { mode: task.mode } : {}),
       // The automation whose runs this task collects (lib/automations.cjs).
@@ -558,13 +578,16 @@ const app = {
         adopted = true;
       }
     }
-    if (!this.tasks.length) {
-      this.tasks.push(this.makeTask('Welcome'));
+    this.unreadTasks = new UnreadTasks(() => this.tasks);
+    // Nothing, or nothing that is not put away: an empty task to start in.
+    if (!startTask(this.tasks)) {
+      this.tasks.unshift(this.makeTask('Welcome'));
       await this.persist('tasks');
     } else if (adopted) {
       await this.persist('tasks');
     }
-    this.currentTaskId = this.tasks[0].id;
+    this.currentTaskId = startTask(this.tasks).id;
+    this.unreadTasks.delete(this.currentTaskId);
   },
 
   async loadVersion() {
@@ -1923,6 +1946,11 @@ const app = {
         this.toggleTaskGroup(group);
         return;
       }
+      if (group && event.target.closest('.task-group-all')) {
+        this.wholeFolders.add(group.dataset.folderPath);
+        this.renderTasks();
+        return;
+      }
       const row = event.target.closest('.task-item[data-task-id]');
       if (row) this.selectTask(row.dataset.taskId);
     });
@@ -2231,7 +2259,16 @@ const app = {
     else if (command === 'search') this.toggleSearch(true);
     else if (command === 'recent-sessions') openSessions(this);
     else if (command === 'focus-composer') this.focusComposer();
-    else if (command.startsWith('view:')) this.showView(command.slice('view:'.length));
+    // In the chat, the find bar of the conversation; anywhere else there is everything to search.
+    else if (command === 'find') {
+      if ($('#view-chat')?.classList.contains('active')) document.dispatchEvent(new CustomEvent('scalemax:find'));
+      else this.toggleSearch(true);
+    } else if (command === 'next-task') stepTask(this, 1);
+    else if (command === 'previous-task') stepTask(this, -1);
+    else if (command === 'shortcuts') {
+      this.showView('more');
+      $('#shortcuts-card')?.scrollIntoView({ block: 'start' });
+    } else if (command.startsWith('view:')) this.showView(command.slice('view:'.length));
   },
 
   // The message box, from anywhere (⌘L, "/"): the chat comes up first.
@@ -2314,7 +2351,7 @@ const app = {
       task.updatedAt = Date.now();
       void this.persist('tasks');
     }
-    this.collapsedFolders.delete(task.folder?.path || '');
+    this.collapsedFolders.delete(isArchived(task) ? ARCHIVED : task.folder?.path || '');
     if (show) this.switchView('chat');
     // A task shows its own product (ScaleMax Cowork or Code), also while replies of others run,
     // and the next new task takes it.
@@ -2380,7 +2417,7 @@ const app = {
   renderTasks() {
     const list = $('#tasks-list');
     const count = $('#task-count');
-    const { groups, legacy } = taskGroups(this.tasks, this.currentTaskId);
+    const { pinned, groups, legacy, archived } = taskSections(this.tasks, this.currentTaskId);
     // How many projects (folders) there are, the groups below; not how many tasks.
     if (count) {
       count.textContent = String(groups.length);
@@ -2390,18 +2427,22 @@ const app = {
       // Rebuilding must not drop keyboard focus from the row or button the user is on.
       const focus = list.contains(document.activeElement) ? taskListFocus(document.activeElement) : '';
       const nodes = groups.map((group, index) => this.renderTaskGroup(group, index));
-      if (legacy.length) nodes.push(this.renderTaskGroup({ path: '', name: 'Earlier chats', tasks: legacy }, groups.length, { legacy: true }));
-      list.replaceChildren(...nodes);
+      if (legacy.length) nodes.push(this.renderTaskGroup({ path: '', name: 'Earlier chats', tasks: legacy }, groups.length, { kind: 'legacy' }));
+      if (pinned.length) nodes.unshift(this.renderTaskGroup({ path: PINNED, name: 'Pinned', tasks: pinned }, 'pinned', { kind: 'pinned' }));
+      if (archived.length) nodes.push(this.renderTaskGroup({ path: ARCHIVED, name: 'Archived', tasks: archived }, 'archived', { kind: 'archived' }));
+      drawTaskList(this, list, nodes);
       if (focus) list.querySelector(focus)?.focus();
     }
-    this.renderSearch();
+    // The results of a search on screen follow; a closed one is drawn when it opens.
+    if ($('#search-dialog')?.open) this.renderSearch();
   },
 
-  renderTaskGroup(group, index, { legacy = false } = {}) {
+  // `kind`: '' a folder, else one of the list's own groups ('legacy', 'pinned', 'archived').
+  renderTaskGroup(group, index, { kind = '' } = {}) {
     // A task worktree goes by its project and branch ("api (fix-login)"), whatever name its tasks
     // were given when they were made in it.
-    if (!legacy) group = { ...group, name: this.worktreeLabel(group.path) || group.name };
-    const node = element('div', `task-group${legacy ? ' task-group-legacy' : ''}`);
+    if (!kind) group = { ...group, name: this.worktreeLabel(group.path) || group.name };
+    const node = element('div', `task-group${kind ? ` task-group-${kind}` : ''}`);
     node.dataset.folderPath = group.path;
     const collapsed = this.collapsedFolders.has(group.path);
     node.classList.toggle('is-collapsed', collapsed);
@@ -2409,17 +2450,22 @@ const app = {
     rows.id = `task-group-rows-${index}`;
     rows.hidden = collapsed;
     rows.setAttribute('role', 'group');
-    rows.setAttribute('aria-label', legacy ? group.name : `Tasks in ${group.name}`);
-    rows.append(...group.tasks.map((task) => this.renderTaskRow(task)));
+    rows.setAttribute('aria-label', kind ? group.name : `Tasks in ${group.name}`);
+    // A folded group's rows are drawn when it opens; a very long one shows its newest.
+    const shown = collapsed ? [] : rowsShown(group.tasks, this.currentTaskId, { all: this.wholeFolders.has(group.path) });
+    rows.append(...shown.map((task) => taskRowShell(this, task, this.renderTaskRow(task))));
+    if (shown.length && shown.length < group.tasks.length) {
+      rows.append(element('button', 'task-group-all', `Show ${group.tasks.length - shown.length} more`));
+    }
     const toggle = element('button', 'task-group-toggle');
     toggle.setAttribute('aria-expanded', String(!collapsed));
     toggle.setAttribute('aria-controls', rows.id);
-    toggle.title = legacy ? 'Chats from before tasks had a folder' : group.path;
-    toggle.append(icon(legacy ? 'chats' : 'folder', 'task-group-icon'), element('span', 'task-group-name', group.name),
+    toggle.title = { legacy: 'Chats from before tasks had a folder', pinned: 'Tasks you keep at the top', archived: 'Tasks you put away' }[kind] || group.path;
+    toggle.append(icon({ legacy: 'chats', pinned: 'pin', archived: 'archive' }[kind] || 'folder', 'task-group-icon'), element('span', 'task-group-name', group.name),
       icon('chevron', 'task-group-chevron'));
     const header = element('div', 'task-group-header');
     header.append(toggle);
-    if (!legacy) {
+    if (!kind) {
       const add = element('button', 'task-group-add');
       add.setAttribute('aria-label', `New task in ${group.name}`);
       add.title = `New task in ${group.name}`;
@@ -2540,6 +2586,8 @@ const app = {
     node.querySelector('.task-group-toggle')?.setAttribute('aria-expanded', String(!collapse));
     const rows = node.querySelector('.task-group-rows');
     if (rows) rows.hidden = collapse;
+    // Its rows were not drawn while it was folded.
+    if (rows && !collapse && !rows.firstElementChild) this.renderTasks();
   },
 
   // `toBottom` scrolls to the end (the user just sent a message). Drawing the same task again
@@ -2628,7 +2676,7 @@ const app = {
         notice.setAttribute('role', 'note');
         if (index === retryAt) {
           const row = element('div', 'msg-failure');
-          row.append(notice, this.renderRetryButton(task));
+          row.append(notice, ...failureButtons(this, message), this.renderRetryButton(task));
           bubble.append(row);
         } else {
           bubble.append(notice);
@@ -2924,8 +2972,10 @@ const app = {
   appendMessage(role, text, taskId = this.currentTaskId, extra = {}) {
     const task = this.tasks.find((item) => item.id === taskId);
     if (!task) { this.showToast('That task no longer exists'); return false; }
-    if (role === 'user' && !task.messages.some((message) => message.role === 'user')) {
-      task.title = text.length > 40 ? `${text.slice(0, 40)}…` : text;
+    if (role === 'user') {
+      // Its first message names the task (src/task-list.mjs); using an archived one brings it back.
+      task.title = autoTitle(task, text, { pictures: extra.images?.length }) || task.title;
+      delete task.archived;
     }
     // A message fixes the task to its folder: its draft, else the open one (a chat from before
     // tasks had folders is bound by its next message). Selecting the task later opens it again.
@@ -4489,20 +4539,22 @@ const app = {
       // A fork is marked before its title, as in the sidebar.
       const parts = result.kind === 'task' ? taskTitleParts(result.title) : { title: result.title, fork: false };
       if (parts.fork) title.append(element('span', 'task-fork-tag', 'fork'), ' ');
-      title.append(parts.title);
+      appendMatches(title, parts.title, query);
       text.append(title);
-      // A task's words are its messages: Markdown is shown as the text it reads as.
-      const description = result.kind === 'task' ? plainPreview(result.description).replace(/\s+/g, ' ').trim() : result.description;
-      if (description) text.append(element('span', 'search-result-desc', description));
+      // A task's words are its messages: the place that matches, as the text it reads as.
+      const found = result.kind === 'task' ? this.tasks.find((item) => item.id === result.id) : null;
+      const description = found ? sessionPreview(found, query) : result.description;
+      if (description) text.append(appendMatches(element('span', 'search-result-desc'), description, query));
+      const kind = isArchived(found) ? 'archived' : result.kind;
       // A task's product prints before its kind, like the mark on its sidebar row.
       if (result.kind === 'task' && result.mode) {
         const product = modeInfo(result.mode);
         const mark = element('span', 'task-product-tag', product.short);
         mark.dataset.mode = product.id;
         mark.title = product.label;
-        row.append(text, mark, element('span', 'badge', result.kind));
+        row.append(text, mark, element('span', 'badge', kind));
       } else {
-        row.append(text, element('span', 'badge', result.kind));
+        row.append(text, element('span', 'badge', kind));
       }
       return row;
     }));
@@ -4552,11 +4604,14 @@ const app = {
     }
   },
 
-  showToast(message) {
+  // `action`: a button on it ("Undo"), which runs `run`.
+  showToast(message, { action = '', run = null } = {}) {
     const toast = $('#toast');
     if (!toast) return;
     window.clearTimeout(this.toastTimer);
-    toast.textContent = message;
+    // The one before, if there was no time to read it, stays under this one (src/toast-ui.js).
+    if (toast.textContent !== message) keepToast(toast);
+    fillToast(toast, message, { action, run, close: () => this.hideToast() });
     // Native dialogs paint in the top layer above every z-index; host the
     // toast inside any open dialog so modal flows still get feedback.
     const host = document.querySelector('dialog[open]');
@@ -4564,10 +4619,18 @@ const app = {
     if (!host && toast.parentElement !== document.body) document.body.append(toast);
     this.placeToast(toast, host);
     toast.classList.add('show');
-    this.toastTimer = window.setTimeout(() => {
-      toast.classList.remove('show');
-      if (toast.parentElement !== document.body) document.body.append(toast);
-    }, 2200);
+    const time = toastTime(message, { action: Boolean(action) });
+    toast.dataset.until = String(Date.now() + time);
+    this.toastTimer = window.setTimeout(() => this.hideToast(), time);
+  },
+
+  hideToast() {
+    const toast = $('#toast');
+    if (!toast) return;
+    window.clearTimeout(this.toastTimer);
+    toast.classList.remove('show');
+    toast.querySelector?.('button')?.remove();
+    if (toast.parentElement !== document.body) document.body.append(toast);
   },
 
   // Where a toast prints: centred on the main area just under its toolbar (and a worktree's bar),

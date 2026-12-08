@@ -18,6 +18,8 @@ import {
 import { taskTime, plainPreview, taskTitleParts, asUserDraft, withOneDraft } from './domain.mjs';
 import { reloadTabs } from './workspace-ui.js';
 import { keyLabel } from './shortcuts.mjs';
+import { isArchived } from './task-list.mjs';
+import { appendMatches } from './task-menu-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -312,14 +314,15 @@ function renderPicker() {
     const parts = taskTitleParts(result.title);
     const title = element('span', 'sessions-item-title');
     if (parts.fork) title.append(element('span', 'task-fork-tag', 'fork'), ' ');
-    title.append(parts.title);
+    appendMatches(title, parts.title, query);
     head.append(title, element('span', 'sessions-item-time', taskTime(result.updatedAt)));
     const meta = element('span', 'sessions-item-meta', `${result.folderName || 'No folder'} · ${plural(result.messages, 'message')}`);
     if (result.folderPath) meta.title = result.folderPath;
     item.append(head, meta);
     const task = picker.app.tasks.find((entry) => entry.id === result.id);
+    if (isArchived(task)) meta.append(element('span', 'sessions-item-tag', 'Archived'));
     const snippet = task ? sessionPreview(task, query) : result.snippet;
-    if (snippet) item.append(element('span', 'sessions-item-snippet', snippet));
+    if (snippet) item.append(appendMatches(element('span', 'sessions-item-snippet'), snippet, query));
     item.addEventListener('click', () => choose(result.id));
     return item;
   }));
