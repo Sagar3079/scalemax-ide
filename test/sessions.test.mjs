@@ -56,6 +56,20 @@ test('rewind: back to just before a user message, with the later replies\' chang
   assert.equal(rewoundTask(source, 1), null);
 });
 
+test('rewind: the versions of what is removed go with it, and say so', () => {
+  const source = task();
+  const other = { at: 4, current: 0, tails: [null, { messages: [{ role: 'user', text: 'Add two tests', time: 5 }, { role: 'assistant', text: 'Two.', time: 6, changes: changes('chat-c', [['src/other.js']]) }] }] };
+  source.versions = [other];
+  assert.equal(rewindPlan(source, 4).versions, true);
+  assert.equal(rewindPlan(source, 2).versions, true);
+  assert.deepEqual(rewoundTask(source, 4).versions, []);
+  source.versions = [{ ...other, at: 1 }];
+  assert.equal(rewindPlan(source, 2).versions, false);
+  assert.deepEqual(rewoundTask(source, 2).versions, source.versions);
+  // A version another task still has keeps its files' record.
+  assert.deepEqual([...sharedChangeIds([source, { id: 'x', messages: [] }], { id: 'x' })], ['chat-a', 'chat-b', 'chat-c']);
+});
+
 test('rewind and fork keep the summary of older turns only while it covers turns that stay', () => {
   const source = { ...task(), compaction: { summary: 'Earlier: the parser reads config.', through: 2, model: 'm', time: 5 } };
   assert.equal(rewindPlan(source, 4).compaction, 'kept');
@@ -104,7 +118,10 @@ test('fork: a deep copy of the conversation before the message, in the same fold
   fork.messages[0].text = 'changed';
   assert.equal(source.messages[3].changes.files[0].status, 'changed');
   assert.equal(source.messages[0].text, 'What does the parser do?');
-  assert.equal(forkedTask(source, 3, { id: 'x' }), null, 'only at a user message');
+  // From a reply: everything up to and with it.
+  const after = forkedTask(source, 3, { id: 'x' });
+  assert.deepEqual(after.messages.map((message) => message.text), ['What does the parser do?', 'It reads **config** files.', 'Fix the empty input crash', 'Fixed it.']);
+  assert.equal(forkedTask(source, 9, { id: 'x' }), null, 'only at a message');
   assert.equal(forkedTask(source, 2, {}), null, 'a new task needs its id');
   assert.equal(forkedTask({ ...source, title: 'x'.repeat(80) }, 2, { id: 'y' }).title, `${'x'.repeat(60)}… (fork)`);
 });

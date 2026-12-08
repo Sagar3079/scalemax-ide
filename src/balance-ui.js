@@ -1,23 +1,7 @@
-/**
- * What is left on the ScaleMax key, in the rail beside Top up (lib/balance.cjs asks for it, seldom),
- * and the button under a reply that failed for want of it: Top up, or Check your key.
- */
-import { balanceText, balanceTone, failureHelp } from './balance.mjs';
+/** What is left on the ScaleMax key, in the rail beside Top up (lib/balance.cjs asks for it, seldom). */
+import { balanceText, balanceTone } from './balance.mjs';
 
 const LOOK_EVERY_MS = 60_000;
-
-/** The buttons that help with a failed reply, for src/app.js renderChat (none for most). */
-export function failureButtons(app, message) {
-  const kind = failureHelp(message);
-  // Top up is ScaleMax's; another provider's bill is paid elsewhere.
-  if (!kind || (kind === 'credit' && app.provider?.kind !== 'scalemax')) return [];
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'button primary compact msg-help-btn';
-  button.textContent = kind === 'credit' ? 'Top up' : 'Check your key';
-  button.addEventListener('click', () => { if (kind === 'credit') void app.topUp(); else app.openAssistant(); });
-  return [button];
-}
 
 export function bindBalance(app) {
   const api = window.scalemaxAPI?.account;

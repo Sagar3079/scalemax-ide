@@ -668,6 +668,10 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     /** @param {{ids: string[]}} input forgets the changes of these replies */
     remove: (input) => ipcRenderer.invoke('checkpoint:remove', input)
   },
+  replies: {
+    /** A picture in the task's folder that a reply shows. @param {{folder: string, path: string}} input @returns {Promise<{ok: boolean, data?: {url: string, type: string, bytes: number}}>} */
+    picture: (input) => ipcRenderer.invoke('reply:picture', input)
+  },
   // --- Automations (main-process scheduler) ---
   /**
    * Automations run in the main process (lib/automations.cjs), also while no window is open. The

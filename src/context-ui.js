@@ -58,14 +58,14 @@ function element(tag, className, text) {
  * The selected chat model cannot read pictures: its entry says so, or it refused one this
  * session (unknown counts as "may").
  */
-function modelRefusesPictures(app) {
-  if (app.noPictureModels?.has(app.provider?.model)) return true;
-  const model = (app.providerCatalog || []).find((item) => item.id === app.provider?.model);
+function modelRefusesPictures(app, id = app.provider?.model) {
+  if (app.noPictureModels?.has(id)) return true;
+  const model = (app.providerCatalog || []).find((item) => item.id === id);
   return model?.vision === false;
 }
 /** Whether the task's pictures go to the selected model (src/app.js handleSend). */
-export function picturesAllowed(app) {
-  return !modelRefusesPictures(app);
+export function picturesAllowed(app, id = app.provider?.model) {
+  return !modelRefusesPictures(app, id);
 }
 
 function bytesToBase64(bytes) {

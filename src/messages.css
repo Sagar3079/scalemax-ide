@@ -1,0 +1,394 @@
+/*
+ * What can be done with a message (src/message-actions-ui.js), reading the conversation
+ * (src/reading-ui.js) and finding words in it (src/find-ui.js).
+ */
+
+/* ---- Icon buttons under a message ---------------------------------------------------------- */
+
+.msg-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--sm-r-sm);
+  background: transparent;
+  color: var(--riso-ink-3);
+  cursor: pointer;
+  transition: background-color var(--sm-dur-1) var(--sm-ease-out), color var(--sm-dur-1) var(--sm-ease-out), transform var(--sm-dur-1) var(--sm-ease-out);
+}
+.msg-icon:hover:not(:disabled) {
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink);
+}
+.msg-icon:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.msg-icon:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: -1px;
+}
+.msg-icon:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.msg-icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.msg-icon.is-done {
+  color: var(--riso-green-text);
+}
+.msg-icon.is-on,
+.msg-icon[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--riso-blue) 12%, transparent);
+  color: var(--riso-blue-text);
+}
+.msg-icon.is-on svg {
+  fill: currentColor;
+}
+.msg-icon-pair {
+  display: inline-flex;
+}
+.msg-icon-narrow {
+  width: 18px;
+  margin-inline-start: -4px;
+}
+.msg-icon-narrow svg {
+  width: 12px;
+  height: 12px;
+}
+
+.msg-actions {
+  align-items: center;
+  gap: 2px;
+}
+/* Shown on the message that is pointed at or used from the keyboard, and always on the newest reply.
+   The arrows of a message that has versions are always there. */
+.msg-actions {
+  opacity: 1;
+}
+.msg-actions > :not(.msg-versions) {
+  opacity: 0;
+  transition: opacity var(--sm-dur-1) var(--sm-ease-out);
+}
+.chat-bubble:is(:hover, :focus-within) .msg-actions > *,
+.chat-bubble.assistant:last-of-type .msg-actions > *,
+.msg-actions:has([aria-expanded="true"], .is-on, .is-done) > * {
+  opacity: 1;
+}
+.chat-bubble.user > .msg-actions {
+  min-height: 26px;
+}
+
+/* Under a reply: which model, when, and the buttons, on one line. */
+.msg-footer > .msg-model {
+  font-size: 12px;
+  color: var(--riso-ink-3);
+}
+.msg-footer > :is(.msg-model, .msg-time):not(:first-child)::before {
+  content: "·";
+  margin-inline-end: 8px;
+}
+.msg-footer > .msg-actions.is-reply {
+  margin-inline-start: 4px;
+}
+/* Tokens, cost and time are for whoever asks for them (the "i" button). */
+body:not(.show-reply-details) .msg-footer > :is(.msg-metrics, .msg-duration) {
+  display: none;
+}
+body:not(.show-reply-details) .msg-footer > :is(.msg-metrics, .msg-duration) + :is(.msg-model, .msg-time)::before,
+body:not(.show-reply-details) .msg-footer > .msg-metrics + .msg-duration + :is(.msg-model, .msg-time)::before {
+  content: none;
+}
+/* Beside the companion the line continues it. */
+.reply-companion.is-finished + .msg-footer > :is(.msg-model, .msg-time):first-child::before,
+body:not(.show-reply-details) .reply-companion.is-finished + .msg-footer > :is(.msg-metrics, .msg-duration) + :is(.msg-model, .msg-time)::before {
+  content: "·";
+  margin-inline-end: 8px;
+}
+
+/* 1/2 */
+.msg-versions {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-end: 4px;
+  color: var(--riso-ink-2);
+}
+.msg-versions .msg-icon {
+  width: 22px;
+}
+.msg-versions-count {
+  min-width: 24px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.msg-missing-version {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--riso-ink-2);
+}
+
+/* Try again with… */
+.msg-model-menu {
+  overflow-y: auto;
+  min-width: 220px;
+}
+
+/* ---- Editing a message ------------------------------------------------------------------------ */
+
+.chat-bubble.user.is-editing {
+  width: 100%;
+  max-width: 100%;
+  margin-bottom: 0;
+}
+.chat-bubble.user.is-editing > .msg-time {
+  display: none;
+}
+.msg-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  border-radius: 18px;
+  background: var(--riso-ink-tint);
+}
+[data-theme="dark"] .msg-edit {
+  background: var(--riso-paper-raised);
+}
+/* (The theme's rule for text fields in dark weighs an id.) */
+#chat-messages .msg-edit .msg-edit-text {
+  width: 100%;
+  min-height: 28px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--riso-ink);
+  font: inherit;
+  line-height: 24px;
+  resize: none;
+}
+#chat-messages .msg-edit .msg-edit-text:focus {
+  outline: none;
+}
+.msg-edit:focus-within {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--riso-blue) 55%, transparent);
+}
+.msg-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.msg-edit-hint {
+  flex: 1;
+  padding-inline-start: 4px;
+  font-size: 12px;
+  color: var(--riso-ink-3);
+}
+
+/* ---- Between and under messages ------------------------------------------------------------------ */
+
+.chat-day {
+  align-self: center;
+  padding: 2px 12px;
+  border-radius: 999px;
+  background: var(--riso-ink-tint);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--riso-ink-2);
+}
+.chat-bubble.user + .chat-day {
+  margin-top: 16px;
+}
+.msg-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.msg-sources-label {
+  font-size: 12px;
+  color: var(--riso-ink-3);
+}
+.msg-source {
+  max-width: 220px;
+  padding: 2px 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--riso-blue) 10%, transparent);
+  color: var(--riso-blue-text);
+  font-size: 12px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: background-color var(--sm-dur-1) var(--sm-ease-out);
+}
+.msg-source:hover {
+  background: color-mix(in srgb, var(--riso-blue) 18%, transparent);
+}
+.msg-source:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: 1px;
+}
+/* Thinking that is still going on is open, but stays small. */
+.live-reasoning .msg-reasoning-text {
+  max-height: 144px;
+}
+
+/* ---- Back to the end ------------------------------------------------------------------------------ */
+
+.chat-latest-dock,
+.chat-find-dock {
+  position: relative;
+  flex: none;
+  align-self: stretch;
+  height: 0;
+  z-index: 3;
+}
+.chat-latest {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px 0 10px;
+  border: 1px solid var(--riso-rule);
+  border-radius: 999px;
+  background: var(--riso-paper-raised);
+  box-shadow: var(--sm-shadow-2);
+  color: var(--riso-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transform: translateX(-50%);
+  animation: chat-latest-in var(--sm-dur-2) var(--sm-ease-out);
+  transition: background-color var(--sm-dur-1) var(--sm-ease-out), color var(--sm-dur-1) var(--sm-ease-out);
+}
+.chat-latest:hover {
+  color: var(--riso-blue-text);
+}
+.chat-latest:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: 2px;
+}
+.chat-latest svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.chat-latest.is-live svg {
+  animation: chat-latest-bob 1.2s var(--sm-ease-out) infinite alternate;
+  color: var(--riso-blue-text);
+}
+@keyframes chat-latest-in {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+}
+@keyframes chat-latest-bob {
+  from { transform: translateY(-2px); }
+  to { transform: translateY(2px); }
+}
+
+/* ---- Find in this chat ----------------------------------------------------------------------------- */
+
+.chat-find {
+  position: absolute;
+  top: 4px;
+  right: 20px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: min(360px, calc(100% - 40px));
+  height: 40px;
+  padding: 0 6px 0 12px;
+  border: 1px solid var(--riso-rule);
+  border-radius: var(--sm-r-card);
+  background: var(--riso-paper-raised);
+  box-shadow: var(--sm-shadow-2);
+  animation: chat-find-in var(--sm-dur-2) var(--sm-ease-out);
+}
+.chat-find:focus-within {
+  border-color: color-mix(in srgb, var(--riso-blue) 60%, transparent);
+}
+.chat-find-lens {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-inline-end: 6px;
+  fill: none;
+  stroke: var(--riso-ink-3);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.chat-find .chat-find-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  /* (The theme's rule for text fields in dark weighs an id.) */
+  background: transparent !important;
+  color: var(--riso-ink);
+  font: inherit;
+  font-size: 14px;
+}
+.chat-find .chat-find-input:is(:hover, :focus, :focus-visible) {
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+.chat-find-count {
+  padding: 0 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--riso-ink-3);
+}
+.chat-find.is-empty .chat-find-count {
+  color: var(--riso-red-text);
+}
+@keyframes chat-find-in {
+  from { opacity: 0; transform: translateY(-6px); }
+}
+::highlight(sm-find) {
+  background-color: #FFE58A;
+  color: #1A1B1F;
+}
+::highlight(sm-find-current) {
+  background-color: #FF9F43;
+  color: #1A1B1F;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-icon,
+  .msg-actions > :not(.msg-versions),
+  .msg-source,
+  .chat-latest,
+  .chat-find {
+    animation: none;
+    transition: none;
+  }
+  .chat-latest.is-live svg {
+    animation: none;
+  }
+}

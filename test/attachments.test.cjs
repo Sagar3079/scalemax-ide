@@ -171,7 +171,8 @@ test('copies no task uses go after a month; the others stay', async (t) => {
   const { attachments } = setup(t, { now: () => time });
   const used = await attachments.add({ name: 'used.txt', bytes: Buffer.from('x') });
   const loose = await attachments.add({ name: 'loose.txt', bytes: Buffer.from('x') });
-  const ids = usedIds([{ messages: [{ role: 'user', files: [used] }, null] }, null]);
+  const ids = usedIds([{ messages: [], versions: [{ at: 0, current: 1, tails: [{ messages: [{ role: 'user', files: [used] }, null] }, null] }] }, null]);
+  assert.deepEqual([...usedIds([{ messages: [{ role: 'user', files: [used] }, null] }, null])], [...ids], 'on show, or in a version that is not');
   assert.equal(attachments.prune(ids), 0, 'too new: a draft may hold it');
   time += LIMITS.keepMs + 1;
   assert.equal(attachments.prune(ids), 1);
