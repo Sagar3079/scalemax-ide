@@ -113,6 +113,12 @@ export function bindWindowUi(app) {
     setFullScreen(result.data.fullScreen);
   }, () => {});
 
+  // A toast on screen stays over the page as the window changes.
+  window.addEventListener('resize', () => {
+    const toast = $('#toast.show');
+    if (toast) app.placeToast(toast, toast.closest('dialog'));
+  });
+
   // ---- A file dropped where nothing takes it: nothing happens (the message box takes its own) ----
   for (const type of ['dragover', 'drop']) {
     window.addEventListener(type, (event) => {

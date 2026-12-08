@@ -239,11 +239,11 @@ function fakeProxy() {
   };
 }
 
-function setup({ page = standardPage(), confirmDownload = async () => false } = {}) {
+function setup({ page = standardPage(), confirmDownload = async () => false, showMenu = null } = {}) {
   FakeView.page = page;
   const electron = fakeElectron();
   const proxy = fakeProxy();
-  const browser = createBrowser({ electron, lookup, confirmDownload, platform: 'darwin', proxy });
+  const browser = createBrowser({ electron, lookup, confirmDownload, platform: 'darwin', proxy, showMenu });
   return { electron, browser, proxy, session: () => electron.sessions.get(PARTITION) };
 }
 
@@ -590,6 +590,29 @@ test('a pop-up becomes a tab of the same task, and one to a private address is n
   assert.equal(list[1].url, 'https://docs.example.com/popup');
   assert.deepEqual(browser.tabs('task:b'), []);
   assert.deepEqual(contents.openHandler({ url: 'http://192.168.1.1/' }), { action: 'deny' });
+  assert.equal(browser.tabs('task:a').length, 2);
+  browser.dispose();
+});
+
+test('a right-click asks for the page\'s menu; a link from it opens as a pop-up does, never a private one', async () => {
+  const menus = [];
+  const { browser } = setup({ showMenu: (menu) => menus.push(menu) });
+  await browser.navigate('task:a', 'https://example.com/');
+  const contents = FakeView.created[FakeView.created.length - 1].webContents;
+  const params = { x: 1, y: 2, linkURL: 'https://docs.example.com/page' };
+  contents.emit('context-menu', {}, params);
+  assert.equal(menus.length, 1);
+  assert.equal(menus[0].params, params);
+  assert.equal(menus[0].window, FakeWindow.created[FakeWindow.created.length - 1]);
+  assert.equal(menus[0].canGoBack, true);
+  assert.equal(menus[0].canGoForward, false);
+  menus[0].back();
+  assert.equal(contents.url, 'about:blank');
+  menus[0].openTab(params.linkURL);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(browser.tabs('task:a').map((tab) => tab.url), ['about:blank', params.linkURL]);
+  menus[0].openTab('http://192.168.1.1/');
+  menus[0].openTab('file:///etc/passwd');
   assert.equal(browser.tabs('task:a').length, 2);
   browser.dispose();
 });

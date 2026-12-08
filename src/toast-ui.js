@@ -25,6 +25,12 @@ function olderList(toast) {
   return older;
 }
 
+// Straight under the toast, however many lines that has.
+function placeOlder(toast) {
+  older.style.setProperty('--toast-x', toast.style.getPropertyValue('--toast-x'));
+  older.style.setProperty('--toast-top', `${(Number.parseFloat(toast.style.getPropertyValue('--toast-top')) || 52) + toast.offsetHeight + 6}px`);
+}
+
 /** The toast on screen gives its place away: it moves down for the rest of its time. */
 export function keepToast(toast) {
   const left = Number(toast.dataset.until) - Date.now();
@@ -42,6 +48,8 @@ export function keepToast(toast) {
 /** Fills the toast: its words and, with `action`, a button that runs `run` once and puts it away. */
 export function fillToast(toast, message, { action = '', run = null, close }) {
   toast.replaceChildren(String(message));
+  // Once src/app.js has put it where it goes.
+  if (older) queueMicrotask(() => placeOlder(toast));
   toast.classList.toggle('has-action', Boolean(action));
   if (!action) return;
   const button = document.createElement('button');

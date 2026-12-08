@@ -178,8 +178,8 @@
 
 .search-hit {
   border-radius: 3px;
-  background: color-mix(in srgb, var(--riso-yellow, #FFC531) 45%, transparent);
-  color: inherit;
+  background: var(--riso-highlight);
+  color: var(--riso-ink);
 }
 
 .sessions-item-tag {

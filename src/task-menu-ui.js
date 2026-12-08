@@ -111,6 +111,13 @@ function listedIds() {
     .map((row) => row.dataset.taskId);
 }
 
+/** The task to show in place of `id`, which is leaving: one of its own folder, if that has another. */
+function nextAfter(id) {
+  const row = document.querySelector(`#tasks-list ${rowSelector(id)}`);
+  const near = [...(row?.closest('.task-group:not(.task-group-archived)')?.querySelectorAll('.task-item[data-task-id]') || [])].map((node) => node.dataset.taskId);
+  return near.length > 1 ? taskAfter(near, id) : taskAfter(listedIds(), id);
+}
+
 /** The next (1) or previous (-1) task of the list. */
 export function stepTask(app, step) {
   const id = neighbourTask(listedIds(), app.currentTaskId, step);
@@ -151,7 +158,7 @@ export function pinTask(app, task) {
 /** Puts a task away: out of the list, kept under Archived, until it is brought back or used again. */
 export function archiveTask(app, task) {
   const current = app.currentTaskId === task.id;
-  const after = current ? taskAfter(listedIds(), task.id) : '';
+  const after = current ? nextAfter(task.id) : '';
   task.archived = Date.now();
   app.unreadTasks.delete(task.id);
   saveTasks(app);
@@ -181,7 +188,7 @@ export async function deleteTask(app, task) {
   // Gone meanwhile (deleted elsewhere): nothing left to do.
   if (!sure || !app.tasks.includes(task)) return;
   const current = app.currentTaskId === task.id;
-  const after = current ? taskAfter(listedIds(), task.id) : '';
+  const after = current ? nextAfter(task.id) : '';
   // A reply still working in the task stops with it, and its recorded changes are forgotten.
   app.discardReply?.(task.id);
   app.forgetTaskChanges?.(task);
@@ -456,6 +463,16 @@ function listKeys(app, list, event) {
   }
 }
 
+/** "Show 12 more": the whole group, with the keyboard on the first row it did not show. */
+function showAllRows(app, list, group) {
+  const path = group.dataset.folderPath;
+  const seen = new Set([...group.querySelectorAll('.task-item')].map((row) => row.dataset.taskId));
+  app.wholeFolders.add(path);
+  app.renderTasks();
+  const whole = [...list.querySelectorAll('.task-group')].find((node) => node.dataset.folderPath === path);
+  [...(whole?.querySelectorAll('.task-item') || [])].find((row) => !seen.has(row.dataset.taskId))?.focus();
+}
+
 export function bindTaskList(app) {
   const list = $('#tasks-list');
   if (!list) return;
@@ -464,7 +481,11 @@ export function bindTaskList(app) {
   list.addEventListener('click', (event) => {
     const more = event.target.closest('.task-more');
     const row = event.target.closest('.task-item[data-task-id]');
-    if (more) {
+    const all = event.target.closest('.task-group-all');
+    if (all) {
+      event.stopImmediatePropagation();
+      showAllRows(app, list, all.closest('.task-group'));
+    } else if (more) {
       event.stopImmediatePropagation();
       if (menu.taskId === more.dataset.taskId) closeMenu({ focus: true });
       else openTaskMenu(app, more.dataset.taskId, more.getBoundingClientRect(), more);
@@ -484,4 +505,10 @@ export function bindTaskList(app) {
     openTaskMenu(app, row.dataset.taskId, inside ? point : box, row);
   });
   list.addEventListener('keydown', (event) => listKeys(app, list, event));
+  // The chat toolbar's Export menu has it too.
+  $('#copy-chat-btn')?.addEventListener('click', () => {
+    const task = taskOf(app, app.currentTaskId);
+    if (task?.messages.length) void copyChat(app, task);
+    else app.showToast('There is nothing to copy yet. Send a message first.');
+  });
 }

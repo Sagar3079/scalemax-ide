@@ -9,6 +9,11 @@
   line-height: 18px;
 }
 
+/* As wide as its words, wherever it stands. */
+#toast {
+  width: max-content;
+}
+
 #toast.has-action.show,
 .toast-line.has-action {
   padding-inline-end: 8px;
@@ -40,7 +45,7 @@
 #toast-older {
   position: fixed;
   left: var(--toast-x, 50%);
-  top: calc(var(--toast-top, 52px) + 44px);
+  top: var(--toast-top, 92px);
   z-index: 999;
   display: flex;
   flex-direction: column;
@@ -126,4 +131,53 @@
 
 .msg-help-btn {
   flex: none;
+}
+
+/* --- A very short window, or a zoomed one ---------------------------------------------------------- */
+
+/* The rail's places stand two by two, so the tasks keep their room. */
+@media (max-height: 640px) {
+  #sidebar:not(.collapsed) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: repeat(4, auto) minmax(72px, 1fr) repeat(3, auto);
+    column-gap: 2px;
+  }
+
+  #sidebar > :is(#product-switch, #tasks-section, #sidebar-bottom) {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  #sidebar :is(.new-task-btn, .titlebar-search) {
+    width: 100%;
+    min-width: 0;
+  }
+
+  #sidebar .rail-keys {
+    display: none;
+  }
+
+  #sidebar-nav .sidebar-item[data-view="workspace"] {
+    margin-top: 8px;
+  }
+}
+
+/* --- The app's own words are not text to select ----------------------------------------------------- */
+
+#sidebar,
+#titlebar,
+.view-toolbar,
+.composer-menu {
+  user-select: none;
+}
+
+#sidebar :is(input, textarea),
+.composer-menu :is(input, textarea) {
+  user-select: text;
+}
+
+/* Help > Keyboard Shortcuts scrolls here: its heading stands above the card. */
+#shortcuts-card {
+  scroll-margin-top: 96px;
 }

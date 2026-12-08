@@ -51,9 +51,9 @@ export function rowsShown(tasks, currentTaskId, { all = false, limit = ROWS_SHOW
   return tasks.filter((task, index) => index < limit || task.id === currentTaskId);
 }
 
-/** A name the user typed: one line, no control characters, at most 120 characters; '' when nothing is left. */
+/** A name the user typed: one line, no control characters (nor any that turn the text round), at most 120 characters; '' when nothing is left. */
 export function cleanTaskName(value) {
-  const line = String(value ?? '').replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/g, ' ').replace(/\s+/g, ' ').trim();
+  const line = String(value ?? '').replace(/[\u0000-\u001f\u007f\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim();
   return [...line].slice(0, MAX_TASK_NAME).join('').trim();
 }
 

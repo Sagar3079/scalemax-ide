@@ -1946,11 +1946,6 @@ const app = {
         this.toggleTaskGroup(group);
         return;
       }
-      if (group && event.target.closest('.task-group-all')) {
-        this.wholeFolders.add(group.dataset.folderPath);
-        this.renderTasks();
-        return;
-      }
       const row = event.target.closest('.task-item[data-task-id]');
       if (row) this.selectTask(row.dataset.taskId);
     });

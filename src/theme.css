@@ -2195,7 +2195,7 @@ dialog[open]::backdrop {
 /* Any window size                                                     */
 /* ------------------------------------------------------------------ */
 
-/* The window goes from 900 x 700 (main.js minWidth, minHeight) to a whole wide screen, and the
+/* The window goes from 900 x 560 (lib/window-state.cjs) to a whole wide screen, zoomed or not, and the
    rail can be hidden. WIDTH is asked of the page area itself (a container query on
    #main-content), so a layout answers to the room it really has; HEIGHT of the window. */
 #main-content {
