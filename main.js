@@ -39,6 +39,8 @@ const { createPdfRenderer } = require('./lib/documents/pdf-window.cjs');
 const { createUtilityRunner } = require('./lib/documents/isolate.cjs');
 const { createFileFinder } = require('./lib/file-find.cjs');
 const { collectNames, restoreNames, modelNames } = require('./lib/reply-names.cjs');
+const { replyModel } = require('./lib/reply-model.cjs');
+const { readPicture } = require('./lib/reply-pictures.cjs');
 const { createProjectNotes, prepareChatRequest } = require('./lib/project-notes.cjs');
 const { guardAppData } = require('./lib/app-data-guard.cjs');
 const { createCliConnect } = require('./lib/cli-auth.cjs');
@@ -2187,6 +2189,10 @@ for (const [channel, run] of Object.entries(checkpointChannels)) {
   ipcMain.handle(channel, wrap(run, CHECKPOINT_FALLBACK));
 }
 
+// A picture of the task's folder that a reply shows (lib/reply-pictures.cjs checks where it really is).
+ipcMain.handle('reply:picture', wrap(async (_event, input) => readPicture(await requestFolder(input, 'This picture is in'), input?.path),
+  { code: 'PICTURE_ERROR', message: 'The picture could not be shown.' }));
+
 // ---------------------------------------------------------------------------
 // Background commands IPC: the window lists them, shows their output, types into them and stops
 // them (jobs:changed tells it when the list changes).
@@ -2474,7 +2480,8 @@ async function chatExtras(input, chat, { requestId, tracked, progress }) {
   const skill = name && !command ? skillsLib.findSkill(skillSettings.active(loaded.skills), name) : null;
   const allowedTools = command?.allowedTools?.length ? command.allowedTools
     : skill?.allowedTools?.length ? [...skill.allowedTools, 'skill', 'skill_read'] : [];
-  const model = command?.model ? slashCommands.commandModel(command.model, provider.get()) : '';
+  // "Try again" with another model names it; else the command's, else the one that is chosen.
+  const model = replyModel(input?.model, provider.get()) || (command?.model ? slashCommands.commandModel(command.model, provider.get()) : '');
   const hooks = hookSetFor(await activeHooksFor(loaded.scopes), folderPath, requestId);
   // Notification and SubagentStop hooks find the reply's hooks here.
   tracked.hookSet = hooks.count ? hooks : null;
