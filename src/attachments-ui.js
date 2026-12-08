@@ -234,10 +234,13 @@ export async function addFiles(files) {
   const { app, host } = state;
   const taskId = app?.currentTaskId;
   if (!app || !files.length) return;
-  const ready = await Promise.all([...files].map((file) => (CONVERTIBLE.test(file.type) ? asPng(file) : file)));
+  // (No wait when there is nothing to convert: Send may be pressed right after the paste.)
+  const converts = [...files].some((file) => CONVERTIBLE.test(file.type));
+  if (converts) host?.busy?.(taskId, 1);
+  const ready = converts ? await Promise.all([...files].map((file) => (CONVERTIBLE.test(file.type) ? asPng(file) : file))) : [...files];
   const pictures = ready.filter(isPicture);
   const others = ready.filter((file) => !isPicture(file));
-  const work = pictures.length ? [host?.addPictures?.(pictures)] : [];
+  const work = pictures.length ? [host?.addPictures?.(pictures, taskId)] : [];
   if (others.length && onlyPictures()) say('Only pictures can be added while you make an image or a video.');
   else {
     for (const file of others) {
@@ -251,6 +254,7 @@ export async function addFiles(files) {
       }));
     }
   }
+  if (converts) host?.busy?.(taskId, -1);
   $('#chat-input')?.focus();
   await Promise.all(work);
 }

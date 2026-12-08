@@ -190,7 +190,7 @@ function guardPermissions() {
 
 // The window's own page asks the internet for nothing (its policy says so); a frame in it only for
 // a web page the user let use the internet (lib/page-frames.cjs). Requests of the main process
-// itself have no window.
+// itself have no window, and do not use this session.
 function guardRequests() {
   electronSession.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (details, callback) => {
     if (!mainWindow || mainWindow.isDestroyed() || details.webContentsId !== mainWindow.webContents.id) return callback({});
@@ -198,6 +198,14 @@ function guardRequests() {
     try { origin = details.frame?.origin || details.frame?.url || ''; } catch { origin = ''; }
     return callback({ cancel: !pageFrames.requestAllowed(origin, details.url) });
   });
+}
+
+// What gets past that and a page's policy (preconnect, WebRTC) meets a proxy that is not there,
+// until a page may use the internet. Only the spelling dictionaries are fetched without it.
+const NO_NETWORK = { mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:1', proxyBypassRules: '*.gvt1.com,<-loopback>' };
+async function connectPages(on) {
+  await electronSession.defaultSession.setProxy(on ? { mode: 'system' } : NO_NETWORK);
+  await electronSession.defaultSession.closeAllConnections();
 }
 
 function createWindow() {
@@ -262,7 +270,8 @@ function createWindow() {
     if (webLink(url)) void shell.openExternal(url);
   });
 
-  // A frame stays in the document or the page it shows; a link out of it only says so.
+  // A frame stays in the document or the page it shows; a link out of it only says so. (The window's
+  // policy lets a frame try, so that it is refused here: refused there, the page would be gone.)
   mainWindow.webContents.on('will-frame-navigate', (event) => {
     if (event.isMainFrame || pageFrames.navigationAllowed(event.url)) return;
     event.preventDefault();
@@ -3330,6 +3339,7 @@ const pageFrames = createPageFrames({
   files: fileActions,
   attachments,
   forget: (origin) => electronSession.defaultSession.clearStorageData({ origin }),
+  connect: connectPages,
 });
 for (const [channel, run] of Object.entries(pageFrames.channels)) {
   ipcMain.handle(channel, wrap(run, { code: 'PAGE_ERROR', message: 'That could not be shown. Try again.' }));
@@ -3359,6 +3369,7 @@ app.whenReady().then(() => {
   protocol.handle('scalemax-page', (request) => pageFrames.serve(request));
   guardPermissions();
   guardRequests();
+  connectPages(false).catch((error) => console.error('The window could not be taken off the network:', error.message));
   electronSession.defaultSession.on('will-download', (event, item, contents) => fileActions.download(event, item, contents, mainWindow?.webContents));
 
   createWindow();

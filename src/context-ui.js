@@ -127,21 +127,25 @@ function accept(taskId, item) {
   return true;
 }
 
-async function addPictures(files) {
+// `by` more (or fewer) things are being added to a task's message: Send waits for them.
+function busy(taskId, by) {
+  state.busy.set(taskId, Math.max(0, (state.busy.get(taskId) || 0) + by));
+  renderPending();
+  sendIfReady(taskId);
+}
+
+// A picture belongs to the task it was added in, also when another one is open by then.
+async function addPictures(files, taskId = state.app?.currentTaskId) {
   const app = state.app;
   const api = window.scalemaxAPI?.media;
   if (!api?.importImage) { app?.showToast?.('Pictures need the desktop app'); return; }
   if (modelRefusesPictures(app) && !mediaMode(app)) { app.showToast('This model cannot read pictures. Pick another model to send one.'); return; }
-  // A picture belongs to the task it was added in, also when another one is open by then.
-  const taskId = app.currentTaskId;
-  const count = (by) => {
-    state.busy.set(taskId, Math.max(0, (state.busy.get(taskId) || 0) + by));
-    renderPending();
-    sendIfReady(taskId);
-  };
-  for (const file of files) {
-    if (file.size > MAX_IMAGE_BYTES) { app.showToast('That picture is larger than 20 MB'); continue; }
-    count(1);
+  const pictures = files.filter((file) => file.size <= MAX_IMAGE_BYTES);
+  if (pictures.length < files.length) app.showToast('That picture is larger than 20 MB');
+  if (!pictures.length) return;
+  // All of them from the start: a message does not go after the first one.
+  busy(taskId, pictures.length);
+  for (const file of pictures) {
     try {
       const data = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
       const result = await api.importImage({ data, name: file.name || 'pasted picture' });
@@ -150,7 +154,7 @@ async function addPictures(files) {
     } catch {
       app.showToast('That picture could not be read');
     } finally {
-      count(-1);
+      busy(taskId, -1);
     }
   }
 }
@@ -609,6 +613,7 @@ export function bindComposerContext(app) {
   // Pictures and files: pasted, dropped anywhere on the window, or picked (src/attachments-ui.js).
   bindAttachments(app, {
     addPictures,
+    busy,
     acceptPicture: (taskId, item) => {
       const taken = accept(taskId, item);
       if (taken) renderPending();

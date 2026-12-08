@@ -67,7 +67,7 @@ export async function openPackage(bytes, what) {
     }
     return parts.get(path);
   }
-  /** What a part points at: id → { target, type, outside }. */
+  /** What a part points at: id → { target, type, outside }. (Not "x://…" below: on Windows that is drive X.) */
   async function relations(path) {
     const at = path.lastIndexOf('/');
     const root = await xml(`${path.slice(0, at + 1)}_rels/${path.slice(at + 1)}.rels`);
@@ -75,7 +75,7 @@ export async function openPackage(bytes, what) {
     for (const item of kids(root, 'Relationship')) {
       const target = attr(item, 'Target') || '';
       const outside = attr(item, 'TargetMode') === 'External';
-      const full = outside ? target : decodeURI(new URL(target, `x://p/${path}`).pathname.slice(1));
+      const full = outside ? target : decodeURI(new URL(target, `https://package.invalid/${path}`).pathname.slice(1));
       result.set(attr(item, 'Id'), { target: full, type: (attr(item, 'Type') || '').split('/').pop(), outside });
     }
     result.of = (type) => [...result.values()].find((item) => item.type === type)?.target || '';

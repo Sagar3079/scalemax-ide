@@ -32,7 +32,10 @@ function setup(t) {
   });
   const forgotten = [];
   const kept = new Map();
-  const pages = createPageFrames({ files, attachments: { original: (id) => kept.get(id) || null }, forget: (origin) => { forgotten.push(origin); } });
+  const network = [];
+  const pages = createPageFrames({
+    files, attachments: { original: (id) => kept.get(id) || null }, forget: (origin) => { forgotten.push(origin); }, connect: async (on) => { network.push(on); },
+  });
   const put = (relative, content = relative) => {
     const file = path.join(root, ...relative.split('/'));
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -44,7 +47,7 @@ function setup(t) {
     const response = await pages.serve(new Request(url, init));
     return { status: response.status, headers: response.headers, text: await response.text() };
   };
-  return { base, root, put, ask, get, pages, kept, forgotten };
+  return { base, root, put, ask, get, pages, kept, forgotten, network };
 }
 const refused = (code) => (error) => { assert.equal(error.code, code, error.message); return true; };
 const origin = (url) => url.replace(/^(scalemax-page:\/\/[^/]+)\/.*$/, '$1');
@@ -204,6 +207,22 @@ test('a page gets the internet only when the user says so, and then not the file
   await ask('close', { token: connected.token });
   assert.deepEqual(forgotten, [at], 'what a page stored goes with it');
   assert.equal(pages.requestAllowed(at, 'https://cdn.test/x.js'), false);
+});
+
+test('the window is on the network only while a page may use it', async (t) => {
+  const { ask, network } = setup(t);
+  const connected = async () => ask('internet', { token: (await ask('code', { html: 'x' })).token, on: true });
+  await ask('code', { html: 'x' });
+  assert.deepEqual(network, []);
+  const first = await connected();
+  assert.deepEqual(network, [true], 'before the page loads');
+  const second = await connected();
+  await ask('close', { token: first.token });
+  await new Promise(setImmediate);
+  assert.deepEqual(network, [true]);
+  await ask('close', { token: second.token });
+  await new Promise(setImmediate);
+  assert.deepEqual(network, [true, false]);
 });
 
 test('a frame goes nowhere but to a page that is open', async (t) => {

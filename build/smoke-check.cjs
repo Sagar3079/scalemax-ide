@@ -1003,6 +1003,19 @@ async function runFrameChecks(win, dir) {
       out.page.stayed = frame.url === before && (await inFrame(frame, 'document.title')) === 'Site';
     }
     out.page.reached = reached;
+    // Off the network (a proxy that is not there), on it only while a page may use the internet.
+    const way = () => win.webContents.session.resolveProxy('https://example.com/');
+    const nowhere = 'PROXY 127.0.0.1:1';
+    const ask = (name, input) => win.webContents.executeJavaScript(`window.scalemaxAPI.pages.${name}(${JSON.stringify(input)})`);
+    const ways = [await way(), await win.webContents.session.resolveProxy(away)];
+    const { data: code } = await ask('code', { html: '<p>Code</p>' });
+    const { data: connected } = await ask('internet', { token: code.token, on: true });
+    const between = await way();
+    await ask('close', { token: connected.token });
+    for (let i = 0; i < 50 && await way() !== nowhere; i += 1) await wait(100);
+    ways.push(await way());
+    out.page.ways = { ways, between };
+    out.page.offline = ways.every((one) => one === nowhere) && between !== nowhere;
   } finally {
     await new Promise((resolve) => { outside.close(resolve); outside.closeAllConnections(); });
   }
@@ -2696,7 +2709,7 @@ async function run(win) {
     workspaceFiles: Boolean(workspace && workspace.filesOk && workspace.picture === 1),
     documentViewer: Boolean(framed && ['paper.pdf', 'letter.docx', 'numbers.xlsx', 'talk.pptx'].every((name) => framed.documents[name]?.bridge === 'undefined')),
     pagePreview: Boolean(framed?.page && framed.page.beside === '{"word":"beside"}' && framed.page.rules === 1),
-    pageKeptIn: Boolean(framed?.page && framed.page.bridge === 'undefined' && framed.page.away === 'refused' && framed.page.reached === 0 && framed.page.stayed === true
+    pageKeptIn: Boolean(framed?.page && framed.page.bridge === 'undefined' && framed.page.away === 'refused' && framed.page.reached === 0 && framed.page.stayed === true && framed.page.offline === true
       && /^scalemax-page:\/\/w/.test(framed.page.own)),
     workspaceEditorTab: Boolean(workspace && workspace.uiTabs === 1 && workspace.uiTitle === 'hello.txt'),
     ...(liveKey ? {

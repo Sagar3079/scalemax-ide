@@ -7,7 +7,7 @@ import { rewindPlan, forkedTask, transcriptMarkdown } from '../src/sessions.mjs'
 
 globalThis.window = globalThis;
 globalThis.document = { querySelector: () => null, querySelectorAll: () => [], addEventListener() {} };
-const { fileKind, fileSize, fileLine, pasteKind, pastedName, LONG_PASTE } = await import('../src/attachments-ui.js');
+const { addFiles, bindAttachments, fileKind, fileSize, fileLine, pasteKind, pastedName, LONG_PASTE } = await import('../src/attachments-ui.js');
 const { draftOf, draftsJson, readDrafts, moveDraft, sentDraft } = await import('../src/drafts.js');
 
 const FILE = { id: 'a-0123456789abcdef', name: 'report.pdf', bytes: 2048, read: 9000, facts: '3 pages' };
@@ -115,4 +115,21 @@ test('each task keeps its own draft, across restarts', () => {
   // Sent from a task that is no longer on screen: gone from its draft all the same.
   sentDraft({ currentTaskId: 'a' }, 'b', 'Build it');
   assert.equal(draftOf('b').text, '');
+});
+
+test('Send waits for a pasted picture from the moment it is pasted', async () => {
+  const said = [];
+  bindAttachments({ currentTaskId: 'one', showToast() {} }, {
+    addPictures: async (files, taskId) => { said.push(`${files.length} in ${taskId}`); }, busy: (taskId, by) => { said.push(`${taskId} ${by}`); },
+  });
+  const png = { name: 'a.png', type: 'image/png', size: 9 };
+  const done = addFiles([png, { ...png, name: 'b.png' }]);
+  assert.deepEqual(said, ['2 in one'], 'at once');
+  await done;
+  // One that has to be converted first holds it meanwhile.
+  said.length = 0;
+  const converted = addFiles([{ ...png, name: 'c.bmp', type: 'image/bmp' }, png]);
+  assert.deepEqual(said, ['one 1']);
+  await converted;
+  assert.deepEqual(said, ['one 1', '1 in one', 'one -1']);
 });
