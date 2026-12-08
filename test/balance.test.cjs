@@ -107,7 +107,10 @@ test('the key goes to the one usage address, and only for ScaleMax', async () =>
   assert.equal(await balance.get(), null);
 });
 
-test('a reply refused for want of balance, or for the key, says so plainly and offers the way out', async () => {
+test('a reply refused for want of balance, or for the key, says so plainly and offers the way out', async (t) => {
+  // The provider's own timers (its wait before a retry) do not keep a process alive.
+  const alive = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(alive));
   const { failureHelp } = await import('../src/balance.mjs');
   let respond = null;
   const provider = createProvider({ store: memoryStore(), approve: async () => true, retryDelays: [1, 1, 1], fetchImpl: async () => respond() });

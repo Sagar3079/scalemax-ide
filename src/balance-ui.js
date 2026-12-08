@@ -38,7 +38,8 @@ export function bindBalance(app) {
     if (line.textContent !== text) line.textContent = text;
     line.hidden = !text;
     // The model is named by the message box; here the one line goes to what is left.
-    if (model) model.hidden = Boolean(text);
+    // (Unless it offers to connect one.)
+    if (model) model.hidden = Boolean(text) && !model.querySelector('.sidebar-connect-link');
     line.dataset.tone = tone;
     if (topUp) topUp.dataset.tone = tone;
   }
@@ -49,7 +50,8 @@ export function bindBalance(app) {
     void look({ fresh: toppedUp });
     toppedUp = false;
   });
-  window.setInterval(() => { if (!document.hidden) void look(); }, LOOK_EVERY_MS);
+  // Only while someone is here to see it; lib/balance.cjs asks ScaleMax far less often than this.
+  window.setInterval(() => { if (document.hasFocus()) void look(); }, LOOK_EVERY_MS);
   window.addEventListener('scalemax:profiles-changed', () => void look());
   void look();
 }
