@@ -16,6 +16,8 @@
  */
 import { showTerminalFolder } from './terminal.js';
 import { askConfirm } from './confirm-dialog.js';
+import { fileKind } from './file-kinds.mjs';
+import { previewReason, previewsOnly, renderPreview } from './workspace-preview.js';
 
 const LAYOUT_KEY = 'scalemax-workspace-layout';
 const MAX_TABS = 12;
@@ -344,7 +346,7 @@ function activeTab() {
 /** Content of the active tab including unsaved edits, or null. */
 export function activeTabContent() {
   const tab = activeTab();
-  return tab ? tabText(tab) : null;
+  return tab && !tab.preview ? tabText(tab) : null;
 }
 
 /** Toolbar breadcrumb: folder name first, parent path dimmed (ellipsized at the start). */
@@ -358,13 +360,14 @@ export function renderCrumb(root, label = '') {
     node.textContent = 'No folder selected';
     return;
   }
-  const parts = root.split('/').filter(Boolean);
+  const separator = root.includes('\\') ? '\\' : '/';
+  const parts = root.split(separator).filter(Boolean);
   const own = parts.pop() || root;
   // A task worktree shows its task's name ("app (fix-login)"), not its generated folder name.
   const name = label || own;
   const parent = element('span', 'ws-crumb-parent');
   // The isolate keeps the path left-to-right inside the right-to-left overflow box.
-  parent.append(element('bdi', '', parts.length ? `/${parts.join('/')}` : '/'));
+  parent.append(element('bdi', '', separator === '/' ? `/${parts.join('/')}` : parts.join(separator)));
   node.replaceChildren(element('span', 'ws-crumb-name', name), parent);
 }
 
@@ -479,6 +482,12 @@ function nameNode(name) {
   return label;
 }
 
+// The "…" button of a row (src/workspace-files.js).
+let rowButton = null;
+export function setRowButton(make) {
+  rowButton = make;
+}
+
 export function renderTree(app) {
   const tree = $('#file-tree');
   if (!tree) return;
@@ -503,6 +512,9 @@ export function renderTree(app) {
   }
   const paths = rows.filter((row) => row.kind === 'entry').map((row) => row.entry.path);
   if (!paths.includes(state.focusedPath)) state.focusedPath = paths.includes(state.active) ? state.active : paths[0];
+  // Drawn again under the keyboard (Git's status came in): it stays on its row.
+  const active = document.activeElement;
+  const held = Boolean(active?.dataset?.filePath) && active !== tree && tree.contains?.(active);
   tree.replaceChildren(...rows.map((row) => {
     if (row.kind === 'empty') {
       const message = element('p', 'tree-message', row.loading ? 'Loading…' : 'Empty folder');
@@ -536,8 +548,11 @@ export function renderTree(app) {
       item.append(badge);
     }
     item.title = entry.path;
+    const button = rowButton?.(entry, item);
+    if (button) item.append(button);
     return item;
   }));
+  if (held) treeRows().find((row) => row.dataset.filePath === state.focusedPath)?.focus({ preventScroll: true });
   if (state.query.trim() && crawl?.root === app.workspace.root && (searching || crawl.truncated)) {
     tree.append(element('p', 'tree-message', searching
       ? 'Searching more folders…'
@@ -598,8 +613,9 @@ function editorState(tab) {
   return tab.path === state.shown ? codemirror.editor.view.state : tab.view?.state || null;
 }
 
-/** A tab's text including unsaved edits. */
+/** A tab's text including unsaved edits ('' for a file the editor cannot show: tab.preview). */
 function tabText(tab) {
+  if (tab.preview) return '';
   if (codemirror) {
     const current = editorState(tab);
     return current ? codemirror.module.textOf(current) : tab.content;
@@ -664,7 +680,7 @@ function loadText(tab, text) {
 // The tab on screen keeps its editor state (or the textarea's text, selection and scroll).
 function captureShown() {
   const tab = shownTab();
-  if (!tab) return;
+  if (!tab || tab.preview) return;
   if (codemirror) {
     tab.view = codemirror.editor.snapshot();
     return;
@@ -680,7 +696,8 @@ function captureShown() {
 
 // Puts the active tab on screen.
 function showActive() {
-  const tab = activeTab();
+  // A preview (src/workspace-preview.js) has no text: the editor under it is empty.
+  const tab = activeTab()?.preview ? null : activeTab();
   state.shown = tab ? tab.path : null;
   if (codemirror) {
     const { module, editor } = codemirror;
@@ -701,7 +718,9 @@ function showActive() {
 }
 
 function focusEditor() {
-  if (codemirror) codemirror.editor.focus();
+  const tab = activeTab();
+  if (tab?.preview || tab?.previewing) $('#editor-preview')?.focus?.({ preventScroll: true });
+  else if (codemirror) codemirror.editor.focus();
   else $('#editor-input')?.focus();
 }
 
@@ -734,6 +753,7 @@ function updateLocation() {
   const node = $('#editor-location');
   if (!node) return;
   const tab = activeTab();
+  node.hidden = Boolean(tab?.preview);
   if (!tab || tab.path !== state.shown) { node.textContent = locationText(); return; }
   if (codemirror) {
     node.textContent = locationText(codemirror.module.location(codemirror.editor.view.state));
@@ -787,13 +807,40 @@ function renderEditorChrome(app) {
   const tab = activeTab();
   setText('#editor-title', tab ? tab.name : 'Editor');
   setText('#editor-path', tab ? tab.path : (app.workspace.root ? 'No file open' : 'No file selected'));
-  setText('#editor-language', tab ? languageLabel(languageFor(tab.path)) : 'Plain text');
+  setText('#editor-language', tab?.preview ? fileKind(tab.path).label : tab ? languageLabel(languageFor(tab.path)) : 'Plain text');
   const save = $('#editor-save');
-  if (save) save.disabled = !tab;
+  if (save) {
+    save.disabled = !tab || Boolean(tab.preview);
+    save.hidden = Boolean(tab?.preview);
+  }
   const input = $('#editor-input');
-  if (input) input.readOnly = !tab;
+  if (input) input.readOnly = !tab || Boolean(tab.preview);
   renderEmptyState(app);
   updateLocation();
+  drawPreview(app);
+}
+
+// The active tab's preview, over the editor (src/workspace-preview.js).
+function drawPreview(app) {
+  const tab = activeTab();
+  renderPreview(app, tab, { text: () => (tab ? tabText(tab) : ''), redraw: () => { drawPreview(app); if (!tab?.previewing) focusEditor(); } });
+}
+
+// The cursor at a line of the open file ("src/app.js:12" in a reply).
+function goTo({ line = 0, column = 0 } = {}) {
+  const tab = activeTab();
+  if (!(line > 0) || !tab || tab.preview || tab.path !== state.shown) return;
+  if (codemirror) {
+    const { doc } = codemirror.editor.view.state;
+    const at = doc.line(Math.min(line, doc.lines));
+    codemirror.editor.dispatch({ selection: { anchor: Math.min(at.to, at.from + Math.max(0, column - 1)) }, scrollIntoView: true });
+    return;
+  }
+  const input = $('#editor-input');
+  if (!input) return;
+  const before = input.value.split('\n').slice(0, line - 1).join('\n').length;
+  const offset = Math.min(input.value.length, before + (line > 1 ? 1 : 0) + Math.max(0, column - 1));
+  input.setSelectionRange(offset, offset);
 }
 
 function loadActive(app) {
@@ -814,8 +861,11 @@ function activate(app, path) {
   setText('#editor-status', tab ? (tab.dirty ? 'Unsaved changes.' : 'Ready.') : 'Choose a file before editing or saving.');
 }
 
-/** Opens a file in a tab (or focuses its tab). */
-export async function openFileInTab(app, path) {
+/**
+ * Opens a file in a tab (or focuses its tab), at `line` and `column` when given. One the editor
+ * cannot show (a picture, a document, a file over 1 MB) opens as a preview.
+ */
+export async function openFileInTab(app, path, { line = 0, column = 0 } = {}) {
   const bridge = window.scalemaxAPI?.workspace;
   if (!bridge || !path) return false;
   // The first file waits for the editor, so it opens straight in CodeMirror.
@@ -823,6 +873,11 @@ export async function openFileInTab(app, path) {
   const open = state.tabs.find((tab) => tab.path === path);
   if (open) {
     activate(app, path);
+    if (line > 0 && open.previewing) {
+      open.previewing = false;
+      drawPreview(app);
+    }
+    goTo({ line, column });
     focusEditor();
     // A clean tab shows the file as it is on disk now: a reply or a command may have changed it
     // since it was loaded. Unsaved edits are never replaced (reloadTabs).
@@ -837,31 +892,77 @@ export async function openFileInTab(app, path) {
     state.tabs = state.tabs.filter((tab) => tab !== candidates[0]);
   }
   const root = app.workspace.root;
-  const result = await bridge.read(path);
-  if (!result?.ok) { app.showToast(result?.error?.message || 'Could not open that file'); return false; }
+  const only = Boolean(window.scalemaxAPI.files) && previewsOnly(path);
+  const result = only ? null : await bridge.read(path);
+  const reason = only ? 'file' : window.scalemaxAPI.files ? previewReason(result?.error?.code) : '';
   // The folder may have changed while the file was loading.
   if (app.workspace.root !== root) return false;
+  if (reason) {
+    if (!state.tabs.some((tab) => tab.path === path)) state.tabs.push({ ...blankTab(path), preview: true, reason });
+    activate(app, path);
+    setText('#editor-status', 'Ready.');
+    focusEditor();
+    return true;
+  }
+  if (!result?.ok) { app.showToast(result?.error?.code === 'ENOENT' ? `${path.split('/').pop()} was moved or deleted.` : result?.error?.message || 'Could not open that file'); return false; }
   if (!state.tabs.some((tab) => tab.path === result.data.path)) {
-    state.tabs.push({
-      path: result.data.path,
-      name: result.data.path.split('/').pop(),
-      content: result.data.content,
-      saved: result.data.content,
-      revision: result.data.revision,
-      dirty: false,
-      usedAt: Date.now(),
-      view: null,
-      review: null,
-      undos: [],
-      undoText: null,
-    });
+    state.tabs.push({ ...blankTab(result.data.path), content: result.data.content, saved: result.data.content, revision: result.data.revision });
   }
   activate(app, result.data.path);
   setText('#editor-status', 'Loaded.');
+  goTo({ line, column });
   // Keyboard focus goes to the file's text, as for a tab already open: the tree is drawn again
   // when a file opens, so focus would otherwise be nowhere and the next Tab would indent line 1.
   focusEditor();
   return true;
+}
+
+function blankTab(path) {
+  return {
+    path, name: path.split('/').pop(), content: '', saved: '', revision: '', dirty: false, usedAt: Date.now(), view: null, review: null, undos: [], undoText: null,
+    // preview: a file the editor cannot show; previewing: a text file seen as a page or a table.
+    preview: false, previewing: false,
+  };
+}
+
+/**
+ * A file or folder was renamed (`to`) or deleted (`to` null) in the tree: its tabs follow it, or
+ * close. Unsaved edits of a renamed file stay.
+ */
+export function moveTabs(app, from, to) {
+  const inside = (path) => path === from || path.startsWith(`${from}/`);
+  const moved = (path) => (inside(path) ? `${to}${path.slice(from.length)}` : path);
+  if (state.focusedPath && inside(state.focusedPath)) state.focusedPath = to === null ? null : moved(state.focusedPath);
+  if (!state.tabs.some((tab) => inside(tab.path))) return;
+  captureShown();
+  if (to === null) {
+    const at = state.tabs.findIndex((tab) => tab.path === state.active);
+    const left = state.tabs.filter((tab) => !inside(tab.path));
+    if (state.active && inside(state.active)) state.active = (state.tabs.slice(at + 1).find((tab) => !inside(tab.path)) || left.at(-1))?.path || null;
+    state.tabs = left;
+  } else {
+    for (const tab of state.tabs.filter((item) => inside(item.path))) {
+      tab.path = moved(tab.path);
+      tab.name = tab.path.split('/').pop();
+      // It may be another kind of file now: its editor starts afresh, unless that would lose edits.
+      if (!tab.dirty) Object.assign(tab, { content: tab.saved, view: null, savedDoc: null, review: null });
+      if (tab.reason === 'file' && !previewsOnly(tab.path)) tab.reason = 'binary';
+    }
+    if (state.active && inside(state.active)) state.active = moved(state.active);
+  }
+  state.shown = null;
+  loadActive(app);
+}
+
+/** The open tabs with unsaved edits in a file or folder. */
+export function unsavedIn(path) {
+  return state.tabs.filter((tab) => tab.dirty && (tab.path === path || tab.path.startsWith(`${path}/`))).map((tab) => tab.path);
+}
+
+/** Puts the keyboard on a row of the file tree. */
+export function focusTreeRow(path) {
+  state.focusedPath = path;
+  focusRow(treeRows().find((row) => row.dataset.filePath === path));
 }
 
 /**
@@ -879,6 +980,11 @@ export async function reloadTabs(app, paths, { review = null } = {}) {
   let closed = false;
   for (const tab of [...state.tabs]) {
     if (!wanted.has(tab.path) || tab.dirty) continue;
+    if (tab.preview) {
+      // Drawn again as the file is now.
+      if (tab.path === state.active) drawPreview(app);
+      continue;
+    }
     const result = await bridge.read(tab.path);
     if (app.workspace.root !== root) return;
     // Typed into while the file was read: the user's edits win.
@@ -899,6 +1005,7 @@ export async function reloadTabs(app, paths, { review = null } = {}) {
     renderTabs(app);
     updateLocation();
     renderReview(app);
+    drawPreview(app);
   }
   if (review) await reviewReplyChanges(app, review);
 }
@@ -944,6 +1051,7 @@ export async function saveActiveTab(app) {
   const bridge = window.scalemaxAPI?.workspace;
   const tab = activeTab();
   if (!bridge || !tab) { app.showToast('Open a file first'); return false; }
+  if (tab.preview) return false;
   const root = app.workspace.root;
   const saving = (tab.saving || Promise.resolve()).then(() => writeTab(app, bridge, tab, root));
   tab.saving = saving.catch(() => false);
@@ -1106,7 +1214,7 @@ export async function reviewReplyChanges(app, changes, paths = null) {
     }
     if (app.workspace.root !== root) return;
     const tab = state.tabs.find((item) => item.path === path);
-    if (!tab || tab.dirty || !result?.ok || result.data.current !== 'same') continue;
+    if (!tab || tab.preview || tab.dirty || !result?.ok || result.data.current !== 'same') continue;
     // Already showing this reply's changes (Open in editor from its review dialog).
     if (tab.review?.id === changes.id) continue;
     const text = tabText(tab);

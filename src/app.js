@@ -23,6 +23,8 @@ import { bindPluginsUi } from './plugins-ui.js';
 import { bindBackgroundReplies } from './background-ui.js';
 import { bindLongTaskSettings, renderLongTaskSettings, renderScheduleAction } from './long-tasks-ui.js';
 import { renderChangesCard, bindChangesUi } from './changes-ui.js';
+import { bindFilesUi, renderFileCards, cardsReplaceChanges } from './files-ui.js';
+import { normalizeReplyFiles } from './file-kinds.mjs';
 import { bindJobsUi, renderJobsBar, renderCommandSettings } from './jobs-ui.js';
 import { bindUpdatesUi } from './updates-ui.js';
 import { bindSettingsPage } from './settings-ui.js';
@@ -338,6 +340,7 @@ const app = {
     bindComposerUi(this);
     bindMediaUi(this);
     bindChangesUi(this);
+    bindFilesUi(this);
     bindJobsUi(this);
     bindSandboxGuardUi();
     bindUpdatesUi(this);
@@ -507,6 +510,9 @@ const app = {
         const media = normalizeMediaItems(message.media);
         if (media.length) normalized.media = media;
         if (typeof message.mediaRequest === 'string' && message.mediaRequest) normalized.mediaRequest = message.mediaRequest.slice(0, 300);
+        // Files the reply's commands made, once they were looked for (src/files-ui.js).
+        const files = message.role === 'assistant' ? normalizeReplyFiles(message.files) : null;
+        if (files) normalized.files = files;
         // A note from ScaleMax under a reply (for example that project notes were created).
         if (typeof message.notice === 'string' && message.notice.trim()) normalized.notice = message.notice.trim().slice(0, 300);
         // The automation run main appended it with (lib/automations.cjs): main stops adding the
@@ -2605,8 +2611,11 @@ const app = {
       }
       if (message.mediaRequest) bubble.append(element('span', 'msg-media-request', message.mediaRequest));
       if (message.media?.length) bubble.append(renderMediaItems(this, message.media));
+      // What the reply made, to open and download (src/files-ui.js).
+      const files = renderFileCards(this, message, task.id);
+      if (files) bubble.append(files);
       // The files the reply changed, for review, undo and keep (src/changes-ui.js).
-      if (message.role === 'assistant' && message.changes) {
+      if (message.role === 'assistant' && message.changes && !cardsReplaceChanges(this, message, task.id)) {
         const card = renderChangesCard(this, message, task.id);
         if (card) bubble.append(card);
       }
@@ -4552,11 +4561,33 @@ const app = {
     }
   },
 
-  showToast(message) {
+  // `action` (or `actions`): buttons in the toast, { label, run }; it then waits long enough to be
+  // used, and as long as the pointer or the keyboard is on it.
+  showToast(message, { action = null, actions = action ? [action] : [] } = {}) {
     const toast = $('#toast');
     if (!toast) return;
     window.clearTimeout(this.toastTimer);
     toast.textContent = message;
+    const hide = () => {
+      if (actions.length && (toast.matches(':hover') || toast.contains(document.activeElement))) {
+        this.toastTimer = window.setTimeout(hide, 1500);
+        return;
+      }
+      toast.classList.remove('show');
+      if (toast.parentElement !== document.body) document.body.append(toast);
+    };
+    toast.classList.remove('has-actions');
+    for (const { label, run } of actions) {
+      const button = element('button', 'toast-action', label);
+      button.addEventListener('click', () => {
+        window.clearTimeout(this.toastTimer);
+        button.blur();
+        toast.classList.remove('show');
+        run();
+      });
+      toast.append(button);
+      toast.classList.add('has-actions');
+    }
     // Native dialogs paint in the top layer above every z-index; host the
     // toast inside any open dialog so modal flows still get feedback.
     const host = document.querySelector('dialog[open]');
@@ -4564,10 +4595,8 @@ const app = {
     if (!host && toast.parentElement !== document.body) document.body.append(toast);
     this.placeToast(toast, host);
     toast.classList.add('show');
-    this.toastTimer = window.setTimeout(() => {
-      toast.classList.remove('show');
-      if (toast.parentElement !== document.body) document.body.append(toast);
-    }, 2200);
+    // Long enough to read.
+    this.toastTimer = window.setTimeout(hide, actions.length ? 8000 : Math.min(7000, Math.max(2200, String(message).length * 55)));
   },
 
   // Where a toast prints: centred on the main area just under its toolbar (and a worktree's bar),
