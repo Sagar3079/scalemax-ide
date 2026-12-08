@@ -95,6 +95,11 @@ test('the entitlements file exists and package.json points the hardened runtime 
   assert.equal('identity' in pkg.build.mac, false, 'build/build.cjs decides; identity null would stop Developer ID signing');
   const plist = fs.readFileSync(path.join(root, pkg.build.mac.entitlements), 'utf8');
   assert.match(plist, /com\.apple\.security\.cs\.allow-jit/);
+  // Dictation: the hardened runtime blocks the microphone without the entitlement, and macOS ends
+  // an app that asks for it without saying why.
+  assert.match(plist, /<key>com\.apple\.security\.device\.audio-input<\/key>\s*<true\/>/);
+  assert.match(pkg.build.mac.extendInfo.NSMicrophoneUsageDescription, /dictate/);
+  assert.doesNotMatch(plist, /com\.apple\.security\.device\.camera/);
   assert.doesNotMatch(plist, /disable-library-validation<\/key>/);
   assert.doesNotMatch(plist, /allow-unsigned-executable-memory<\/key>/, 'allow-jit is enough for current Electron');
   assert.ok(pkg.build.mac.target.includes('zip'), 'the -mac.zip is what Update now installs in place');

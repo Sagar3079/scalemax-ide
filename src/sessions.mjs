@@ -6,7 +6,7 @@
  */
 import {
   isRecord, normalizeChanges, normalizeCompaction, normalizeTaskFolder, stepSummary, changesSummary, metricsLabel,
-  normalizeMessageImages, storedTaskMode,
+  normalizeMessageImages, normalizeMessageFiles, storedTaskMode,
 } from './domain.mjs';
 
 const MAX_TITLE = 60;
@@ -30,7 +30,7 @@ function keptCompaction(task, length) {
 
 /**
  * What rewinding `task` to just before its user message `index` takes away:
- *   text     the message, for the message box
+ *   text     the message, for the message box (with its `images` and `attached` files)
  *   keep     how many messages stay (those before it)
  *   removed  how many go
  *   replies  the later replies whose file changes can still be undone, oldest first:
@@ -56,6 +56,7 @@ export function rewindPlan(task, index) {
   return {
     text: message.text,
     images: normalizeMessageImages(message.images),
+    attached: normalizeMessageFiles(message.files),
     keep: index,
     removed: later.length,
     replies,
@@ -236,6 +237,8 @@ export function transcriptMarkdown(task, { now = Date.now() } = {}) {
     if (message.text.trim()) lines.push(message.text.trim(), '');
     const pictures = message.role === 'user' ? normalizeMessageImages(message.images).length : 0;
     if (pictures) lines.push(`*${pictures === 1 ? 'A picture was' : `${pictures} pictures were`} attached.*`, '');
+    const files = message.role === 'user' ? normalizeMessageFiles(message.files) : [];
+    if (files.length) lines.push(`*Attached: ${files.map((file) => file.name).join(', ')}*`, '');
     if (message.role === 'assistant') {
       const notes = [changesSummary(message.changes), typeof message.notice === 'string' ? message.notice : '', metricsLabel(message.metrics, { interrupted: message.interrupted })].filter(Boolean);
       for (const note of notes) lines.push(`*${note}*`, '');

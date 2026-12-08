@@ -136,8 +136,8 @@ test('the menu: "/" opens it, arrows move, Escape closes, Enter runs or complete
 
   await type('/re');
   assert.equal(menu.hidden, false);
-  // Names first, then commands whose description fits ("fresh", "read").
-  assert.deepEqual(shown(), ['refactor', 'review', 'clear', 'init', 'plan']);
+  // Names first (a ready-made start too: "compare"), then commands whose description fits ("fresh", "read").
+  assert.deepEqual(shown(), ['refactor', 'review', 'compare', 'clear', 'init', 'plan']);
   assert.equal(input.getAttribute('aria-controls'), 'slash-menu');
   assert.equal(input.getAttribute('aria-activedescendant'), 'slash-option-0');
   const option = menu.children[0];
@@ -148,7 +148,7 @@ test('the menu: "/" opens it, arrows move, Escape closes, Enter runs or complete
   assert.equal(input.getAttribute('aria-activedescendant'), 'slash-option-1');
   key('ArrowUp');
   key('ArrowUp');
-  assert.equal(input.getAttribute('aria-activedescendant'), 'slash-option-4', 'it wraps around');
+  assert.equal(input.getAttribute('aria-activedescendant'), 'slash-option-5', 'it wraps around');
   key('ArrowDown');
   // Tab completes a command that takes an argument, and the menu closes.
   assert.equal(key('Tab').defaultPrevented, true);

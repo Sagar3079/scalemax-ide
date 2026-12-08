@@ -1,0 +1,124 @@
+/* Dictation in the message box (src/dictation-ui.js): the microphone, and the strip that shows
+   while it listens. Red means the microphone is on, nothing else. */
+
+#dictate-btn[data-phase="recording"],
+#dictate-btn[data-phase="recording"]:hover {
+  background: var(--riso-red-wash);
+  color: var(--riso-red-text);
+}
+#dictate-btn[data-phase="asking"],
+#dictate-btn[data-phase="writing"] {
+  color: var(--riso-ink-3);
+  opacity: 0.6;
+}
+
+.dictation-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 2px 10px 4px;
+  padding: 6px 6px 6px 14px;
+  border-radius: var(--sm-r-card, 12px);
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink-2);
+  font-size: 13px;
+  animation: dictation-in var(--sm-dur-2) var(--sm-ease-out);
+}
+.dictation-bar[hidden] {
+  display: none;
+}
+.dictation-bar[data-phase="recording"] {
+  background: var(--riso-red-wash);
+  color: var(--riso-red-text);
+}
+@keyframes dictation-in {
+  from { opacity: 0; transform: translateY(4px); }
+}
+
+.dictation-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--riso-red);
+  animation: dictation-pulse 1.4s ease-in-out infinite;
+}
+.dictation-dot.is-waiting {
+  background: var(--riso-ink-3);
+}
+@keyframes dictation-pulse {
+  50% { opacity: 0.35; }
+}
+
+.dictation-time {
+  flex: none;
+  min-width: 34px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+/* The newest moment is on the right; older ones move left and off the edge. */
+.dictation-wave {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  min-width: 0;
+  height: 28px;
+  overflow: hidden;
+  mask-image: linear-gradient(to right, transparent, #000 48px);
+}
+.dictation-level {
+  flex: none;
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--riso-red);
+  opacity: 0.75;
+  transform: scaleY(0.08);
+  transition: transform 90ms linear;
+}
+
+.dictation-text {
+  flex: 1 1 0;
+  min-width: 0;
+  line-height: 1.4;
+}
+.dictation-bar .button {
+  flex: none;
+}
+.dictation-done svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dictation-spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--riso-rule);
+  border-top-color: var(--riso-ink-2);
+  border-radius: 50%;
+  animation: dictation-spin 0.9s linear infinite;
+}
+@keyframes dictation-spin {
+  to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dictation-bar,
+  .dictation-dot,
+  .dictation-spinner {
+    animation: none;
+  }
+  .dictation-level {
+    transition: none;
+  }
+}

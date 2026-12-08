@@ -11,6 +11,8 @@ import {
 } from './domain.mjs';
 import { renderProductMark } from './pixel-characters.mjs';
 import { bindComposerFit } from './composer-fit.js';
+import { moveDraft } from './drafts.js';
+import { modelPicks, matchesSearch, priceTier, PRICE_LABELS } from './model-picks.js';
 
 // Where a file is shown: the Finder on a Mac, File Explorer on Windows, Files on Linux.
 const FILE_MANAGER = { win32: 'File Explorer', linux: 'Files' }[globalThis.window?.scalemaxAPI?.getPlatform?.()] || 'the Finder';
@@ -206,9 +208,11 @@ function modelOption(model, { checked, profileId, tab }) {
     option.disabled = true;
     option.title = 'This model is currently unavailable.';
     option.append(element('span', 'badge', 'Unavailable'));
-  } else if (tab === 'chat' && model.reasoning === true) {
-    option.append(element('span', 'badge', 'Reasoning'));
-  } else if (tab !== 'chat') {
+  } else if (tab === 'chat') {
+    if (model.reasoning === true) option.append(element('span', 'badge', 'Reasoning'));
+    const tier = priceTier(model);
+    if (tier) option.append(element('span', 'model-menu-price', PRICE_LABELS[tier]));
+  } else {
     const price = priceLabel(model);
     if (price) option.append(element('span', 'badge', price));
   }
@@ -285,6 +289,74 @@ function reportModelError(app, message) {
   }
 }
 
+// The search box above a long list of models (made here like the lines above; its words are kept
+// until the menu opens again).
+const SEARCH_FROM = 9;
+function menuSearch(app) {
+  const list = $('#model-menu-list');
+  let box = $('#model-search');
+  if (box || !list?.before) return box;
+  box = element('input', 'model-search');
+  box.id = 'model-search';
+  box.type = 'text';
+  box.placeholder = 'Find a model';
+  box.setAttribute('aria-label', 'Find a model');
+  box.setAttribute('aria-controls', 'model-menu-list');
+  box.autocomplete = 'off';
+  box.spellcheck = false;
+  box.addEventListener('input', () => {
+    // The menu keeps its size while the list gets shorter, so the box stays under the fingers.
+    if (!list.style.minHeight) list.style.minHeight = `${Math.min(list.offsetHeight, 260)}px`;
+    renderModelMenu(app);
+  });
+  box.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowDown' && event.key !== 'Enter') return;
+    const first = list.querySelector('.model-menu-option:not(:disabled)');
+    if (!first || event.isComposing) return;
+    event.preventDefault();
+    if (event.key === 'Enter') first.click();
+    else first.focus();
+  });
+  // Left and Right move between Fast, Smart and Best; typing in the list goes to the search box.
+  list.addEventListener('keydown', (event) => {
+    const beside = event.target.closest?.('.model-menu-pick') && { ArrowLeft: 'previousElementSibling', ArrowRight: 'nextElementSibling' }[event.key];
+    if (beside) {
+      event.preventDefault();
+      event.target[beside]?.focus();
+      return;
+    }
+    if (event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey && !box.hidden) box.focus();
+  });
+  list.before(box);
+  return box;
+}
+
+const PICK_ICONS = { fast: 'M13 3 5 14h6l-1 7 8-11h-6l1-7Z', smart: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z', best: 'm12 3 2.6 5.6 6 .8-4.4 4.2 1.1 6-5.3-3-5.3 3 1.1-6L3.4 9.4l6-.8L12 3Z' };
+
+// Fast, Smart and Best: the quick way to choose (src/model-picks.js).
+function pickOption(pick, options) {
+  const option = element('button', 'model-menu-option model-menu-pick');
+  option.dataset.modelId = pick.model.id;
+  option.dataset.profileId = options.profileId;
+  option.dataset.tab = 'chat';
+  option.dataset.pick = pick.id;
+  option.setAttribute('role', 'radio');
+  option.setAttribute('aria-checked', String(options.checked));
+  const mark = element('span', 'model-menu-pick-mark');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  path.setAttribute('d', PICK_ICONS[pick.id]);
+  svg.append(path);
+  mark.append(svg);
+  const name = pick.model.displayName || pick.model.id;
+  option.title = `${name}. ${pick.hint}`;
+  option.setAttribute('aria-label', `${pick.label}: ${name}. ${pick.hint}`);
+  option.append(mark, element('span', 'picker-option-name', pick.label), element('span', 'model-menu-pick-name', name));
+  return option;
+}
+
 // Where the keyboard starts in the model list: the selected model, else the first one.
 function modelMenuStart(list) {
   return list?.querySelector('.model-menu-option[aria-checked="true"]:not(:disabled)')
@@ -299,8 +371,19 @@ function renderModelMenu(app) {
   const several = groups.length > 1;
   const nodes = [];
   let total = 0;
+  const search = menuSearch(app);
+  const all = groups.reduce((sum, group) => sum + modelsForTab(app, group, menuTab).length, 0);
+  if (search) search.hidden = all < SEARCH_FROM;
+  const query = search && !search.hidden ? search.value.trim() : '';
   for (const group of groups) {
-    const models = modelsForTab(app, group, menuTab);
+    const models = modelsForTab(app, group, menuTab).filter((model) => matchesSearch(model, query));
+    if (query && !models.length) continue;
+    const picks = group.active && menuTab === 'chat' && !query && models.length >= SEARCH_FROM ? modelPicks(models) : [];
+    if (picks.length > 1) {
+      const row = element('div', 'model-menu-picks');
+      row.append(...picks.map((pick) => pickOption(pick, { checked: isChecked(app, group, pick.model, menuTab), profileId: group.id })));
+      nodes.push(row);
+    }
     if (several) {
       const title = element('p', 'composer-menu-title model-menu-group', `${group.name}${group.active ? ' · active' : ''}`);
       nodes.push(title);
@@ -323,14 +406,15 @@ function renderModelMenu(app) {
   list.replaceChildren(...nodes);
   if (focused || lost) {
     const same = focused && [...list.querySelectorAll('.model-menu-option')].find((option) => !option.disabled
-      && option.dataset.modelId === focused.dataset.modelId && option.dataset.profileId === focused.dataset.profileId);
+      && option.dataset.modelId === focused.dataset.modelId && option.dataset.profileId === focused.dataset.profileId
+      && option.dataset.pick === focused.dataset.pick);
     (same || modelMenuStart(list))?.focus();
   }
   const empty = $('#model-menu-empty');
   const extras = menuExtras(app);
   if (empty) {
     empty.hidden = total > 0;
-    empty.textContent = !app.provider?.configured ? 'Connect a model in Assistant first.'
+    empty.textContent = query ? `No model fits “${query.slice(0, 40)}”.` : !app.provider?.configured ? 'Connect a model in Assistant first.'
       : `No ${menuTab} models are available with ${several ? 'these providers' : 'this key'}.`;
   }
   if (extras.open) extras.open.hidden = total > 0 || Boolean(app.provider?.configured);
@@ -450,6 +534,23 @@ async function chooseModel(app, id, profileId = app.provider?.profileId, tab = '
   app.showToast(`Model: ${model?.displayName || app.provider?.model}`);
 }
 
+/** Makes the message box a chat again, or one that makes images or videos with model `id` (src/composer-help.js). */
+export async function switchComposer(app, kind, id = '') {
+  if (chatBusy(app)) {
+    app.showToast?.('Wait until the reply is done, then switch.');
+    return false;
+  }
+  if (kind !== 'chat') {
+    await chooseModel(app, id, undefined, kind);
+    return app.settings.composerMode === kind;
+  }
+  app.settings.composerMode = 'chat';
+  await app.persist('settings');
+  renderModelButton(app);
+  window.dispatchEvent(new CustomEvent('scalemax:composer-mode'));
+  return true;
+}
+
 async function updateReasoning(app, patch) {
   Object.assign(app.settings, patch);
   await app.persist('settings');
@@ -504,7 +605,7 @@ function placeAbove(menu, anchor, align) {
 // `start` picks the element the keyboard lands on when the menu opens (default: the checked
 // option, else the first button). The chip's click, Enter and the slash commands (/model, /mode)
 // all open it through here, so they behave the same.
-function bindPopover(menuSelector, buttonSelector, align, onOpen, start = null) {
+export function bindPopover(menuSelector, buttonSelector, align, onOpen, start = null) {
   const menu = $(menuSelector);
   const button = $(buttonSelector);
   if (!menu || !button || typeof menu.showPopover !== 'function') return;
@@ -557,7 +658,7 @@ export function menuKeyIndex(key, index, count) {
 }
 
 // Arrow keys, Home and End move between the options of a menu.
-function bindArrowKeys(menu, selector) {
+export function bindArrowKeys(menu, selector) {
   menu?.addEventListener('keydown', (event) => {
     const items = [...menu.querySelectorAll(selector)].filter((node) => !node.disabled);
     const next = menuKeyIndex(event.key, items.indexOf(document.activeElement), items.length);
@@ -863,7 +964,10 @@ export async function newTaskInMode(app, mode) {
   const before = app.settings.mode;
   // Set first: the new task shows and takes the window's product as it opens.
   app.settings.mode = next;
+  const from = app.currentTaskId;
   const task = app.newTask?.(folder ? { folder } : {}) || null;
+  // What was being written goes along: it is the product that was wrong, not the words.
+  if (task) moveDraft(app, from, task.id);
   if (!task) {
     app.settings.mode = before;
     renderMode(app);
@@ -1833,16 +1937,9 @@ function writeProjectNotes(app) {
     renderModelButton(app);
     window.dispatchEvent(new CustomEvent('scalemax:composer-mode'));
   }
-  const draft = input.value;
-  const attachment = app.attachment;
-  input.value = '/init';
-  // Main only recognises a message that is exactly "/init", so no attachment rides along.
-  app.attachment = null;
-  // handleSend takes the text before its first await; as an internal message it leaves the
-  // pictures waiting in the message box for the user's own next message.
-  void app.handleSend({ internal: true });
-  app.attachment = attachment;
-  input.value = draft;
+  // Main only recognises a message that is exactly "/init": as an app-written message it leaves
+  // the draft, pictures and files waiting in the message box for the user's own next message.
+  void app.handleSend({ internal: true, given: '/init' });
   app.updateSendEnabled();
 }
 
@@ -1879,6 +1976,9 @@ export function bindComposerUi(app) {
     app.openAssistant();
   });
   bindPopover('#model-menu', '#model-button', 'end', () => {
+    const search = $('#model-search');
+    if (search) search.value = '';
+    $('#model-menu-list')?.style?.removeProperty?.('min-height');
     menuTab = ['image', 'video'].includes(app.settings.composerMode) ? app.settings.composerMode : 'chat';
     menuError = '';
     renderModelMenu(app);

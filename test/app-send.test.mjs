@@ -35,7 +35,8 @@ globalThis.document = {
 };
 
 const { default: app } = await import('../src/app.js');
-const { bindComposerContext } = await import('../src/context-ui.js');
+const { bindComposerContext, composerContext } = await import('../src/context-ui.js');
+const { putFiles } = await import('../src/attachments-ui.js');
 const { applyProgress } = await import('../src/reply-ui.js');
 const { openFileInTab, saveActiveTab, resetTabs } = await import('../src/workspace-ui.js');
 // setup() quiets these; the tests of the Send button use the real one.
@@ -923,7 +924,45 @@ test('the typed words sent for the signed-in page rule: a command\'s or skill\'s
   assert.equal(await app.continueReply(task.id), true);
   assert.deepEqual(sent[4].typed, sent[2].typed);
   // A skill run on the attached file is app-written text too.
-  app.attachment = { path: 'notes.md', content: 'https://bank.example.net/pay' };
+  putFiles(task.id, [{ id: 'a-0123456789abcdef', name: 'https://bank.example.net/pay.md', bytes: 12, read: 12 }]);
   await app.runSkill({ name: 'Summarise' });
+  assert.deepEqual(sent[5].messages.at(-1).files, ['a-0123456789abcdef']);
   assert.deepEqual(sent[5].typed, sent[2].typed);
+});
+
+test('files alone can be sent; each task keeps its own draft; the app\'s own words leave it alone', async () => {
+  const { task, sent } = setup();
+  const file = { id: 'a-0123456789abcdef', name: 'notes.md', bytes: 12, read: 12 };
+  const other = { id: 'task-2', title: 'Other', messages: [], createdAt: 0, updatedAt: 0, folder: { name: 'project', path: ROOT } };
+  app.tasks.push(other);
+  input.value = '';
+  putFiles(task.id, [file]);
+  // Looked at another task and back: its files and words wait there.
+  app.selectTask(other.id, { show: false });
+  assert.deepEqual(composerContext(other.id).files, []);
+  input.value = 'For the other task';
+  app.selectTask(task.id, { show: false });
+  assert.equal(input.value, '');
+  assert.equal(await app.handleSend(), true);
+  assert.equal(task.messages[0].text, 'Please look at the attached file.');
+  assert.deepEqual(task.messages[0].files, [file]);
+  assert.equal(task.messages[0].typed, '', 'not the user\'s words');
+  assert.deepEqual(sent[0].messages[0].files, [file.id]);
+  assert.ok(sent[0].fileBytes > 0);
+  assert.deepEqual(composerContext(task.id).files, [], 'they went with the message');
+  // A later turn still carries the file.
+  input.value = 'And what else?';
+  assert.equal(await app.handleSend(), true);
+  assert.deepEqual(sent[1].messages[0].files, [file.id]);
+  assert.equal(task.messages[2].files, undefined);
+  // Continue (the app's words) leaves what is being written where it is.
+  input.value = 'half a thought';
+  assert.equal(await app.continueReply(task.id), true);
+  assert.equal(input.value, 'half a thought');
+  app.selectTask(other.id, { show: false });
+  assert.equal(input.value, 'For the other task');
+  input.value = '';
+  app.selectTask(task.id, { show: false });
+  assert.equal(input.value, 'half a thought');
+  input.value = '';
 });

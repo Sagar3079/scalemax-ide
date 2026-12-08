@@ -17,6 +17,7 @@ import {
 } from './sessions.mjs';
 import { taskTime, plainPreview, taskTitleParts, asUserDraft, withOneDraft } from './domain.mjs';
 import { reloadTabs } from './workspace-ui.js';
+import { fillComposerContext } from './context-ui.js';
 import { keyLabel } from './shortcuts.mjs';
 import { isArchived } from './task-list.mjs';
 import { appendMatches } from './task-menu-ui.js';
@@ -203,6 +204,7 @@ async function runRewind({ undoFiles = false } = {}) {
     app.renderFolder();
   }
   toComposer(app, plan.text, { replace: true });
+  fillComposerContext(app, { images: plan.images, files: plan.attached });
   if (report?.restored.length && folder === app.workspace.root) {
     void app.refreshWorkspace?.();
     void reloadTabs(app, report.restored);
@@ -254,6 +256,7 @@ function forkFrom(app, taskId, index) {
     app.selectTask(fork.id);
   }
   const placed = toComposer(app, message.text);
+  if (placed) fillComposerContext(app, message);
   app.showToast(placed ? 'Forked into a new task: the message waits in the message box'
     : 'Forked into a new task (your draft stays in the message box)');
 }

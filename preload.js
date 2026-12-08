@@ -201,6 +201,24 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     }
   },
 
+  attachments: {
+    /** The file picker, several at once: { files: [{ ticket, name, bytes }], left } (no paths). */
+    pick: (input) => ipcRenderer.invoke('attachments:pick', input),
+    /** Reads and keeps one file: { ticket } from pick, or { name, data: Uint8Array } → { file } or { picture }. */
+    add: (input) => ipcRenderer.invoke('attachments:add', input),
+    /** What was read of a file: { id } → { name, text, cut, … }. */
+    view: (input) => ipcRenderer.invoke('attachments:view', input)
+  },
+  dictation: {
+    // The microphone button was pressed; resolves when the microphone may be opened.
+    arm: () => ipcRenderer.invoke('dictation:arm'),
+    // { id, audio: Uint8Array (a WAV), language } -> { text }
+    transcribe: (input) => ipcRenderer.invoke('dictation:transcribe', input),
+    cancel: (id) => ipcRenderer.invoke('dictation:cancel', id),
+    // 'credits' or 'settings'
+    open: (place) => ipcRenderer.invoke('dictation:open', place)
+  },
+
   approvals: {
     /**
      * Subscribes to tool calls that wait for the user's approval (`subagent`: the description of

@@ -394,8 +394,8 @@ test('archiving a task says so with Undo, and the next task of its folder takes 
     assert.ok(tasks[0].archived > 0);
     assert.deepEqual(selected, ['t2']);
     assert.equal(shown.message, 'Archived');
-    assert.equal(shown.action, 'Undo');
-    shown.run();
+    assert.equal(shown.action.label, 'Undo');
+    shown.action.run();
     assert.equal('archived' in tasks[0], false);
     assert.deepEqual(selected, ['t2', 't1'], 'and it is on screen again');
     pinTask(app, tasks[1]);
