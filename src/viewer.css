@@ -1,0 +1,987 @@
+/**
+ * Pictures and videos: the viewer over the whole window (src/viewer-ui.js), the video player
+ * (src/player-ui.js), and what was made in the chat (src/media-chat.js, src/media-wait.js).
+ * Loaded after theme.css and drawn with its tokens; the viewer is dark in both themes.
+ */
+
+.media-icon {
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.media-icon.is-play path {
+  fill: currentColor;
+}
+
+/* ------------------------------------------------------------------ */
+/* The viewer                                                          */
+/* ------------------------------------------------------------------ */
+
+dialog.viewer {
+  --viewer-line: rgb(255 255 255 / 0.12);
+  --viewer-hover: rgb(255 255 255 / 0.14);
+  --viewer-panel: rgb(38 36 46 / 0.86);
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  background: rgb(14 13 18 / 0.98);
+  box-shadow: none;
+  color: rgb(255 255 255 / 0.92);
+  outline: none;
+  user-select: none;
+}
+
+dialog.viewer[open] {
+  display: block;
+  animation: viewer-in var(--sm-dur-2, 160ms) var(--sm-ease-out, ease-out);
+}
+
+dialog.viewer::backdrop {
+  background: transparent;
+  animation: none;
+}
+
+dialog.viewer.is-closing {
+  opacity: 0;
+  transition: opacity 120ms ease-in;
+}
+
+@keyframes viewer-in {
+  from { opacity: 0; }
+}
+
+.viewer-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.viewer-picture {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  max-width: none;
+  max-height: none;
+  opacity: 0;
+  cursor: zoom-in;
+  transform-origin: center;
+  /* Squares behind a see-through picture; anything else covers them. */
+  background: repeating-conic-gradient(#f4f3f7 0 25%, #dddce4 0 50%) 0 0 / calc(var(--cell, 9px) * 2) calc(var(--cell, 9px) * 2);
+  will-change: transform;
+}
+
+.viewer-picture.is-ready {
+  opacity: 1;
+  transition: opacity 120ms ease-out;
+}
+
+.viewer-stage.is-zoomed .viewer-picture {
+  cursor: grab;
+}
+
+.viewer-stage.is-dragging .viewer-picture {
+  cursor: grabbing;
+}
+
+.viewer-note {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 340px;
+  transform: translate(-50%, -50%);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: center;
+  color: rgb(255 255 255 / 0.7);
+  pointer-events: none;
+}
+
+.viewer-note[hidden] {
+  display: none;
+}
+
+.viewer-note .media-icon {
+  width: 36px;
+  height: 36px;
+  stroke-width: 1.3;
+}
+
+/* The top: what it is, what can be done with it, close. A press between the buttons still closes. */
+.viewer-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 64px;
+  padding: 12px 14px 20px 22px;
+  background: linear-gradient(rgb(14 13 18 / 0.92), rgb(14 13 18 / 0.72) 55%, transparent);
+  pointer-events: none;
+}
+
+/* Beside the window's own three buttons on a Mac. */
+:root:not([data-platform="other"]) .viewer-bar {
+  padding-left: 92px;
+}
+
+.viewer-bar button {
+  pointer-events: auto;
+}
+
+.viewer-title {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  margin-right: 16px;
+}
+
+.viewer-name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewer-detail {
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: pre;
+  color: rgb(255 255 255 / 0.58);
+}
+
+.viewer-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.viewer-btn,
+.viewer-nav,
+.viewer-percent {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgb(255 255 255 / 0.88);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background-color var(--sm-dur-1, 120ms) ease-out, opacity var(--sm-dur-1, 120ms) ease-out;
+}
+
+.viewer-btn {
+  width: 36px;
+}
+
+.viewer-btn.has-words {
+  width: auto;
+  padding: 0 13px 0 11px;
+}
+
+.viewer-btn .media-icon {
+  width: 18px;
+  height: 18px;
+}
+
+:is(.viewer-btn, .viewer-nav, .viewer-percent):hover {
+  background: var(--viewer-hover);
+}
+
+:is(.viewer-btn, .viewer-nav, .viewer-percent):focus-visible,
+.viewer .player-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
+.viewer-btn:disabled,
+.viewer-btn[aria-disabled="true"] {
+  background: transparent;
+  opacity: 0.36;
+  cursor: default;
+}
+
+.viewer-nav {
+  position: absolute;
+  top: calc(50% - 24px);
+  width: 48px;
+  height: 48px;
+  background: var(--viewer-panel);
+}
+
+.viewer-nav:hover {
+  background: rgb(70 67 82 / 0.92);
+}
+
+.viewer-nav[hidden] {
+  display: none;
+}
+
+.viewer-nav.is-prev { left: 14px; }
+.viewer-nav.is-next { right: 14px; }
+
+.viewer-nav .media-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.viewer-zoom {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--viewer-line);
+  border-radius: 999px;
+  background: var(--viewer-panel);
+  transform: translateX(-50%);
+}
+
+.viewer-zoom[hidden] {
+  display: none;
+}
+
+.viewer-percent {
+  min-width: 62px;
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer #toast {
+  top: 66px;
+}
+
+/* ------------------------------------------------------------------ */
+/* The video player                                                    */
+/* ------------------------------------------------------------------ */
+
+.player {
+  position: relative;
+  width: 100%;
+  aspect-ratio: var(--ratio, 1.7778);
+  overflow: hidden;
+  border-radius: 12px;
+  background: #0c0b10;
+  color: #fff;
+  container-type: inline-size;
+}
+
+.player-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  cursor: pointer;
+  outline: none;
+}
+
+.player-big {
+  position: absolute;
+  left: calc(50% - 30px);
+  top: calc(50% - 30px);
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(24 22 32 / 0.66);
+  color: #fff;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: transform var(--sm-dur-2, 160ms) var(--sm-ease-out, ease-out), opacity var(--sm-dur-2, 160ms) ease-out;
+}
+
+.player-big:hover {
+  transform: scale(1.06);
+}
+
+.player-big .media-icon {
+  width: 26px;
+  height: 26px;
+}
+
+.player[data-state="playing"] .player-big {
+  opacity: 0;
+  transform: scale(0.8);
+  pointer-events: none;
+}
+
+.player-bar {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 22px 8px 7px;
+  background: linear-gradient(transparent, rgb(8 7 12 / 0.74));
+  transition: opacity var(--sm-dur-2, 160ms) ease-out;
+}
+
+/* While it plays, its buttons come with the pointer. */
+.player[data-state="playing"]:not(:hover, :focus-within) .player-bar {
+  opacity: 0;
+}
+
+.player-btn {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.player-btn:hover {
+  background: rgb(255 255 255 / 0.18);
+}
+
+.player :is(.player-btn, .player-big):focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
+.player-speed {
+  min-width: 38px;
+}
+
+.player-time {
+  flex: none;
+  padding: 0 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.player input.player-seek {
+  --riso-blue-fill: #fff;
+  --riso-rule-strong: rgb(255 255 255 / 0.34);
+  flex: 1 1 40px;
+  width: auto;
+  min-width: 40px;
+  height: 24px;
+}
+
+.player input.player-seek::-webkit-slider-runnable-track {
+  height: 4px;
+}
+
+.player input.player-seek::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
+}
+
+@container (max-width: 330px) {
+  .player-speed { display: none; }
+}
+
+@container (max-width: 260px) {
+  .player-time { display: none; }
+}
+
+.viewer[data-kind="video"] .viewer-stage {
+  display: grid;
+  place-items: center;
+  padding: 72px 24px;
+}
+
+.viewer.has-more[data-kind="video"] .viewer-stage {
+  padding-inline: 76px;
+}
+
+.player.is-large {
+  width: min(100%, calc((100vh - 150px) * var(--ratio, 1.7778)));
+}
+
+.player.is-large .player-bar {
+  gap: 8px;
+  padding: 34px 14px 12px;
+}
+
+.player.is-large .player-btn {
+  min-width: 36px;
+  height: 36px;
+  font-size: 13px;
+}
+
+.player.is-large .player-btn .media-icon {
+  width: 19px;
+  height: 19px;
+}
+
+.player.is-large .player-time {
+  font-size: 13px;
+}
+
+.player:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0;
+  aspect-ratio: auto;
+}
+
+/* ------------------------------------------------------------------ */
+/* A picture that opens                                                */
+/* ------------------------------------------------------------------ */
+
+.picture-open {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--riso-ink-tint);
+  line-height: 0;
+  cursor: zoom-in;
+}
+
+.picture-open:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: 2px;
+}
+
+.picture-open.is-missing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--riso-ink-3);
+  font-size: 12px;
+  line-height: 16px;
+  cursor: default;
+}
+
+/* What is drawn over it keeps its edge visible on a page of the same colour. */
+.picture-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--riso-ink) 10%, transparent);
+  pointer-events: none;
+  transition: background-color var(--sm-dur-1, 120ms) ease-out;
+}
+
+.picture-open:hover:not(:disabled)::after {
+  background: rgb(16 14 22 / 0.06);
+}
+
+/* Sent with a message, and waiting to be. */
+.msg-image-open {
+  border-radius: 10px;
+}
+
+.msg-image-open .msg-image {
+  display: block;
+  width: auto;
+  min-width: 64px;
+  max-width: 240px;
+  height: 148px;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.msg-image-open.is-missing {
+  width: 148px;
+  height: 148px;
+}
+
+.chat-bubble.user > .msg-images {
+  align-items: flex-start;
+  justify-content: flex-end;
+}
+
+.composer-image-open {
+  border-radius: var(--sm-r-ctl);
+}
+
+.composer-image-open .composer-image-thumb {
+  border: 0;
+  border-radius: 0;
+}
+
+.composer-image-open.is-missing {
+  width: 48px;
+  height: 48px;
+}
+
+.composer-image-open .picture-missing {
+  display: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* Made in the chat                                                    */
+/* ------------------------------------------------------------------ */
+
+/* The words of its message ("1 image · …") are for later models; the picture says it here. */
+.chat-bubble.assistant.has-media > .msg-text,
+.chat-bubble.assistant.has-media .msg-copy {
+  display: none;
+}
+
+.made,
+.media-wait {
+  display: grid;
+  gap: 8px;
+  white-space: normal;
+}
+
+.made-grid {
+  display: flex;
+}
+
+.made-grid.is-many {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  width: min(100%, 520px);
+}
+
+.made-item,
+.media-wait-frame {
+  position: relative;
+  width: min(100%, 460px, calc(440px * var(--ratio, 1)), var(--most, 460px));
+  margin: 0;
+}
+
+.made-item.is-video,
+.media-wait[data-kind="video"] .media-wait-frame {
+  width: min(100%, 560px, calc(420px * var(--ratio, 1.7778)));
+}
+
+.made-grid.is-many > :is(.made-item, .media-wait-frame) {
+  width: auto;
+}
+
+.made-open {
+  width: 100%;
+  aspect-ratio: var(--ratio, 1);
+}
+
+.made-grid.is-many .made-open {
+  aspect-ratio: 1;
+}
+
+.made-picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.made-tools {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity var(--sm-dur-1, 120ms) ease-out;
+}
+
+.made-item:is(:hover, :focus-within) .made-tools {
+  opacity: 1;
+}
+
+.made-item.is-missing .made-tools {
+  display: none;
+}
+
+.made-tool {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: rgb(22 20 30 / 0.66);
+  color: #fff;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+}
+
+.made-tool:hover {
+  background: rgb(22 20 30 / 0.86);
+}
+
+.made-tool:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
+.made-gone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  aspect-ratio: var(--ratio, 1.7778);
+  min-height: 120px;
+  width: 100%;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink-3);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.is-missing .media-icon,
+.made-gone .media-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.made-caption {
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+  color: var(--riso-ink-3);
+}
+
+.made-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: -2px 0 0 -8px;
+}
+
+.media-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px 0 8px;
+  border: 0;
+  border-radius: var(--sm-r-ctl);
+  background: transparent;
+  color: var(--riso-ink-2);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 16px;
+  cursor: pointer;
+  transition: background-color var(--sm-dur-1, 120ms) ease-out, color var(--sm-dur-1, 120ms) ease-out;
+}
+
+.media-act:hover:not(:disabled) {
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink);
+}
+
+.media-act:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: -1px;
+}
+
+.media-act:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.made.is-missing .needs-file {
+  display: none;
+}
+
+/* Under the prompt: what it started from, and its settings. */
+.made-asked {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  white-space: normal;
+}
+
+.made-asked-picture {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+}
+
+.made-asked-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.made-asked-picture .picture-missing {
+  display: none;
+}
+
+/* It could not be made: why, and what to do. */
+.made-failed {
+  display: flex;
+  gap: 12px;
+  width: fit-content;
+  max-width: min(100%, 560px);
+  padding: 14px 16px 12px;
+  border-radius: 14px;
+  background: var(--riso-red-wash);
+  white-space: normal;
+}
+
+.made-failed.is-quiet {
+  background: var(--riso-ink-tint);
+}
+
+.made-failed-mark {
+  flex: none;
+  color: var(--riso-ink-2);
+}
+
+.made-failed-mark .media-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.made-failed-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--riso-ink-2);
+  overflow-wrap: anywhere;
+}
+
+.made-failed-words strong {
+  font-weight: 600;
+  color: var(--riso-ink);
+}
+
+.made-failed .made-actions {
+  gap: 6px;
+  margin: 8px 0 0;
+}
+
+.made-failed .media-act:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--riso-ink) 8%, transparent);
+}
+
+.made-failed .media-act.is-main {
+  background: var(--riso-paper-raised);
+  box-shadow: var(--sm-edge);
+  color: var(--riso-ink);
+  font-weight: 500;
+}
+
+/* Being made. */
+.media-wait {
+  margin-bottom: 4px;
+}
+
+.media-wait-frame {
+  display: grid;
+  place-items: center;
+  aspect-ratio: var(--ratio, 1);
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink-3);
+}
+
+.media-wait-frame::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(60% 70% at 25% 20%, color-mix(in srgb, var(--riso-blue) 26%, transparent), transparent 70%),
+    radial-gradient(60% 70% at 80% 85%, color-mix(in srgb, #f472b6 22%, transparent), transparent 70%);
+  animation: media-breathe 3.2s ease-in-out infinite alternate;
+}
+
+.media-wait-frame .media-icon {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  stroke-width: 1.2;
+  opacity: 0.7;
+}
+
+.made-grid.is-many > .media-wait-frame:nth-child(2)::before { animation-delay: -0.8s; }
+.made-grid.is-many > .media-wait-frame:nth-child(3)::before { animation-delay: -1.6s; }
+.made-grid.is-many > .media-wait-frame:nth-child(4)::before { animation-delay: -2.4s; }
+
+@keyframes media-breathe {
+  from { opacity: 0.35; transform: scale(1); }
+  to { opacity: 1; transform: scale(1.15); }
+}
+
+.media-wait-bar {
+  position: relative;
+  width: min(100%, 440px);
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--riso-ink-tint);
+}
+
+.media-wait-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--riso-blue-fill);
+  transition: width 600ms var(--sm-ease-out, ease-out);
+}
+
+.media-wait-bar.is-unknown .media-wait-fill {
+  width: 34%;
+  animation: media-slide 1.8s ease-in-out infinite;
+}
+
+@keyframes media-slide {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(310%); }
+}
+
+.media-wait-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--riso-ink-3);
+}
+
+/* ------------------------------------------------------------------ */
+/* The message box while it makes pictures                             */
+/* ------------------------------------------------------------------ */
+
+.media-source-tile {
+  position: relative;
+  flex: none;
+}
+
+.media-source-open {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink-2);
+}
+
+.media-source-open.is-video {
+  cursor: pointer;
+}
+
+.media-source-open img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.media-source-open .picture-missing {
+  display: none;
+}
+
+.media-source-remove {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--riso-ink);
+  color: var(--riso-paper);
+  cursor: pointer;
+}
+
+.media-source-remove .media-icon {
+  width: 10px;
+  height: 10px;
+  stroke-width: 2.6;
+}
+
+:is(.media-source-remove, .media-source-choose, .media-source-open.is-video):focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: 2px;
+}
+
+.media-source-choose {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: var(--sm-r-ctl);
+  background: var(--riso-blue-tint);
+  color: var(--riso-blue);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.media-source-choose:hover {
+  background: color-mix(in srgb, var(--riso-blue) 18%, transparent);
+}
+
+/* ------------------------------------------------------------------ */
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.viewer[open],
+  .media-wait-frame::before,
+  .media-wait-bar.is-unknown .media-wait-fill {
+    animation: none;
+  }
+}

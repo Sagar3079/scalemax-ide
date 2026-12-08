@@ -45,23 +45,26 @@ export function keepToast(toast) {
   setTimeout(() => line.remove(), left + 800);
 }
 
-/** Fills the toast: its words and, with `action`, a button that runs `run` once and puts it away. */
-export function fillToast(toast, message, { action = '', run = null, close }) {
+/** Fills the toast: its words and its buttons ({ label, run }); pressing one puts it away and runs it once. */
+export function fillToast(toast, message, { actions = [], close }) {
+  toast.dataset.message = String(message);
   toast.replaceChildren(String(message));
   // Once src/app.js has put it where it goes.
   if (older) queueMicrotask(() => placeOlder(toast));
-  toast.classList.toggle('has-action', Boolean(action));
-  if (!action) return;
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'toast-action';
-  button.textContent = action;
-  button.addEventListener('click', () => {
-    const line = button.closest('.toast-line');
-    button.disabled = true;
-    if (line) line.remove();
-    else close();
-    run?.();
-  });
-  toast.append(button);
+  toast.classList.toggle('has-action', actions.length > 0);
+  for (const { label, run } of actions) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'toast-action';
+    button.textContent = label;
+    button.addEventListener('click', () => {
+      const line = button.closest('.toast-line');
+      button.disabled = true;
+      button.blur();
+      if (line) line.remove();
+      else close();
+      run?.();
+    });
+    toast.append(button);
+  }
 }

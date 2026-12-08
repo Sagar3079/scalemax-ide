@@ -993,7 +993,7 @@ async function run(win) {
         workspaceMethods: ['select','current','list','read','find','write','gitStatus','gitDiff','run','cancel'].filter((m) => typeof api.workspace?.[m] === 'function'),
         dialogMethods: ['openFolder','openFile'].filter((m) => typeof api.dialog?.[m] === 'function'),
         connectorMethods: ['list','save','remove','test','fetch','saveOAuthConfig','getOAuthConfig','startOAuth','oauthStatus','disconnectOAuth','cliAvailable','cliConnect','cliWait','cliStatus','cliCancel'].filter((m) => typeof api.connectors?.[m] === 'function'),
-        mediaMethods: ['generate','cancel','info','pickImage','importImage','save','onProgress'].filter((m) => typeof api.media?.[m] === 'function'),
+        mediaMethods: ['generate','cancel','info','pickImage','importImage','save','saveAll','reveal','copy','drag','onProgress'].filter((m) => typeof api.media?.[m] === 'function'),
         contextControls: ['#image-btn', '#image-row[hidden]', '#mention-menu[hidden]'].every((selector) => Boolean(document.querySelector(selector))),
         approvalMethods: ['onRequest','onClosed','respond'].filter((m) => typeof api.approvals?.[m] === 'function'),
         checkpointMethods: ['get','diff','undo','keep','remove'].filter((m) => typeof api.checkpoints?.[m] === 'function'),
@@ -1667,6 +1667,15 @@ async function run(win) {
       const pictureStored = Array.isArray(pictureUser.images) ? pictureUser.images.length : -1;
       const pictureShown = document.querySelectorAll('#chat-messages .msg-images img').length;
       const pictureRowCleared = document.querySelector('#image-row').hidden === true;
+      // Pressed, it opens large (src/viewer-ui.js); a key zooms it; Escape's event closes it again.
+      const pictureThumb = document.querySelector('#chat-messages .msg-images .picture-open');
+      pictureThumb?.click();
+      const viewerLoaded = await until(() => document.querySelector('dialog.viewer[open] .viewer-picture')?.naturalWidth === 2, 5000);
+      // (How far it zoomed is drawn by the window's frames, which a window that is not shown may not have.)
+      const viewerZoomed = document.querySelector('dialog.viewer')?.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true })) === false;
+      document.querySelector('dialog.viewer')?.dispatchEvent(new Event('cancel', { cancelable: true }));
+      const viewerClosed = await until(() => !document.querySelector('dialog.viewer'), 3000);
+      const viewerWorks = [viewerLoaded, viewerZoomed, viewerClosed, document.activeElement === pictureThumb].map(Number).join('');
       // A big picture (noise, so it hardly compresses): sent re-encoded and small.
       app.newTask({ folder: app.rootFolder() });
       const bigTask = app.currentTask();
@@ -1911,6 +1920,7 @@ async function run(win) {
         pictureStored,
         pictureShown,
         pictureRowCleared,
+        viewerWorks,
         bigSendHeld,
         bigPictureText,
         bigPictureBytes,
@@ -2227,7 +2237,7 @@ async function run(win) {
       && report.slashText === 'Typed after the slash command.' && report.chatCleared && report.noMessage),
     reservedKeysHidden: probe.reservedHidden,
     providerMethods: probe.providerMethods.length === 16,
-    mediaApi: probe.mediaMethods.length === 7 && probe.contextControls === true,
+    mediaApi: probe.mediaMethods.length === 11 && probe.contextControls === true,
     approvalApi: probe.approvalMethods.length === 3,
     checkpointApi: probe.checkpointMethods.length === 5,
     jobsApi: probe.jobMethods.length === 6 && probe.commandSettings === true,
@@ -2401,6 +2411,8 @@ async function run(win) {
     // with the sent message.
     pastedPicture: Boolean(e2e && e2e.pictureAdded && e2e.pictureText === 'saw picture: image/png' && e2e.pictureStored === 1
       && e2e.pictureShown >= 1 && e2e.pictureRowCleared),
+    // That picture opens large, zooms, closes, and the focus goes back to it.
+    pictureViewer: Boolean(e2e && e2e.viewerWorks === '1111'),
     // A big picture holds Send until it is added, then goes re-encoded, small, in a request
     // under the provider's 4 MB limit.
     bigPicture: Boolean(e2e && e2e.bigPictureBytes > 4 * 1024 * 1024 && e2e.bigSendHeld

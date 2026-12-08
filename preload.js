@@ -162,7 +162,7 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
      * Generates images or a video with the active provider. Every option is checked against the
      * model's advertised capabilities first. Results are stored by the app and shown through
      * scalemax-media://<id>/ URLs; nothing else about the file system is exposed.
-     * @param {{requestId: string, kind: 'image'|'video', model: string, prompt: string, mode?: 'generate'|'edit'|'animate', sourceId?: string, options?: {size?: string, quality?: string, n?: number, aspectRatio?: string, resolution?: string, duration?: number}}} input
+     * @param {{requestId: string, kind: 'image'|'video', model: string, prompt: string, mode?: 'generate'|'edit'|'animate'|'extend', sourceId?: string, resume?: string, options?: {size?: string, quality?: string, n?: number, aspectRatio?: string, resolution?: string, duration?: number}}} input
      * @returns {Promise<{ok: boolean, data?: {items: Array<{id: string, kind: string, mime: string, model: string}>, request: object}, error?: object}>}
      */
     generate: (input) => ipcRenderer.invoke('media:generate', input),
@@ -178,8 +178,16 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     /** A pasted or dropped picture: { data: base64, name } → the media item (id, kind, mime). */
     importImage: (input) => ipcRenderer.invoke('media:import-image', input),
 
-    /** Saves a generated file where the user chooses. @param {{id: string}} input */
+    /** Saves a picture or video where the user chooses → { saved, name, savedId }. @param {{id: string}} input */
     save: (input) => ipcRenderer.invoke('media:save', input),
+    /** Saves several in a folder the user chooses → { saved, count, folder, savedId }. @param {{ids: string[]}} input */
+    saveAll: (input) => ipcRenderer.invoke('media:save-all', input),
+    /** Shows a file saved here in its folder. @param {{id: string}} input the savedId of save or saveAll */
+    reveal: (input) => ipcRenderer.invoke('media:reveal', input),
+    /** Copies a picture. @param {{id: string, at?: {x: number, y: number}}} input at: where the page shows it */
+    copy: (input) => ipcRenderer.invoke('media:copy', input),
+    /** Starts dragging a picture or video out of the window (on dragstart). @param {{id: string}} input */
+    drag: (input) => ipcRenderer.invoke('media:drag', input),
 
     /**
      * Generation progress: {requestId, kind, phase: 'starting'|'queued'|'generating'|'downloading', status?, progress?}.

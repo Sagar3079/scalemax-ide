@@ -164,13 +164,15 @@ export function archiveTask(app, task) {
   saveTasks(app);
   if (current) showAnother(app, after);
   app.showToast('Archived', {
-    action: 'Undo',
-    run: () => {
-      const back = taskOf(app, task.id);
-      if (!back) return;
-      delete back.archived;
-      saveTasks(app);
-      if (current) app.selectTask(back.id);
+    action: {
+      label: 'Undo',
+      run: () => {
+        const back = taskOf(app, task.id);
+        if (!back) return;
+        delete back.archived;
+        saveTasks(app);
+        if (current) app.selectTask(back.id);
+      },
     },
   });
 }

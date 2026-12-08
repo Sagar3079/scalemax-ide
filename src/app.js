@@ -58,7 +58,9 @@ import {
   bindComposerUi, renderModelButton, renderPermission, setPermission, refreshProfiles, renderFolderMenu,
   renderMode, setMode, newTaskInMode, syncApprovalPrompt, askBypassConsent, followTaskMode, taskModeFor, modeExamplePrompt,
 } from './composer-ui.js';
-import { bindMediaUi, mediaMode, generateFromComposer, cancelGeneration, renderMediaItems, renderMediaBar } from './media-ui.js';
+import { bindMediaUi, mediaMode, generateFromComposer, cancelGeneration, renderMediaBar, renderWaiting, unfinishedJob } from './media-ui.js';
+import { appendMessageMedia } from './media-chat.js';
+import { normalizeMediaItems, normalizeMediaJob } from './media-job.mjs';
 import {
   bindWorkspaceUi, renderTree, renderCrumb, resetCrawl, openFileInTab, saveActiveTab, resetTabs,
   activeTabContent, showPanel, setGitDecorations, reloadTabs, refreshedTree,
@@ -228,12 +230,6 @@ function thoughtLabel(message) {
 function lastAssistant(task) {
   const last = task?.messages?.[task.messages.length - 1];
   return last?.role === 'assistant' ? last : null;
-}
-
-function normalizeMediaItems(value) {
-  if (!Array.isArray(value)) return [];
-  return value.filter((item) => isRecord(item) && /^m-[a-f0-9]{16}$/.test(item.id) && ['image', 'video'].includes(item.kind))
-    .slice(0, 10).map((item) => ({ id: item.id, kind: item.kind, mime: typeof item.mime === 'string' ? item.mime.slice(0, 40) : '' }));
 }
 
 // The folder a chat was started in, as { folder } (or nothing when the stored value is unusable).
@@ -525,6 +521,8 @@ const app = {
         const media = normalizeMediaItems(message.media);
         if (media.length) normalized.media = media;
         if (typeof message.mediaRequest === 'string' && message.mediaRequest) normalized.mediaRequest = message.mediaRequest.slice(0, 300);
+        const mediaJob = normalizeMediaJob(message.mediaJob);
+        if (mediaJob) normalized.mediaJob = mediaJob;
         // A note from ScaleMax under a reply (for example that project notes were created).
         if (typeof message.notice === 'string' && message.notice.trim()) normalized.notice = message.notice.trim().slice(0, 300);
         // The automation run main appended it with (lib/automations.cjs): main stops adding the
@@ -2646,8 +2644,8 @@ const app = {
         // Pictures the user sent with the message.
         if (message.images?.length) bubble.append(renderMessageImages(message.images));
       }
-      if (message.mediaRequest) bubble.append(element('span', 'msg-media-request', message.mediaRequest));
-      if (message.media?.length) bubble.append(renderMediaItems(this, message.media));
+      // Generated pictures and videos, what was asked for, or why there is none (src/media-chat.js).
+      appendMessageMedia(this, bubble, message);
       // The files the reply changed, for review, undo and keep (src/changes-ui.js).
       if (message.role === 'assistant' && message.changes) {
         const card = renderChangesCard(this, message, task.id);
@@ -2724,6 +2722,7 @@ const app = {
       return bubble;
     }));
     if (reply) container.append(renderLiveReply(reply));
+    if (reply?.kind === 'media') reply.view.bubble.prepend(renderWaiting(reply));
     container.scrollTop = keepAt === null ? container.scrollHeight : keepAt;
     // The welcome hero and starter controls are a first-run surface: once the
     // task has messages the view becomes a plain transcript.
@@ -3022,6 +3021,8 @@ const app = {
     const media = normalizeMediaItems(extra.media);
     if (media.length) message.media = media;
     if (typeof extra.mediaRequest === 'string' && extra.mediaRequest) message.mediaRequest = extra.mediaRequest.slice(0, 300);
+    const mediaJob = normalizeMediaJob(extra.mediaJob);
+    if (mediaJob) message.mediaJob = mediaJob;
     if (typeof extra.notice === 'string' && extra.notice.trim()) message.notice = extra.notice.trim().slice(0, 300);
     // The request id of a reply main may save too (lib/background.cjs): one copy is kept.
     if (role === 'assistant' && typeof extra.run === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(extra.run)) message.run = extra.run;
@@ -3583,7 +3584,7 @@ const app = {
       // Working on in the background, or already main's: main saves it (lib/background.cjs).
       if (reply.detached || reply.mainOwned) continue;
       if (reply.kind === 'media') {
-        this.appendMessage('assistant', 'Generation stopped: the window was closed or reloaded before it finished.', taskId);
+        this.appendMessage('assistant', 'Generation stopped: the window was closed or reloaded before it finished.', taskId, { mediaJob: unfinishedJob(reply.requestId) });
         continue;
       }
       const partial = partialReply(reply) || { text: '', steps: [], reasoning: '', changes: null, todos: [] };
@@ -4599,14 +4600,14 @@ const app = {
     }
   },
 
-  // `action`: a button on it ("Undo"), which runs `run`.
-  showToast(message, { action = '', run = null } = {}) {
+  // `action` (or `actions`): buttons on it, { label, run } ("Undo", "Show in folder").
+  showToast(message, { action = null, actions = action ? [action] : [] } = {}) {
     const toast = $('#toast');
     if (!toast) return;
     window.clearTimeout(this.toastTimer);
     // The one before, if there was no time to read it, stays under this one (src/toast-ui.js).
-    if (toast.textContent !== message) keepToast(toast);
-    fillToast(toast, message, { action, run, close: () => this.hideToast() });
+    if (toast.dataset.message !== String(message)) keepToast(toast);
+    fillToast(toast, message, { actions, close: () => this.hideToast() });
     // Native dialogs paint in the top layer above every z-index; host the
     // toast inside any open dialog so modal flows still get feedback.
     const host = document.querySelector('dialog[open]');
@@ -4614,9 +4615,14 @@ const app = {
     if (!host && toast.parentElement !== document.body) document.body.append(toast);
     this.placeToast(toast, host);
     toast.classList.add('show');
-    const time = toastTime(message, { action: Boolean(action) });
+    const time = toastTime(message, { action: actions.length > 0 });
     toast.dataset.until = String(Date.now() + time);
-    this.toastTimer = window.setTimeout(() => this.hideToast(), time);
+    const hide = () => {
+      // A toast with a button waits for the pointer or the keyboard that is on it.
+      if (actions.length && (toast.matches(':hover') || toast.contains(document.activeElement))) this.toastTimer = window.setTimeout(hide, 1500);
+      else this.hideToast();
+    };
+    this.toastTimer = window.setTimeout(hide, time);
   },
 
   hideToast() {
@@ -4624,7 +4630,7 @@ const app = {
     if (!toast) return;
     window.clearTimeout(this.toastTimer);
     toast.classList.remove('show');
-    toast.querySelector?.('button')?.remove();
+    for (const button of toast.querySelectorAll?.('button') || []) button.remove();
     if (toast.parentElement !== document.body) document.body.append(toast);
   },
 

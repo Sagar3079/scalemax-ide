@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, protocol, nativeImage, session: electronSession } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, protocol, nativeImage, ClipboardItem, session: electronSession } = require('electron');
 const { pathToFileURL, fileURLToPath } = require('url');
 const { Readable } = require('stream');
 const { randomUUID } = require('crypto');
@@ -43,6 +43,7 @@ const { createProjectNotes, prepareChatRequest } = require('./lib/project-notes.
 const { guardAppData } = require('./lib/app-data-guard.cjs');
 const { createCliConnect } = require('./lib/cli-auth.cjs');
 const { createMediaStudio } = require('./lib/media.cjs');
+const { createMediaShare } = require('./lib/media-share.cjs');
 const { applyBranding, ICON_PATH } = require('./lib/app-branding.cjs');
 const { applyShellPath } = require('./lib/shell-path.cjs');
 
@@ -3154,7 +3155,8 @@ function serveMedia(request) {
   const headers = {
     'Content-Type': meta.mime,
     'Accept-Ranges': 'bytes',
-    'Cache-Control': 'no-store',
+    // A file never changes under its id: the chat drawn again shows it at once, without a flicker.
+    'Cache-Control': 'private, max-age=31536000, immutable',
     'X-Content-Type-Options': 'nosniff'
   };
   const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') || '');
@@ -3175,6 +3177,11 @@ function serveMedia(request) {
 // Media channels: generation runs in main with the stored key; the renderer only sees ids.
 const MEDIA_FALLBACK = { code: 'MEDIA_ERROR', message: 'Media request failed.' };
 const MEDIA_ID = /^m-[a-f0-9]{16}$/;
+// Download, Show in folder, Copy picture and dragging one out of the window.
+const mediaShare = createMediaShare({
+  studio: mediaStudio, electron: { app, dialog, shell, clipboard, nativeImage, ClipboardItem }, window: () => mainWindow,
+  iconPath: ICON_PATH, dragDir: path.join(app.getPath('userData'), 'media-drag'), pickFolder: showOpenDialog
+});
 
 const mediaChannels = {
   'media:generate': (event, input) => mediaStudio.generate(input, {
@@ -3183,10 +3190,7 @@ const mediaChannels = {
     }
   }),
   'media:cancel': (_event, requestId) => mediaStudio.cancel(requestId),
-  'media:info': (_event, input) => {
-    const meta = mediaStudio.item(input?.id);
-    return meta ? { id: meta.id, kind: meta.kind, mime: meta.mime, model: meta.model || null, source: meta.source } : null;
-  },
+  'media:info': (_event, input) => mediaShare.info(input),
   // A source image for editing or image-to-video, copied into the media folder.
   'media:pick-image': async () => {
     const { canceled, filePaths } = await showOpenDialog({
@@ -3206,14 +3210,11 @@ const mediaChannels = {
     const name = typeof input.name === 'string' ? input.name.slice(0, 120) : 'pasted image';
     return mediaStudio.importImageData(Buffer.from(data, 'base64'), name);
   },
-  'media:save': async (_event, input) => {
-    const id = typeof input?.id === 'string' && MEDIA_ID.test(input.id) ? input.id : '';
-    if (!mediaStudio.filePath(id)) throw bridgeError('NOT_FOUND', 'That file no longer exists.');
-    const options = { title: 'Save', defaultPath: path.join(app.getPath('downloads'), mediaStudio.suggestedName(id)) };
-    const { canceled, filePath } = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
-    if (canceled || !filePath) return { saved: false };
-    return { ...mediaStudio.saveAs(id, filePath), name: path.basename(filePath) };
-  }
+  'media:save': (_event, input) => mediaShare.save(input),
+  'media:save-all': (_event, input) => mediaShare.saveAll(input),
+  'media:reveal': (_event, input) => mediaShare.reveal(input),
+  'media:copy': (event, input) => mediaShare.copy(event, input),
+  'media:drag': (event, input) => mediaShare.drag(event, input)
 };
 
 for (const [channel, run] of Object.entries(mediaChannels)) {
