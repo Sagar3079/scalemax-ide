@@ -326,6 +326,12 @@ scalemax-ide/
 │   ├── cli-auth.cjs      # GitHub sign-in through the GitHub CLI (downloads gh if missing)
 │   ├── mcp.cjs           # MCP client: stdio + Streamable HTTP servers
 │   ├── media.cjs         # image/video generation, polling, downloads (main process)
+│   ├── attachments.cjs   # files attached to a message: kept in the app's data, read as text (file-types.cjs says what each is)
+│   ├── dictation.cjs     # the microphone in the message box: speech to text with the ScaleMax key
+│   ├── file-actions.cjs  # open, show in folder, download, previews, and the file tree's rename, new and Trash
+│   ├── media-files.cjs   # sizes and names of kept pictures and videos; media-share.cjs saves, copies and drags them out
+│   ├── context-menu.cjs  # the right-click menu; window-setup.cjs and window-state.cjs remember the window's place and zoom
+│   ├── balance.cjs       # what is left on the ScaleMax key, for the sidebar
 │   ├── mcp-oauth.cjs     # zero-setup MCP sign-in: discovery, dynamic client registration, PKCE
 │   ├── mcp-directory.cjs # official MCP servers behind one-click connector sign-in
 │   ├── tool-loop.cjs     # chat tool-calling loop, approvals and streamed steps
@@ -381,6 +387,16 @@ scalemax-ide/
 │   ├── report-ui.js      # Report a bug: the card, its dialog, /bug and the search entry
 │   ├── specs-ui.js       # specs chip/dialog and the "Run this plan" card + specs.css
 │   ├── media-ui.js       # image/video generation options, results in chat, download
+│   ├── viewer-ui.js      # the big picture view: zoom, move, next, download, copy + viewer.css; player-ui.js plays videos
+│   ├── media-chat.js     # pictures and videos in the chat (media-view.js, media-actions.js, media-wait.js, media-job.mjs are its parts)
+│   ├── files-ui.js       # the cards under a reply: Open, Download, Show in folder + files.css (file-bridge.js, file-menu.js, file-kinds.mjs)
+│   ├── workspace-preview.js # pictures, sound, video, Markdown and tables shown in the Files tab; workspace-files.js: new, rename, Trash
+│   ├── transcript-html.mjs # a conversation as a web page or a PDF
+│   ├── attachments-ui.js # files in the message box + attachments.css; drafts.js keeps what was not sent yet
+│   ├── dictation-ui.js   # the microphone button + dictation.css
+│   ├── composer-help.js  # hints in the message box + composer-help.css; model-picks.js, recipes.js, personalize-ui.js
+│   ├── task-menu-ui.js   # a chat's menu: rename, pin, archive, delete + task-menu.css; task-list.mjs sorts them
+│   ├── window-ui.js      # find, zoom and the window's own keys + window.css; toast-ui.js; theme-boot.js (no light flash)
 │   ├── mcp-presets.js    # one-step MCP servers (sign-in, public URL, local)
 │   ├── mcp-directory.js  # renderer mirror of the one-click directory (connector ids only)
 │   ├── pixel-characters.mjs # pixel art as grids: expert portraits, the companion, the two product marks
