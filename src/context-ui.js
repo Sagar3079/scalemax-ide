@@ -12,6 +12,7 @@
  * DOM is built with createElement and textContent only (no HTML).
  */
 import { normalizeMessageImages } from './domain.mjs';
+import { openConversation, openRow, pictureButton } from './media-view.js';
 
 const $ = (selector) => document.querySelector(selector);
 const MEDIA_ID = /^m-[a-f0-9]{16}$/;
@@ -43,7 +44,6 @@ function element(tag, className, text) {
   if (tag === 'button') node.type = 'button';
   return node;
 }
-const mediaUrl = (id) => (MEDIA_ID.test(id) ? `scalemax-media://${id}/` : '');
 
 // ---- Pictures ---------------------------------------------------------------------------
 
@@ -75,9 +75,10 @@ function renderPending() {
   row.hidden = !state.images.length && !state.busy;
   row.replaceChildren(...state.images.map((picture) => {
     const item = element('div', 'composer-image');
-    const img = element('img', 'composer-image-thumb');
-    img.src = mediaUrl(picture.id);
-    img.alt = picture.name || 'Attached picture';
+    const img = pictureButton({
+      id: picture.id, name: picture.name || 'Attached picture', className: 'composer-image-open', imageClass: 'composer-image-thumb',
+      onOpen: (from) => openRow(state.app, row, from),
+    });
     const remove = element('button', 'composer-image-remove', '×');
     remove.setAttribute('aria-label', `Remove ${picture.name || 'the picture'}`);
     remove.addEventListener('click', () => {
@@ -151,11 +152,10 @@ export function takeComposerContext() {
 export function renderMessageImages(images) {
   const box = element('div', 'msg-images');
   for (const picture of normalizeMessageImages(images)) {
-    const img = element('img', 'msg-image');
-    img.src = mediaUrl(picture.id);
-    img.alt = picture.name || 'Attached picture';
-    img.loading = 'lazy';
-    box.append(img);
+    box.append(pictureButton({
+      id: picture.id, name: picture.name || 'Attached picture', className: 'msg-image-open', imageClass: 'msg-image', lazy: true,
+      onOpen: (from) => openConversation(state.app, picture.id, { from }),
+    }));
   }
   return box;
 }

@@ -115,7 +115,95 @@
     return { root: openRoot, files: openRoot ? listDemo('') : [], recent: [DEMO_FOLDER] };
   }
 
+  // Pictures "made" in the preview: drawn from their id, so they are still there after a reload.
+  // The first letter of an id is its shape (a wide, b tall, c a video, others square); one that
+  // begins m-dead is a picture whose file is gone. Pasted ones last until the reload.
+  var pastedPictures = {};
+  var mediaListeners = [];
+  var mediaCancelled = {};
+  var DEMO_SHAPES = { a: [1536, 1024], b: [1024, 1536], c: [1280, 720] };
+  function demoShape(id) {
+    return DEMO_SHAPES[id.charAt(2)] || [1024, 1024];
+  }
+  function demoId(first) {
+    var id = 'm-' + first;
+    while (id.length < 18) id += Math.floor(Math.random() * 16).toString(16);
+    return id;
+  }
+  function demoPicture(id) {
+    if (pastedPictures[id]) return pastedPictures[id];
+    if (id.indexOf('m-dead') === 0) return 'data:image/png;base64,AAAA';
+    var size = demoShape(id);
+    var hue = parseInt(id.slice(-3), 16) % 360;
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + size[0] + '" height="' + size[1] + '" viewBox="0 0 ' + size[0] + ' ' + size[1] + '">'
+      + '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="hsl(' + hue + ',75%,62%)"/><stop offset="1" stop-color="hsl(' + (hue + 70) % 360 + ',70%,42%)"/></linearGradient></defs>'
+      + '<rect width="100%" height="100%" fill="url(#g)"/><circle cx="70%" cy="30%" r="120" fill="hsl(' + (hue + 40) % 360 + ',95%,80%)"/>'
+      + '<path d="M0 ' + size[1] * 0.75 + ' L' + size[0] * 0.3 + ' ' + size[1] * 0.45 + ' L' + size[0] * 0.55 + ' ' + size[1] * 0.7 + ' L' + size[0] * 0.75 + ' ' + size[1] * 0.55 + ' L' + size[0] + ' ' + size[1] * 0.8 + ' V' + size[1] + ' H0 Z" fill="hsl(' + (hue + 160) % 360 + ',45%,26%)"/>'
+      + '<text x="40" y="' + (size[1] - 40) + '" font-family="sans-serif" font-size="30" fill="#fff">Preview picture ' + id.slice(-4) + '</text></svg>';
+    return 'data:image/svg+xml,' + encodeURIComponent(svg);
+  }
+  function demoItem(id, name) {
+    var size = demoShape(id);
+    var item = { id: id, kind: id.charAt(2) === 'c' ? 'video' : 'image', mime: 'image/png', width: size[0], height: size[1] };
+    if (name) item.name = name;
+    return item;
+  }
+
   window.scalemaxAPI = {
+    media: {
+      // Only the preview has this: where the page finds a picture (src/media-actions.js mediaUrl).
+      previewUrl: function (id) {
+        return id.charAt(2) === 'c' ? '' : demoPicture(id);
+      },
+      generate: async function (input) {
+        for (var step = 1; step <= 5; step += 1) {
+          await delay(900);
+          if (mediaCancelled[input.requestId]) return failure('CANCELLED', 'Generation was cancelled.');
+          mediaListeners.forEach(function (tell) {
+            tell({ requestId: input.requestId, kind: input.kind, phase: 'generating', taskId: 'vid_demo', progress: input.kind === 'video' ? step * 20 : null });
+          });
+        }
+        if (/credit/i.test(input.prompt)) return failure('INSUFFICIENT_CREDIT', 'Not enough credit on this key: this needs $0.42 and the key has $0.10.');
+        if (/fail/i.test(input.prompt)) return failure('MEDIA_REQUEST_FAILED', 'The provider refused the request (HTTP 400): blocked by the content policy');
+        var options = input.options || {};
+        var size = /^(\d+)x(\d+)$/.exec(options.size || '') || [0, 1, 1];
+        var shape = input.kind === 'video' ? 'c' : +size[1] > +size[2] ? 'a' : +size[1] < +size[2] ? 'b' : '0';
+        var items = [];
+        for (var count = 0; count < (input.kind === 'video' ? 1 : options.n || 1); count += 1) items.push(demoItem(demoId(shape)));
+        return { ok: true, data: { items: items, request: {} } };
+      },
+      cancel: async function (requestId) {
+        mediaCancelled[requestId] = true;
+        return { ok: true, data: true };
+      },
+      info: async function (input) {
+        return { ok: true, data: Object.assign(demoItem(input.id), { exists: true }) };
+      },
+      pickImage: async function () {
+        return { ok: true, data: demoItem(demoId('0'), 'holiday photo.png') };
+      },
+      importImage: async function (input) {
+        var id = demoId('0');
+        pastedPictures[id] = 'data:image/png;base64,' + input.data;
+        return { ok: true, data: demoItem(id, input.name) };
+      },
+      save: async function () {
+        return { ok: true, data: { saved: true, name: 'preview picture.png', savedId: 'demo' } };
+      },
+      saveAll: async function (input) {
+        return { ok: true, data: { saved: true, count: input.ids.length, folder: 'Downloads', savedId: 'demo' } };
+      },
+      reveal: async function () { return { ok: true, data: { shown: true } }; },
+      copy: async function () { return { ok: true, data: { copied: true } }; },
+      drag: async function () { return failure('UNAVAILABLE', 'Dragging files out requires the desktop app.'); },
+      onProgress: function (callback) {
+        mediaListeners.push(callback);
+        return function () {
+          mediaListeners = mediaListeners.filter(function (each) { return each !== callback; });
+        };
+      }
+    },
+
     app: {
       getVersion: async function () {
         return '1.0.0 (browser preview)';
@@ -164,7 +252,17 @@
               hasKey: false,
               keyStorage: 'none',
               enabledModels: [],
-              models: [],
+              // One of each, so making pictures and videos can be looked at.
+              models: [
+                {
+                  id: 'demo-image', displayName: 'Demo Image', output: 'image', available: true,
+                  media: { kind: 'image', sizes: ['1024x1024', '1536x1024', '1024x1536'], qualities: ['low', 'medium', 'high'], maxImages: 4, edit: true, pricing: { min: 0.011, max: 0.167 } }
+                },
+                {
+                  id: 'demo-video', displayName: 'Demo Video', output: 'video', available: true,
+                  media: { kind: 'video', aspectRatios: ['16:9', '9:16', '1:1'], resolutions: ['480p', '720p'], durationMin: 1, durationMax: 15, defaultDuration: 6, textToVideo: true, imageToVideo: true, edit: true, extend: false, requiresImage: false, pricing: { perSecond: { '480p': 0.05, '720p': 0.07 } } }
+                }
+              ],
               configured: false
             }
           };
