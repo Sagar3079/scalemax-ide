@@ -42,7 +42,8 @@
         "NSDesktopFolderUsageDescription": "ScaleMax IDE opens the project folders you choose on your Desktop.",
         "NSDocumentsFolderUsageDescription": "ScaleMax IDE opens the project folders you choose in Documents.",
         "NSDownloadsFolderUsageDescription": "ScaleMax IDE opens the project folders you choose in Downloads.",
-        "NSAppleEventsUsageDescription": "Commands you run from ScaleMax IDE can control other apps."
+        "NSAppleEventsUsageDescription": "Commands you run from ScaleMax IDE can control other apps.",
+        "NSMicrophoneUsageDescription": "ScaleMax IDE listens only while you dictate a message, and turns what you say into text."
       }
     },
     "dmg": {

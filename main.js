@@ -44,6 +44,7 @@ const { guardAppData } = require('./lib/app-data-guard.cjs');
 const { createCliConnect } = require('./lib/cli-auth.cjs');
 const { createMediaStudio } = require('./lib/media.cjs');
 const { createAttachments, attachmentChannels, usedIds } = require('./lib/attachments.cjs');
+const { createDictation, dictationChannels } = require('./lib/dictation.cjs');
 const { applyBranding, ICON_PATH } = require('./lib/app-branding.cjs');
 const { applyShellPath } = require('./lib/shell-path.cjs');
 
@@ -160,13 +161,15 @@ function trustedSender(event) {
 }
 
 // Web permissions the page asks Chromium for. Only writing to the clipboard (Copy buttons) and
-// showing a video full screen are used; everything else (camera, microphone, location,
+// showing a video full screen are used, and the microphone for a few seconds after the user
+// pressed the dictation button (lib/dictation.cjs `allows`); everything else (camera, location,
 // notifications, screen capture, reading the clipboard, …) is refused without a prompt.
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen']);
 function guardPermissions() {
-  const allowed = (contents, permission) => Boolean(mainWindow && contents === mainWindow.webContents && ALLOWED_PERMISSIONS.has(permission));
-  electronSession.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(allowed(contents, permission)));
-  electronSession.defaultSession.setPermissionCheckHandler((contents, permission) => allowed(contents, permission));
+  const allowed = (contents, permission, details) => Boolean(mainWindow && contents === mainWindow.webContents
+    && (ALLOWED_PERMISSIONS.has(permission) || dictation.allows(permission, details)));
+  electronSession.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => callback(allowed(contents, permission, details)));
+  electronSession.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => allowed(contents, permission, details));
 }
 
 function createWindow() {
@@ -508,6 +511,17 @@ const hubConnectors = createHubConnectors({
 // The rail's Top up (lib/topup-link.cjs): the ScaleMax top-up page in the user's browser, signed
 // in through a one-time link. The key stays in lib/provider.cjs and the link never reaches the window.
 const topupLink = createTopupLink({ provider, openExternal: (url) => shell.openExternal(url) });
+// Dictation in the message box (lib/dictation.cjs). macOS asks the user once, Windows has a switch
+// for all apps, Linux has neither.
+const dictation = createDictation({
+  provider,
+  openExternal: (url) => shell.openExternal(url),
+  askMicrophone: async () => {
+    const { systemPreferences } = require('electron');
+    if (process.platform === 'darwin') return systemPreferences.askForMediaAccess('microphone');
+    return process.platform !== 'win32' || systemPreferences.getMediaAccessStatus('microphone') !== 'denied';
+  },
+});
 // The ScaleMax Browser (lib/browser.cjs, lib/browser-tools.cjs): a window of its own that the
 // assistant drives in both modes and the user can watch and use. Each reply works on its own task's
 // tabs (openChatSession). Preferences > "Let the assistant use the browser" is the main-only state
@@ -3210,6 +3224,9 @@ for (const [channel, run] of Object.entries(mediaChannels)) {
 const attachmentIpc = attachmentChannels({ attachments, showOpenDialog, importPicture: (bytes, name) => mediaStudio.importImageData(bytes, name) });
 for (const [channel, run] of Object.entries(attachmentIpc)) {
   ipcMain.handle(channel, wrap(run, { code: 'ATTACHMENT_ERROR', message: 'That file could not be attached.' }));
+}
+for (const [channel, run] of Object.entries(dictationChannels(dictation))) {
+  ipcMain.handle(channel, wrap(run, { code: 'DICTATION_ERROR', message: 'Dictation did not work. Try again.' }));
 }
 
 app.whenReady().then(() => {

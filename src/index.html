@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="long-tasks.css" />
   <link rel="stylesheet" href="hub.css" />
   <link rel="stylesheet" href="attachments.css" />
+  <link rel="stylesheet" href="dictation.css" />
   <!-- The app's own dropdown, pickers, checkbox, slider and tooltip (src/controls-ui.js starts them). -->
   <link rel="stylesheet" href="controls.css" />
   <!-- Last: the calm theme re-points the palette and reshapes the main surfaces (see its header). -->
@@ -246,6 +247,9 @@
                 <div id="slash-menu" class="mention-menu slash-menu" role="listbox" aria-label="Commands" hidden></div>
                 <!-- Image / video generation options for the selected model (src/media-ui.js). -->
                 <div id="media-bar" class="media-bar" role="group" aria-label="Generation options" hidden></div>
+                <!-- Listening, writing it down, or why not (src/dictation-ui.js). -->
+                <div id="dictation-bar" class="dictation-bar" role="group" aria-label="Dictation" hidden></div>
+                <span id="dictation-status" class="sr-only" role="status"></span>
                 <!-- One row: what goes with the message (file, picture, specs), how the task runs
                      (permissions, folder, product), then who answers and Send. Words that can give
                      way sit in a .chip-fit wrapper: they show when the row has room for them and
@@ -301,6 +305,9 @@
                       <span id="model-button-name" class="model-button-name">Connect a model</span>
                       <span class="chip-fit"><span id="model-button-reasoning" class="model-button-reasoning" hidden></span></span>
                       <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+                    </button>
+                    <button id="dictate-btn" class="composer-icon-button" type="button" aria-label="Dictate" title="Dictate" aria-pressed="false" hidden>
+                      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" /></svg>
                     </button>
                     <!-- Stop takes Send's place while a reply runs (app.js renderReplyState); Escape does the same. -->
                     <button id="cancel-btn" class="button secondary send-slot" type="button" title="Stop (Esc)" aria-label="Stop the reply" aria-keyshortcuts="Escape" hidden>

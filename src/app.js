@@ -20,6 +20,7 @@ import {
   composerContext, hasComposerContext, contextOnlyText, sendWhenReady, renderPending,
 } from './context-ui.js';
 import { renderMessageFiles, pickFiles, addText } from './attachments-ui.js';
+import { renderDictation } from './dictation-ui.js';
 import { keepDraft, showDraft, sentDraft } from './drafts.js';
 import { bindSlashUi, runSlashCommand } from './slash-ui.js';
 import { bindHooksUi, reviewProjectHooks } from './hooks-ui.js';
@@ -3563,6 +3564,7 @@ const app = {
     const noModel = !this.canReply() && !this.isBrowserPreview();
     if (input) input.disabled = false;
     keepDraft(this);
+    renderDictation(this);
     if (send) {
       // Files alone can go too, and a message whose files are still being read goes once they are.
       const something = input?.value.trim() || (!mediaMode(this) && (hasComposerContext(this) || composerBusy()));

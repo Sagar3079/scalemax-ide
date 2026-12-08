@@ -15,6 +15,7 @@
 import { normalizeMessageImages, normalizeMessageFiles } from './domain.mjs';
 import { draftOf, noteDraft, loadDrafts } from './drafts.js';
 import { bindAttachments, renderFiles, takeFiles, putFiles, readyFiles, filesReading, filesFailed, pickFiles } from './attachments-ui.js';
+import { bindDictation } from './dictation-ui.js';
 import { activeTabContent } from './workspace-ui.js';
 import { mediaMode, startFromPicture } from './media-ui.js';
 
@@ -634,5 +635,6 @@ export function bindComposerContext(app) {
     const option = event.target.closest('[data-path]');
     if (option) choose(option.dataset.path);
   });
+  bindDictation(app);
   renderPending();
 }

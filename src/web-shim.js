@@ -326,6 +326,17 @@
         return failure('UNAVAILABLE', 'Hooks require the desktop app.');
       }
     },
+    // Dictation: main sends the recording to ScaleMax (lib/dictation.cjs). The preview always hears
+    // the same sentence.
+    dictation: {
+      arm: async function () { return { ok: true, data: { seconds: 300 } }; },
+      transcribe: async function () {
+        await delay(900);
+        return { ok: true, data: { text: 'Make the headline shorter and move the sign-up button to the top.' } };
+      },
+      cancel: async function () { return { ok: true, data: { cancelled: true } }; },
+      open: async function () { return { ok: true, data: { opened: true } }; }
+    },
     // Files attached to a message: main copies and reads them (lib/attachments.cjs). The preview
     // keeps the text of text files in memory, and its picker always offers the same two files.
     attachments: (function () {

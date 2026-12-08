@@ -1224,6 +1224,11 @@ async function run(win) {
       const clipboardReply = await clipboardPending;
       // The page may not use the camera, the microphone, notifications and the like.
       const notificationPermission = typeof Notification === 'function' ? await Notification.requestPermission() : 'unavailable';
+      // Nor the microphone, unless its button was just pressed (lib/dictation.cjs).
+      const microphone = await Promise.race([
+        navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'open', () => 'refused'),
+        new Promise((resolve) => setTimeout(() => resolve('refused'), 4000)),
+      ]);
       // Built-in workspace tools: none without a folder; with one, the model is told its name and
       // can list it (read-only, so Basic runs it without asking).
       const folderReply = await api.provider.send({ requestId: 'smoke-ws-folder', messages: [{ role: 'user', content: 'which folder am I in?' }] });
@@ -1860,6 +1865,7 @@ async function run(win) {
         clipboardSummary,
         clipboardText: clipboardReply && clipboardReply.ok ? clipboardReply.data.text : (clipboardReply?.error?.message || null),
         notificationPermission,
+        microphone,
         specChipShown,
         specAnswered,
         specToolCalls,
@@ -2352,7 +2358,7 @@ async function run(win) {
     addressGuard: Boolean(e2e && e2e.localAsked === false && /^local said: Error: .*private network/.test(e2e.localText || '')),
     clipboardAsks: Boolean(e2e && e2e.clipboardAsked && /password/.test(e2e.clipboardSummary)
       && /^clipboard said: Error: the user denied/.test(e2e.clipboardText || '')),
-    webPermissionsDenied: Boolean(e2e && e2e.notificationPermission === 'denied'),
+    webPermissionsDenied: Boolean(e2e && e2e.notificationPermission === 'denied' && e2e.microphone === 'refused'),
     untrustedSenderRefused: Boolean(foreign && foreign.providerCode === 'UNTRUSTED_SENDER' && foreign.storeValue === null
       && foreign.storeWritten === false),
     // The model writes requirements, design and tasks as project files and ticks a task off; the

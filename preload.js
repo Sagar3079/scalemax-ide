@@ -188,6 +188,15 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     /** What was read of a file: { id } → { name, text, cut, … }. */
     view: (input) => ipcRenderer.invoke('attachments:view', input)
   },
+  dictation: {
+    // The microphone button was pressed; resolves when the microphone may be opened.
+    arm: () => ipcRenderer.invoke('dictation:arm'),
+    // { id, audio: Uint8Array (a WAV), language } -> { text }
+    transcribe: (input) => ipcRenderer.invoke('dictation:transcribe', input),
+    cancel: (id) => ipcRenderer.invoke('dictation:cancel', id),
+    // 'credits' or 'settings'
+    open: (place) => ipcRenderer.invoke('dictation:open', place)
+  },
 
   approvals: {
     /**
