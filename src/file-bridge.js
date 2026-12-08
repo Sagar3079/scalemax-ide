@@ -87,9 +87,11 @@ export async function downloadFiles(app, taskId, paths, { ask: where = false } =
     const saved = await ask(app, 'saveCopy', { ...inTask(app, taskId), path, ...(where ? { ask: true } : {}) }, 'That could not be downloaded. Try again.');
     if (saved?.saved) done.push(saved);
   }
-  // One that failed has said so; what worked is still worth saying when all of it did.
-  if (done.length === 1 && paths.length === 1) showSaved(app, done[0]);
-  else if (done.length === paths.length && done.length) showSaved(app, done[0], `Saved ${done.length} files to ${baseName(done[0].path.replace(/[/\\][^/\\]*$/, '')) || 'Downloads'}`);
+  if (done.length && paths.length === 1) showSaved(app, done[0]);
+  else if (done.length) {
+    const count = done.length === paths.length ? done.length : `${done.length} of ${paths.length}`;
+    showSaved(app, done[0], `Saved ${count} files to ${baseName(done[0].path.replace(/[/\\][^/\\]*$/, '')) || 'Downloads'}`);
+  }
   return done;
 }
 

@@ -6,7 +6,7 @@
  * (lib/file-actions.cjs). DOM by createElement only.
  */
 import { baseName, folderOf, showsInWindow } from './file-kinds.mjs';
-import { ask, bridge, copyWords, fullPath, openOutside, revealFile } from './file-bridge.js';
+import { ask, bridge, copyWords, fullPath, openOutside, revealFile, saveTextFile } from './file-bridge.js';
 import { askName, element, iconButton, openMenu } from './file-menu.js';
 import { askConfirm } from './confirm-dialog.js';
 import { fileMenuItems, previewsOnly } from './workspace-preview.js';
@@ -263,5 +263,26 @@ export function bindFileTree(app) {
     head.insertBefore(buttons, collapse);
     buttons.append(file, folder, collapse);
   }
+  bindSaveDiff(app);
   app.renderFileTree?.();
+}
+
+// "Save diff" beside Refresh Git, while the Diff panel shows one.
+function bindSaveDiff(app) {
+  const view = $('#ws-view-diff');
+  const diff = $('#git-diff');
+  const refreshButton = $('#git-refresh');
+  if (!view || !diff || !refreshButton || typeof MutationObserver !== 'function') return;
+  const save = element('button', 'button secondary compact', 'Save diff');
+  save.title = 'Keep these changes as a patch file';
+  const sync = () => { save.hidden = view.hidden || !diff.querySelector('.is-meta'); };
+  save.addEventListener('click', () => {
+    const name = app.workspace.diffPath ? baseName(app.workspace.diffPath) : baseName(app.workspace.root) || 'changes';
+    void saveTextFile(app, `${name}.patch`, `${[...diff.children].map((line) => line.textContent).join('\n').replace(/\n+$/, '')}\n`);
+  });
+  const buttons = element('div', 'ws-pane-actions');
+  refreshButton.before(buttons);
+  buttons.append(save, refreshButton);
+  new MutationObserver(sync).observe(view, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
+  sync();
 }

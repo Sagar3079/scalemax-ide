@@ -9,6 +9,9 @@
 import { normalizeChanges, changesSummary } from './domain.mjs';
 import { reloadTabs, reviewReplyChanges, settleReviews } from './workspace-ui.js';
 import { openCommitDialog } from './gitflow-ui.js';
+import { baseName } from './file-kinds.mjs';
+import { downloadFiles, revealFile, saveTextFile } from './file-bridge.js';
+import { iconButton, openMenu } from './file-menu.js';
 
 const $ = (selector) => document.querySelector(selector);
 function element(tag, className, text) {
@@ -38,7 +41,7 @@ function partlyText(file) {
   return `${changes} ${changes === 1 ? 'change' : 'changes'} undone in the editor${at}.`;
 }
 // The review dialog: which reply and file it shows, and the control that opened it.
-const review = { app: null, taskId: '', id: '', path: '', opener: null, token: 0, current: 'unknown', toEditor: false };
+const review = { app: null, taskId: '', id: '', path: '', opener: null, token: 0, current: 'unknown', toEditor: false, data: null };
 // Replies with an undo or keep on the way (their buttons wait).
 const busy = new Set();
 
@@ -614,8 +617,8 @@ function renderReviewActions(file) {
   const { task } = findMessage(review.app, review.taskId, review.id);
   const here = Boolean(task?.folder?.path && task.folder.path === review.app.workspace.root);
   if (openButton) {
-    openButton.disabled = !here || !file || Boolean(file.binary) || review.current === 'missing' || (file.kind === 'created' && review.current === 'original');
-    openButton.title = file?.binary ? 'The editor opens text files only.' : here ? '' : 'Open the task\'s folder to edit this file.';
+    openButton.disabled = !here || !file || review.current === 'missing' || (file.kind === 'created' && review.current === 'original');
+    openButton.title = here ? '' : 'Open the task\'s folder to edit this file.';
   }
   // A button that just turned off keeps no focus: move it to the next thing that works.
   const dialog = $('#changes-dialog');
@@ -636,6 +639,7 @@ async function showFile(path) {
   const stateNode = $('#changes-state');
   if (stateNode) stateNode.textContent = 'Loading…';
   review.current = 'unknown';
+  review.data = null;
   renderReviewActions(file);
   let result;
   let highlight = null;
@@ -652,6 +656,7 @@ async function showFile(path) {
     return;
   }
   review.current = result.data.current || 'unknown';
+  review.data = result.data;
   const partly = file?.partly ? ` ${partlyText(file)}` : '';
   const status = file?.status === 'undone' ? 'Undone.' : file?.status === 'kept' ? `Kept.${partly}`
     : file?.mixed ? MIXED_TEXT
@@ -660,6 +665,35 @@ async function showFile(path) {
   if (stateNode) stateNode.textContent = status;
   renderDiff(result.data, highlight);
   renderReviewActions(file);
+}
+
+/** A file's change as a patch (what `git apply` reads), or '' when it is not all there as lines. */
+export function patchText(path, data) {
+  if (!data?.hunks?.length || data.truncated || data.binary) return '';
+  const range = (start, count) => (count === 1 ? String(start) : `${start},${count}`);
+  const lines = [`--- ${data.kind === 'created' ? '/dev/null' : `a/${path}`}`, `+++ ${data.kind === 'deleted' ? '/dev/null' : `b/${path}`}`];
+  for (const hunk of data.hunks) {
+    lines.push(`@@ -${range(hunk.oldStart, hunk.oldLines)} +${range(hunk.newStart, hunk.newLines)} @@`);
+    for (const line of hunk.lines) lines.push(line.noNewline ? '\\ No newline at end of file' : `${line.type}${line.text}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+// The review's "…": the file itself, and its change to keep or send.
+function fileMenu(app, anchor) {
+  const { taskId, path, data, current } = review;
+  const gone = current === 'missing';
+  const patch = patchText(path, data);
+  openMenu({
+    anchor,
+    label: `More for ${baseName(path)}`,
+    items: [
+      { label: 'Download the file', icon: 'download', disabled: gone, run: () => void downloadFiles(app, taskId, [path]) },
+      { label: 'Show in folder', icon: 'folder', disabled: gone, run: () => void revealFile(app, taskId, path) },
+      null,
+      { label: 'Save the change as a patch', icon: 'code', disabled: !patch, run: () => void saveTextFile(app, `${baseName(path)}.patch`, patch) },
+    ],
+  });
 }
 
 /** Opens the review of one file of a reply's changes. */
@@ -681,6 +715,12 @@ export function bindChangesUi(app) {
   const dialog = $('#changes-dialog');
   if (!dialog) return;
   $('#changes-close')?.addEventListener('click', () => dialog.close());
+  const spacer = dialog.querySelector('.changes-spacer');
+  if (spacer && window.scalemaxAPI?.files) {
+    const more = iconButton('more', 'More', 'file-act is-icon', (_event, button) => fileMenu(app, button), { iconOnly: true, hint: 'More' });
+    more.setAttribute('aria-haspopup', 'menu');
+    spacer.before(more);
+  }
   $('#changes-undo')?.addEventListener('click', () => void undoFiles(app, review.taskId, review.id, [review.path]));
   $('#changes-keep')?.addEventListener('click', () => void keepFiles(app, review.taskId, review.id, [review.path]));
   $('#changes-open')?.addEventListener('click', async () => {

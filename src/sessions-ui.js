@@ -8,7 +8,8 @@
  *   - "Fork from here" copies the conversation before that message into a new task in the same
  *     folder, with the message waiting in the message box;
  *   - "Recent sessions" (⌘⇧O, #sessions-dialog) finds a task by its title or its words;
- *   - "Export transcript" saves the task as Markdown where the user chooses.
+ *   - the Export menu saves the conversation as Markdown, a PDF or a web page where the user
+ *     chooses (src/transcript-html.mjs).
  * The pure half is src/sessions.mjs. DOM is built with createElement and textContent only.
  */
 import {
@@ -17,6 +18,8 @@ import {
 } from './sessions.mjs';
 import { taskTime, plainPreview, taskTitleParts, asUserDraft, withOneDraft } from './domain.mjs';
 import { reloadTabs } from './workspace-ui.js';
+import { showSaved } from './file-bridge.js';
+import { transcriptHtml } from './transcript-html.mjs';
 import { keyLabel } from './shortcuts.mjs';
 
 const $ = (selector) => document.querySelector(selector);
@@ -349,7 +352,7 @@ export function openSessions(app) {
 
 // ---- Export transcript ------------------------------------------------------------------------
 
-async function exportTranscript(app) {
+async function exportTranscript(app, format = 'md') {
   const task = app.currentTask();
   if (!task?.messages.length) {
     app.showToast('This task has no conversation yet');
@@ -364,12 +367,13 @@ async function exportTranscript(app) {
   try {
     // The whole title (not the sidebar's 40 characters and "…"): main names the file from it,
     // cut between words at 60 characters (src/sessions.mjs transcriptFileName).
-    result = await api.exportTranscript({ title: fullTaskTitle(task), markdown: transcriptMarkdown(task) });
+    const content = format === 'md' ? { markdown: transcriptMarkdown(task) } : { html: transcriptHtml(task) };
+    result = await api.exportTranscript({ title: fullTaskTitle(task), format, ...content });
   } catch (error) {
     result = { ok: false, error: { message: error?.message } };
   }
-  if (!result?.ok) app.showToast(result?.error?.message || 'The transcript could not be saved.');
-  else if (result.data?.saved) app.showToast(`Saved ${result.data.name}`);
+  if (!result?.ok) app.showToast(result?.error?.message || 'The conversation could not be saved. Try again.');
+  else if (result.data?.saved) showSaved(app, result.data);
 }
 
 export function bindSessionsUi(app) {
@@ -417,7 +421,9 @@ export function bindSessionsUi(app) {
     });
   }
   $('#sessions-btn')?.addEventListener('click', () => openSessions(app));
-  $('#export-transcript-btn')?.addEventListener('click', () => void exportTranscript(app));
+  for (const [id, format] of [['#export-transcript-btn', 'md'], ['#export-pdf-btn', 'pdf'], ['#export-page-btn', 'html']]) {
+    $(id)?.addEventListener('click', () => void exportTranscript(app, format));
+  }
   // ⌘⇧O (Ctrl+Shift+O elsewhere) opens it from anywhere: src/shortcuts.mjs, run by src/app.js.
   const button = $('#sessions-btn');
   if (button) button.title = `Recent sessions (${keyLabel({ mod: true, shift: true, key: 'O' }, { mac: app.isMac?.() !== false })})`;

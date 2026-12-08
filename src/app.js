@@ -4561,9 +4561,9 @@ const app = {
     }
   },
 
-  // `action` (or `actions`): buttons in the toast, { label, run }; it then waits long enough to be
-  // used, and as long as the pointer or the keyboard is on it.
-  showToast(message, { action = null, actions = action ? [action] : [] } = {}) {
+  // `action` (or `actions`): buttons in the toast, { label, run } (or a label, with `run` beside
+  // it); it then waits long enough to be used, and as long as the pointer or the keyboard is on it.
+  showToast(message, { action = null, run: only = null, actions = action ? [typeof action === 'string' ? { label: action, run: only } : action] : [] } = {}) {
     const toast = $('#toast');
     if (!toast) return;
     window.clearTimeout(this.toastTimer);
@@ -4583,7 +4583,7 @@ const app = {
         window.clearTimeout(this.toastTimer);
         button.blur();
         toast.classList.remove('show');
-        run();
+        run?.();
       });
       toast.append(button);
       toast.classList.add('has-actions');
