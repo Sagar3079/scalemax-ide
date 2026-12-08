@@ -160,7 +160,7 @@ function look() {
     draw();
   }
   const draft = draftOf(app.currentTaskId);
-  const fits = !state.quiet && !state.switched && !mediaMode(app) && app.provider?.configured && !draft.files.length && taskModeFor(app, app.currentTask?.()) !== 'coding';
+  const fits = app.provider?.configured && !state.quiet && !state.switched && !mediaMode(app) && !draft.files.length && taskModeFor(app, app.currentTask?.()) !== 'coding';
   const kind = fits ? askedFor(text) : '';
   show(kind && offered(app, kind) ? kind : '');
 }

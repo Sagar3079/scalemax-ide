@@ -317,8 +317,14 @@ function menuSearch(app) {
     if (event.key === 'Enter') first.click();
     else first.focus();
   });
-  // Typing in the list goes to the search box.
+  // Left and Right move between Fast, Smart and Best; typing in the list goes to the search box.
   list.addEventListener('keydown', (event) => {
+    const beside = event.target.closest?.('.model-menu-pick') && { ArrowLeft: 'previousElementSibling', ArrowRight: 'nextElementSibling' }[event.key];
+    if (beside) {
+      event.preventDefault();
+      event.target[beside]?.focus();
+      return;
+    }
     if (event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey && !box.hidden) box.focus();
   });
   list.before(box);
@@ -344,9 +350,10 @@ function pickOption(pick, options) {
   path.setAttribute('d', PICK_ICONS[pick.id]);
   svg.append(path);
   mark.append(svg);
-  const text = element('span', 'model-menu-option-text');
-  text.append(element('span', 'picker-option-name', pick.label), element('span', 'model-menu-pick-hint', pick.hint));
-  option.append(mark, text, element('span', 'model-menu-price', pick.model.displayName || pick.model.id));
+  const name = pick.model.displayName || pick.model.id;
+  option.title = `${name}. ${pick.hint}`;
+  option.setAttribute('aria-label', `${pick.label}: ${name}. ${pick.hint}`);
+  option.append(mark, element('span', 'picker-option-name', pick.label), element('span', 'model-menu-pick-name', name));
   return option;
 }
 
@@ -373,8 +380,9 @@ function renderModelMenu(app) {
     if (query && !models.length) continue;
     const picks = group.active && menuTab === 'chat' && !query && models.length >= SEARCH_FROM ? modelPicks(models) : [];
     if (picks.length > 1) {
-      for (const pick of picks) nodes.push(pickOption(pick, { checked: isChecked(app, group, pick.model, menuTab), profileId: group.id }));
-      if (!several) nodes.push(element('p', 'composer-menu-title model-menu-group', 'All models'));
+      const row = element('div', 'model-menu-picks');
+      row.append(...picks.map((pick) => pickOption(pick, { checked: isChecked(app, group, pick.model, menuTab), profileId: group.id })));
+      nodes.push(row);
     }
     if (several) {
       const title = element('p', 'composer-menu-title model-menu-group', `${group.name}${group.active ? ' · active' : ''}`);
