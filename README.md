@@ -290,6 +290,7 @@ scalemax-ide/
 │                         # ci-update-check.cjs (updates an installed release on Windows),
 │                         # icon rendering, signing (build.cjs, after-pack.cjs, entitlements.mac.plist)
 │   ├── vendor-codemirror.cjs # regenerates src/vendor/codemirror.js from pinned versions
+│   ├── vendor-katex.cjs  # regenerates src/vendor/katex.js (the maths reader) from a pinned version
 │   └── vendor-documents.cjs  # regenerates lib/vendor/documents.cjs from pinned versions
 ├── dist/                 # build output (generated)
 ├── docs/screenshots/     # the screenshots in this README (not shipped in the app)
@@ -332,6 +333,7 @@ scalemax-ide/
 │   ├── media-files.cjs   # sizes and names of kept pictures and videos; media-share.cjs saves, copies and drags them out
 │   ├── context-menu.cjs  # the right-click menu; window-setup.cjs and window-state.cjs remember the window's place and zoom
 │   ├── balance.cjs       # what is left on the ScaleMax key, for the sidebar
+│   ├── reply-model.cjs   # Try again with another model: which model one answer uses; reply-pictures.cjs: pictures a reply shows from the folder
 │   ├── mcp-oauth.cjs     # zero-setup MCP sign-in: discovery, dynamic client registration, PKCE
 │   ├── mcp-directory.cjs # official MCP servers behind one-click connector sign-in
 │   ├── tool-loop.cjs     # chat tool-calling loop, approvals and streamed steps
@@ -358,7 +360,7 @@ scalemax-ide/
 │   ├── app.js            # renderer logic: views, tasks, chat, catalogs, automations
 │   ├── workspace-ui.js   # Workspace tab: tabs, tree, splitters, inline review of a reply's edits
 │   ├── editor.js         # CodeMirror 6 setup: languages, keys, per-tab state, review helpers
-│   ├── vendor/           # codemirror.js (generated bundle, ~1 MB) + its licence notices
+│   ├── vendor/           # codemirror.js and katex.js (generated bundles) + their licence notices
 │   ├── gitflow-ui.js     # commit dialog, Git panel actions, branch switch, worktree header + gitflow.css
 │   ├── sessions-ui.js    # rewind, fork, Recent sessions (⌘⇧O), export transcript
 │   ├── sessions.mjs      # pure helpers for rewind/fork/export
@@ -381,6 +383,9 @@ scalemax-ide/
 │   ├── composer-fit.js   # which words the message box's one row has room for
 │   ├── markdown.js       # replies as formatted text (DOM only, never HTML) + markdown.css
 │   ├── reply-ui.js       # replies in progress (one per task), steps + reply.css
+│   ├── message-actions-ui.js # the buttons under a message: copy, edit, read aloud, try again, fork + messages.css; versions.mjs keeps the old answers
+│   ├── reading-ui.js     # following a reply without jumping, Latest, day marks, why a reply failed; find-ui.js: find in this chat
+│   ├── reply-tools.js    # the buttons of code blocks and tables, files a reply names; reply-links.mjs, reply-text.mjs, math.js, morph.js are its parts
 │   ├── changes-ui.js     # the changes card under a reply and the review dialog + changes.css
 │   ├── jobs-ui.js        # background commands bar/dialog and command sandbox preferences + jobs.css
 │   ├── updates-ui.js     # Preferences > Updates (Update now) and the status bar notice

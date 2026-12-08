@@ -255,11 +255,11 @@
               // One of each, so making pictures and videos can be looked at.
               models: [
                 {
-                  id: 'demo-image', displayName: 'Demo Image', output: 'image', available: true,
+                  id: 'demo-image', displayName: 'Demo Image', chat: false, output: 'image', available: true,
                   media: { kind: 'image', sizes: ['1024x1024', '1536x1024', '1024x1536'], qualities: ['low', 'medium', 'high'], maxImages: 4, edit: true, pricing: { min: 0.011, max: 0.167 } }
                 },
                 {
-                  id: 'demo-video', displayName: 'Demo Video', output: 'video', available: true,
+                  id: 'demo-video', displayName: 'Demo Video', chat: false, output: 'video', available: true,
                   media: { kind: 'video', aspectRatios: ['16:9', '9:16', '1:1'], resolutions: ['480p', '720p'], durationMin: 1, durationMax: 15, defaultDuration: 6, textToVideo: true, imageToVideo: true, edit: true, extend: false, requiresImage: false, pricing: { perSecond: { '480p': 0.05, '720p': 0.07 } } }
                 }
               ],

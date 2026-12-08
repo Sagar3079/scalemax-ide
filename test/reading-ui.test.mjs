@@ -144,7 +144,7 @@ test('drawing a long chat again leaves the texts of its replies where they are',
 
 test('a reply that failed says why, with the button that helps', () => {
   const pressed = [];
-  const app = { topUp: async () => pressed.push('topup'), openAssistant: () => pressed.push('assistant') };
+  const app = { provider: { kind: 'scalemax' }, topUp: async () => pressed.push('topup'), openAssistant: () => pressed.push('assistant') };
   const failed = (notice) => renderNotice(app, { role: 'assistant', interrupted: 'failed', notice });
   const [note, button] = failed('The reply ended early: HTTP 402: insufficient credits');
   assert.match(note.className, /msg-notice is-failed/);
@@ -154,6 +154,9 @@ test('a reply that failed says why, with the button that helps', () => {
   failed('The reply ended early: Unauthorized. Check your API key.')[1].fire('click');
   assert.deepEqual(pressed, ['topup', 'assistant']);
   assert.equal(failed('The reply ended early: fetch failed').length, 1);
+  // Another provider's bill is not paid with a ScaleMax top up.
+  app.provider = { kind: 'openai' };
+  assert.equal(failed('The reply ended early: HTTP 402: insufficient credits').length, 1);
   // Any other note is as it was written.
   const stopped = renderNotice(app, { role: 'assistant', interrupted: 'stopped', notice: 'Stopped.' });
   assert.deepEqual([stopped.length, stopped[0].textContent, stopped[0].className], [1, 'Stopped.', 'msg-notice']);

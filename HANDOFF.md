@@ -1215,6 +1215,20 @@ The owner: "ui of app still looks so improfessional , can you improve it", then,
 6. **Tests:** `test/settings-ui.test.mjs`. Full suite on the Linux container: 1,665 tests, 1,643 passed, 21 skipped, 1 failed (the known `test/mcp.test.cjs` flake).
 7. **Release.** The entries above that say "not pushed" went out with this one: the whole branch, plus the Intel Mac build that was already on `main`, is 1.0.0 beta 9.
 
+### 2026-12-08 — what the website can do, in the app, and 1.0.0 beta 10 (`feat/app-parity`)
+
+The owner: "alot of things working in website is ontw working in app like donwloading files , zooming image , and many more stuff , spawn 5 subagents look into small details in depth and fix them all and release update". Five areas were built on their own branches (`par/*`, local) and merged here.
+
+1. **Pictures and videos** (`src/viewer-ui.js`, `player-ui.js`, `media-chat.js`, `lib/media-share.cjs`). A click opens a picture large: zoom, move, next and previous, download, copy. Videos play in their own player. Download all, Make again, Show in folder, drag out. A picture that failed is a card with Try again and Change the words, and the companion no longer says "done" beside it.
+2. **Files** (`src/files-ui.js`, `lib/file-actions.cjs`). Cards under a reply for the files it made: Open, Download (to Downloads, never over another file), Show in folder. File names in a reply open. A conversation exports as Markdown, PDF or a web page. The Files tab shows pictures, sound, video, Markdown, tables and SVG, and its tree can rename, make and bin files and take files dragged in or out. **A file that could run is only ever shown in its folder, never opened.**
+3. **Message box** (`src/attachments-ui.js`, `dictation-ui.js`, `composer-help.js`, `lib/attachments.cjs`, `dictation.cjs`). Any file up to 25 MB, ten at a time (PDF, Word, Excel, PowerPoint, code, text, ZIP); drafts per task; the microphone (ScaleMax speech to text, so it uses voice credits; the Mac entitlement is in `build/entitlements.mac.plist`); Fast, Smart and Best model picks; recipes; Settings → About you.
+4. **Window** (`lib/context-menu.cjs`, `window-state.cjs`, `balance.cjs`, `src/task-menu-ui.js`, `toast-ui.js`, `theme-boot.js`). Right-click menus, the window's place and zoom remembered, what is left on the key in the rail, rename, pin, archive and delete with Undo, no light flash in dark.
+5. **Replies** (`src/message-actions-ui.js`, `reading-ui.js`, `find-ui.js`, `reply-tools.js`, `versions.mjs`). Copy, Copy for WhatsApp, Read aloud, Try again (another model too) and Fork under a reply; Copy and Edit under your own message. The old answer stays as a version (the ‹ 2/2 › arrows; `task.versions`). Maths (KaTeX 0.16.25, vendored, drawn as MathML, no fonts), task lists, footnotes, coloured code with Download, tables with Copy and CSV, SVG preview, find in the task, day marks, source links. The page no longer jumps while you read, and a failed reply says why in plain words with Top up or Open Assistant.
+6. **One toast shape** for the whole app: `showToast(message, { action: { label, run } } | { actions: [...] })`.
+7. **Not done:** PDF and Office files drawn inside the app; dropping whole folders into the message box; a live preview of HTML in a reply (the page's CSP).
+8. **Checked:** the page in a browser pane, light at 1440 px and dark at 900 px. **Not checked by a person in the real app:** the clipboard, dragging out, native menus, save dialogs, PDF export, the Trash, zoom and window memory, the microphone in a signed Mac build, the live balance, the read-aloud voices, Windows and Linux on screen.
+9. **Tests:** the full suite on the Linux container: 1,930 tests, 1,909 passed, 21 skipped, none failed.
+
 ### Suggested next session
 
 0. **First, §0 → Next steps:** a real-app pass by a person, the virtual machine's probe on a Windows PC and a Linux host, then the owner's Apple enrolment and Google verification; on `main`, deploy the relay, set `REPORT_URL`, test one real report and release 1.0.0-beta.8. The items below are the older backlog.
