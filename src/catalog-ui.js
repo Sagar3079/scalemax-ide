@@ -1,7 +1,10 @@
 import { COMMUNITY_SKILLS, CONNECTORS } from './data.js';
 import { OAUTH_SUPPORT } from './oauth-catalog.js';
 import { MCP_SIGN_IN, MCP_LISTING_NAMES } from './mcp-directory.js';
+import { askConfirm } from './confirm-dialog.js';
 import { deleteTask } from './task-menu-ui.js';
+import { fullTaskTitle, slugify } from './sessions.mjs';
+import { saveTextFile } from './file-bridge.js';
 
 // Entries are read through the app so user-created experts and skills are included.
 const CATALOGS = [
@@ -38,16 +41,9 @@ function applyTheme(theme) {
   document.documentElement.dataset.theme = resolved;
 }
 
-function downloadJson(filename, data) {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+// Saves where the user says; the toast says where it went, with Open and Show in folder.
+function downloadJson(app, filename, data) {
+  return saveTextFile(app, filename, JSON.stringify(data, null, 2));
 }
 
 function populateCategories(app) {
@@ -158,8 +154,7 @@ function bindTaskActions(app) {
   document.getElementById('export-task-btn')?.addEventListener('click', () => {
     const task = app.tasks.find((item) => item.id === app.currentTaskId);
     if (!task) { app.showToast('No task selected'); return; }
-    downloadJson(`scalemax-task-${task.id}.json`, task);
-    app.showToast('Task exported');
+    void downloadJson(app, `${slugify(fullTaskTitle(task), 60)}.json`, task);
   });
   document.getElementById('delete-task-btn')?.addEventListener('click', async () => {
     const task = app.tasks.find((item) => item.id === app.currentTaskId);
@@ -171,7 +166,7 @@ function bindTaskActions(app) {
 function bindDataExport(app) {
   document.getElementById('export-data-btn')?.addEventListener('click', () => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadJson(`scalemax-data-${date}.json`, {
+    void downloadJson(app, `scalemax-data-${date}.json`, {
       tasks: app.tasks,
       settings: app.settings,
       automations: app.automations,
@@ -179,7 +174,6 @@ function bindDataExport(app) {
       customExperts: app.customExperts,
       customSkills: app.customSkills,
     });
-    app.showToast('Data exported');
   });
 }
 

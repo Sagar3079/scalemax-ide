@@ -38,6 +38,7 @@ const { createDocumentTools, SERVER_ID: DOCUMENT_SERVER_ID } = require('./lib/do
 const { createPdfRenderer } = require('./lib/documents/pdf-window.cjs');
 const { createUtilityRunner } = require('./lib/documents/isolate.cjs');
 const { createFileFinder } = require('./lib/file-find.cjs');
+const { createFileActions } = require('./lib/file-actions.cjs');
 const { collectNames, restoreNames, modelNames } = require('./lib/reply-names.cjs');
 const { createProjectNotes, prepareChatRequest } = require('./lib/project-notes.cjs');
 const { guardAppData } = require('./lib/app-data-guard.cjs');
@@ -3075,19 +3076,24 @@ async function suggestCommitMessage(folder, input) {
   }
 }
 const MAX_TRANSCRIPT_CHARS = 20 * 1024 * 1024;
-/** Saves a task's transcript (Markdown the window wrote) where the user chooses. */
+/**
+ * Saves a task's transcript where the user chooses: Markdown the window wrote, or (`format` pdf
+ * or html) the page the window made of it (src/transcript-html.mjs: no scripts, nothing remote),
+ * with the conversation's own pictures put in.
+ */
 async function exportTranscript(input) {
-  const markdown = input && typeof input === 'object' ? input.markdown : undefined;
-  if (typeof markdown !== 'string' || !markdown.trim() || markdown.length > MAX_TRANSCRIPT_CHARS) {
+  const format = ['pdf', 'html'].includes(input?.format) ? input.format : 'md';
+  const content = input && typeof input === 'object' ? input[format === 'md' ? 'markdown' : 'html'] : undefined;
+  if (typeof content !== 'string' || !content.trim() || content.length > MAX_TRANSCRIPT_CHARS) {
     throw bridgeError('INVALID_TRANSCRIPT', 'There is no transcript to save.');
   }
   // The task's full title (src/sessions.mjs fullTaskTitle), cut between words at 60 characters.
-  const name = `${slugify(typeof input.title === 'string' ? input.title : '', 60)}.md`;
-  const options = { title: 'Export transcript', defaultPath: path.join(app.getPath('downloads'), name), filters: [{ name: 'Markdown', extensions: ['md'] }] };
-  const { canceled, filePath } = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
-  if (canceled || !filePath) return { saved: false };
-  await fs.promises.writeFile(filePath, markdown, { encoding: 'utf8', mode: 0o644 });
-  return { saved: true, name: path.basename(filePath) };
+  const name = `${slugify(typeof input.title === 'string' ? input.title : '', 60)}.${format}`;
+  if (format === 'md') return fileActions.saveData(name, content);
+  return fileActions.saveData(name, async () => {
+    const html = content.replace(/src="scalemax-media:\/\/(m-[a-f0-9]{16})\/"/g, (_whole, id) => `src="${imageDataUrl(id) || 'data:,'}"`);
+    return format === 'html' ? html : renderPdf(html, require('./lib/documents/pdf.cjs').printOptions({ pageSize: 'A4', orientation: 'portrait', pageNumbers: true, header: '', footer: '' }));
+  });
 }
 const GIT_FALLBACK = { code: 'GIT_ERROR', message: 'Git could not do that.' };
 const gitFlowChannels = {
@@ -3247,6 +3253,46 @@ for (const [channel, run] of Object.entries(dictationChannels(dictation))) {
   ipcMain.handle(channel, wrap(run, { code: 'DICTATION_ERROR', message: 'Dictation did not work. Try again.' }));
 }
 
+// ---------------------------------------------------------------------------
+// Files: open, show in folder, download, previews, the file tree's actions (lib/file-actions.cjs)
+// ---------------------------------------------------------------------------
+const fileActions = createFileActions({
+  // The folder a task works in; the open folder for a task that has none yet.
+  folderOf: async (taskId) => {
+    const task = taskId ? (stateStore.get('tasks') || []).find((item) => item && item.id === taskId) : null;
+    if (typeof task?.folder?.path === 'string') return task.folder.path;
+    await restoreFolder();
+    return requireWorkspace().current().path;
+  },
+  // The same guarded session a reply gets, on that folder.
+  withFolder: async (root, run) => {
+    await restoreFolder();
+    requireOpenedFolder(root, 'That file is in');
+    const session = createWorkspace({ approve: async () => true, getPermission: () => 'ask' });
+    chatSessions.add(session);
+    try {
+      await session.select(root);
+      return await run(modelSession(session));
+    } finally {
+      chatSessions.delete(session);
+      session.dispose();
+    }
+  },
+  workspace: () => getWorkspace(),
+  shell,
+  saveDialog: (options) => (mainWindow ? dialog.showSaveDialog(mainWindow, options) : dialog.showSaveDialog(options)),
+  // The smoke check never writes to the real Downloads folder.
+  downloads: () => (process.env.SCALEMAX_SMOKE === '1' ? app.getPath('userData') : app.getPath('downloads')),
+  fileIcon: async (file) => {
+    const icon = await app.getFileIcon(file, { size: 'normal' }).catch(() => null);
+    return icon && !icon.isEmpty() ? icon : nativeImage.createFromPath(ICON_PATH).resize({ width: 32, height: 32 });
+  },
+  notify: (payload) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('files:saved', payload); },
+});
+for (const [channel, run] of Object.entries(fileActions.channels)) {
+  ipcMain.handle(channel, wrap(run, { code: 'FILE_ERROR', message: 'That did not work. Try again.' }));
+}
+
 app.whenReady().then(() => {
   // "ScaleMax" menu labels, About panel and Dock icon (app.name itself stays the package name).
   applyBranding({ app, Menu, shell, zoom: (win, direction) => windowSetup.zoom(win, direction) });
@@ -3267,8 +3313,9 @@ app.whenReady().then(() => {
       console.error('[ScaleMax] Old attached files could not be cleaned up:', error.message);
     }
   }, 5000).unref?.();
-  protocol.handle('scalemax-media', serveMedia);
+  protocol.handle('scalemax-media', (request) => fileActions.serve(request) || serveMedia(request));
   guardPermissions();
+  electronSession.defaultSession.on('will-download', (event, item, contents) => fileActions.download(event, item, contents, mainWindow?.webContents));
 
   createWindow();
   scheduleUpdateChecks();

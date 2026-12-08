@@ -397,6 +397,68 @@
       reveal: async function () { return failure('UNAVAILABLE', 'Worktrees require the desktop app.'); }
     },
 
+    // Files (lib/file-actions.cjs): the demo folder's text files in memory, saves as the browser's
+    // own downloads. Opening one in another app or in its folder needs the desktop app.
+    files: (function () {
+      function isFile(path) { return Object.prototype.hasOwnProperty.call(demoFiles, path); }
+      function inside(path) { return Object.keys(demoFiles).filter(function (item) { return item.indexOf(path + '/') === 0; }); }
+      function clean(path) { return String(path || '').replace(DEMO_ROOT + '/', '').replace(/^[.]?[/]+/, ''); }
+      function save(name, parts) {
+        var link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob(parts));
+        link.download = name;
+        link.click();
+        window.setTimeout(function () { URL.revokeObjectURL(link.href); }, 4000);
+        return { ok: true, data: { saved: true, name: name, path: 'Downloads/' + name } };
+      }
+      var desktop = async function () { return failure('UNAVAILABLE', 'Opening files requires the desktop app.'); };
+      return {
+        open: desktop,
+        reveal: desktop,
+        openSaved: desktop,
+        revealSaved: desktop,
+        info: async function (input) {
+          return { ok: true, data: { root: openRoot, files: ((input && input.paths) || []).map(function (given) {
+            var path = clean(given);
+            if (openRoot && isFile(path)) return { path: given, relative: path, name: path.split('/').pop(), exists: true, type: 'file', size: demoFiles[path].length, modified: 0, runs: false };
+            if (openRoot && (!path || inside(path).length)) return { path: given, relative: path, name: path.split('/').pop(), exists: true, type: 'directory', size: 0, modified: 0, runs: false };
+            return { path: given, exists: false, type: null, size: 0, reason: 'MISSING' };
+          }) } };
+        },
+        made: async function (input) {
+          return { ok: true, data: { files: ((input && input.windows) || []).map(function () { return []; }), complete: true } };
+        },
+        saveCopy: async function (input) {
+          var path = clean(input && input.path);
+          return isFile(path) ? save(path.split('/').pop(), [demoFiles[path]]) : failure('MISSING', 'That file was moved or deleted.');
+        },
+        saveText: async function (input) { return save(input.name, [input.text]); },
+        saveBytes: async function (input) {
+          return save(input.name, [Uint8Array.from(atob(input.data), function (char) { return char.charCodeAt(0); })]);
+        },
+        newFile: async function (input) {
+          if (isFile(input.path)) return failure('EXISTS', 'There is already something with that name.');
+          demoFiles[input.path] = '';
+          return { ok: true, data: { path: input.path } };
+        },
+        newFolder: desktop,
+        rename: async function (input) {
+          if (isFile(input.to) || inside(input.to).length) return failure('EXISTS', 'There is already something with that name.');
+          var moving = isFile(input.from) ? [input.from] : inside(input.from);
+          if (!moving.length) return failure('MISSING', 'That file was moved or deleted.');
+          moving.forEach(function (path) {
+            demoFiles[input.to + path.slice(input.from.length)] = demoFiles[path];
+            delete demoFiles[path];
+          });
+          return { ok: true, data: { from: input.from, path: input.to, type: moving[0] === input.from ? 'file' : 'directory' } };
+        },
+        trash: async function (input) {
+          (isFile(input.path) ? [input.path] : inside(input.path)).forEach(function (path) { delete demoFiles[path]; });
+          return { ok: true, data: { path: input.path, removed: true } };
+        }
+      };
+    })(),
+
     sessions: {
       exportTranscript: async function () { return failure('UNAVAILABLE', 'Saving files requires the desktop app.'); }
     },

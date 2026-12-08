@@ -442,6 +442,44 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     getPrompt: (input) => ipcRenderer.invoke('mcp:prompt-get', input)
   },
 
+  /**
+   * Files a reply made and files saved from here (lib/file-actions.cjs). Every path is checked in
+   * main: inside the task's folder, no links out, nothing that would run is opened.
+   */
+  files: {
+    /** @param {{taskId?: string, path: string}} input */
+    open: (input) => ipcRenderer.invoke('files:open', input),
+    reveal: (input) => ipcRenderer.invoke('files:reveal', input),
+    /** @param {{taskId?: string, paths: string[], preview?: boolean}} input */
+    info: (input) => ipcRenderer.invoke('files:info', input),
+    /** @param {{taskId?: string, windows: Array<{since: number, until: number}>}} input */
+    made: (input) => ipcRenderer.invoke('files:made', input),
+    /** A copy into Downloads (`ask`: where the user says). @returns data: { saved, id, name, path } */
+    saveCopy: (input) => ipcRenderer.invoke('files:save-copy', input),
+    /** @param {{name: string, text: string}} input */
+    saveText: (input) => ipcRenderer.invoke('files:save-text', input),
+    /** @param {{name: string, data: string}} input data is base64 */
+    saveBytes: (input) => ipcRenderer.invoke('files:save-bytes', input),
+    /** @param {{id: string}} input the id a save answered with */
+    openSaved: (input) => ipcRenderer.invoke('files:open-saved', input),
+    revealSaved: (input) => ipcRenderer.invoke('files:reveal-saved', input),
+    /** The file tree's own actions, in the open folder. */
+    newFile: (input) => ipcRenderer.invoke('files:new-file', input),
+    newFolder: (input) => ipcRenderer.invoke('files:new-folder', input),
+    rename: (input) => ipcRenderer.invoke('files:rename', input),
+    trash: (input) => ipcRenderer.invoke('files:trash', input),
+    /** Files the user dropped onto the tree, copied into `folder`. */
+    drop: (folder, ...files) => ipcRenderer.invoke('files:drop', { folder, sources: files.map((file) => require('electron').webUtils.getPathForFile(file)).filter(Boolean) }),
+    /** Starts dragging a file out of the window. */
+    drag: (input) => ipcRenderer.invoke('files:drag', input),
+    /** A download the page itself started is in Downloads. */
+    onSaved: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on('files:saved', listener);
+      return () => ipcRenderer.removeListener('files:saved', listener);
+    }
+  },
+
   dialog: {
     /** @returns {Promise<{ok: boolean, data?: {path: string|null}, error?: object}>} data.path is null when cancelled */
     openFolder: () => ipcRenderer.invoke('dialog:open-folder'),

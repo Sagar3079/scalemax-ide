@@ -31,6 +31,8 @@ import { bindPluginsUi } from './plugins-ui.js';
 import { bindBackgroundReplies } from './background-ui.js';
 import { bindLongTaskSettings, renderLongTaskSettings, renderScheduleAction } from './long-tasks-ui.js';
 import { renderChangesCard, bindChangesUi } from './changes-ui.js';
+import { bindFilesUi, renderFileCards, cardsReplaceChanges } from './files-ui.js';
+import { normalizeReplyFiles } from './file-kinds.mjs';
 import { bindJobsUi, renderJobsBar, renderCommandSettings } from './jobs-ui.js';
 import { bindUpdatesUi } from './updates-ui.js';
 import { bindSettingsPage } from './settings-ui.js';
@@ -355,6 +357,7 @@ const app = {
     bindComposerUi(this);
     bindMediaUi(this);
     bindChangesUi(this);
+    bindFilesUi(this);
     bindJobsUi(this);
     bindSandboxGuardUi();
     bindUpdatesUi(this);
@@ -531,6 +534,9 @@ const app = {
         if (typeof message.mediaRequest === 'string' && message.mediaRequest) normalized.mediaRequest = message.mediaRequest.slice(0, 300);
         const mediaJob = normalizeMediaJob(message.mediaJob);
         if (mediaJob) normalized.mediaJob = mediaJob;
+        // Files the reply's commands made, once they were looked for (src/files-ui.js).
+        const made = message.role === 'assistant' ? normalizeReplyFiles(message.files) : null;
+        if (made) normalized.files = made;
         // A note from ScaleMax under a reply (for example that project notes were created).
         if (typeof message.notice === 'string' && message.notice.trim()) normalized.notice = message.notice.trim().slice(0, 300);
         // The automation run main appended it with (lib/automations.cjs): main stops adding the
@@ -2630,8 +2636,11 @@ const app = {
       }
       // Generated pictures and videos, what was asked for, or why there is none (src/media-chat.js).
       appendMessageMedia(this, bubble, message);
+      // What the reply made, to open and download (src/files-ui.js).
+      const files = renderFileCards(this, message, task.id);
+      if (files) bubble.append(files);
       // The files the reply changed, for review, undo and keep (src/changes-ui.js).
-      if (message.role === 'assistant' && message.changes) {
+      if (message.role === 'assistant' && message.changes && !cardsReplaceChanges(this, message, task.id)) {
         const card = renderChangesCard(this, message, task.id);
         if (card) bubble.append(card);
       }

@@ -1003,6 +1003,7 @@ async function run(win) {
         gitMethods: ['status','branches','suggestMessage','commit','push','pull','fetch','restoreStash','switchBranch','createPr'].filter((m) => typeof api.git?.[m] === 'function'),
         worktreeMethods: ['create','info','merge','remove','reveal'].filter((m) => typeof api.worktrees?.[m] === 'function'),
         sessionMethods: ['exportTranscript'].filter((m) => typeof api.sessions?.[m] === 'function'),
+        filesMethods: ['open','reveal','info','made','saveCopy','saveText','saveBytes','openSaved','revealSaved','newFile','newFolder','rename','trash','drop','drag','onSaved'].filter((m) => typeof api.files?.[m] === 'function'),
         gitFlowControls: ['#commit-dialog', '#branch-dialog', '#rewind-dialog', '#sessions-dialog', '#worktree-bar', '#worktree-chip', '#workspace-branch', '#git-commit', '#git-pull', '#git-switch', '#sessions-btn', '#export-transcript-btn']
           .every((selector) => Boolean(document.querySelector(selector))),
         // Slash commands, hooks and @-mentions of folders, pages and background commands.
@@ -2059,6 +2060,7 @@ async function run(win) {
   let workspace = null;
   const wsDir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'scalemax-ws-'));
   fs.writeFileSync(path.join(wsDir, 'hello.txt'), 'hello world');
+  fs.writeFileSync(path.join(wsDir, 'dot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
   try {
     workspace = await win.webContents.executeJavaScript(`(async () => {
       const api = window.scalemaxAPI;
@@ -2076,7 +2078,17 @@ async function run(win) {
       await app.openFile('hello.txt');
       const tabs = document.querySelectorAll('#editor-tabs .ws-tab').length;
       const title = document.querySelector('#editor-title')?.textContent;
+      // Files (lib/file-actions.cjs): what is inside the folder is known, nothing outside it; a
+      // picture opens as itself, through scalemax-media and the page's own content policy.
+      const info = await api.files.info({ paths: ['hello.txt', '../', 'nope.txt'] });
+      const made = await api.files.newFile({ path: 'new.md' });
+      const renamed = await api.files.rename({ from: 'new.md', to: 'notes.md' });
+      const escaped = await api.files.rename({ from: 'notes.md', to: '../notes.md' });
+      await app.openFile('dot.png');
+      for (let i = 0; i < 50 && !document.querySelector('#editor-preview img')?.naturalWidth; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
       return {
+        filesOk: Boolean(info?.ok && info.data.files.map((file) => file.exists).join() === 'true,false,false' && made?.ok && renamed?.ok && escaped?.ok === false),
+        picture: document.querySelector('#editor-preview img')?.naturalWidth || 0,
         uiTabs: tabs,
         uiTitle: title,
         root: selected.data.root,
@@ -2370,6 +2382,7 @@ async function run(win) {
       && e2e.compactContextPill === 'Context compacted' && e2e.failedAutoDraftKept === true),
     specApi: probe.specMethods.length === 3 && probe.specsControls === true,
     gitFlowApi: probe.gitMethods.length === 10 && probe.worktreeMethods.length === 5 && probe.sessionMethods.length === 1 && probe.gitFlowControls === true,
+    filesApi: probe.filesMethods.length === 16,
     slashApi: probe.slashMethods.length === 2 && probe.mentionMethods.length === 1 && probe.slashControls === true,
     hooksApi: probe.hookMethods.length === 3,
     // An MCP server's own read-only label is a claim until the user trusts the server.
@@ -2583,6 +2596,7 @@ async function run(win) {
     workspaceRead: Boolean(workspace && workspace.before === 'hello world'),
     workspaceWrite: Boolean(workspace && workspace.wrote && workspace.after === 'updated content'),
     workspaceTerminal: Boolean(workspace && workspace.terminalOk && workspace.terminalExit === 0),
+    workspaceFiles: Boolean(workspace && workspace.filesOk && workspace.picture === 1),
     workspaceEditorTab: Boolean(workspace && workspace.uiTabs === 1 && workspace.uiTitle === 'hello.txt'),
     ...(liveKey ? {
       // Discover picks whichever official endpoint authenticates the key.
