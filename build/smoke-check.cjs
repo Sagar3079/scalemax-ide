@@ -997,6 +997,10 @@ async function run(win) {
         contextControls: ['#image-btn', '#image-row[hidden]', '#mention-menu[hidden]'].every((selector) => Boolean(document.querySelector(selector))),
         approvalMethods: ['onRequest','onClosed','respond'].filter((m) => typeof api.approvals?.[m] === 'function'),
         checkpointMethods: ['get','diff','undo','keep','remove'].filter((m) => typeof api.checkpoints?.[m] === 'function'),
+        // Pictures in replies, and what a message offers.
+        replyMethods: Object.keys(api.replies || {}).join(','),
+        pictureRefused: (await (api.replies?.picture ? api.replies.picture({ folder: '/', path: 'etc/logo.png' }) : Promise.resolve(null)))?.ok === false,
+        latestButton: Boolean(document.querySelector('#chat-messages + .chat-latest-dock .chat-latest[hidden]')),
         jobMethods: ['info','list','output','input','stop','onChanged'].filter((m) => typeof api.jobs?.[m] === 'function'),
         commandSettings: ['#sandbox-toggle', '#sandbox-network-toggle', '#jobs-bar[hidden]', '#jobs-dialog'].every((selector) => Boolean(document.querySelector(selector))),
         specMethods: ['list','read','setTask'].filter((m) => typeof api.specs?.[m] === 'function'),
@@ -2429,6 +2433,7 @@ async function run(win) {
       && automation.dayOfWeek === 3 && automation.schemaVersion === 2 && automation.hasNextRun && automation.rendered >= 1),
     // --- Added on 2026-11-29 for feat/code-cowork (runFeatureChecks). ---
     // The bridge namespaces that work added (and updates), each with exactly its methods.
+    repliesApi: probe.replyMethods === 'picture' && probe.pictureRefused === true && probe.latestButton === true,
     updatesApi: probe.updatesMethods.length === 5 && probe.updatesControls === true,
     googleApi: probe.googleMethods.length === 1,
     sandboxGuardApi: probe.sandboxGuardMethods.length === 6,
