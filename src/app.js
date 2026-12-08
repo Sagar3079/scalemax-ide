@@ -22,6 +22,7 @@ import {
 import { renderMessageFiles, pickFiles, addText } from './attachments-ui.js';
 import { renderDictation } from './dictation-ui.js';
 import { renderComposerHelp } from './composer-help.js';
+import { renderPersonalize } from './personalize-ui.js';
 import { keepDraft, showDraft, sentDraft } from './drafts.js';
 import { bindSlashUi, runSlashCommand } from './slash-ui.js';
 import { bindHooksUi, reviewProjectHooks } from './hooks-ui.js';
@@ -3642,6 +3643,7 @@ const app = {
 
   applySettingsToUI() {
     renderMode(this);
+    renderPersonalize(this);
     if ($('#system-prompt')) $('#system-prompt').value = this.settings.systemPrompt;
     if ($('#temperature')) $('#temperature').value = this.settings.temperature;
     if ($('#temperature-enabled')) $('#temperature-enabled').checked = Boolean(this.settings.temperatureEnabled);

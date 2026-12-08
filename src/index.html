@@ -763,6 +763,22 @@
                 <button id="companion-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="companion-label" aria-describedby="companion-desc"><span class="switch-thumb"></span></button>
               </div>
             </section>
+            <!-- What joins every chat's instructions (src/personalize-ui.js, src/personal.mjs). -->
+            <section class="settings-card personal-card" aria-labelledby="personal-title">
+              <h2 id="personal-title">About you</h2>
+              <p class="status-text">ScaleMax keeps this in mind in every chat.</p>
+              <div class="form-group">
+                <label for="about-you">What should it know about you?</label>
+                <textarea id="about-you" rows="3" placeholder="I run a small bakery. I am not a programmer." aria-describedby="about-you-left"></textarea>
+                <p id="about-you-left" class="status-text" aria-live="polite"></p>
+              </div>
+              <div class="form-group">
+                <label for="reply-style">How should it reply?</label>
+                <textarea id="reply-style" rows="3" placeholder="Short answers, in simple words." aria-describedby="reply-style-left"></textarea>
+                <p id="reply-style-left" class="status-text" aria-live="polite"></p>
+              </div>
+              <span id="personal-saved" class="status-text personal-saved" role="status"></span>
+            </section>
             <section class="settings-card" aria-labelledby="projects-title">
               <h2 id="projects-title">Projects</h2>
               <div class="preference-row">

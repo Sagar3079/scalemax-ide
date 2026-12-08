@@ -139,6 +139,22 @@
   color: var(--riso-ink-3);
 }
 
+/* --- Settings, "About you" (src/personalize-ui.js) --------------------- */
+
+.personal-card textarea {
+  min-height: 76px;
+  max-height: 240px;
+  resize: none;
+  field-sizing: content;
+}
+.personal-card .form-group > .status-text:empty,
+.personal-saved:empty {
+  display: none;
+}
+.settings-card > .personal-saved {
+  padding-bottom: 12px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .composer-offer {
     animation: none;

@@ -1229,6 +1229,14 @@ async function run(win) {
         navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'open', () => 'refused'),
         new Promise((resolve) => setTimeout(() => resolve('refused'), 4000)),
       ]);
+      // A file attached to a message is kept, read and sent by id; a program is refused.
+      const attachBytes = new TextEncoder().encode('smoke file words');
+      const attachedFile = await api.attachments.add({ name: 'notes.txt', data: attachBytes });
+      const attachedId = attachedFile && attachedFile.ok && attachedFile.data.file ? attachedFile.data.file.id : '';
+      const attachedView = await api.attachments.view({ id: attachedId });
+      const attachedProgram = await api.attachments.add({ name: 'setup.exe', data: attachBytes });
+      const attachedSend = await api.provider.send({ requestId: 'smoke-attached', messages: [{ role: 'user', content: 'Please read my file.', files: [attachedId] }], fileBytes: 4096 });
+      const attachments = [attachedView && attachedView.ok && attachedView.data.text, attachedProgram && attachedProgram.ok === false, Boolean(attachedSend && attachedSend.ok)].join('|');
       // Built-in workspace tools: none without a folder; with one, the model is told its name and
       // can list it (read-only, so Basic runs it without asking).
       const folderReply = await api.provider.send({ requestId: 'smoke-ws-folder', messages: [{ role: 'user', content: 'which folder am I in?' }] });
@@ -1866,6 +1874,7 @@ async function run(win) {
         clipboardText: clipboardReply && clipboardReply.ok ? clipboardReply.data.text : (clipboardReply?.error?.message || null),
         notificationPermission,
         microphone,
+        attachments,
         specChipShown,
         specAnswered,
         specToolCalls,
@@ -2359,6 +2368,7 @@ async function run(win) {
     clipboardAsks: Boolean(e2e && e2e.clipboardAsked && /password/.test(e2e.clipboardSummary)
       && /^clipboard said: Error: the user denied/.test(e2e.clipboardText || '')),
     webPermissionsDenied: Boolean(e2e && e2e.notificationPermission === 'denied' && e2e.microphone === 'refused'),
+    attachedFiles: Boolean(e2e && e2e.attachments === 'smoke file words|true|true'),
     untrustedSenderRefused: Boolean(foreign && foreign.providerCode === 'UNTRUSTED_SENDER' && foreign.storeValue === null
       && foreign.storeWritten === false),
     // The model writes requirements, design and tasks as project files and ticks a task off; the
