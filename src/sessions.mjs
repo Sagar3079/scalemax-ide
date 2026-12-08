@@ -6,8 +6,9 @@
  */
 import {
   isRecord, normalizeChanges, normalizeCompaction, normalizeTaskFolder, stepSummary, changesSummary, metricsLabel,
-  normalizeMessageImages, storedTaskMode,
+  normalizeMessageImages, normalizeMessageFiles, storedTaskMode,
 } from './domain.mjs';
+import { versionMessages, versionsBefore } from './versions.mjs';
 
 const MAX_TITLE = 60;
 const MAX_SNIPPET = 140;
@@ -28,23 +29,10 @@ function keptCompaction(task, length) {
   return compaction && compaction.through < length ? compaction : null;
 }
 
-/**
- * What rewinding `task` to just before its user message `index` takes away:
- *   text     the message, for the message box
- *   keep     how many messages stay (those before it)
- *   removed  how many go
- *   replies  the later replies whose file changes can still be undone, oldest first:
- *            { id, files: paths still as the reply left them, kept: paths the user kept }
- *   files    how many files those are
- *   compaction 'kept' | 'dropped' | null (no summary)
- * Null when `index` is not a user message.
- */
-export function rewindPlan(task, index) {
-  const message = userMessageAt(task, index);
-  if (!message) return null;
-  const later = task.messages.slice(index);
+/** The replies among `messages` that changed files, oldest first: { id, files: still as the reply left them, kept }. */
+export function changedReplies(messages) {
   const replies = [];
-  for (const item of later) {
+  for (const item of Array.isArray(messages) ? messages : []) {
     if (!isRecord(item) || item.role !== 'assistant') continue;
     const changes = normalizeChanges(item.changes);
     if (!changes) continue;
@@ -52,15 +40,37 @@ export function rewindPlan(task, index) {
     const kept = changes.files.filter((file) => file.status === 'kept').map((file) => file.path);
     if (files.length || kept.length) replies.push({ id: changes.id, files, kept });
   }
+  return replies;
+}
+
+/**
+ * What rewinding `task` to just before its user message `index` takes away:
+ *   text     the message, for the message box (with its `images` and `attached` files)
+ *   keep     how many messages stay (those before it)
+ *   removed  how many go
+ *   replies  the later replies whose file changes can still be undone, oldest first:
+ *            { id, files: paths still as the reply left them, kept: paths the user kept }
+ *   files    how many files those are
+ *   compaction 'kept' | 'dropped' | null (no summary)
+ *   versions whether other versions of this message or a later one go too
+ * Null when `index` is not a user message.
+ */
+export function rewindPlan(task, index) {
+  const message = userMessageAt(task, index);
+  if (!message) return null;
+  const later = task.messages.slice(index);
+  const replies = changedReplies(later);
   const summary = normalizeCompaction(task.compaction);
   return {
     text: message.text,
     images: normalizeMessageImages(message.images),
+    attached: normalizeMessageFiles(message.files),
     keep: index,
     removed: later.length,
     replies,
     files: new Set(replies.flatMap((reply) => reply.files)).size,
     compaction: summary ? (keptCompaction(task, index) ? 'kept' : 'dropped') : null,
+    versions: versionMessages(task, index).length > 0,
   };
 }
 
@@ -71,13 +81,13 @@ export function undoOrder(plan) {
 
 /**
  * The fields of `task` after a rewind to just before its user message `index`: its messages
- * before that one, and the summary of older turns only while it still fits them. Null when
- * `index` is not a user message.
+ * before that one, with the versions of those, and the summary of older turns only while it still
+ * fits them. Null when `index` is not a user message.
  */
 export function rewoundTask(task, index, now = Date.now()) {
   if (!userMessageAt(task, index)) return null;
   const compaction = keptCompaction(task, index);
-  return { messages: task.messages.slice(0, index), compaction, updatedAt: now };
+  return { messages: task.messages.slice(0, index), versions: versionsBefore(task, index), compaction, updatedAt: now };
 }
 
 /**
@@ -109,15 +119,17 @@ export function rewindReport(outcomes) {
 }
 
 /**
- * A new task with `task`'s conversation before its user message `index`, in the same folder (and
- * worktree), for trying that message another way. The copy is deep: nothing is shared with the
- * original. Its replies keep their changes (the same records, so either task can review them;
- * see sharedChangeIds). Null when `index` is not a user message.
+ * A new task with `task`'s conversation before its user message `index`, or up to and with its
+ * reply `index`, in the same folder (and worktree), for going on another way. The copy is deep:
+ * nothing is shared with the original. Its replies keep their changes (the same records, so either
+ * task can review them; see sharedChangeIds). Null when there is no such message.
  * @param {{ id: string, now?: number }} options the new task's id (src/app.js makeTask)
  */
 export function forkedTask(task, index, { id, now = Date.now() } = {}) {
-  if (!userMessageAt(task, index) || typeof id !== 'string' || !id) return null;
-  const messages = JSON.parse(JSON.stringify(task.messages.slice(0, index)));
+  const reply = isRecord(task?.messages?.[index]) && task.messages[index].role === 'assistant';
+  if ((!reply && !userMessageAt(task, index)) || typeof id !== 'string' || !id) return null;
+  const length = reply ? index + 1 : index;
+  const messages = JSON.parse(JSON.stringify(task.messages.slice(0, length)));
   const title = typeof task.title === 'string' && task.title.trim() ? task.title.trim() : 'Task';
   const fork = {
     id,
@@ -133,7 +145,7 @@ export function forkedTask(task, index, { id, now = Date.now() } = {}) {
   // The same product (ScaleMax Cowork or Code): the conversation it copies ran there.
   const mode = storedTaskMode(task);
   if (mode) fork.mode = mode;
-  const compaction = keptCompaction(task, index);
+  const compaction = keptCompaction(task, length);
   if (compaction) fork.compaction = JSON.parse(JSON.stringify(compaction));
   return fork;
 }
@@ -145,7 +157,7 @@ function changeIds(messages) {
 }
 /** The change ids that tasks other than `task` still show (a fork shares its replies' changes). */
 export function sharedChangeIds(tasks, task) {
-  return new Set((Array.isArray(tasks) ? tasks : []).filter((item) => item !== task && isRecord(item)).flatMap((item) => changeIds(item.messages)));
+  return new Set((Array.isArray(tasks) ? tasks : []).filter((item) => item !== task && isRecord(item)).flatMap((item) => [...changeIds(item.messages), ...changeIds(versionMessages(item))]));
 }
 /** The change ids of `messages` no other task uses: they can be forgotten with those messages. */
 export function unsharedChangeIds(tasks, task, messages) {
@@ -236,6 +248,8 @@ export function transcriptMarkdown(task, { now = Date.now() } = {}) {
     if (message.text.trim()) lines.push(message.text.trim(), '');
     const pictures = message.role === 'user' ? normalizeMessageImages(message.images).length : 0;
     if (pictures) lines.push(`*${pictures === 1 ? 'A picture was' : `${pictures} pictures were`} attached.*`, '');
+    const files = message.role === 'user' ? normalizeMessageFiles(message.files) : [];
+    if (files.length) lines.push(`*Attached: ${files.map((file) => file.name).join(', ')}*`, '');
     if (message.role === 'assistant') {
       const notes = [changesSummary(message.changes), typeof message.notice === 'string' ? message.notice : '', metricsLabel(message.metrics, { interrupted: message.interrupted })].filter(Boolean);
       for (const note of notes) lines.push(`*${note}*`, '');
@@ -285,7 +299,7 @@ export function fullTaskTitle(task) {
   const stem = named.slice(0, -1).trimEnd();
   const first = (Array.isArray(task.messages) ? task.messages : [])
     .find((message) => isRecord(message) && message.role === 'user' && typeof message.text === 'string');
-  if (!stem || !first || !flat(first.text).startsWith(stem)) return title;
+  if (!stem || !first || !flat(first.text).toLowerCase().startsWith(stem.toLowerCase())) return title;
   // The first line, unless it is too short to name anything ("Hi", then the request).
   const line = flat(String(first.text).trim().split(/\r?\n/)[0]);
   const whole = cutAtWord(line.length >= Math.min(stem.length, 20) ? line : flat(first.text), MAX_FULL_TITLE);

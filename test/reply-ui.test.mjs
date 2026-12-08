@@ -63,7 +63,7 @@ test('status follows approvals and tools in plain words', () => {
   const media = createReply({ taskId: 't1', requestId: 'media-1', kind: 'media', mediaKind: 'video' });
   assert.equal(statusText(media), 'Generating video…');
   media.mediaPhase = 'queued';
-  assert.equal(statusText(media), 'Video queued at the provider…');
+  assert.equal(statusText(media), 'Your video is in the queue…');
 });
 
 test('a stopped reply keeps its text as the answer and the rest as steps', () => {

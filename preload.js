@@ -20,6 +20,19 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     quit: () => ipcRenderer.invoke('app:quit')
   },
 
+  /** The window (lib/window-setup.cjs): its zoom and full screen, the badge, and what its right-click menu asks of the page. */
+  appWindow: {
+    state: () => ipcRenderer.invoke('window:state'),
+    /** @param {{count: number}} input replies not yet seen */
+    badge: (input) => ipcRenderer.invoke('window:badge', input),
+    onEvent: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event, event) => callback(event);
+      ipcRenderer.on('window:event', listener);
+      return () => ipcRenderer.removeListener('window:event', listener);
+    }
+  },
+
   /**
    * Updates (lib/updates.cjs): a newer release on GitHub, and Update now, which installs it on
    * Windows and opens its .dmg on macOS. State: { status, current, release, progress, error }.
@@ -149,7 +162,7 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
      * Generates images or a video with the active provider. Every option is checked against the
      * model's advertised capabilities first. Results are stored by the app and shown through
      * scalemax-media://<id>/ URLs; nothing else about the file system is exposed.
-     * @param {{requestId: string, kind: 'image'|'video', model: string, prompt: string, mode?: 'generate'|'edit'|'animate', sourceId?: string, options?: {size?: string, quality?: string, n?: number, aspectRatio?: string, resolution?: string, duration?: number}}} input
+     * @param {{requestId: string, kind: 'image'|'video', model: string, prompt: string, mode?: 'generate'|'edit'|'animate'|'extend', sourceId?: string, resume?: string, options?: {size?: string, quality?: string, n?: number, aspectRatio?: string, resolution?: string, duration?: number}}} input
      * @returns {Promise<{ok: boolean, data?: {items: Array<{id: string, kind: string, mime: string, model: string}>, request: object}, error?: object}>}
      */
     generate: (input) => ipcRenderer.invoke('media:generate', input),
@@ -165,8 +178,16 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     /** A pasted or dropped picture: { data: base64, name } → the media item (id, kind, mime). */
     importImage: (input) => ipcRenderer.invoke('media:import-image', input),
 
-    /** Saves a generated file where the user chooses. @param {{id: string}} input */
+    /** Saves a picture or video where the user chooses → { saved, name, savedId }. @param {{id: string}} input */
     save: (input) => ipcRenderer.invoke('media:save', input),
+    /** Saves several in a folder the user chooses → { saved, count, folder, savedId }. @param {{ids: string[]}} input */
+    saveAll: (input) => ipcRenderer.invoke('media:save-all', input),
+    /** Shows a file saved here in its folder. @param {{id: string}} input the savedId of save or saveAll */
+    reveal: (input) => ipcRenderer.invoke('media:reveal', input),
+    /** Copies a picture. @param {{id: string, at?: {x: number, y: number}}} input at: where the page shows it */
+    copy: (input) => ipcRenderer.invoke('media:copy', input),
+    /** Starts dragging a picture or video out of the window (on dragstart). @param {{id: string}} input */
+    drag: (input) => ipcRenderer.invoke('media:drag', input),
 
     /**
      * Generation progress: {requestId, kind, phase: 'starting'|'queued'|'generating'|'downloading', status?, progress?}.
@@ -178,6 +199,30 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
       ipcRenderer.on('media:progress', listener);
       return () => ipcRenderer.removeListener('media:progress', listener);
     }
+  },
+
+  attachments: {
+    /** The file picker, several at once: { files: [{ ticket, name, bytes }], left } (no paths). */
+    pick: (input) => ipcRenderer.invoke('attachments:pick', input),
+    /** Reads and keeps one file: { ticket } from pick, or { name, data: Uint8Array } → { file } or { picture }. */
+    add: (input) => ipcRenderer.invoke('attachments:add', input),
+    /** The folder picker: { ticket, name, path } or null. */
+    pickFolder: () => ipcRenderer.invoke('attachments:pick-folder'),
+    /** Where a folder the user dropped or pasted is ('' when nobody knows). */
+    folderPath: (file) => { try { return require('electron').webUtils.getPathForFile(file); } catch { return ''; } },
+    /** Reads and keeps a whole folder: { ticket } from pickFolder, or the dropped folder itself → { file } or { pictures, left }. */
+    addFolder: (from) => ipcRenderer.invoke('attachments:add-folder', typeof from?.ticket === 'string' ? { ticket: from.ticket } : { path: require('electron').webUtils.getPathForFile(from) }),
+    /** What was read of a file: { id } → { name, text, cut, … }. */
+    view: (input) => ipcRenderer.invoke('attachments:view', input)
+  },
+  dictation: {
+    // The microphone button was pressed; resolves when the microphone may be opened.
+    arm: () => ipcRenderer.invoke('dictation:arm'),
+    // { id, audio: Uint8Array (a WAV), language } -> { text }
+    transcribe: (input) => ipcRenderer.invoke('dictation:transcribe', input),
+    cancel: (id) => ipcRenderer.invoke('dictation:cancel', id),
+    // 'credits' or 'settings'
+    open: (place) => ipcRenderer.invoke('dictation:open', place)
   },
 
   approvals: {
@@ -403,6 +448,67 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     getPrompt: (input) => ipcRenderer.invoke('mcp:prompt-get', input)
   },
 
+  /**
+   * Files a reply made and files saved from here (lib/file-actions.cjs). Every path is checked in
+   * main: inside the task's folder, no links out, nothing that would run is opened.
+   */
+  files: {
+    /** @param {{taskId?: string, path: string}} input */
+    open: (input) => ipcRenderer.invoke('files:open', input),
+    reveal: (input) => ipcRenderer.invoke('files:reveal', input),
+    /** @param {{taskId?: string, paths: string[], preview?: boolean}} input */
+    info: (input) => ipcRenderer.invoke('files:info', input),
+    /** @param {{taskId?: string, windows: Array<{since: number, until: number}>}} input */
+    made: (input) => ipcRenderer.invoke('files:made', input),
+    /** A copy into Downloads (`ask`: where the user says). @returns data: { saved, id, name, path } */
+    saveCopy: (input) => ipcRenderer.invoke('files:save-copy', input),
+    /** @param {{name: string, text: string}} input */
+    saveText: (input) => ipcRenderer.invoke('files:save-text', input),
+    /** @param {{name: string, data: string}} input data is base64 */
+    saveBytes: (input) => ipcRenderer.invoke('files:save-bytes', input),
+    /** @param {{id: string}} input the id a save answered with */
+    openSaved: (input) => ipcRenderer.invoke('files:open-saved', input),
+    revealSaved: (input) => ipcRenderer.invoke('files:reveal-saved', input),
+    /** The file tree's own actions, in the open folder. */
+    newFile: (input) => ipcRenderer.invoke('files:new-file', input),
+    newFolder: (input) => ipcRenderer.invoke('files:new-folder', input),
+    rename: (input) => ipcRenderer.invoke('files:rename', input),
+    trash: (input) => ipcRenderer.invoke('files:trash', input),
+    /** Files the user dropped onto the tree, copied into `folder`. */
+    drop: (folder, ...files) => ipcRenderer.invoke('files:drop', { folder, sources: files.map((file) => require('electron').webUtils.getPathForFile(file)).filter(Boolean) }),
+    /** Starts dragging a file out of the window. */
+    drag: (input) => ipcRenderer.invoke('files:drag', input),
+    /** A download the page itself started is in Downloads. */
+    onSaved: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on('files:saved', listener);
+      return () => ipcRenderer.removeListener('files:saved', listener);
+    }
+  },
+
+  /**
+   * Documents and web pages shown in a frame (lib/page-frames.cjs). Each answer has a `token` (the
+   * frame's name from then on) and the `url` the frame loads.
+   */
+  pages: {
+    /** @param {{taskId?: string, path: string}|{attachment: string}} input a PDF, Word, Excel or PowerPoint file */
+    document: (input) => ipcRenderer.invoke('pages:document', input),
+    /** @param {{taskId?: string, path: string, text?: string}} input a page of the folder (`text`: not saved yet) */
+    web: (input) => ipcRenderer.invoke('pages:web', input),
+    /** @param {{html: string, files?: Object<string, string>}} input the HTML of a code block */
+    code: (input) => ipcRenderer.invoke('pages:code', input),
+    text: (input) => ipcRenderer.invoke('pages:text', input),
+    internet: (input) => ipcRenderer.invoke('pages:internet', input),
+    version: (input) => ipcRenderer.invoke('pages:version', input),
+    close: (input) => ipcRenderer.invoke('pages:close', input),
+    /** Something in a frame tried to leave for a website. */
+    onLink: (callback) => {
+      const listener = () => callback();
+      ipcRenderer.on('pages:link', listener);
+      return () => ipcRenderer.removeListener('pages:link', listener);
+    }
+  },
+
   dialog: {
     /** @returns {Promise<{ok: boolean, data?: {path: string|null}, error?: object}>} data.path is null when cancelled */
     openFolder: () => ipcRenderer.invoke('dialog:open-folder'),
@@ -517,7 +623,9 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
    */
   account: {
     /** @returns {Promise<{ok: boolean, data?: {signedIn: boolean, outcome: string, message: string}, error?: object}>} */
-    topUp: () => ipcRenderer.invoke('account:topup')
+    topUp: () => ipcRenderer.invoke('account:topup'),
+    /** What is left on the key: { kind: 'tokens' | 'credit' | 'unlimited', left, level }, or null. @param {{fresh?: boolean}} input */
+    balance: (input) => ipcRenderer.invoke('account:balance', input)
   },
 
   /**
@@ -588,6 +696,10 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     keep: (input) => ipcRenderer.invoke('checkpoint:keep', input),
     /** @param {{ids: string[]}} input forgets the changes of these replies */
     remove: (input) => ipcRenderer.invoke('checkpoint:remove', input)
+  },
+  replies: {
+    /** A picture in the task's folder that a reply shows. @param {{folder: string, path: string}} input @returns {Promise<{ok: boolean, data?: {url: string, type: string, bytes: number}}>} */
+    picture: (input) => ipcRenderer.invoke('reply:picture', input)
   },
   // --- Automations (main-process scheduler) ---
   /**

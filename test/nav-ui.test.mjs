@@ -170,6 +170,7 @@ const toast = make('div', 'toast');
 const { default: app } = await import('../src/app.js');
 const { sessionPreview } = await import('../src/sessions-ui.js');
 const { nextRunningJob } = await import('../src/jobs-ui.js');
+const { archiveTask, pinTask } = await import('../src/task-menu-ui.js');
 
 const ROOT = '/Users/you/api';
 const WORKTREE = '/Users/you/Library/Application Support/scalemax-ide/worktrees/api-task-1792746527836-6goj6v';
@@ -201,17 +202,23 @@ test('the shortcut keys run their commands, and stop the key so the menu does no
   const saved = { newTask: app.newTask, toggleSearch: app.toggleSearch };
   app.newTask = () => calls.push('new-task');
   app.toggleSearch = (open) => calls.push(`search:${open}`);
+  // The find bar of the conversation listens for it.
+  document.dispatchEvent = (event) => calls.push(event.type);
   try {
     assert.equal(keydown('n', { metaKey: true }).defaultPrevented, true);
     assert.equal(keydown('k', { metaKey: true }).defaultPrevented, true);
     document.activeElement = chatInput;
-    assert.equal(keydown('f', { metaKey: true }).defaultPrevented, true, '⌘F in the message box searches');
+    assert.equal(keydown('f', { metaKey: true }).defaultPrevented, true, '⌘F in the message box finds in the chat');
+    chatView.classes.delete('active');
+    moreView.classes.add('active');
+    assert.equal(keydown('f', { metaKey: true }).defaultPrevented, true, '⌘F on any other page searches everything');
     document.activeElement = editorContent;
     assert.equal(keydown('f', { metaKey: true }).defaultPrevented, false, '⌘F in the editor is CodeMirror\'s find');
     assert.equal(keydown('n', { metaKey: true, defaultPrevented: true }).defaultPrevented, true, 'a key someone used is left alone');
-    assert.deepEqual(calls, ['new-task', 'search:true', 'search:true']);
+    assert.deepEqual(calls, ['new-task', 'search:true', 'scalemax:find', 'search:true']);
   } finally {
     Object.assign(app, saved);
+    delete document.dispatchEvent;
   }
 });
 
@@ -341,6 +348,64 @@ test('a task worktree is named after its project and branch, not its folder on d
   assert.equal(app.worktreeLabel(WORKTREE), 'api (add-a-get-health-endpoint)');
   assert.equal(app.folderLabel(ROOT), 'api');
   assert.equal(app.worktreeLabel(ROOT), '');
+});
+
+test('pinned tasks head the list, archived ones end it, folded until opened', () => {
+  setup([task('t1', 'One'), task('t2', 'Two', { pinned: 5 }), task('t3', 'Three', { archived: 6 })]);
+  app.collapsedFolders = new Set([':archived']);
+  app.renderTasks();
+  const groups = body.querySelectorAll('#tasks-list .task-group');
+  assert.deepEqual(groups.map((group) => group.querySelector('.task-group-name').textContent), ['Pinned', 'api', 'Archived']);
+  assert.deepEqual(groups.map((group) => group.querySelectorAll('.task-item').map((row) => row.dataset.taskId)), [['t2'], ['t1'], []], 'a folded group has no rows to draw');
+  assert.equal(groups[2].querySelector('.task-group-rows').hidden, true);
+  assert.equal(groups[0].querySelector('.task-group-add'), null, 'only a folder takes new tasks');
+  app.toggleTaskGroup(groups[2]);
+  assert.deepEqual(body.querySelectorAll('#tasks-list .task-group-archived .task-item').map((row) => row.dataset.taskId), ['t3']);
+  // Each row has its "…" button; one row takes the Tab key.
+  const more = body.querySelectorAll('#tasks-list .task-more');
+  assert.deepEqual(more.map((button) => button.dataset.taskId), ['t2', 't1', 't3']);
+  assert.equal(more[0].getAttribute('aria-label'), 'More for Two');
+  assert.deepEqual(body.querySelectorAll('#tasks-list .task-item').filter((row) => row.tabIndex === 0).map((row) => row.dataset.taskId), ['t1']);
+  assert.equal(document.title, 'One \u2014 ScaleMax');
+});
+
+test('a very long project shows its newest tasks and a button for the rest', () => {
+  setup(Array.from({ length: 45 }, (_, index) => task(`t${index}`, `Task ${index}`, { updatedAt: 100 - index })));
+  app.wholeFolders = new Set();
+  app.renderTasks();
+  assert.equal(body.querySelectorAll('#tasks-list .task-item').length, 30);
+  assert.equal(body.querySelector('#tasks-list .task-group-all').textContent, 'Show 15 more');
+  app.wholeFolders.add(ROOT);
+  app.renderTasks();
+  assert.equal(body.querySelectorAll('#tasks-list .task-item').length, 45);
+  assert.equal(body.querySelector('#tasks-list .task-group-all'), null);
+});
+
+test('archiving a task says so with Undo, and the next task of its folder takes its place', () => {
+  const tasks = [task('t1', 'One', { updatedAt: 3 }), task('t2', 'Two', { updatedAt: 2 }), task('t9', 'Web', { folder: { name: 'web', path: '/Users/you/web' } })];
+  setup(tasks);
+  app.renderTasks();
+  const saved = { showToast: app.showToast, selectTask: app.selectTask, persist: app.persist };
+  let shown = null;
+  const selected = [];
+  Object.assign(app, { showToast: (message, extra) => { shown = { message, ...extra }; }, selectTask: (id) => { selected.push(id); app.currentTaskId = id; }, persist: async () => {} });
+  try {
+    archiveTask(app, tasks[0]);
+    assert.ok(tasks[0].archived > 0);
+    assert.deepEqual(selected, ['t2']);
+    assert.equal(shown.message, 'Archived');
+    assert.equal(shown.action.label, 'Undo');
+    shown.action.run();
+    assert.equal('archived' in tasks[0], false);
+    assert.deepEqual(selected, ['t2', 't1'], 'and it is on screen again');
+    pinTask(app, tasks[1]);
+    assert.ok(tasks[1].pinned > 0);
+    pinTask(app, tasks[1]);
+    assert.equal('pinned' in tasks[1], false);
+    assert.equal(tasks[1].updatedAt, 2, 'pinning is not using it');
+  } finally {
+    Object.assign(app, saved);
+  }
 });
 
 test('Test connection keeps the focus: busy, not disabled, and a second press waits for the first', async () => {

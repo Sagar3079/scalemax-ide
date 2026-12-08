@@ -1,0 +1,182 @@
+/* Documents and web pages in the window (src/page-viewer.js). */
+.page-viewer {
+  width: calc(100vw - 48px);
+  max-width: 1320px;
+  height: calc(100vh - 56px);
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  background: var(--riso-paper-raised);
+  color: var(--riso-ink);
+}
+.page-viewer[open] {
+  display: flex;
+  flex-direction: column;
+}
+.page-viewer-head {
+  --file-ink: var(--riso-pink);
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 10px 14px 10px 16px;
+  border-bottom: 1px solid var(--riso-rule);
+}
+.page-viewer-head[data-kind="pdf"] { --file-ink: var(--riso-red); }
+.page-viewer-head[data-kind="sheet"] { --file-ink: var(--riso-green); }
+.page-viewer-head[data-kind="slides"] { --file-ink: color-mix(in srgb, var(--riso-yellow) 55%, var(--riso-red)); }
+.page-viewer-head[data-kind="page"] { --file-ink: var(--sm-cowork); }
+.page-viewer-words {
+  flex: 1;
+  min-width: 0;
+}
+.page-viewer-name {
+  margin: 0;
+  overflow: hidden;
+  font-family: var(--sm-font-display);
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-viewer-meta {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--riso-ink-3);
+}
+.page-viewer-acts,
+.page-frame-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.page-viewer-act,
+.page-viewer-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--sm-r-ctl, 8px);
+  background: none;
+  color: var(--riso-ink-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.page-viewer-icon {
+  width: 32px;
+  padding: 0;
+}
+.page-viewer-act:hover,
+.page-viewer-icon:hover {
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink);
+}
+.page-viewer-act:focus-visible,
+.page-viewer-icon:focus-visible,
+.page-frame-widths .segmented-option:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: -2px;
+}
+.page-viewer :is(.page-viewer-act, .page-viewer-icon) svg,
+.page-frame-tools svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+.page-viewer .changes-close {
+  flex: none;
+  width: 32px;
+  height: 32px;
+}
+.page-frame-widths .segmented-option {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  padding: 0;
+}
+
+.page-frame {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.page-frame-stage {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  min-height: 0;
+  background: color-mix(in srgb, var(--riso-ink) 5%, var(--riso-paper));
+}
+.page-frame-view {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+/* A page is made for white, whatever the app's own colours are. */
+.is-page > .page-frame-stage > .page-frame-view {
+  background: #fff;
+  color-scheme: light;
+}
+.is-page[data-width="phone"] > .page-frame-stage {
+  padding: 16px;
+}
+.is-page[data-width="phone"] > .page-frame-stage > .page-frame-view {
+  width: 390px;
+  max-width: 100%;
+  height: min(844px, 100%);
+  border-radius: 22px;
+  box-shadow: 0 0 0 1px var(--riso-rule-strong), 0 10px 34px rgb(16 16 20 / 0.16);
+}
+.page-frame-note {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 8px 14px;
+  background: var(--riso-yellow-wash);
+  color: var(--riso-yellow-text);
+  font-size: 13px;
+}
+.page-frame-note[hidden] {
+  display: none;
+}
+
+/* Over the editor (src/workspace-preview.js). */
+.ws-preview.is-framed {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ws-preview.is-framed[hidden] {
+  display: none;
+}
+.ws-page-strip {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--riso-rule);
+}
+
+@media (max-width: 1020px) {
+  .page-viewer-act > span { display: none; }
+  .page-viewer-act { width: 32px; padding: 0; }
+}

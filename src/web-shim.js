@@ -115,7 +115,95 @@
     return { root: openRoot, files: openRoot ? listDemo('') : [], recent: [DEMO_FOLDER] };
   }
 
+  // Pictures "made" in the preview: drawn from their id, so they are still there after a reload.
+  // The first letter of an id is its shape (a wide, b tall, c a video, others square); one that
+  // begins m-dead is a picture whose file is gone. Pasted ones last until the reload.
+  var pastedPictures = {};
+  var mediaListeners = [];
+  var mediaCancelled = {};
+  var DEMO_SHAPES = { a: [1536, 1024], b: [1024, 1536], c: [1280, 720] };
+  function demoShape(id) {
+    return DEMO_SHAPES[id.charAt(2)] || [1024, 1024];
+  }
+  function demoId(first) {
+    var id = 'm-' + first;
+    while (id.length < 18) id += Math.floor(Math.random() * 16).toString(16);
+    return id;
+  }
+  function demoPicture(id) {
+    if (pastedPictures[id]) return pastedPictures[id];
+    if (id.indexOf('m-dead') === 0) return 'data:image/png;base64,AAAA';
+    var size = demoShape(id);
+    var hue = parseInt(id.slice(-3), 16) % 360;
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + size[0] + '" height="' + size[1] + '" viewBox="0 0 ' + size[0] + ' ' + size[1] + '">'
+      + '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="hsl(' + hue + ',75%,62%)"/><stop offset="1" stop-color="hsl(' + (hue + 70) % 360 + ',70%,42%)"/></linearGradient></defs>'
+      + '<rect width="100%" height="100%" fill="url(#g)"/><circle cx="70%" cy="30%" r="120" fill="hsl(' + (hue + 40) % 360 + ',95%,80%)"/>'
+      + '<path d="M0 ' + size[1] * 0.75 + ' L' + size[0] * 0.3 + ' ' + size[1] * 0.45 + ' L' + size[0] * 0.55 + ' ' + size[1] * 0.7 + ' L' + size[0] * 0.75 + ' ' + size[1] * 0.55 + ' L' + size[0] + ' ' + size[1] * 0.8 + ' V' + size[1] + ' H0 Z" fill="hsl(' + (hue + 160) % 360 + ',45%,26%)"/>'
+      + '<text x="40" y="' + (size[1] - 40) + '" font-family="sans-serif" font-size="30" fill="#fff">Preview picture ' + id.slice(-4) + '</text></svg>';
+    return 'data:image/svg+xml,' + encodeURIComponent(svg);
+  }
+  function demoItem(id, name) {
+    var size = demoShape(id);
+    var item = { id: id, kind: id.charAt(2) === 'c' ? 'video' : 'image', mime: 'image/png', width: size[0], height: size[1] };
+    if (name) item.name = name;
+    return item;
+  }
+
   window.scalemaxAPI = {
+    media: {
+      // Only the preview has this: where the page finds a picture (src/media-actions.js mediaUrl).
+      previewUrl: function (id) {
+        return id.charAt(2) === 'c' ? '' : demoPicture(id);
+      },
+      generate: async function (input) {
+        for (var step = 1; step <= 5; step += 1) {
+          await delay(900);
+          if (mediaCancelled[input.requestId]) return failure('CANCELLED', 'Generation was cancelled.');
+          mediaListeners.forEach(function (tell) {
+            tell({ requestId: input.requestId, kind: input.kind, phase: 'generating', taskId: 'vid_demo', progress: input.kind === 'video' ? step * 20 : null });
+          });
+        }
+        if (/credit/i.test(input.prompt)) return failure('INSUFFICIENT_CREDIT', 'Not enough credit on this key: this needs $0.42 and the key has $0.10.');
+        if (/fail/i.test(input.prompt)) return failure('MEDIA_REQUEST_FAILED', 'The provider refused the request (HTTP 400): blocked by the content policy');
+        var options = input.options || {};
+        var size = /^(\d+)x(\d+)$/.exec(options.size || '') || [0, 1, 1];
+        var shape = input.kind === 'video' ? 'c' : +size[1] > +size[2] ? 'a' : +size[1] < +size[2] ? 'b' : '0';
+        var items = [];
+        for (var count = 0; count < (input.kind === 'video' ? 1 : options.n || 1); count += 1) items.push(demoItem(demoId(shape)));
+        return { ok: true, data: { items: items, request: {} } };
+      },
+      cancel: async function (requestId) {
+        mediaCancelled[requestId] = true;
+        return { ok: true, data: true };
+      },
+      info: async function (input) {
+        return { ok: true, data: Object.assign(demoItem(input.id), { exists: true }) };
+      },
+      pickImage: async function () {
+        return { ok: true, data: demoItem(demoId('0'), 'holiday photo.png') };
+      },
+      importImage: async function (input) {
+        var id = demoId('0');
+        pastedPictures[id] = 'data:image/png;base64,' + input.data;
+        return { ok: true, data: demoItem(id, input.name) };
+      },
+      save: async function () {
+        return { ok: true, data: { saved: true, name: 'preview picture.png', savedId: 'demo' } };
+      },
+      saveAll: async function (input) {
+        return { ok: true, data: { saved: true, count: input.ids.length, folder: 'Downloads', savedId: 'demo' } };
+      },
+      reveal: async function () { return { ok: true, data: { shown: true } }; },
+      copy: async function () { return { ok: true, data: { copied: true } }; },
+      drag: async function () { return failure('UNAVAILABLE', 'Dragging files out requires the desktop app.'); },
+      onProgress: function (callback) {
+        mediaListeners.push(callback);
+        return function () {
+          mediaListeners = mediaListeners.filter(function (each) { return each !== callback; });
+        };
+      }
+    },
+
     app: {
       getVersion: async function () {
         return '1.0.0 (browser preview)';
@@ -164,7 +252,17 @@
               hasKey: false,
               keyStorage: 'none',
               enabledModels: [],
-              models: [],
+              // One of each, so making pictures and videos can be looked at.
+              models: [
+                {
+                  id: 'demo-image', displayName: 'Demo Image', chat: false, output: 'image', available: true,
+                  media: { kind: 'image', sizes: ['1024x1024', '1536x1024', '1024x1536'], qualities: ['low', 'medium', 'high'], maxImages: 4, edit: true, pricing: { min: 0.011, max: 0.167 } }
+                },
+                {
+                  id: 'demo-video', displayName: 'Demo Video', chat: false, output: 'video', available: true,
+                  media: { kind: 'video', aspectRatios: ['16:9', '9:16', '1:1'], resolutions: ['480p', '720p'], durationMin: 1, durationMax: 15, defaultDuration: 6, textToVideo: true, imageToVideo: true, edit: true, extend: false, requiresImage: false, pricing: { perSecond: { '480p': 0.05, '720p': 0.07 } } }
+                }
+              ],
               configured: false
             }
           };
@@ -299,6 +397,68 @@
       reveal: async function () { return failure('UNAVAILABLE', 'Worktrees require the desktop app.'); }
     },
 
+    // Files (lib/file-actions.cjs): the demo folder's text files in memory, saves as the browser's
+    // own downloads. Opening one in another app or in its folder needs the desktop app.
+    files: (function () {
+      function isFile(path) { return Object.prototype.hasOwnProperty.call(demoFiles, path); }
+      function inside(path) { return Object.keys(demoFiles).filter(function (item) { return item.indexOf(path + '/') === 0; }); }
+      function clean(path) { return String(path || '').replace(DEMO_ROOT + '/', '').replace(/^[.]?[/]+/, ''); }
+      function save(name, parts) {
+        var link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob(parts));
+        link.download = name;
+        link.click();
+        window.setTimeout(function () { URL.revokeObjectURL(link.href); }, 4000);
+        return { ok: true, data: { saved: true, name: name, path: 'Downloads/' + name } };
+      }
+      var desktop = async function () { return failure('UNAVAILABLE', 'Opening files requires the desktop app.'); };
+      return {
+        open: desktop,
+        reveal: desktop,
+        openSaved: desktop,
+        revealSaved: desktop,
+        info: async function (input) {
+          return { ok: true, data: { root: openRoot, files: ((input && input.paths) || []).map(function (given) {
+            var path = clean(given);
+            if (openRoot && isFile(path)) return { path: given, relative: path, name: path.split('/').pop(), exists: true, type: 'file', size: demoFiles[path].length, modified: 0, runs: false };
+            if (openRoot && (!path || inside(path).length)) return { path: given, relative: path, name: path.split('/').pop(), exists: true, type: 'directory', size: 0, modified: 0, runs: false };
+            return { path: given, exists: false, type: null, size: 0, reason: 'MISSING' };
+          }) } };
+        },
+        made: async function (input) {
+          return { ok: true, data: { files: ((input && input.windows) || []).map(function () { return []; }), complete: true } };
+        },
+        saveCopy: async function (input) {
+          var path = clean(input && input.path);
+          return isFile(path) ? save(path.split('/').pop(), [demoFiles[path]]) : failure('MISSING', 'That file was moved or deleted.');
+        },
+        saveText: async function (input) { return save(input.name, [input.text]); },
+        saveBytes: async function (input) {
+          return save(input.name, [Uint8Array.from(atob(input.data), function (char) { return char.charCodeAt(0); })]);
+        },
+        newFile: async function (input) {
+          if (isFile(input.path)) return failure('EXISTS', 'There is already something with that name.');
+          demoFiles[input.path] = '';
+          return { ok: true, data: { path: input.path } };
+        },
+        newFolder: desktop,
+        rename: async function (input) {
+          if (isFile(input.to) || inside(input.to).length) return failure('EXISTS', 'There is already something with that name.');
+          var moving = isFile(input.from) ? [input.from] : inside(input.from);
+          if (!moving.length) return failure('MISSING', 'That file was moved or deleted.');
+          moving.forEach(function (path) {
+            demoFiles[input.to + path.slice(input.from.length)] = demoFiles[path];
+            delete demoFiles[path];
+          });
+          return { ok: true, data: { from: input.from, path: input.to, type: moving[0] === input.from ? 'file' : 'directory' } };
+        },
+        trash: async function (input) {
+          (isFile(input.path) ? [input.path] : inside(input.path)).forEach(function (path) { delete demoFiles[path]; });
+          return { ok: true, data: { path: input.path, removed: true } };
+        }
+      };
+    })(),
+
     sessions: {
       exportTranscript: async function () { return failure('UNAVAILABLE', 'Saving files requires the desktop app.'); }
     },
@@ -326,6 +486,58 @@
         return failure('UNAVAILABLE', 'Hooks require the desktop app.');
       }
     },
+    // Dictation: main sends the recording to ScaleMax (lib/dictation.cjs). The preview always hears
+    // the same sentence.
+    dictation: {
+      arm: async function () { return { ok: true, data: { seconds: 300 } }; },
+      transcribe: async function () {
+        await delay(900);
+        return { ok: true, data: { text: 'Make the headline shorter and move the sign-up button to the top.' } };
+      },
+      cancel: async function () { return { ok: true, data: { cancelled: true } }; },
+      open: async function () { return { ok: true, data: { opened: true } }; }
+    },
+    // Files attached to a message: main copies and reads them (lib/attachments.cjs). The preview
+    // keeps the text of text files in memory, and its picker always offers the same two files (or
+    // the same folder).
+    attachments: (function () {
+      var kept = {};
+      var count = 0;
+      function keep(name, bytes, text, facts, folder) {
+        count += 1;
+        var id = 'a-' + ('0000000000000000' + count.toString(16)).slice(-16);
+        var file = { id: id, name: name, bytes: bytes, read: text.length };
+        if (facts) file.facts = facts;
+        if (folder) file.folder = true;
+        kept[id] = { file: file, text: text };
+        return { ok: true, data: { file: file } };
+      }
+      return {
+        pick: async function () {
+          return { ok: true, data: { files: [{ ticket: 'report', name: 'Quarterly report.pdf', bytes: 412000 }, { ticket: 'sales', name: 'Sales 2026.xlsx', bytes: 38400 }], left: 0 } };
+        },
+        add: async function (input) {
+          await delay(900);
+          if (input.ticket === 'report') return keep('Quarterly report.pdf', 412000, '## Page 1\nA good quarter. Sales grew in every region.\n\n## Page 2\nWhat comes next.\n', '12 pages');
+          if (input.ticket === 'sales') return keep('Sales 2026.xlsx', 38400, '## Sheet: Sales\nMonth\tTotal\nJanuary\t120\nFebruary\t134\n', '3 sheets');
+          if (/\.(exe|app|dmg|msi)$/i.test(input.name)) return failure('PROGRAM', '"' + input.name + '" is a program, and programs cannot be attached.');
+          return keep(input.name, input.data.length, new TextDecoder().decode(input.data));
+        },
+        pickFolder: async function () {
+          return { ok: true, data: { ticket: 'folder', name: 'Holiday plans', path: '' } };
+        },
+        folderPath: function () { return ''; },
+        addFolder: async function (input) {
+          await delay(900);
+          return keep(input.name || 'Holiday plans', 48200, '2 files in the folder, 1 read:\n- packing.txt\n- beach.jpg (a picture)\n\n=== packing.txt ===\nSun hat\nBook\n', '2 files', true);
+        },
+        view: async function (input) {
+          var found = kept[input.id];
+          if (!found) return failure('NOT_FOUND', 'This file is no longer on this computer. Attach it again to use it.');
+          return { ok: true, data: Object.assign({ text: found.text, more: false }, found.file) };
+        }
+      };
+    })(),
     mentions: {
       resolve: async function () {
         return failure('UNAVAILABLE', 'Folders, web pages and background commands go along in the desktop app.');

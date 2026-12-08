@@ -1,0 +1,119 @@
+/* The document viewer (document.js): paper on the app's own background, light or dark. */
+:root {
+  --back: #f4f4f6; --raised: #ffffff; --ink: #18181b; --ink-2: #3f3f47; --ink-3: #62626d; --rule: #e8e8ec; --rule-strong: #d6d6dd; --accent: #6d28d9;
+  --paper-edge: 0 0 0 1px rgb(24 24 27 / 6%), 0 4px 18px rgb(24 24 27 / 8%);
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --back: #141416; --raised: #26262a; --ink: #f2f2f4; --ink-2: #cfcfd6; --ink-3: #9c9ca7; --rule: #303036; --rule-strong: #43434b; --accent: #8b5cf6;
+  --paper-edge: 0 4px 22px rgb(0 0 0 / 45%);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { position: relative; overflow: hidden; background: var(--back); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+#stage { position: absolute; inset: 0; overflow: auto; padding: 20px 20px 84px; outline: none; scrollbar-color: var(--rule-strong) transparent; }
+.has-tabs #stage { inset: 0 0 48px; padding: 0; }
+
+/* Opening, and what went wrong. */
+#message { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 32px; text-align: center; color: var(--ink-2); }
+#message[hidden] { display: none; }
+#message p { margin: 0; max-width: 340px; text-wrap: balance; }
+.spinner { width: 26px; height: 26px; border: 3px solid var(--rule-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+.password { display: grid; gap: 10px; width: min(300px, 80vw); text-wrap: balance; }
+.password input { width: 100%; padding: 9px 12px; border: 1px solid var(--rule-strong); border-radius: 8px; background: var(--raised); color: var(--ink); font: inherit; }
+.password-open { padding: 9px 14px; border-radius: 8px; background: var(--ink); color: var(--back); font-weight: 600; }
+
+/* The bar. */
+.foot { position: absolute; inset: auto 0 16px; display: flex; justify-content: center; pointer-events: none; }
+.bar { display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 12px; background: var(--raised); box-shadow: 0 0 0 1px var(--rule), 0 6px 20px rgb(0 0 0 / 12%); color: var(--ink-2); pointer-events: auto; }
+.bar-button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 8px; }
+.bar-button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.bar-button:hover, .bar-percent:hover { background: var(--rule); color: var(--ink); }
+.bar-count, .bar-percent { min-width: 52px; padding: 4px 6px; border-radius: 8px; font-size: 12.5px; text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bar-line { width: 1px; height: 18px; margin: 0 4px; background: var(--rule-strong); }
+.has-tabs .foot { inset: auto 0 0; height: 48px; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px; border-top: 1px solid var(--rule); background: var(--raised); pointer-events: auto; }
+.has-tabs .bar { flex: none; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+.tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tab { flex: none; max-width: 180px; padding: 5px 12px; overflow: hidden; border-radius: 8px; color: var(--ink-3); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.tab:hover { background: var(--rule); color: var(--ink); }
+.tab[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--ink); font-weight: 600; }
+
+/* Paper. Documents are always on white: that is what they were made for. */
+.page { position: relative; margin: 0 auto 18px; background: #fff; border-radius: 2px; box-shadow: var(--paper-edge); color-scheme: light; }
+
+/* PDF (the words over a page are laid out by pdf.js; these are the rules it expects). */
+.pdf-page { overflow: hidden; --scale-round-x: 1px; --scale-round-y: 1px; }
+.pdf-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pdf-page:not(.is-drawn)::before { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgb(24 24 27 / 4%) 50%, transparent 70%) 0 0 / 220% 100%; animation: shine 1.4s linear infinite; }
+@keyframes shine { from { background-position: 120% 0; } to { background-position: -100% 0; } }
+.textLayer { position: absolute; inset: 0; overflow: clip; opacity: 1; line-height: 1; text-align: initial; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; caret-color: CanvasText; z-index: 0; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+.textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.textLayer .markedContent { display: contents; }
+.textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.textLayer ::selection { background: rgb(109 40 217 / 28%); }
+.textLayer br::selection { background: transparent; }
+.pdf-link { position: absolute; z-index: 2; border-radius: 2px; }
+.pdf-link:hover { background: rgb(109 40 217 / 12%); }
+
+/* Word. */
+.word { width: max-content; min-width: 100%; }
+.word .docx-wrapper { display: block; padding: 0; background: none; }
+.word .docx-wrapper > section.docx { margin: 0 auto 18px; box-shadow: var(--paper-edge); color: #000; }
+
+/* Excel. */
+.sheets { position: relative; min-width: 100%; min-height: 100%; width: max-content; background: #fff; color: #000; color-scheme: light; }
+.sheet { table-layout: fixed; border-collapse: separate; border-spacing: 0; line-height: 1.25; }
+.sheet th { position: sticky; z-index: 2; height: 24px; padding: 0; overflow: hidden; border-right: 1px solid #dcdce2; border-bottom: 1px solid #dcdce2; background: #f4f4f6; color: #62626d; font: 500 11.5px system-ui, sans-serif; user-select: none; }
+.sheet thead th { top: 0; z-index: 4; }
+.sheet tbody th { left: 0; }
+.sheet thead .corner { left: 0; z-index: 5; }
+.sheet td { height: inherit; padding: 0 4px; overflow: hidden; border-right: 1px solid #e6e6ea; border-bottom: 1px solid #e6e6ea; white-space: pre; }
+.sheet.no-lines td { border-color: transparent; }
+.sheet .is-number { text-align: right; }
+.sheet .is-centre { text-align: center; }
+.sheet .is-formula { color: #8a8a94; font-style: italic; }
+.sheet .is-wrap, .sheet .is-wrap .cell { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sheet .is-spill { overflow: visible; position: relative; }
+.sheet .is-spill .cell { position: relative; z-index: 1; width: max-content; }
+.sheet .is-up .cell { writing-mode: vertical-rl; transform: rotate(180deg); }
+.sheet .is-down .cell { writing-mode: vertical-rl; }
+.sheet .is-frozen > * { position: sticky; top: var(--top); z-index: 3; }
+.sheet .is-frozen > td:not([style*="background"]) { background: #fff; }
+.sheet .is-frozen > th { z-index: 4; }
+.sheet-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.sheet-thing { position: absolute; overflow: hidden; }
+.sheet-thing img { width: 100%; height: 100%; }
+.sheet-thing.is-chart { border: 1px solid #dcdce2; background: #fff; }
+.sheet-words { padding: 6px; }
+.sheet-note { margin: 0; padding: 40px 24px; color: #62626d; text-align: center; }
+.sheet-end { height: 1px; }
+.chart text { font-family: system-ui, sans-serif; }
+
+/* PowerPoint. */
+.slides { width: max-content; min-width: 100%; }
+.slide { overflow: hidden; color: #000; }
+.slide .shape { position: absolute; }
+.slide .geometry { position: absolute; left: 0; top: 0; overflow: visible; }
+.slide .picture-hold { position: absolute; inset: 0; overflow: hidden; }
+.slide .picture-hold img { position: absolute; max-width: none; }
+.slide .picture.is-missing { border: 1px dashed #c8c8d0; background: rgb(24 24 27 / 4%); }
+.slide .words { position: absolute; display: flex; flex-direction: column; }
+.slide .flow { width: 100%; }
+.slide .no-wrap .flow { width: max-content; min-width: 100%; white-space: nowrap; }
+.slide .words.no-wrap { align-items: center; }
+.slide .words.is-down { writing-mode: vertical-rl; }
+.slide .words.is-up { writing-mode: vertical-rl; transform: rotate(180deg); }
+.slide .line { margin: 0; white-space: pre-wrap; overflow-wrap: break-word; }
+.slide .bullet { display: inline-block; text-indent: 0; }
+.slide a { color: inherit; }
+.slide-table { border-collapse: collapse; table-layout: fixed; --fit: 1; }
+.slide-note { margin: 0; padding: 25% 24px 0; color: #62626d; text-align: center; }

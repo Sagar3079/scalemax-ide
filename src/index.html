@@ -2,10 +2,11 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self';script-src 'self';style-src 'self';img-src 'self' data: scalemax-media:;media-src scalemax-media:;connect-src 'none';object-src 'none';base-uri 'none';form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self';script-src 'self';style-src 'self';img-src 'self' data: scalemax-media:;media-src scalemax-media:;frame-src scalemax-page: http: https: mailto: tel:;connect-src 'none';object-src 'none';base-uri 'none';form-action 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
-  <title>ScaleMax — Local AI workspace</title>
+  <title>ScaleMax</title>
+  <script src="theme-boot.js"></script>
   <link rel="stylesheet" href="sm-tokens.css" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="experts.css" />
@@ -21,10 +22,19 @@
   <link rel="stylesheet" href="browser.css" />
   <link rel="stylesheet" href="long-tasks.css" />
   <link rel="stylesheet" href="hub.css" />
+  <link rel="stylesheet" href="attachments.css" />
+  <link rel="stylesheet" href="dictation.css" />
+  <link rel="stylesheet" href="composer-help.css" />
+  <link rel="stylesheet" href="files.css" />
+  <link rel="stylesheet" href="messages.css" />
   <!-- The app's own dropdown, pickers, checkbox, slider and tooltip (src/controls-ui.js starts them). -->
   <link rel="stylesheet" href="controls.css" />
   <!-- Last: the calm theme re-points the palette and reshapes the main surfaces (see its header). -->
   <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="task-menu.css" />
+  <link rel="stylesheet" href="window.css" />
+  <link rel="stylesheet" href="viewer.css" />
+  <link rel="stylesheet" href="page-viewer.css" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -129,6 +139,7 @@
           <div class="user-meta">
             <div id="user-name" class="user-name">Local workspace</div>
             <div id="user-email" class="user-email">No model connected</div>
+            <div id="user-balance" class="user-email user-balance" hidden></div>
           </div>
           <!-- Opens the ScaleMax top-up page in the browser, already signed in with the key saved in
                Assistant, through a one-time link (lib/topup-link.cjs). The key is never put in an address. -->
@@ -165,9 +176,21 @@
               </button>
             </div>
             <div id="export-menu" class="composer-menu export-menu" popover role="menu" aria-label="Export">
+              <button id="copy-chat-btn" class="composer-menu-option" type="button" role="menuitem">
+                <span class="composer-menu-option-name">Copy chat</span>
+                <span class="composer-menu-option-desc">The whole conversation, ready to paste and share</span>
+              </button>
               <button id="export-transcript-btn" class="composer-menu-option" type="button" role="menuitem">
                 <span class="composer-menu-option-name">Transcript</span>
                 <span class="composer-menu-option-desc">This conversation as a Markdown file</span>
+              </button>
+              <button id="export-pdf-btn" class="composer-menu-option" type="button" role="menuitem">
+                <span class="composer-menu-option-name">PDF</span>
+                <span class="composer-menu-option-desc">A tidy document to read, print or send</span>
+              </button>
+              <button id="export-page-btn" class="composer-menu-option" type="button" role="menuitem">
+                <span class="composer-menu-option-name">Web page</span>
+                <span class="composer-menu-option-desc">Opens in any browser, with the pictures inside</span>
               </button>
               <button id="export-task-btn" class="composer-menu-option" type="button" role="menuitem">
                 <span class="composer-menu-option-name">Task data</span>
@@ -234,29 +257,27 @@
                 </div>
                 <!-- /cost: this task's usage so far, until closed (src/app.js renderCostPanel). Not a message: never sent or saved. -->
                 <section id="cost-panel" class="cost-panel" aria-label="Cost of this task" hidden></section>
+                <!-- Pictures that go with the next message (src/context-ui.js). -->
+                <div id="image-row" class="image-row" aria-label="Pictures for this message" hidden></div>
+                <!-- Files that go with the next message (src/attachments-ui.js). -->
+                <div id="attachment-row" class="attachment-row" role="group" aria-label="Files for this message" aria-live="polite" hidden></div>
                 <textarea id="chat-input" rows="3" placeholder="Describe an idea, ask a question, or plan your next step… (@ names a file, and you can paste a picture)" aria-label="Message"></textarea>
                 <!-- Files of the open folder while typing "@name" (src/context-ui.js). -->
                 <div id="mention-menu" class="mention-menu" role="listbox" aria-label="Files and background commands in this folder" hidden></div>
                 <!-- Commands while typing "/" at the start of a message (src/slash-ui.js). -->
                 <div id="slash-menu" class="mention-menu slash-menu" role="listbox" aria-label="Commands" hidden></div>
-                <!-- Pictures that go with the next message (src/context-ui.js). -->
-                <div id="image-row" class="image-row" aria-label="Pictures for this message" hidden></div>
-                <div id="attachment-row" class="attachment-row" hidden>
-                  <span id="attachment-status" class="attachment-chip"></span>
-                  <button id="remove-attachment-btn" class="button secondary" type="button" hidden>Remove</button>
-                </div>
                 <!-- Image / video generation options for the selected model (src/media-ui.js). -->
                 <div id="media-bar" class="media-bar" role="group" aria-label="Generation options" hidden></div>
+                <!-- Listening, writing it down, or why not (src/dictation-ui.js). -->
+                <div id="dictation-bar" class="dictation-bar" role="group" aria-label="Dictation" hidden></div>
+                <span id="dictation-status" class="sr-only" role="status"></span>
                 <!-- One row: what goes with the message (file, picture, specs), how the task runs
                      (permissions, folder, product), then who answers and Send. Words that can give
                      way sit in a .chip-fit wrapper: they show when the row has room for them and
                      step aside before it ever breaks in two (styles.css .sm-home-composer__toolbar). -->
                 <div id="chat-toolbar" class="sm-home-composer__toolbar">
-                  <button id="attach-btn" class="composer-icon-button" type="button" aria-label="Attach file" title="Attach file">
+                  <button id="attach-btn" class="composer-icon-button" type="button" aria-label="Attach files, folders or pictures" title="Attach files, folders or pictures (or drop them here)" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu">
                     <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m21 11.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9" /></svg>
-                  </button>
-                  <button id="image-btn" class="composer-icon-button" type="button" aria-label="Add a picture" title="Add a picture (or paste one)">
-                    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="m20.5 16-5-5-8 8" /></svg>
                   </button>
                   <!-- Feature specs of this folder (src/specs-ui.js). -->
                   <button id="specs-open" class="composer-chip specs-chip" type="button" aria-haspopup="dialog" aria-controls="specs-dialog" hidden>
@@ -306,6 +327,9 @@
                       <span class="chip-fit"><span id="model-button-reasoning" class="model-button-reasoning" hidden></span></span>
                       <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
                     </button>
+                    <button id="dictate-btn" class="composer-icon-button" type="button" aria-label="Dictate" title="Dictate" aria-pressed="false" hidden>
+                      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" /></svg>
+                    </button>
                     <!-- Stop takes Send's place while a reply runs (app.js renderReplyState); Escape does the same. -->
                     <button id="cancel-btn" class="button secondary send-slot" type="button" title="Stop (Esc)" aria-label="Stop the reply" aria-keyshortcuts="Escape" hidden>
                       <span>Stop</span>
@@ -317,6 +341,25 @@
                     </button>
                   </div>
                 </div>
+              </div>
+              <!-- What can go with a message (src/attachments-ui.js). -->
+              <div id="attach-menu" class="composer-menu attach-menu" popover role="menu" aria-label="Attach">
+                <button id="attach-files" class="composer-menu-option" type="button" role="menuitem">
+                  <span class="composer-menu-option-name">Files</span>
+                  <span class="composer-menu-option-desc">PDF, Word, Excel, PowerPoint, code, text or ZIP</span>
+                </button>
+                <button id="attach-folder" class="composer-menu-option" type="button" role="menuitem">
+                  <span class="composer-menu-option-name">A folder</span>
+                  <span class="composer-menu-option-desc">Everything in it that can be read</span>
+                </button>
+                <button id="image-btn" class="composer-menu-option" type="button" role="menuitem">
+                  <span class="composer-menu-option-name">Pictures</span>
+                  <span class="composer-menu-option-desc">You can also paste one, or drop it anywhere</span>
+                </button>
+                <button id="attach-open-file" class="composer-menu-option" type="button" role="menuitem" hidden>
+                  <span class="composer-menu-option-name">The file you have open</span>
+                  <span class="composer-menu-option-desc"></span>
+                </button>
               </div>
               <div id="permission-menu" class="composer-menu" popover role="menu" aria-label="Tool permissions">
                 <p class="composer-menu-title">Tool permissions</p>
@@ -743,6 +786,22 @@
                 </div>
                 <button id="companion-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="companion-label" aria-describedby="companion-desc"><span class="switch-thumb"></span></button>
               </div>
+            </section>
+            <!-- What joins every chat's instructions (src/personalize-ui.js, src/personal.mjs). -->
+            <section class="settings-card personal-card" aria-labelledby="personal-title">
+              <h2 id="personal-title">About you</h2>
+              <p class="status-text">ScaleMax keeps this in mind in every chat.</p>
+              <div class="form-group">
+                <label for="about-you">What should it know about you?</label>
+                <textarea id="about-you" rows="3" placeholder="I run a small bakery. I am not a programmer." aria-describedby="about-you-left"></textarea>
+                <p id="about-you-left" class="status-text" aria-live="polite"></p>
+              </div>
+              <div class="form-group">
+                <label for="reply-style">How should it reply?</label>
+                <textarea id="reply-style" rows="3" placeholder="Short answers, in simple words." aria-describedby="reply-style-left"></textarea>
+                <p id="reply-style-left" class="status-text" aria-live="polite"></p>
+              </div>
+              <span id="personal-saved" class="status-text personal-saved" role="status"></span>
             </section>
             <section class="settings-card" aria-labelledby="projects-title">
               <h2 id="projects-title">Projects</h2>

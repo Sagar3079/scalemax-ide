@@ -89,3 +89,16 @@ test('the preview has no custom commands, hooks or resolved mentions, and says s
   assert.equal((await api.hooks.setEnabled({ id: 'x', enabled: false })).ok, false);
   assert.equal((await api.mentions.resolve({ kind: 'url', value: 'https://example.com' })).error.code, 'UNAVAILABLE');
 });
+
+test('the preview\'s files: what there is, a new one, a new name, gone', async () => {
+  const info = await api.files.info({ paths: ['README.md', 'src', '/preview/demo-project/src/index.js', 'nope.md'] });
+  assert.deepEqual(info.data.files.map((file) => [file.exists, file.type]), [[true, 'file'], [true, 'directory'], [true, 'file'], [false, null]]);
+  assert.equal((await api.files.newFile({ path: 'notes.md' })).ok, true);
+  assert.equal((await api.files.newFile({ path: 'notes.md' })).error.code, 'EXISTS');
+  assert.equal((await api.files.rename({ from: 'notes.md', to: 'README.md' })).error.code, 'EXISTS');
+  assert.equal((await api.files.rename({ from: 'notes.md', to: 'plan.md' })).data.path, 'plan.md');
+  assert.equal((await api.workspace.read('plan.md')).ok, true);
+  assert.equal((await api.files.trash({ path: 'plan.md' })).ok, true);
+  assert.equal((await api.workspace.read('plan.md')).error.code, 'ENOENT');
+  assert.equal((await api.files.open({ path: 'README.md' })).error.code, 'UNAVAILABLE', 'other apps need the desktop app');
+});

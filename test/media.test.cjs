@@ -128,9 +128,10 @@ test('video: the task is polled until it completes, then the mp4 is downloaded',
   assert.deepEqual(phases, ['starting', 'queued', 'generating:40', 'generating', 'downloading:100']);
   assert.deepEqual(fs.readFileSync(media.filePath(made.items[0].id)), MP4);
   assert.equal(media.item(made.items[0].id).taskId, 'vid_123');
-  // An edit uses the provider's own task id of that video.
+  // An edit names that video by its id. The API's own address of the clip opens only with the key,
+  // so it is left out: whoever makes the edit could not fetch it.
   const edit = media.buildRequest({ kind: 'video', model: 'grok-imagine-video', prompt: 'slower', mode: 'edit', sourceId: made.items[0].id });
-  assert.deepEqual([edit.route, edit.body.video_id, edit.body.video], ['videos/edits', 'vid_123', { url: 'https://api.scalemax.pro/v1/videos/vid_123/content' }]);
+  assert.deepEqual([edit.route, edit.body.video_id, edit.body.video], ['videos/edits', 'vid_123', undefined]);
   assert.equal(provider.calls.filter((call) => call.method === 'POST').length, 1);
 });
 
@@ -266,18 +267,73 @@ test('a batch where one image fails leaves none of the others on disk', async (t
   assert.equal(media.item('m-0000000000000000'), null);
 });
 
-test('imported images and saved copies', async (t) => {
+test('imported images', async (t) => {
   const { media } = studio(t, {});
   const source = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'scalemax-src-')), 'photo.png');
   fs.writeFileSync(source, PNG);
   const imported = media.importImage(source);
   assert.deepEqual([imported.kind, imported.mime, imported.source, imported.name], ['image', 'image/png', 'upload', 'photo.png']);
-  const target = path.join(path.dirname(source), 'copy.png');
-  assert.deepEqual(media.saveAs(imported.id, target), { saved: true });
-  assert.deepEqual(fs.readFileSync(target), PNG);
-  assert.match(media.suggestedName(imported.id), /^scalemax-image-2023-11-14-22-13-20\.png$/);
+  assert.deepEqual(fs.readFileSync(media.filePath(imported.id)), PNG);
   fs.writeFileSync(source, 'not an image');
   assert.throws(() => media.importImage(source), /PNG, JPEG, WebP or GIF/);
   assert.equal(media.item('../../etc/passwd'), null);
   assert.equal(media.filePath('m-ffffffffffffffff'), null);
+});
+
+test('the size of a picture is kept with it', async (t) => {
+  const sized = Buffer.from(PNG);
+  sized.write('IHDR', 12, 'latin1');
+  sized.writeUInt32BE(640, 16);
+  sized.writeUInt32BE(480, 20);
+  const { media } = studio(t, { 'POST images/generations': () => json(200, { data: [{ b64_json: sized.toString('base64') }] }) });
+  const made = await media.generate({ requestId: 's1', kind: 'image', model: 'gpt-image-2', prompt: 'x' });
+  assert.deepEqual([made.items[0].width, made.items[0].height], [640, 480]);
+  assert.equal(media.item(made.items[0].id).height, 480);
+});
+
+test('a picture that fails late is told in the body of an answer that began well', async (t) => {
+  const answers = [
+    { error: { message: 'This needs $0.42 of credit; sm_live_secret has $0.10.' } },
+    { error: { message: 'Blocked by the content policy' } },
+    { error: {} },
+    { data: [] },
+  ];
+  // Spaces first: the server keeps the line open with them.
+  const { media } = studio(t, { 'POST images/generations': () => new Response(`   \n${JSON.stringify(answers.shift())}`, { status: 200 }) });
+  const make = (requestId) => media.generate({ requestId, kind: 'image', model: 'gpt-image-2', prompt: 'x' });
+  await assert.rejects(make('l1'), (error) => error.code === 'INSUFFICIENT_CREDIT' && /\[redacted\] has/.test(error.message));
+  await assert.rejects(make('l2'), (error) => error.code === 'GENERATION_FAILED' && error.message === 'Blocked by the content policy');
+  await assert.rejects(make('l3'), (error) => error.code === 'GENERATION_FAILED');
+  await assert.rejects(make('l4'), /No picture came back/);
+});
+
+test('a clip with an address of its own is edited from there; one that can be made longer is', async (t) => {
+  const { media, provider } = studio(t, {
+    'POST videos/generations': () => json(202, { id: 'vid_9', status: 'queued' }),
+    'GET videos/vid_9?wait=20': () => json(200, { id: 'vid_9', status: 'completed', url: 'https://cdn.example.com/clip.mp4' }),
+    'GET https://cdn.example.com/clip.mp4': () => new Response(MP4, { status: 200 }),
+  });
+  const made = await media.generate({ requestId: 'c1', kind: 'video', model: 'grok-imagine-video', prompt: 'waves' });
+  const sourceId = made.items[0].id;
+  const edit = media.buildRequest({ kind: 'video', model: 'grok-imagine-video', prompt: 'slower', mode: 'edit', sourceId });
+  assert.deepEqual([edit.body.video_id, edit.body.video], ['vid_9', { url: 'https://cdn.example.com/clip.mp4' }]);
+  const longer = { ...VIDEO_MODEL, id: 'longer', media: { ...VIDEO_MODEL.media, extend: true } };
+  provider.get = () => ({ configured: true, models: [longer] });
+  const extend = media.buildRequest({ kind: 'video', model: 'longer', prompt: 'and then', mode: 'extend', sourceId, options: { duration: 5, aspectRatio: '1:1' } });
+  assert.deepEqual([extend.route, extend.body], ['videos/extensions', { model: 'longer', prompt: 'and then', video_id: 'vid_9', duration: 5 }]);
+});
+
+test('a video that was started before is asked after, not paid for again', async (t) => {
+  const { media, provider } = studio(t, {
+    'GET videos/vid_77?wait=20': () => json(200, { id: 'vid_77', status: 'completed' }),
+    'GET videos/vid_77/content': () => new Response(MP4, { status: 200 }),
+  });
+  const made = await media.generate({ requestId: 'r1', kind: 'video', model: 'gone-model', prompt: 'a dragon', resume: 'vid_77' });
+  assert.deepEqual([made.items[0].kind, media.item(made.items[0].id).taskId, media.item(made.items[0].id).prompt], ['video', 'vid_77', 'a dragon']);
+  assert.equal(provider.calls.some((call) => call.method === 'POST'), false);
+  // One that is not there (any more) ends at once instead of being asked after for 20 minutes.
+  await assert.rejects(media.generate({ requestId: 'r2', kind: 'video', model: 'x', prompt: 'x', resume: 'vid_78' }), (error) => error.code === 'NOT_FOUND');
+  for (const resume of ['', '../x', 'a b', 5, null]) {
+    await assert.rejects(media.generate({ requestId: 'r3', kind: 'video', model: 'x', prompt: 'x', resume }), (error) => error.code === 'NOT_FOUND');
+  }
 });

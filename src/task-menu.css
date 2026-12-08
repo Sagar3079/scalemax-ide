@@ -1,0 +1,200 @@
+/* The sidebar's task rows: the "…" button, the menu it opens and the name field
+   (src/task-menu-ui.js); words a search found. Linked after theme.css, whose rows it adds to. */
+
+.task-row {
+  position: relative;
+  display: flex;
+}
+
+/* On the row's right end, over the time, which steps aside. */
+.task-more {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--riso-ink-2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--sm-dur-1) var(--sm-ease-out), background-color var(--sm-dur-1) var(--sm-ease-out);
+}
+
+.task-more-icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+
+.task-row:hover > .task-more,
+.task-row:focus-within:has(:focus-visible) > .task-more,
+.task-row.has-menu > .task-more {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.task-more:hover,
+.task-row.has-menu > .task-more {
+  background: var(--riso-ink-tint-strong);
+  color: var(--riso-ink);
+}
+
+.task-more:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: -2px;
+}
+
+/* The time leaves its place to the button; the name does not move. */
+.task-row:has(> .task-more):is(:hover, .has-menu, :has(:focus-visible)) > .task-item:not(.has-state) > .task-time {
+  visibility: hidden;
+}
+
+.task-row:has(> .task-more):is(:hover, .has-menu, :has(:focus-visible)) > .task-item.has-state {
+  padding-inline-end: 32px;
+}
+
+.task-row.has-menu > .task-item {
+  background: var(--riso-ink-tint);
+}
+
+/* --- Its name, being typed ------------------------------------------------------------------ */
+
+.task-row > .task-rename {
+  width: 100%;
+  height: 30px;
+  min-height: 30px;
+  margin: 0;
+  padding: 0 8px 0 31px;
+  border: 1px solid var(--riso-blue);
+  border-radius: var(--sm-r-ctl);
+  background: var(--riso-paper-raised);
+  box-shadow: 0 0 0 3px var(--riso-blue-tint);
+  color: var(--riso-ink);
+  font-family: var(--sm-font-ui);
+  font-size: 13px;
+  line-height: 20px;
+  outline: 0;
+}
+
+/* --- The list's own groups -------------------------------------------------------------------- */
+
+.task-group-archived {
+  margin-top: 6px;
+}
+
+.task-group-archived .task-group-toggle,
+.task-group-archived .task-item:not(.active) {
+  color: var(--riso-ink-3);
+}
+
+.task-group-all {
+  height: 28px;
+  padding: 0 8px 0 32px;
+  border: 0;
+  border-radius: var(--sm-r-ctl);
+  background: none;
+  color: var(--riso-ink-3);
+  font-size: 12px;
+  text-align: left;
+}
+
+.task-group-all:hover {
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink);
+}
+
+.task-group-all:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: -2px;
+}
+
+/* --- The menu ----------------------------------------------------------------------------------- */
+
+.task-menu {
+  width: 212px;
+}
+
+.task-menu-item {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.task-menu-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--riso-ink-3);
+}
+
+.task-menu-label {
+  flex: 1;
+}
+
+.task-menu-keys {
+  font-size: 11px;
+  color: var(--riso-ink-3);
+}
+
+.task-menu-item:focus-visible,
+.task-menu-item:focus {
+  background: var(--riso-ink-tint);
+  outline: 0;
+}
+
+.task-menu-item.is-danger,
+.task-menu-item.is-danger .task-menu-icon {
+  color: var(--riso-red-text);
+}
+
+.task-menu-item.is-danger:is(:hover, :focus) {
+  background: var(--riso-red-wash);
+}
+
+.task-menu-line {
+  height: 1px;
+  margin: 5px 8px;
+  background: var(--riso-rule);
+}
+
+/* --- Words a search found ------------------------------------------------------------------------ */
+
+.search-hit {
+  border-radius: 3px;
+  background: var(--riso-highlight);
+  color: var(--riso-ink);
+}
+
+.sessions-item-tag {
+  margin-inline-start: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--riso-ink-tint-strong);
+  color: var(--riso-ink-2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-more {
+    transition: none;
+  }
+}

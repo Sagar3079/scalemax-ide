@@ -5,10 +5,11 @@
  *     the folder (#rewind-dialog). Undo is lib/checkpoints.cjs's: a file goes back only while it
  *     is exactly as its reply left it, so edits made since are never lost; the files that stay as
  *     they are, and why, are listed;
- *   - "Fork from here" copies the conversation before that message into a new task in the same
- *     folder, with the message waiting in the message box;
+ *   - "Fork" copies the conversation before that message (or up to a reply) into a new task in the
+ *     same folder, with the message waiting in the message box;
  *   - "Recent sessions" (⌘⇧O, #sessions-dialog) finds a task by its title or its words;
- *   - "Export transcript" saves the task as Markdown where the user chooses.
+ *   - the Export menu saves the conversation as Markdown, a PDF or a web page where the user
+ *     chooses (src/transcript-html.mjs).
  * The pure half is src/sessions.mjs. DOM is built with createElement and textContent only.
  */
 import {
@@ -17,7 +18,13 @@ import {
 } from './sessions.mjs';
 import { taskTime, plainPreview, taskTitleParts, asUserDraft, withOneDraft } from './domain.mjs';
 import { reloadTabs } from './workspace-ui.js';
+import { fillComposerContext } from './context-ui.js';
+import { showSaved } from './file-bridge.js';
+import { transcriptHtml } from './transcript-html.mjs';
 import { keyLabel } from './shortcuts.mjs';
+import { isArchived } from './task-list.mjs';
+import { appendMatches } from './task-menu-ui.js';
+import { versionMessages } from './versions.mjs';
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -35,7 +42,7 @@ const excerpt = (text, size = 60) => {
   return flat.length > size ? `${flat.slice(0, size)}…` : flat;
 };
 // The task is working (a reply or a compaction): its conversation must not change under it.
-function taskBusy(app, taskId) {
+export function taskBusy(app, taskId) {
   return app.replies.has(taskId) || Boolean(app.compactingTasks?.has(taskId)) || Boolean(app.demoBusy && app.currentTaskId === taskId);
 }
 // Puts `text` in the message box, unless the user has a draft there (`replace` for a rewind,
@@ -51,26 +58,6 @@ function toComposer(app, text, { replace = false } = {}) {
   return true;
 }
 
-/** Rewind / Fork under one of the user's messages (src/app.js renderChat). */
-export function renderMessageActions(app, task, index) {
-  if (!task || task.messages[index]?.role !== 'user') return null;
-  const row = element('div', 'msg-actions');
-  const busy = taskBusy(app, task.id);
-  const back = element('button', 'msg-action', 'Rewind to here');
-  back.dataset.sessionAction = 'rewind';
-  back.setAttribute('aria-label', 'Rewind the conversation to just before this message');
-  back.title = busy ? 'Wait for the reply to finish first' : 'Go back to just before this message; its text returns to the message box';
-  back.disabled = busy;
-  back.addEventListener('click', (event) => openRewind(app, task.id, index, event.currentTarget));
-  const fork = element('button', 'msg-action', 'Fork from here');
-  fork.dataset.sessionAction = 'fork';
-  fork.setAttribute('aria-label', 'Fork the conversation into a new task from this message');
-  fork.title = 'A new task with the conversation up to here, in the same folder';
-  fork.addEventListener('click', () => forkFrom(app, task.id, index));
-  row.append(back, fork);
-  return row;
-}
-
 // ---- Rewind -------------------------------------------------------------------------------
 
 // The rewind being confirmed: the task, the message (by identity, so a conversation that changed
@@ -82,7 +69,8 @@ function setRewindStatus(text) {
   if (node) node.textContent = text || '';
 }
 
-function openRewind(app, taskId, index, opener = null) {
+/** Asks about taking the conversation back to just before the user's message `index`. */
+export function openRewind(app, taskId, index, opener = null) {
   const dialog = $('#rewind-dialog');
   const task = app.tasks.find((item) => item.id === taskId);
   if (!dialog || !task) return;
@@ -95,6 +83,7 @@ function openRewind(app, taskId, index, opener = null) {
   Object.assign(rewind, { app, taskId, index, message: task.messages[index], length: task.messages.length, plan, opener, busy: false });
   const later = plan.removed - 1;
   $('#rewind-text').textContent = `The conversation goes back to just before “${excerpt(plan.text)}”. This message${later ? ` and the ${plural(later, 'message')} after it are` : ' is'} removed, and its text returns to the message box.`
+    + (plan.versions ? ' Its other versions are removed too.' : '')
     + (plan.compaction === 'dropped' ? ' The summary of older messages goes too, as it covered some of them.' : '');
   const files = $('#rewind-files');
   const undo = $('#rewind-undo');
@@ -179,10 +168,12 @@ async function runRewind({ undoFiles = false } = {}) {
       return;
     }
   }
-  const removed = task.messages.slice(index);
+  const removed = [...task.messages.slice(index), ...versionMessages(task, index)];
   const forget = unsharedChangeIds(app.tasks, task, removed);
   const next = rewoundTask(task, index);
   task.messages = next.messages;
+  if (next.versions.length) task.versions = next.versions;
+  else delete task.versions;
   if (next.compaction) task.compaction = next.compaction;
   else delete task.compaction;
   // Back to no message at all: it is the user's empty task now (there is never more than one), out
@@ -201,6 +192,7 @@ async function runRewind({ undoFiles = false } = {}) {
     app.renderFolder();
   }
   toComposer(app, plan.text, { replace: true });
+  fillComposerContext(app, { images: plan.images, files: plan.attached });
   if (report?.restored.length && folder === app.workspace.root) {
     void app.refreshWorkspace?.();
     void reloadTabs(app, report.restored);
@@ -229,12 +221,13 @@ async function runRewind({ undoFiles = false } = {}) {
 
 // ---- Fork ---------------------------------------------------------------------------------
 
-function forkFrom(app, taskId, index) {
+/** A new task from the user's message `index` (which waits in the message box), or from after the reply `index`. */
+export function forkFrom(app, taskId, index) {
   const task = app.tasks.find((item) => item.id === taskId);
   const message = task?.messages[index];
-  if (!task || message?.role !== 'user') return;
+  if (!task || !message) return;
   let fork = null;
-  if (index === 0) {
+  if (index === 0 && message.role === 'user') {
     // Nothing before it: a new task in the same folder (the empty one, if there is one).
     fork = app.newTask({ folder: task.folder });
     if (!fork) return;
@@ -251,7 +244,13 @@ function forkFrom(app, taskId, index) {
     void app.persist('tasks');
     app.selectTask(fork.id);
   }
-  const placed = toComposer(app, message.text);
+  if (message.role !== 'user') {
+    $('#chat-input')?.focus();
+    app.showToast('Copied into a new task. Go on from here; the first one stays as it is.');
+    return;
+  }
+  const placed = toComposer(app, typeof message.typed === 'string' && message.typed ? message.typed : message.text);
+  if (placed) fillComposerContext(app, message);
   app.showToast(placed ? 'Forked into a new task: the message waits in the message box'
     : 'Forked into a new task (your draft stays in the message box)');
 }
@@ -312,14 +311,15 @@ function renderPicker() {
     const parts = taskTitleParts(result.title);
     const title = element('span', 'sessions-item-title');
     if (parts.fork) title.append(element('span', 'task-fork-tag', 'fork'), ' ');
-    title.append(parts.title);
+    appendMatches(title, parts.title, query);
     head.append(title, element('span', 'sessions-item-time', taskTime(result.updatedAt)));
     const meta = element('span', 'sessions-item-meta', `${result.folderName || 'No folder'} · ${plural(result.messages, 'message')}`);
     if (result.folderPath) meta.title = result.folderPath;
     item.append(head, meta);
     const task = picker.app.tasks.find((entry) => entry.id === result.id);
+    if (isArchived(task)) meta.append(element('span', 'sessions-item-tag', 'Archived'));
     const snippet = task ? sessionPreview(task, query) : result.snippet;
-    if (snippet) item.append(element('span', 'sessions-item-snippet', snippet));
+    if (snippet) item.append(appendMatches(element('span', 'sessions-item-snippet'), snippet, query));
     item.addEventListener('click', () => choose(result.id));
     return item;
   }));
@@ -349,7 +349,7 @@ export function openSessions(app) {
 
 // ---- Export transcript ------------------------------------------------------------------------
 
-async function exportTranscript(app) {
+async function exportTranscript(app, format = 'md') {
   const task = app.currentTask();
   if (!task?.messages.length) {
     app.showToast('This task has no conversation yet');
@@ -364,12 +364,13 @@ async function exportTranscript(app) {
   try {
     // The whole title (not the sidebar's 40 characters and "…"): main names the file from it,
     // cut between words at 60 characters (src/sessions.mjs transcriptFileName).
-    result = await api.exportTranscript({ title: fullTaskTitle(task), markdown: transcriptMarkdown(task) });
+    const content = format === 'md' ? { markdown: transcriptMarkdown(task) } : { html: transcriptHtml(task) };
+    result = await api.exportTranscript({ title: fullTaskTitle(task), format, ...content });
   } catch (error) {
     result = { ok: false, error: { message: error?.message } };
   }
-  if (!result?.ok) app.showToast(result?.error?.message || 'The transcript could not be saved.');
-  else if (result.data?.saved) app.showToast(`Saved ${result.data.name}`);
+  if (!result?.ok) app.showToast(result?.error?.message || 'The conversation could not be saved. Try again.');
+  else if (result.data?.saved) showSaved(app, result.data);
 }
 
 export function bindSessionsUi(app) {
@@ -417,7 +418,9 @@ export function bindSessionsUi(app) {
     });
   }
   $('#sessions-btn')?.addEventListener('click', () => openSessions(app));
-  $('#export-transcript-btn')?.addEventListener('click', () => void exportTranscript(app));
+  for (const [id, format] of [['#export-transcript-btn', 'md'], ['#export-pdf-btn', 'pdf'], ['#export-page-btn', 'html']]) {
+    $(id)?.addEventListener('click', () => void exportTranscript(app, format));
+  }
   // ⌘⇧O (Ctrl+Shift+O elsewhere) opens it from anywhere: src/shortcuts.mjs, run by src/app.js.
   const button = $('#sessions-btn');
   if (button) button.title = `Recent sessions (${keyLabel({ mod: true, shift: true, key: 'O' }, { mac: app.isMac?.() !== false })})`;

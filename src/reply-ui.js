@@ -14,7 +14,8 @@
  * The companion (src/mascot.js) sits beside the status line and shows what the reply is doing;
  * each subagent's group has a teammate.
  */
-import { renderMarkdown } from './markdown.js';
+import { createMarkdownStream, renderMarkdown } from './markdown.js';
+import { holdsPlace } from './reading-ui.js';
 import {
   toolActivity, normalizeSteps, stepSummary, normalizeChanges, normalizeTodos, normalizeMetrics, metricsLabel, durationText, AGENT_KINDS,
   STEP_OUTCOMES, stepOutcomeLabel, stepTitleForm, limitText,
@@ -256,7 +257,7 @@ export function applyProgress(reply, event, now = Date.now()) {
 export function statusText(reply) {
   if (reply.kind === 'media') {
     const what = reply.mediaKind === 'video' ? 'video' : 'image';
-    if (reply.mediaPhase === 'queued') return 'Video queued at the provider…';
+    if (reply.mediaPhase === 'queued') return 'Your video is in the queue…';
     if (reply.mediaPhase === 'downloading') return `Downloading the ${what}…`;
     const progress = Number.isFinite(reply.progress) && reply.progress > 0 ? ` ${reply.progress}%` : '';
     return `Generating ${what}${progress}…`;
@@ -297,9 +298,13 @@ export function statusText(reply) {
 function lowerFirst(text) {
   return text ? text[0].toLowerCase() + text.slice(1) : text;
 }
+// What is being written is drawn in place (src/markdown.js createMarkdownStream), by its node.
+const streams = new WeakMap();
 function textNode(item) {
   const node = element('div', 'msg-text md live-text');
-  node.append(renderMarkdown(item.text));
+  const stream = createMarkdownStream(node);
+  stream.update(item.text);
+  streams.set(node, stream);
   return node;
 }
 // Output without the blank lines many tools print first (npm does).
@@ -442,10 +447,14 @@ export function renderLiveReply(reply) {
   const view = { bubble, nodes: new Map(), pending: new Set(), frame: 0, agents: new Set(), agentFrame: 0 };
   if (reply.kind === 'chat') {
     view.reasoning = element('details', 'msg-reasoning live-reasoning');
-    view.reasoning.append(element('summary', 'msg-reasoning-label', 'Thinking'));
+    const summary = element('summary', 'msg-reasoning-label', 'Thinking');
+    view.reasoning.append(summary);
     view.reasoningText = element('div', 'msg-reasoning-text', replyReasoning(reply));
     view.reasoning.append(view.reasoningText);
     view.reasoning.hidden = !replyReasoning(reply);
+    // Open while the model thinks, folded once it answers; from a press on it, the reader's choice.
+    view.reasoning.open = !answering(reply);
+    summary.addEventListener('click', () => { view.reasoningChosen = true; });
     view.items = element('div', 'live-items');
     view.items.setAttribute('aria-busy', 'true');
     for (const item of reply.items) view.items.append(itemNode(view, item));
@@ -509,8 +518,15 @@ export function renderReplyCompanion({ state = 'idle', outcome = 'done', caption
   return row;
 }
 
+const answering = (reply) => reply.items.some((item) => item.type === 'text');
+// Text that mostly grows at its end: what is there already keeps its selection.
+function growText(node, text) {
+  const only = node.firstChild;
+  if (only?.nodeType === 3 && !only.nextSibling && text.startsWith(only.data)) only.appendData(text.slice(only.data.length));
+  else node.textContent = text;
+}
 function nearBottom(container) {
-  return !container || container.scrollHeight - container.scrollTop - container.clientHeight < FOLLOW_PX;
+  return !container || (!holdsPlace(container) && container.scrollHeight - container.scrollTop - container.clientHeight < FOLLOW_PX);
 }
 function follow(container, stick) {
   if (container && stick) container.scrollTop = container.scrollHeight;
@@ -522,7 +538,7 @@ function drawPending(view, container) {
   const stick = nearBottom(container);
   for (const item of view.pending) {
     const node = view.nodes.get(item);
-    if (node) node.replaceChildren(renderMarkdown(item.text));
+    if (node) streams.get(node)?.update(item.text);
   }
   view.pending.clear();
   follow(container, stick);
@@ -558,8 +574,11 @@ export function patchReply(reply, change, container) {
     view.todos.replaceChildren(...(reply.todos?.length ? [renderTodoList(reply.todos)] : []));
   } else if (change.kind === 'reasoning' && view.reasoning) {
     const text = replyReasoning(reply);
-    view.reasoningText.textContent = text;
+    const box = view.reasoningText;
+    const following = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+    growText(box, text);
     view.reasoning.hidden = !text;
+    if (following) box.scrollTop = box.scrollHeight;
   } else if ((change.kind === 'text' || change.kind === 'step') && change.added && view.items) {
     view.items.append(itemNode(view, change.item));
   } else if (change.kind === 'text') {
@@ -591,10 +610,11 @@ export function patchReply(reply, change, container) {
         node.append(pre);
       }
       const following = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
-      pre.textContent = shownOutput(change.item.output);
+      growText(pre, shownOutput(change.item.output));
       if (following) pre.scrollTop = pre.scrollHeight;
     }
   }
+  if (view.reasoning?.open && !view.reasoningChosen && answering(reply)) view.reasoning.open = false;
   view.status.textContent = statusText(reply);
   updateCompanion(reply);
   follow(container, stick);

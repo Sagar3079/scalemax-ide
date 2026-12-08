@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseMarkdown, renderMarkdown } from '../src/markdown.js';
+import { createMarkdownStream, parseMarkdown, plainText, renderMarkdown } from '../src/markdown.js';
 
-// Inline nodes as a compact string: <S>strong</S> <E>em</E> <D>del</D> `code` <A href>link</A> ⏎ = br.
+// Inline nodes as a compact string: <S>strong</S> <E>em</E> <D>del</D> `code` <A href>link</A> ⏎ = br,
+// <F path:line>file</F> <M tex> (<MM tex> on its own line) <P alt|src> [^note].
 function show(nodes) {
   return nodes.map((node) => {
     if (node.type === 'text') return node.text;
@@ -12,6 +13,10 @@ function show(nodes) {
     if (node.type === 'em') return `<E>${show(node.children)}</E>`;
     if (node.type === 'del') return `<D>${show(node.children)}</D>`;
     if (node.type === 'link') return `<A ${node.href}>${show(node.children)}</A>`;
+    if (node.type === 'file') return `<F ${node.path}${node.line ? `:${node.line}` : ''}>${show(node.children)}</F>`;
+    if (node.type === 'math') return `<${node.display ? 'MM' : 'M'} ${node.tex}>`;
+    if (node.type === 'image') return `<P ${node.alt}|${node.src}>`;
+    if (node.type === 'footref') return `[^${node.id}]`;
     return `?${node.type}`;
   }).join('');
 }
@@ -31,6 +36,8 @@ function outline(blocks) {
     if (block.type === 'heading') return { h: block.level, text: show(block.children) };
     if (block.type === 'code') return { code: block.text, lang: block.lang };
     if (block.type === 'hr') return 'hr';
+    if (block.type === 'math') return { math: block.tex, ...(block.open ? { open: true } : {}) };
+    if (block.type === 'footnote') return { note: block.id, text: show(block.children) };
     if (block.type === 'blockquote') return { quote: outline(block.blocks) };
     if (block.type === 'table') return { table: block.align, head: block.head.map(show), rows: block.rows.map((row) => row.map(show)) };
     if (block.type === 'list') {
@@ -91,11 +98,13 @@ test('code spans are literal, backslashes included', () => {
   assert.equal(inline('an ` unmatched backtick'), 'an ` unmatched backtick');
 });
 
-test('links: web and mail links only; everything else is its text', () => {
+test('links: web and mail links, files, and everything else as its text', () => {
   assert.equal(inline('[docs](https://example.com/a_(b) "Docs")'), '<A https://example.com/a_(b)>docs</A>');
   assert.equal(inline('[**bold** link](http://x.dev/path)'), '<A http://x.dev/path><S>bold</S> link</A>');
   assert.equal(inline('[click](javascript:alert(1))'), 'click');
-  assert.equal(inline('[file](file:///etc/passwd) and [rel](./x.md)'), 'file and rel');
+  assert.equal(inline('[file](file:///etc/hosts.txt) and [rel](./x.md)'), '<F /etc/hosts.txt>file</F> and <F ./x.md>rel</F>');
+  assert.equal(inline('[the parser](src/markdown.js:120) [here](#below) [there](//evil.test/x)'), '<F src/markdown.js:120>the parser</F> here there');
+  assert.equal(inline('[share](file://server/share/x.txt) [data](data:text/html,x)'), 'share data');
   assert.equal(inline('[a [nested](https://b.com) c](https://a.com)'), '<A https://a.com>a nested c</A>');
   assert.equal(inline('<https://example.com> and <mailto:me@example.com>'), '<A https://example.com>https://example.com</A> and <A mailto:me@example.com>me@example.com</A>');
   assert.equal(inline('[not a link] (https://x.com)'), '[not a link] (<A https://x.com>https://x.com</A>)');
@@ -201,6 +210,92 @@ test('pathological input parses fast', () => {
   timed('pipes', `${'|'.repeat(20000)}\n${'|-'.repeat(5000)}`);
 });
 
+test('pathological maths, pictures and tables parse fast', () => {
+  timed('unclosed dollars', '$a '.repeat(6600));
+  timed('closed dollars', '$a$ '.repeat(5000));
+  timed('unclosed \\(', '\\(a '.repeat(5000));
+  timed('unclosed $$ lines', '$$\na\n\n'.repeat(8000));
+  timed('unclosed \\[ in one paragraph', '\\[ a\n'.repeat(8000));
+  timed('pictures', '![a](x '.repeat(2800));
+  timed('code in table rows', `${'| `a|b` '.repeat(500)}|\n${'|-'.repeat(500)}|\n`.repeat(20));
+  timed('footnotes', '[^1] '.repeat(3000) + '\n\n[^1]: x\n'.repeat(3000));
+});
+
+// ---- Maths, pictures, files, footnotes -------------------------------------------------------
+
+test('maths in a line: $…$, $$…$$, \\( \\) and \\[ \\]', () => {
+  assert.equal(inline('So $x^2$ and \\(y_1\\) hold.'), 'So <M x^2> and <M y_1> hold.');
+  assert.equal(inline('Then $$a+b$$ and \\[c\\] too'), 'Then <MM a+b> and <MM c> too');
+  assert.equal(inline('$E = mc^2$.'), '<M E = mc^2>.');
+  assert.equal(inline('**$x$** in bold'), '<S><M x></S> in bold');
+  assert.equal(inline('$a*b*c$ keeps its stars'), '<M a*b*c> keeps its stars');
+});
+
+test('money, shell variables and code are not maths', () => {
+  for (const text of ['It costs $5 and $10.', 'from $5 to $10', '$5-$10', 'a $20 bill and 30$ more', 'US$ 5 and US$ 6', '$5 today, then 10$ later', 'run $HOME/bin:$PATH now', '$ npm test', 'price: $5']) {
+    assert.equal(inline(text), text);
+  }
+  assert.equal(inline('`$x$` and `\\(y\\)`'), '`$x$` and `\\(y\\)`');
+  assert.equal(inline('\\$5 and \\$6'), '$5 and $6');
+});
+
+test('maths on its own lines', () => {
+  assert.deepEqual(md('Here:\n$$\na = b\n$$\nso'), ['Here:', { math: 'a = b' }, 'so']);
+  assert.deepEqual(md('\\[\nx\n+ y\n\\]'), [{ math: 'x\n+ y' }]);
+  assert.deepEqual(md('$$x$$'), [{ math: 'x' }]);
+  assert.deepEqual(md('- item\n  $$y$$'), [{ ul: [['item', { math: 'y' }]] }]);
+  // Never closed: text, except while the reply is still being written.
+  assert.deepEqual(md('$$\nx = 1'), ['$$⏎x = 1']);
+  assert.deepEqual(outline(parseMarkdown('$$\nx = 1', { streaming: true })), [{ math: 'x = 1', open: true }]);
+  assert.deepEqual(md('$$ is a process id\n\nnext'), ['$$ is a process id', 'next']);
+});
+
+test('pictures are kept apart from links and never carry HTML', () => {
+  assert.equal(inline('![A cat](https://example.com/cat.png "Cat")'), '<P A cat|https://example.com/cat.png>');
+  assert.equal(inline('See ![](img/a.png) here'), 'See <P |img/a.png> here');
+  assert.equal(inline('[![badge](https://x.dev/b.svg)](https://x.dev)'), '<A https://x.dev>badge</A>');
+  assert.equal(inline('wow! [a](https://b.dev)'), 'wow! <A https://b.dev>a</A>');
+});
+
+test('code that names a project file opens it', () => {
+  const [path] = parseMarkdown('See `src/app.js:12` and `npm test`')[0].children.filter((node) => node.type === 'code');
+  assert.deepEqual(path, { type: 'code', text: 'src/app.js:12', path: 'src/app.js', line: 12 });
+  const code = render('See `src/app.js:12`').find('code');
+  assert.equal(code.className, 'md-file');
+  assert.deepEqual([code.getAttribute('role'), code.getAttribute('data-path'), code.getAttribute('data-line')], ['link', 'src/app.js', '12']);
+});
+
+test('footnotes: a mark in the text and the note at its place; line breaks written as <br>', () => {
+  assert.deepEqual(md('Fact[^1].\n\n[^1]: The **source**.\n  More of it.'), ['Fact[^1].', { note: '1', text: 'The <S>source</S>.⏎More of it.' }]);
+  // A mark nothing defines is only text.
+  assert.equal(inline('Fact[^2].'), 'Fact[^2].');
+  assert.equal(inline('one<br>two<br/>\nthree'), 'one⏎two⏎three');
+  assert.deepEqual(md('| a |\n|---|\n| x<br>y |'), [{ table: [null], head: ['a'], rows: [['x⏎y']] }]);
+});
+
+test('a pipe inside `code` stays in its table cell', () => {
+  assert.deepEqual(md('| a | b |\n|---|---|\n| `x | y` | z |'), [{ table: [null, null], head: ['a', 'b'], rows: [['`x | y`', 'z']] }]);
+});
+
+test('a table whose second line is still on its way is a table already', () => {
+  const live = (text) => outline(parseMarkdown(text, { streaming: true }));
+  assert.deepEqual(live('| a | b |'), [{ table: [null, null], head: ['a', 'b'], rows: [] }]);
+  assert.deepEqual(live('| a | b |\n|--'), [{ table: [null, null], head: ['a', 'b'], rows: [] }]);
+  assert.deepEqual(md('| a | b |'), ['| a | b |']);
+});
+
+test('what a code block says about its file comes along', () => {
+  const [code] = parseMarkdown('```js title="src/app.js"\nx\n```');
+  assert.equal(code.lang, 'js');
+  assert.equal(code.info, 'js title="src/app.js"');
+  assert.equal(parseMarkdown('```src/app.js\nx\n```')[0].info, 'src/app.js');
+  assert.equal(parseMarkdown('```js\nx\n```')[0].info, undefined);
+});
+
+test('the words of inline content', () => {
+  assert.equal(plainText(parseMarkdown('**a** `b` [c](https://x.dev) $d$ ![e](f.png)')[0].children), 'a b c $d$ e');
+});
+
 test('very long replies are plain text', () => {
   const blocks = parseMarkdown(`**x** ${'y'.repeat(200001)}`);
   assert.equal(blocks.length, 1);
@@ -278,7 +373,10 @@ test('code blocks get a language label and a copy button', () => {
   assert.equal(block.className, 'md-code');
   const [head, pre] = block.children;
   assert.equal(head.children[0].textContent, 'js');
-  const copy = head.children[1];
+  const tools = head.children[1].children;
+  assert.deepEqual(tools.map((node) => node.getAttribute('data-md-action')), ['wrap', 'download', null]);
+  assert.ok(tools.slice(0, 2).every((node) => node.getAttribute('aria-label') && node.getAttribute('title')));
+  const copy = tools[2];
   assert.equal(copy.tagName, 'button');
   assert.equal(copy.getAttribute('type'), 'button');
   assert.equal(copy.getAttribute('aria-label'), 'Copy js code');
@@ -293,7 +391,9 @@ test('copy writes exactly the code and says so', async () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (text) => { written.push(text); } } } });
   try {
-    const copy = render('```\nline 1\nline 2\n```').children[0].children[0].children[1];
+    const head = render('```\nline 1\nline 2\n```').children[0].children[0];
+    assert.equal(head.children[1].textContent, '2 lines');
+    const copy = head.children[2].children[2];
     copy.listeners.click[0]();
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.deepEqual(written, ['line 1\nline 2']);
@@ -323,4 +423,112 @@ test('empty and very long texts', () => {
   const long = render('x'.repeat(200001)).children[0];
   assert.equal(long.tagName, 'p');
   assert.equal(long.className, 'md-plain');
+});
+
+test('a formula is its source until it is drawn', () => {
+  const [p, block] = render('So $x^2$.\n\n$$y$$').children;
+  const inlineMath = p.children[0];
+  assert.deepEqual([inlineMath.tagName, inlineMath.className, inlineMath.getAttribute('data-tex'), inlineMath.textContent], ['span', 'md-math is-source', 'x^2', '$x^2$']);
+  assert.deepEqual([block.tagName, block.className, block.textContent], ['div', 'md-math md-math-block is-source', 'y']);
+});
+
+test('a picture from the web is a card that opens the browser, never an image', () => {
+  const root = render('![A cat](https://www.example.com/cat.png)');
+  assert.equal(root.find('img'), null);
+  const card = root.find('a');
+  assert.equal(card.className, 'md-picture-card');
+  assert.equal(card.textContent, 'Picture from example.comOpen');
+  assert.deepEqual([card.getAttribute('href'), card.getAttribute('target'), card.getAttribute('rel')], ['https://www.example.com/cat.png', '_blank', 'noopener noreferrer']);
+  // One in the task's folder waits for the main process; one that names nothing safe is its description.
+  const local = render('![Chart](out/chart.png)').find('a');
+  assert.deepEqual([local.className, local.getAttribute('data-picture'), local.getAttribute('href')], ['md-picture-card md-file', 'out/chart.png', null]);
+  const odd = render('![Odd](javascript:alert(1))').children[0].children[0];
+  assert.deepEqual([odd.tagName, odd.textContent, odd.getAttribute('href')], ['span', 'Odd', null]);
+  const made = render('![Mine](scalemax-media://m-0123456789abcdef/)').find('img');
+  assert.equal(made.getAttribute('src'), 'scalemax-media://m-0123456789abcdef/');
+});
+
+test('a long code block folds; one that is still being written does not', () => {
+  const text = `\`\`\`py\n${'x = 1\n'.repeat(40)}`;
+  const closed = render(`${text}\`\`\``).children[0];
+  assert.equal(closed.className, 'md-code is-folded');
+  assert.equal(closed.children[2].textContent, 'Show all 40 lines');
+  assert.equal(render(text).children[0].className, 'md-code');
+  assert.equal(renderMarkdown(`${text}\`\`\``, fakeDocument, { fold: false }).children[0].className, 'md-code');
+});
+
+// ---- A reply being written --------------------------------------------------------------------
+
+// Enough of a DOM for src/morph.js: real child lists, replaceWith, remove and text that grows.
+class LiveText {
+  constructor(data) { this.nodeType = 3; this.nodeName = '#text'; this.data = data; this.parentNode = null; this.edits = []; }
+  appendData(more) { this.edits.push(['append', more]); this.data += more; }
+  replaceData(at, length, more) { this.edits.push(['replace', at, more]); this.data = this.data.slice(0, at) + more + this.data.slice(at + length); }
+  get textContent() { return this.data; }
+  replaceWith(node) { swap(this, node); }
+  remove() { swap(this, null); }
+}
+function swap(node, next) {
+  const list = node.parentNode.childNodes;
+  list.splice(list.indexOf(node), 1, ...(next ? [next] : []));
+  if (next) next.parentNode = node.parentNode;
+  node.parentNode = null;
+}
+class LiveElement {
+  constructor(tag) { this.nodeType = 1; this.nodeName = tag.toUpperCase(); this.childNodes = []; this.map = new Map(); this.parentNode = null; }
+  get className() { return this.map.get('class') || ''; }
+  set className(value) { this.map.set('class', value); }
+  get attributes() { return [...this.map].map(([name, value]) => ({ name, value })); }
+  setAttribute(name, value) { this.map.set(name, String(value)); }
+  getAttribute(name) { return this.map.get(name) ?? null; }
+  hasAttribute(name) { return this.map.has(name); }
+  removeAttribute(name) { this.map.delete(name); }
+  addEventListener() {}
+  append(...nodes) { for (const node of nodes) { node.parentNode = this; this.childNodes.push(node); } }
+  replaceChildren(...nodes) { this.childNodes = []; this.append(...nodes); }
+  replaceWith(node) { swap(this, node); }
+  remove() { swap(this, null); }
+  set textContent(value) { this.replaceChildren(new LiveText(String(value))); }
+  get textContent() { return this.childNodes.map((node) => node.textContent).join(''); }
+}
+const liveDocument = { createElement: (tag) => new LiveElement(tag), createTextNode: (data) => new LiveText(String(data)), createDocumentFragment: () => new LiveElement('#fragment') };
+
+test('a reply being written grows in place: the same nodes, only new letters', () => {
+  const node = new LiveElement('div');
+  const stream = createMarkdownStream(node, liveDocument);
+  stream.update('Hello');
+  const [p] = node.childNodes;
+  const [text] = p.childNodes;
+  stream.update('Hello there, this is **bo');
+  stream.update('Hello there, this is **bold** text');
+  assert.equal(node.childNodes[0], p);
+  assert.equal(p.childNodes[0], text);
+  assert.deepEqual(text.edits.map(([kind]) => kind), ['append', 'replace']);
+  assert.equal(node.textContent, 'Hello there, this is bold text');
+});
+
+test('written piece by piece, a reply ends up as it does written at once', () => {
+  const reply = '# Title\n\nA *line* with `src/a.js` and $x^2$.\n\n- one\n- two\n  - deep\n\n```js\nconst a = 1;\n\nconst b = 2;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n> quote\n\n1. x\n2. y\n\nLast words, [link](https://x.dev).';
+  const shape = (element) => (element.nodeType === 3 ? element.data : [element.nodeName, element.className, ...element.childNodes.map(shape)]);
+  const once = new LiveElement('div');
+  once.append(...renderMarkdown(reply, liveDocument).childNodes);
+  for (const size of [1, 7, 40]) {
+    const node = new LiveElement('div');
+    const stream = createMarkdownStream(node, liveDocument);
+    for (let at = size; at < reply.length + size; at += size) stream.update(reply.slice(0, at));
+    assert.deepEqual(node.childNodes.map(shape), once.childNodes.map(shape), `pieces of ${size}`);
+  }
+});
+
+test('a long reply being written stays fast', () => {
+  const node = new LiveElement('div');
+  const stream = createMarkdownStream(node, liveDocument);
+  const started = performance.now();
+  let text = '';
+  for (let i = 0; i < 600; i += 1) {
+    text += `Paragraph ${i} with **bold** and \`code\`.\n\n- one\n- two\n\n`;
+    stream.update(text);
+  }
+  assert.ok(performance.now() - started < 3000);
+  assert.equal(node.childNodes.length, 1200);
 });

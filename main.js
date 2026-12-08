@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, protocol, nativeImage, session: electronSession } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, protocol, nativeImage, ClipboardItem, session: electronSession } = require('electron');
 const { pathToFileURL, fileURLToPath } = require('url');
 const { Readable } = require('stream');
 const { randomUUID } = require('crypto');
@@ -38,11 +38,18 @@ const { createDocumentTools, SERVER_ID: DOCUMENT_SERVER_ID } = require('./lib/do
 const { createPdfRenderer } = require('./lib/documents/pdf-window.cjs');
 const { createUtilityRunner } = require('./lib/documents/isolate.cjs');
 const { createFileFinder } = require('./lib/file-find.cjs');
+const { createFileActions } = require('./lib/file-actions.cjs');
+const { createPageFrames } = require('./lib/page-frames.cjs');
 const { collectNames, restoreNames, modelNames } = require('./lib/reply-names.cjs');
+const { replyModel } = require('./lib/reply-model.cjs');
+const { readPicture } = require('./lib/reply-pictures.cjs');
 const { createProjectNotes, prepareChatRequest } = require('./lib/project-notes.cjs');
-const { guardAppData } = require('./lib/app-data-guard.cjs');
+const { guardAppData, comparablePath, isInside } = require('./lib/app-data-guard.cjs');
 const { createCliConnect } = require('./lib/cli-auth.cjs');
 const { createMediaStudio } = require('./lib/media.cjs');
+const { createMediaShare } = require('./lib/media-share.cjs');
+const { createAttachments, attachmentChannels, usedIds } = require('./lib/attachments.cjs');
+const { createDictation, dictationChannels } = require('./lib/dictation.cjs');
 const { applyBranding, ICON_PATH } = require('./lib/app-branding.cjs');
 const { applyShellPath } = require('./lib/shell-path.cjs');
 
@@ -54,7 +61,9 @@ const shellPathReady = applyShellPath().catch(() => process.env.PATH);
 // Generated images and videos are served to the renderer from the app's media folder through
 // scalemax-media://<id>/ (registered before ready so <video> can stream and seek).
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'scalemax-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
+  { scheme: 'scalemax-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  // Documents and web pages shown in a frame (lib/page-frames.cjs).
+  { scheme: 'scalemax-page', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
 ]);
 
 // The automated smoke check must never read or write the real user data.
@@ -134,6 +143,14 @@ const stateStore = buildStateStore();
 // ---------------------------------------------------------------------------
 let mainWindow = null;
 
+// The window's place, zoom, right-click menu, theme and badge (lib/window-setup.cjs).
+const windowSetup = require('./lib/window-setup.cjs').createWindowSetup({
+  electron: require('electron'),
+  mainWindow: () => mainWindow,
+  theme: () => stateStore.get('settings')?.theme,
+  media: () => mediaStudio,
+});
+
 // The only page that may use the bridge (see trustedSender).
 const APP_PAGE = path.join(__dirname, 'src', 'index.html');
 const APP_PAGE_URL = pathToFileURL(APP_PAGE).href;
@@ -159,21 +176,45 @@ function trustedSender(event) {
 }
 
 // Web permissions the page asks Chromium for. Only writing to the clipboard (Copy buttons) and
-// showing a video full screen are used; everything else (camera, microphone, location,
+// showing a video full screen are used, and the microphone for a few seconds after the user
+// pressed the dictation button (lib/dictation.cjs `allows`); everything else (camera, location,
 // notifications, screen capture, reading the clipboard, …) is refused without a prompt.
+// A document or a web page shown in a frame gets none of them.
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen']);
 function guardPermissions() {
-  const allowed = (contents, permission) => Boolean(mainWindow && contents === mainWindow.webContents && ALLOWED_PERMISSIONS.has(permission));
-  electronSession.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(allowed(contents, permission)));
-  electronSession.defaultSession.setPermissionCheckHandler((contents, permission) => allowed(contents, permission));
+  const allowed = (contents, permission, details) => Boolean(mainWindow && contents === mainWindow.webContents && details?.isMainFrame !== false
+    && (ALLOWED_PERMISSIONS.has(permission) || dictation.allows(permission, details)));
+  electronSession.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => callback(allowed(contents, permission, details)));
+  electronSession.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => allowed(contents, permission, details));
+}
+
+// The window's own page asks the internet for nothing (its policy says so); a frame in it only for
+// a web page the user let use the internet (lib/page-frames.cjs). Requests of the main process
+// itself have no window, and do not use this session.
+function guardRequests() {
+  electronSession.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (details, callback) => {
+    if (!mainWindow || mainWindow.isDestroyed() || details.webContentsId !== mainWindow.webContents.id) return callback({});
+    let origin = '';
+    try { origin = details.frame?.origin || details.frame?.url || ''; } catch { origin = ''; }
+    return callback({ cancel: !pageFrames.requestAllowed(origin, details.url) });
+  });
+}
+
+// What gets past that and a page's policy (preconnect, WebRTC) meets a proxy that is not there,
+// until a page may use the internet. Only the spelling dictionaries are fetched without it.
+const NO_NETWORK = { mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:1', proxyBypassRules: '*.gvt1.com,<-loopback>' };
+async function connectPages(on) {
+  await electronSession.defaultSession.setProxy(on ? { mode: 'system' } : NO_NETWORK);
+  await electronSession.defaultSession.closeAllConnections();
 }
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    minWidth: 900,
-    minHeight: 700,
+    // Where it was when it was last closed, on a screen that is still there; the colour of the
+    // theme, so nothing flashes before the page paints.
+    ...windowSetup.options(),
+    // The smoke check measures the same window on every machine.
+    ...(process.env.SCALEMAX_SMOKE === '1' ? { width: 1200, height: 800 } : {}),
     title: 'ScaleMax',
     // Windows and Linux window icon; macOS uses the bundle / Dock icon.
     icon: ICON_PATH,
@@ -184,8 +225,6 @@ function createWindow() {
     ...(process.platform === 'darwin'
       ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 17 } }
       : { autoHideMenuBar: true }),
-    // The rail colour of the light theme (src/theme.css --riso-rail): what shows before the page paints.
-    backgroundColor: '#F6F6F8',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -197,6 +236,7 @@ function createWindow() {
     }
   });
 
+  windowSetup.attach(mainWindow);
   mainWindow.loadFile(APP_PAGE);
   const win = mainWindow;
   const contentsId = win.webContents.id;
@@ -230,11 +270,20 @@ function createWindow() {
     if (webLink(url)) void shell.openExternal(url);
   });
 
+  // A frame stays in the document or the page it shows; a link out of it only says so. (The window's
+  // policy lets a frame try, so that it is refused here: refused there, the page would be gone.)
+  mainWindow.webContents.on('will-frame-navigate', (event) => {
+    if (event.isMainFrame || pageFrames.navigationAllowed(event.url)) return;
+    event.preventDefault();
+    if (webLink(event.url) && !win.isDestroyed()) win.webContents.send('pages:link');
+  });
+  win.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+
   // Back from the browser: an app connected on the website meanwhile is picked up before the next message.
   mainWindow.on('focus', () => hubConnectors.revalidate());
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
+    windowSetup.show(mainWindow);
     // The tools of the connected apps are loaded now, so the first message already has them.
     // Without a ScaleMax key nothing is asked.
     hubConnectors.revalidate();
@@ -507,6 +556,17 @@ const hubConnectors = createHubConnectors({
 // The rail's Top up (lib/topup-link.cjs): the ScaleMax top-up page in the user's browser, signed
 // in through a one-time link. The key stays in lib/provider.cjs and the link never reaches the window.
 const topupLink = createTopupLink({ provider, openExternal: (url) => shell.openExternal(url) });
+// Dictation in the message box (lib/dictation.cjs). macOS asks the user once, Windows has a switch
+// for all apps, Linux has neither.
+const dictation = createDictation({
+  provider,
+  openExternal: (url) => shell.openExternal(url),
+  askMicrophone: async () => {
+    const { systemPreferences } = require('electron');
+    if (process.platform === 'darwin') return systemPreferences.askForMediaAccess('microphone');
+    return process.platform !== 'win32' || systemPreferences.getMediaAccessStatus('microphone') !== 'denied';
+  },
+});
 // The ScaleMax Browser (lib/browser.cjs, lib/browser-tools.cjs): a window of its own that the
 // assistant drives in both modes and the user can watch and use. Each reply works on its own task's
 // tabs (openChatSession). Preferences > "Let the assistant use the browser" is the main-only state
@@ -556,6 +616,7 @@ const agentBrowser = createBrowser({
   icon: ICON_PATH,
   onChange: notifyBrowser,
   confirmDownload: confirmBrowserDownload,
+  showMenu: (menu) => windowSetup.browserMenu(menu),
   userDownloads: app.getPath('downloads'),
   // Downloads held for a reply until browser_download saves one into the project (or the tab closes),
   // in a fresh 0700 folder with a random name made there (lib/browser.cjs heldFolderIn).
@@ -586,6 +647,9 @@ const runParse = createUtilityRunner({
   processMemory: require('./lib/documents/process-memory.cjs').createProcessMemory({ getAppMetrics: () => app.getAppMetrics() }),
 });
 const documentTools = createDocumentTools({ getWorkspace: () => modelWorkspace(), renderPdf, runParse });
+// Files attached to messages (lib/attachments.cjs): copies in <userData>/attachments, read by the same helper.
+const inAppData = (absolute) => isInside(comparablePath(absolute), comparablePath(app.getPath('userData')));
+const attachments = createAttachments({ dir: path.join(app.getPath('userData'), 'attachments'), runParse, blocked: inAppData });
 const BUILTIN_TOOLS = {
   workspace: workspaceTools, web: webTools, computer: computerTools,
   skills: skillsLib.createSkillTools(), google: googleTools, connectors: hubConnectors,
@@ -1305,6 +1369,11 @@ const REPORT_FALLBACK = { code: 'REPORT_ERROR', message: 'The report could not b
 ipcMain.handle('report:get', wrap(() => reporter.get(), REPORT_FALLBACK));
 ipcMain.handle('report:send', wrap((_event, message) => reporter.send(message), REPORT_FALLBACK));
 
+// The window's zoom and full screen as the page starts, and the badge for replies not yet seen.
+const WINDOW_FALLBACK = { code: 'WINDOW_ERROR', message: 'The window could not be changed.' };
+ipcMain.handle('window:state', wrap(() => windowSetup.state(), WINDOW_FALLBACK));
+ipcMain.handle('window:badge', wrap((_event, input) => windowSetup.badge(input), WINDOW_FALLBACK));
+
 // Provider, connector, OAuth client and MCP records are reserved: they are only
 // reachable through the provider:*/connector:*/mcp:* channels, which return
 // metadata and never a stored secret. The legacy `user` record is unreachable
@@ -1330,6 +1399,7 @@ ipcMain.handle('store:set', async (event, key, value) => {
     if (automations.merges(key)) automations.fromWindow(key, value);
     else stateStore.set(key, value);
     if (key === 'tasks') closeDeletedTaskTabs(value);
+    if (key === 'settings') windowSetup.applyTheme();
     return true;
   } catch {
     return false;
@@ -1461,8 +1531,8 @@ const providerChannels = {
         skillsInstructions: skillsLib.skillsInstructions(offeredSkills),
       });
       prepared.input = extras.withContext(prepared.input);
-      // Pictures the user attached (media ids) go to the model as image parts.
-      prepared.input = { ...prepared.input, messages: withImages(prepared.input.messages) };
+      // Files the user attached go along as their text, pictures (media ids) as image parts.
+      prepared.input = { ...prepared.input, messages: withImages(attachments.withFiles(prepared.input.messages, { maxBytes: input?.fileBytes })) };
       const folderName = tracked.folderName;
       const forward = createProgressForwarder({
         send: (progress) => {
@@ -1539,7 +1609,7 @@ const providerChannels = {
   // from normal chat/tool context before the provider sees it.
   'provider:compact': async (_event, input) => {
     if (!provider.get().configured) throw bridgeError('PROVIDER_NOT_CONFIGURED', 'Connect a model in Assistant before compacting a conversation.');
-    const { requestId, messages } = compactInput(input);
+    const { requestId, messages } = compactInput(attachments.forSummary(input, { messageBytes: MAX_COMPACT_MESSAGE_BYTES, totalBytes: MAX_COMPACT_BYTES }));
     await shellPathReady;
     // PreCompact hooks (lib/hooks.cjs) of the task's folder: told before the summary is made.
     await preCompactHooks(input, requestId);
@@ -2070,6 +2140,8 @@ for (const [channel, run] of Object.entries(hubChannels)) {
 
 // Top up: opens the browser on the ScaleMax top-up page. The window learns only what happened
 // (signed in or not, and one sentence to show); never the link.
+const balance = require('./lib/balance.cjs').createBalance({ provider });
+ipcMain.handle('account:balance', wrap((_event, input) => balance.get({ fresh: input?.fresh === true }), { code: 'BALANCE_ERROR', message: 'The balance could not be read.' }));
 ipcMain.handle('account:topup', wrap(() => topupLink.open(), { code: 'TOPUP_ERROR', message: 'Top up could not open your browser.' }));
 
 // OAuth channels. The client secret is written here and never read back: the
@@ -2186,6 +2258,10 @@ const checkpointChannels = {
 for (const [channel, run] of Object.entries(checkpointChannels)) {
   ipcMain.handle(channel, wrap(run, CHECKPOINT_FALLBACK));
 }
+
+// A picture of the task's folder that a reply shows (lib/reply-pictures.cjs checks where it really is).
+ipcMain.handle('reply:picture', wrap(async (_event, input) => readPicture(await requestFolder(input, 'This picture is in'), input?.path),
+  { code: 'PICTURE_ERROR', message: 'The picture could not be shown.' }));
 
 // ---------------------------------------------------------------------------
 // Background commands IPC: the window lists them, shows their output, types into them and stops
@@ -2474,7 +2550,8 @@ async function chatExtras(input, chat, { requestId, tracked, progress }) {
   const skill = name && !command ? skillsLib.findSkill(skillSettings.active(loaded.skills), name) : null;
   const allowedTools = command?.allowedTools?.length ? command.allowedTools
     : skill?.allowedTools?.length ? [...skill.allowedTools, 'skill', 'skill_read'] : [];
-  const model = command?.model ? slashCommands.commandModel(command.model, provider.get()) : '';
+  // "Try again" with another model names it; else the command's, else the one that is chosen.
+  const model = replyModel(input?.model, provider.get()) || (command?.model ? slashCommands.commandModel(command.model, provider.get()) : '');
   const hooks = hookSetFor(await activeHooksFor(loaded.scopes), folderPath, requestId);
   // Notification and SubagentStop hooks find the reply's hooks here.
   tracked.hookSet = hooks.count ? hooks : null;
@@ -3040,19 +3117,24 @@ async function suggestCommitMessage(folder, input) {
   }
 }
 const MAX_TRANSCRIPT_CHARS = 20 * 1024 * 1024;
-/** Saves a task's transcript (Markdown the window wrote) where the user chooses. */
+/**
+ * Saves a task's transcript where the user chooses: Markdown the window wrote, or (`format` pdf
+ * or html) the page the window made of it (src/transcript-html.mjs: no scripts, nothing remote),
+ * with the conversation's own pictures put in.
+ */
 async function exportTranscript(input) {
-  const markdown = input && typeof input === 'object' ? input.markdown : undefined;
-  if (typeof markdown !== 'string' || !markdown.trim() || markdown.length > MAX_TRANSCRIPT_CHARS) {
+  const format = ['pdf', 'html'].includes(input?.format) ? input.format : 'md';
+  const content = input && typeof input === 'object' ? input[format === 'md' ? 'markdown' : 'html'] : undefined;
+  if (typeof content !== 'string' || !content.trim() || content.length > MAX_TRANSCRIPT_CHARS) {
     throw bridgeError('INVALID_TRANSCRIPT', 'There is no transcript to save.');
   }
   // The task's full title (src/sessions.mjs fullTaskTitle), cut between words at 60 characters.
-  const name = `${slugify(typeof input.title === 'string' ? input.title : '', 60)}.md`;
-  const options = { title: 'Export transcript', defaultPath: path.join(app.getPath('downloads'), name), filters: [{ name: 'Markdown', extensions: ['md'] }] };
-  const { canceled, filePath } = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
-  if (canceled || !filePath) return { saved: false };
-  await fs.promises.writeFile(filePath, markdown, { encoding: 'utf8', mode: 0o644 });
-  return { saved: true, name: path.basename(filePath) };
+  const name = `${slugify(typeof input.title === 'string' ? input.title : '', 60)}.${format}`;
+  if (format === 'md') return fileActions.saveData(name, content);
+  return fileActions.saveData(name, async () => {
+    const html = content.replace(/src="scalemax-media:\/\/(m-[a-f0-9]{16})\/"/g, (_whole, id) => `src="${imageDataUrl(id) || 'data:,'}"`);
+    return format === 'html' ? html : renderPdf(html, require('./lib/documents/pdf.cjs').printOptions({ pageSize: 'A4', orientation: 'portrait', pageNumbers: true, header: '', footer: '' }));
+  });
 }
 const GIT_FALLBACK = { code: 'GIT_ERROR', message: 'Git could not do that.' };
 const gitFlowChannels = {
@@ -3137,7 +3219,8 @@ function serveMedia(request) {
   const headers = {
     'Content-Type': meta.mime,
     'Accept-Ranges': 'bytes',
-    'Cache-Control': 'no-store',
+    // A file never changes under its id: the chat drawn again shows it at once, without a flicker.
+    'Cache-Control': 'private, max-age=31536000, immutable',
     'X-Content-Type-Options': 'nosniff'
   };
   const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') || '');
@@ -3158,6 +3241,11 @@ function serveMedia(request) {
 // Media channels: generation runs in main with the stored key; the renderer only sees ids.
 const MEDIA_FALLBACK = { code: 'MEDIA_ERROR', message: 'Media request failed.' };
 const MEDIA_ID = /^m-[a-f0-9]{16}$/;
+// Download, Show in folder, Copy picture and dragging one out of the window.
+const mediaShare = createMediaShare({
+  studio: mediaStudio, electron: { app, dialog, shell, clipboard, nativeImage, ClipboardItem }, window: () => mainWindow,
+  iconPath: ICON_PATH, dragDir: path.join(app.getPath('userData'), 'media-drag'), pickFolder: showOpenDialog
+});
 
 const mediaChannels = {
   'media:generate': (event, input) => mediaStudio.generate(input, {
@@ -3166,10 +3254,7 @@ const mediaChannels = {
     }
   }),
   'media:cancel': (_event, requestId) => mediaStudio.cancel(requestId),
-  'media:info': (_event, input) => {
-    const meta = mediaStudio.item(input?.id);
-    return meta ? { id: meta.id, kind: meta.kind, mime: meta.mime, model: meta.model || null, source: meta.source } : null;
-  },
+  'media:info': (_event, input) => mediaShare.info(input),
   // A source image for editing or image-to-video, copied into the media folder.
   'media:pick-image': async () => {
     const { canceled, filePaths } = await showOpenDialog({
@@ -3189,23 +3274,80 @@ const mediaChannels = {
     const name = typeof input.name === 'string' ? input.name.slice(0, 120) : 'pasted image';
     return mediaStudio.importImageData(Buffer.from(data, 'base64'), name);
   },
-  'media:save': async (_event, input) => {
-    const id = typeof input?.id === 'string' && MEDIA_ID.test(input.id) ? input.id : '';
-    if (!mediaStudio.filePath(id)) throw bridgeError('NOT_FOUND', 'That file no longer exists.');
-    const options = { title: 'Save', defaultPath: path.join(app.getPath('downloads'), mediaStudio.suggestedName(id)) };
-    const { canceled, filePath } = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
-    if (canceled || !filePath) return { saved: false };
-    return { ...mediaStudio.saveAs(id, filePath), name: path.basename(filePath) };
-  }
+  'media:save': (_event, input) => mediaShare.save(input),
+  'media:save-all': (_event, input) => mediaShare.saveAll(input),
+  'media:reveal': (_event, input) => mediaShare.reveal(input),
+  'media:copy': (event, input) => mediaShare.copy(event, input),
+  'media:drag': (event, input) => mediaShare.drag(event, input)
 };
 
 for (const [channel, run] of Object.entries(mediaChannels)) {
   ipcMain.handle(channel, wrap(run, MEDIA_FALLBACK));
 }
 
+// Files attached to a message (lib/attachments.cjs).
+const attachmentIpc = attachmentChannels({ attachments, showOpenDialog, importPicture: (bytes, name) => mediaStudio.importImageData(bytes, name) });
+for (const [channel, run] of Object.entries(attachmentIpc)) {
+  ipcMain.handle(channel, wrap(run, { code: 'ATTACHMENT_ERROR', message: 'That file could not be attached.' }));
+}
+for (const [channel, run] of Object.entries(dictationChannels(dictation))) {
+  ipcMain.handle(channel, wrap(run, { code: 'DICTATION_ERROR', message: 'Dictation did not work. Try again.' }));
+}
+
+// ---------------------------------------------------------------------------
+// Files: open, show in folder, download, previews, the file tree's actions (lib/file-actions.cjs)
+// ---------------------------------------------------------------------------
+const fileActions = createFileActions({
+  // The folder a task works in; the open folder for a task that has none yet.
+  folderOf: async (taskId) => {
+    const task = taskId ? (stateStore.get('tasks') || []).find((item) => item && item.id === taskId) : null;
+    if (typeof task?.folder?.path === 'string') return task.folder.path;
+    await restoreFolder();
+    return requireWorkspace().current().path;
+  },
+  // The same guarded session a reply gets, on that folder.
+  withFolder: async (root, run) => {
+    await restoreFolder();
+    requireOpenedFolder(root, 'That file is in');
+    const session = createWorkspace({ approve: async () => true, getPermission: () => 'ask' });
+    chatSessions.add(session);
+    try {
+      await session.select(root);
+      return await run(modelSession(session));
+    } finally {
+      chatSessions.delete(session);
+      session.dispose();
+    }
+  },
+  workspace: () => getWorkspace(),
+  shell,
+  saveDialog: (options) => (mainWindow ? dialog.showSaveDialog(mainWindow, options) : dialog.showSaveDialog(options)),
+  // The smoke check never writes to the real Downloads folder.
+  downloads: () => (process.env.SCALEMAX_SMOKE === '1' ? app.getPath('userData') : app.getPath('downloads')),
+  fileIcon: async (file) => {
+    const icon = await app.getFileIcon(file, { size: 'normal' }).catch(() => null);
+    return icon && !icon.isEmpty() ? icon : nativeImage.createFromPath(ICON_PATH).resize({ width: 32, height: 32 });
+  },
+  notify: (payload) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('files:saved', payload); },
+  blocked: inAppData,
+});
+for (const [channel, run] of Object.entries(fileActions.channels)) {
+  ipcMain.handle(channel, wrap(run, { code: 'FILE_ERROR', message: 'That did not work. Try again.' }));
+}
+// Documents and web pages shown in a frame of the window (lib/page-frames.cjs).
+const pageFrames = createPageFrames({
+  files: fileActions,
+  attachments,
+  forget: (origin) => electronSession.defaultSession.clearStorageData({ origin }),
+  connect: connectPages,
+});
+for (const [channel, run] of Object.entries(pageFrames.channels)) {
+  ipcMain.handle(channel, wrap(run, { code: 'PAGE_ERROR', message: 'That could not be shown. Try again.' }));
+}
+
 app.whenReady().then(() => {
   // "ScaleMax" menu labels, About panel and Dock icon (app.name itself stays the package name).
-  applyBranding({ app, Menu, shell });
+  applyBranding({ app, Menu, shell, zoom: (win, direction) => windowSetup.zoom(win, direction) });
   // Reopen the folder from the last run (the renderer waits for this through workspace:current).
   void restoreFolder();
   // Changes of replies are kept for 30 days (at most 500 replies).
@@ -3215,9 +3357,20 @@ app.whenReady().then(() => {
     } catch (error) {
       console.error('[ScaleMax] Old reply changes could not be cleaned up:', error.message);
     }
+    try {
+      // Attached files no task uses any more, once a month old.
+      const tasks = stateStore.get('tasks');
+      if (Array.isArray(tasks)) attachments.prune(usedIds(tasks));
+    } catch (error) {
+      console.error('[ScaleMax] Old attached files could not be cleaned up:', error.message);
+    }
   }, 5000).unref?.();
-  protocol.handle('scalemax-media', serveMedia);
+  protocol.handle('scalemax-media', (request) => fileActions.serve(request) || serveMedia(request));
+  protocol.handle('scalemax-page', (request) => pageFrames.serve(request));
   guardPermissions();
+  guardRequests();
+  connectPages(false).catch((error) => console.error('The window could not be taken off the network:', error.message));
+  electronSession.defaultSession.on('will-download', (event, item, contents) => fileActions.download(event, item, contents, mainWindow?.webContents));
 
   createWindow();
   scheduleUpdateChecks();

@@ -929,6 +929,99 @@ async function runFeatureChecks(win, port) {
   return out;
 }
 
+// A page of one line, as a PDF.
+function onePagePdf(line) {
+  const stream = `BT /F1 14 Tf 20 100 Td (${line}) Tj ET`;
+  const body = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
+    `<</Length ${stream.length}>>\nstream\n${stream}\nendstream`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>']
+    .map((object, index) => `${index + 1} 0 obj${object}endobj`).join('\n');
+  return Buffer.from(`%PDF-1.4\n${body}\ntrailer<</Root 1 0 R>>\n%%EOF\n`, 'latin1');
+}
+
+/**
+ * The viewer draws a PDF, a Word, an Excel and a PowerPoint file; a web page runs with the files
+ * next to it, and reaches neither the app, nor the network (a server of this check counts), nor
+ * another address. `dir` is the folder that is open.
+ */
+async function runFrameChecks(win, dir) {
+  const { normalizeDocument } = require('../lib/documents/blocks.cjs');
+  const { writeDocx } = require('../lib/documents/docx.cjs');
+  const { normalizeWorkbook, writeXlsx } = require('../lib/documents/xlsx.cjs');
+  const { normalizePresentation, writePptx } = require('../lib/documents/pptx.cjs');
+  let reached = 0;
+  const outside = http.createServer((_request, response) => { reached += 1; response.setHeader('access-control-allow-origin', '*'); response.end('reached'); });
+  await new Promise((resolve) => outside.listen(0, '127.0.0.1', resolve));
+  const away = `http://127.0.0.1:${outside.address().port}/`;
+  const save = (name, data) => {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), data);
+  };
+  save('paper.pdf', onePagePdf('Smoke paper'));
+  save('letter.docx', await writeDocx(normalizeDocument({ title: 'Smoke letter', blocks: [{ type: 'paragraph', text: 'Dear reader' }] })));
+  save('numbers.xlsx', await writeXlsx(normalizeWorkbook({ sheets: [{ name: 'One', rows: [['Smoke cell', 2]] }] })));
+  save('talk.pptx', await writePptx(normalizePresentation({ slides: [{ layout: 'title', title: 'Smoke slide' }] })));
+  save('site/style.css', 'body { color: rgb(1, 2, 3); }');
+  save('site/data.json', '{"word":"beside"}');
+  save('site/index.html', `<!doctype html><title>Site</title><link rel="stylesheet" href="style.css"><img src="${away}picture.png"><p>Site</p><script>
+    (async () => {
+      const ask = (address) => fetch(address).then((answer) => answer.text(), () => 'refused');
+      const beside = await ask('data.json');
+      window.result = { beside, away: await ask('${away}'), rules: document.styleSheets[0]?.cssRules.length || 0, bridge: typeof window.scalemaxAPI, own: location.origin };
+    })();
+  </script>`);
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const inFrame = (frame, code) => frame.executeJavaScript(code).catch(() => null);
+  // The frame in the window that says yes to `code`, once there is one.
+  async function frameWhere(letter, code) {
+    for (let i = 0; i < 150; i += 1) {
+      for (const frame of win.webContents.mainFrame.frames) {
+        if (!frame.url.startsWith(`scalemax-page://${letter}`)) continue;
+        const answer = await inFrame(frame, code);
+        if (answer) return { frame, answer };
+      }
+      await wait(100);
+    }
+    return { frame: null, answer: null, seen: await Promise.all(win.webContents.mainFrame.frames.map(async (frame) => `${frame.url} ${await inFrame(frame, '`${document.body?.dataset.state} ${document.body?.innerText.slice(0, 200)}`')}`)) };
+  }
+  const open = (name) => win.webContents.executeJavaScript(`import('./app.js').then(({ default: app }) => app.openFile(${JSON.stringify(name)})).then(Boolean)`);
+  const out = { documents: {}, page: null };
+  try {
+    for (const name of ['paper.pdf', 'letter.docx', 'numbers.xlsx', 'talk.pptx']) {
+      await open(name);
+      const { answer, seen } = await frameWhere('d', `document.body?.dataset.state === 'ready' && new URLSearchParams(location.search).get('name') === ${JSON.stringify(name)} && { bridge: typeof window.scalemaxAPI }`);
+      out.documents[name] = answer || { seen };
+    }
+    await open('site/index.html');
+    await win.webContents.executeJavaScript(`document.querySelector('.ws-preview-toggle')?.click()`);
+    const { frame, answer, seen } = await frameWhere('w', 'window.result');
+    out.page = answer || { seen };
+    if (frame) {
+      const before = frame.url;
+      await inFrame(frame, `void setTimeout(() => { location.href = ${JSON.stringify(away)}; }, 0)`);
+      await wait(500);
+      out.page.stayed = frame.url === before && (await inFrame(frame, 'document.title')) === 'Site';
+    }
+    out.page.reached = reached;
+    // Off the network (a proxy that is not there), on it only while a page may use the internet.
+    const way = () => win.webContents.session.resolveProxy('https://example.com/');
+    const nowhere = 'PROXY 127.0.0.1:1';
+    const ask = (name, input) => win.webContents.executeJavaScript(`window.scalemaxAPI.pages.${name}(${JSON.stringify(input)})`);
+    const ways = [await way(), await win.webContents.session.resolveProxy(away)];
+    const { data: code } = await ask('code', { html: '<p>Code</p>' });
+    const { data: connected } = await ask('internet', { token: code.token, on: true });
+    const between = await way();
+    await ask('close', { token: connected.token });
+    for (let i = 0; i < 50 && await way() !== nowhere; i += 1) await wait(100);
+    ways.push(await way());
+    out.page.ways = { ways, between };
+    out.page.offline = ways.every((one) => one === nowhere) && between !== nowhere;
+  } finally {
+    await new Promise((resolve) => { outside.close(resolve); outside.closeAllConnections(); });
+  }
+  return out;
+}
+
 async function run(win) {
   removeStaleProfiles();
   // A window behind others counts as hidden: Chromium would slow its timers to one per second
@@ -944,7 +1037,9 @@ async function run(win) {
     const message = fromEvent ? event.message : args[2];
     const level = fromEvent ? event.level : args[1];
     logs.push({ level, message });
-    if (level === 'error' || level === 3) errors.push(message);
+    // A web page in a frame (scalemax-page://w…) says what it likes: that its own requests were refused.
+    const source = String((fromEvent ? event.sourceId : args[4]) || '');
+    if ((level === 'error' || level === 3) && !source.startsWith('scalemax-page://w')) errors.push(message);
   });
   win.webContents.on('preload-error', (_event, preloadPath, error) => {
     errors.push(`preload-error ${preloadPath}: ${error.message}`);
@@ -993,16 +1088,24 @@ async function run(win) {
         workspaceMethods: ['select','current','list','read','find','write','gitStatus','gitDiff','run','cancel'].filter((m) => typeof api.workspace?.[m] === 'function'),
         dialogMethods: ['openFolder','openFile'].filter((m) => typeof api.dialog?.[m] === 'function'),
         connectorMethods: ['list','save','remove','test','fetch','saveOAuthConfig','getOAuthConfig','startOAuth','oauthStatus','disconnectOAuth','cliAvailable','cliConnect','cliWait','cliStatus','cliCancel'].filter((m) => typeof api.connectors?.[m] === 'function'),
-        mediaMethods: ['generate','cancel','info','pickImage','importImage','save','onProgress'].filter((m) => typeof api.media?.[m] === 'function'),
+        mediaMethods: ['generate','cancel','info','pickImage','importImage','save','saveAll','reveal','copy','drag','onProgress'].filter((m) => typeof api.media?.[m] === 'function'),
         contextControls: ['#image-btn', '#image-row[hidden]', '#mention-menu[hidden]'].every((selector) => Boolean(document.querySelector(selector))),
         approvalMethods: ['onRequest','onClosed','respond'].filter((m) => typeof api.approvals?.[m] === 'function'),
         checkpointMethods: ['get','diff','undo','keep','remove'].filter((m) => typeof api.checkpoints?.[m] === 'function'),
+        // Pictures in replies, and what a message offers.
+        replyMethods: Object.keys(api.replies || {}).join(','),
+        pictureRefused: (await (api.replies?.picture ? api.replies.picture({ folder: '/', path: 'etc/logo.png' }) : Promise.resolve(null)))?.ok === false,
+        latestButton: Boolean(document.querySelector('#chat-messages + .chat-latest-dock .chat-latest[hidden]')),
         jobMethods: ['info','list','output','input','stop','onChanged'].filter((m) => typeof api.jobs?.[m] === 'function'),
         commandSettings: ['#sandbox-toggle', '#sandbox-network-toggle', '#jobs-bar[hidden]', '#jobs-dialog'].every((selector) => Boolean(document.querySelector(selector))),
         specMethods: ['list','read','setTask'].filter((m) => typeof api.specs?.[m] === 'function'),
         gitMethods: ['status','branches','suggestMessage','commit','push','pull','fetch','restoreStash','switchBranch','createPr'].filter((m) => typeof api.git?.[m] === 'function'),
         worktreeMethods: ['create','info','merge','remove','reveal'].filter((m) => typeof api.worktrees?.[m] === 'function'),
         sessionMethods: ['exportTranscript'].filter((m) => typeof api.sessions?.[m] === 'function'),
+        filesMethods: ['open','reveal','info','made','saveCopy','saveText','saveBytes','openSaved','revealSaved','newFile','newFolder','rename','trash','drop','drag','onSaved'].filter((m) => typeof api.files?.[m] === 'function'),
+        // Documents and web pages in the window, and whole folders.
+        pagesMethods: ['document','web','code','text','internet','version','close','onLink'].filter((m) => typeof api.pages?.[m] === 'function'),
+        folderMethods: ['pickFolder','folderPath','addFolder'].filter((m) => typeof api.attachments?.[m] === 'function'),
         gitFlowControls: ['#commit-dialog', '#branch-dialog', '#rewind-dialog', '#sessions-dialog', '#worktree-bar', '#worktree-chip', '#workspace-branch', '#git-commit', '#git-pull', '#git-switch', '#sessions-btn', '#export-transcript-btn']
           .every((selector) => Boolean(document.querySelector(selector))),
         // Slash commands, hooks and @-mentions of folders, pages and background commands.
@@ -1016,7 +1119,7 @@ async function run(win) {
         conversationSettings: document.querySelector('#auto-compact-toggle')?.getAttribute('aria-checked') === 'true',
         composerControls: ['#attach-btn svg', '#compact-btn', '#permission-button', '#model-button', '#model-menu[popover]', '#permission-menu[popover]', '#bypass-dialog', '#tool-approval-dialog']
           .every((selector) => Boolean(document.querySelector(selector))),
-        attachIsIcon: (document.querySelector('#attach-btn')?.textContent || '').trim() === '' && document.querySelector('#attach-btn')?.getAttribute('aria-label') === 'Attach file',
+        attachIsIcon: (document.querySelector('#attach-btn')?.textContent || '').trim() === '' && document.querySelector('#attach-btn')?.getAttribute('aria-label') === 'Attach files, folders or pictures',
         permissionLabel: document.querySelector('#permission-label')?.textContent || '',
         mcpMethods: ['list','save','remove','test','tools','signIn','cancelSignIn','signInStatus','resources','prompts','getPrompt'].filter((m) => typeof api.mcp?.[m] === 'function'),
         // Automations run in main (lib/automations.cjs); the window asks for Run now and hears about runs.
@@ -1037,6 +1140,12 @@ async function run(win) {
         // The Connectors page (the apps connected to the ScaleMax key): its bridge namespace and
         // its parts, with the connectors of this computer under it. Nothing is asked of ScaleMax.
         hubMethods: ['status','list','connect','cancel','saveToken','setEnabled','disconnect','addCustom','removeCustom','onChanged'].filter((m) => typeof api.hub?.[m] === 'function'),
+        // The window's own bridge, the task rows' menu button, what is left on the key, and Copy chat.
+        windowMethods: ['state','badge','onEvent'].filter((m) => typeof api.appWindow?.[m] === 'function').length === Object.keys(api.appWindow || {}).length
+          ? Object.keys(api.appWindow || {}).length : -1,
+        windowState: await api.appWindow.state(),
+        windowControls: ['#copy-chat-btn', '#user-balance[hidden]', '#shortcuts-card'].every((selector) => Boolean(document.querySelector(selector))),
+        noBalance: await api.account.balance({}),
         hubSize: Object.keys(api.hub || {}).length,
         hubControls: ['#view-connectors', '.sidebar-item[data-view="connectors"]', '#hub-notice', '#hub-search', '#hub-chips', '#hub-mine', '#hub-list', '#hub-refresh', '#hub-add-custom',
           '#hub-dialog', '#hub-token-form', '#hub-custom-form', '#view-connectors #connectors-list'].every((selector) => Boolean(document.querySelector(selector))),
@@ -1224,6 +1333,19 @@ async function run(win) {
       const clipboardReply = await clipboardPending;
       // The page may not use the camera, the microphone, notifications and the like.
       const notificationPermission = typeof Notification === 'function' ? await Notification.requestPermission() : 'unavailable';
+      // Nor the microphone, unless its button was just pressed (lib/dictation.cjs).
+      const microphone = await Promise.race([
+        navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'open', () => 'refused'),
+        new Promise((resolve) => setTimeout(() => resolve('refused'), 4000)),
+      ]);
+      // A file attached to a message is kept, read and sent by id; a program is refused.
+      const attachBytes = new TextEncoder().encode('smoke file words');
+      const attachedFile = await api.attachments.add({ name: 'notes.txt', data: attachBytes });
+      const attachedId = attachedFile && attachedFile.ok && attachedFile.data.file ? attachedFile.data.file.id : '';
+      const attachedView = await api.attachments.view({ id: attachedId });
+      const attachedProgram = await api.attachments.add({ name: 'setup.exe', data: attachBytes });
+      const attachedSend = await api.provider.send({ requestId: 'smoke-attached', messages: [{ role: 'user', content: 'Please read my file.', files: [attachedId] }], fileBytes: 4096 });
+      const attachments = [attachedView && attachedView.ok && attachedView.data.text, attachedProgram && attachedProgram.ok === false, Boolean(attachedSend && attachedSend.ok)].join('|');
       // Built-in workspace tools: none without a folder; with one, the model is told its name and
       // can list it (read-only, so Basic runs it without asking).
       const folderReply = await api.provider.send({ requestId: 'smoke-ws-folder', messages: [{ role: 'user', content: 'which folder am I in?' }] });
@@ -1661,6 +1783,15 @@ async function run(win) {
       const pictureStored = Array.isArray(pictureUser.images) ? pictureUser.images.length : -1;
       const pictureShown = document.querySelectorAll('#chat-messages .msg-images img').length;
       const pictureRowCleared = document.querySelector('#image-row').hidden === true;
+      // Pressed, it opens large (src/viewer-ui.js); a key zooms it; Escape's event closes it again.
+      const pictureThumb = document.querySelector('#chat-messages .msg-images .picture-open');
+      pictureThumb?.click();
+      const viewerLoaded = await until(() => document.querySelector('dialog.viewer[open] .viewer-picture')?.naturalWidth === 2, 5000);
+      // (How far it zoomed is drawn by the window's frames, which a window that is not shown may not have.)
+      const viewerZoomed = document.querySelector('dialog.viewer')?.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true })) === false;
+      document.querySelector('dialog.viewer')?.dispatchEvent(new Event('cancel', { cancelable: true }));
+      const viewerClosed = await until(() => !document.querySelector('dialog.viewer'), 3000);
+      const viewerWorks = [viewerLoaded, viewerZoomed, viewerClosed, document.activeElement === pictureThumb].map(Number).join('');
       // A big picture (noise, so it hardly compresses): sent re-encoded and small.
       app.newTask({ folder: app.rootFolder() });
       const bigTask = app.currentTask();
@@ -1676,10 +1807,9 @@ async function run(win) {
       bigTransfer.items.add(new File([bigBlob], 'noise.png', { type: 'image/png' }));
       document.querySelector('#chat-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: bigTransfer, bubbles: true, cancelable: true }));
       setValue('#chat-input', 'Please look at this big picture.');
-      // Send waits while the picture is still being added.
-      const bigSendHeld = document.querySelector('#send-btn').disabled === true;
-      await until(() => Boolean(document.querySelector('#image-row img')) && !document.querySelector('#send-btn').disabled, 15000);
+      // Send pressed while the picture is still being added: it says so and goes by itself once it is.
       document.querySelector('#send-btn').click();
+      const bigSendHeld = await until(() => (document.querySelector('#toast')?.textContent || '').includes('as soon as'), 3000) && bigTask.messages.length === 0;
       await until(() => {
         const last = bigTask.messages[bigTask.messages.length - 1];
         return Boolean(last && last.role === 'assistant' && String(last.text || '').startsWith('big picture'));
@@ -1860,6 +1990,8 @@ async function run(win) {
         clipboardSummary,
         clipboardText: clipboardReply && clipboardReply.ok ? clipboardReply.data.text : (clipboardReply?.error?.message || null),
         notificationPermission,
+        microphone,
+        attachments,
         specChipShown,
         specAnswered,
         specToolCalls,
@@ -1905,6 +2037,7 @@ async function run(win) {
         pictureStored,
         pictureShown,
         pictureRowCleared,
+        viewerWorks,
         bigSendHeld,
         bigPictureText,
         bigPictureBytes,
@@ -2028,6 +2161,7 @@ async function run(win) {
   let workspace = null;
   const wsDir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'scalemax-ws-'));
   fs.writeFileSync(path.join(wsDir, 'hello.txt'), 'hello world');
+  fs.writeFileSync(path.join(wsDir, 'dot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
   try {
     workspace = await win.webContents.executeJavaScript(`(async () => {
       const api = window.scalemaxAPI;
@@ -2045,7 +2179,17 @@ async function run(win) {
       await app.openFile('hello.txt');
       const tabs = document.querySelectorAll('#editor-tabs .ws-tab').length;
       const title = document.querySelector('#editor-title')?.textContent;
+      // Files (lib/file-actions.cjs): what is inside the folder is known, nothing outside it; a
+      // picture opens as itself, through scalemax-media and the page's own content policy.
+      const info = await api.files.info({ paths: ['hello.txt', '../', 'nope.txt'] });
+      const made = await api.files.newFile({ path: 'new.md' });
+      const renamed = await api.files.rename({ from: 'new.md', to: 'notes.md' });
+      const escaped = await api.files.rename({ from: 'notes.md', to: '../notes.md' });
+      await app.openFile('dot.png');
+      for (let i = 0; i < 50 && !document.querySelector('#editor-preview img')?.naturalWidth; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
       return {
+        filesOk: Boolean(info?.ok && info.data.files.map((file) => file.exists).join() === 'true,false,false' && made?.ok && renamed?.ok && escaped?.ok === false),
+        picture: document.querySelector('#editor-preview img')?.naturalWidth || 0,
         uiTabs: tabs,
         uiTitle: title,
         root: selected.data.root,
@@ -2060,6 +2204,13 @@ async function run(win) {
     })()`);
   } catch (error) {
     errors.push(`workspace check failed: ${error.message}`);
+  }
+  // Documents and a web page in frames of their own (lib/page-frames.cjs), in that folder.
+  let framed = null;
+  try {
+    framed = await runFrameChecks(win, wsDir);
+  } catch (error) {
+    errors.push(`frame check failed: ${error.message}`);
   }
   removeDir(wsDir);
 
@@ -2221,7 +2372,7 @@ async function run(win) {
       && report.slashText === 'Typed after the slash command.' && report.chatCleared && report.noMessage),
     reservedKeysHidden: probe.reservedHidden,
     providerMethods: probe.providerMethods.length === 16,
-    mediaApi: probe.mediaMethods.length === 7 && probe.contextControls === true,
+    mediaApi: probe.mediaMethods.length === 11 && probe.contextControls === true,
     approvalApi: probe.approvalMethods.length === 3,
     checkpointApi: probe.checkpointMethods.length === 5,
     jobsApi: probe.jobMethods.length === 6 && probe.commandSettings === true,
@@ -2339,6 +2490,8 @@ async function run(win) {
       && e2e.compactContextPill === 'Context compacted' && e2e.failedAutoDraftKept === true),
     specApi: probe.specMethods.length === 3 && probe.specsControls === true,
     gitFlowApi: probe.gitMethods.length === 10 && probe.worktreeMethods.length === 5 && probe.sessionMethods.length === 1 && probe.gitFlowControls === true,
+    filesApi: probe.filesMethods.length === 16,
+    pagesApi: probe.pagesMethods.length === 8 && probe.folderMethods.length === 3,
     slashApi: probe.slashMethods.length === 2 && probe.mentionMethods.length === 1 && probe.slashControls === true,
     hooksApi: probe.hookMethods.length === 3,
     // An MCP server's own read-only label is a claim until the user trusts the server.
@@ -2352,7 +2505,8 @@ async function run(win) {
     addressGuard: Boolean(e2e && e2e.localAsked === false && /^local said: Error: .*private network/.test(e2e.localText || '')),
     clipboardAsks: Boolean(e2e && e2e.clipboardAsked && /password/.test(e2e.clipboardSummary)
       && /^clipboard said: Error: the user denied/.test(e2e.clipboardText || '')),
-    webPermissionsDenied: Boolean(e2e && e2e.notificationPermission === 'denied'),
+    webPermissionsDenied: Boolean(e2e && e2e.notificationPermission === 'denied' && e2e.microphone === 'refused'),
+    attachedFiles: Boolean(e2e && e2e.attachments === 'smoke file words|true|true'),
     untrustedSenderRefused: Boolean(foreign && foreign.providerCode === 'UNTRUSTED_SENDER' && foreign.storeValue === null
       && foreign.storeWritten === false),
     // The model writes requirements, design and tasks as project files and ticks a task off; the
@@ -2395,8 +2549,10 @@ async function run(win) {
     // with the sent message.
     pastedPicture: Boolean(e2e && e2e.pictureAdded && e2e.pictureText === 'saw picture: image/png' && e2e.pictureStored === 1
       && e2e.pictureShown >= 1 && e2e.pictureRowCleared),
-    // A big picture holds Send until it is added, then goes re-encoded, small, in a request
-    // under the provider's 4 MB limit.
+    // That picture opens large, zooms, closes, and the focus goes back to it.
+    pictureViewer: Boolean(e2e && e2e.viewerWorks === '1111'),
+    // A big picture holds Send until it is added, then goes by itself: re-encoded, small, in a
+    // request under the provider's 4 MB limit.
     bigPicture: Boolean(e2e && e2e.bigPictureBytes > 4 * 1024 * 1024 && e2e.bigSendHeld
       && e2e.bigPictureText === 'big picture: image/jpeg, small: true, request under 4 MB: true'),
     // A model that cannot read pictures: said clearly, and the task goes on without them.
@@ -2429,6 +2585,7 @@ async function run(win) {
       && automation.dayOfWeek === 3 && automation.schemaVersion === 2 && automation.hasNextRun && automation.rendered >= 1),
     // --- Added on 2026-11-29 for feat/code-cowork (runFeatureChecks). ---
     // The bridge namespaces that work added (and updates), each with exactly its methods.
+    repliesApi: probe.replyMethods === 'picture' && probe.pictureRefused === true && probe.latestButton === true,
     updatesApi: probe.updatesMethods.length === 5 && probe.updatesControls === true,
     googleApi: probe.googleMethods.length === 1,
     sandboxGuardApi: probe.sandboxGuardMethods.length === 6,
@@ -2443,6 +2600,10 @@ async function run(win) {
     // The Connectors page and its bridge (exactly its 10 methods); the 40 connectors of this
     // computer are drawn under it.
     hubPresent: probe.hubMethods.length === 10 && probe.hubSize === 10 && probe.hubControls === true && probe.hubLocalCards === 40,
+    // The window's own parts: its bridge (exactly 3 methods), its state, a right-click menu on its
+    // page, and no balance asked for without a ScaleMax key.
+    windowPresent: probe.windowMethods === 3 && probe.windowState?.ok === true && probe.windowState.data.zoom === 1 && probe.windowState.data.fullScreen === false
+      && probe.windowControls === true && probe.noBalance?.ok === true && probe.noBalance.data === null && win.webContents.listenerCount('context-menu') >= 1,
     // The logo files are in the package and load: one on each of the 40 cards.
     hubLogos: probe.hubLocalLogos === 40,
     // Every feature section ran to its end (a section that threw is named in features.values.sections).
@@ -2545,6 +2706,11 @@ async function run(win) {
     workspaceRead: Boolean(workspace && workspace.before === 'hello world'),
     workspaceWrite: Boolean(workspace && workspace.wrote && workspace.after === 'updated content'),
     workspaceTerminal: Boolean(workspace && workspace.terminalOk && workspace.terminalExit === 0),
+    workspaceFiles: Boolean(workspace && workspace.filesOk && workspace.picture === 1),
+    documentViewer: Boolean(framed && ['paper.pdf', 'letter.docx', 'numbers.xlsx', 'talk.pptx'].every((name) => framed.documents[name]?.bridge === 'undefined')),
+    pagePreview: Boolean(framed?.page && framed.page.beside === '{"word":"beside"}' && framed.page.rules === 1),
+    pageKeptIn: Boolean(framed?.page && framed.page.bridge === 'undefined' && framed.page.away === 'refused' && framed.page.reached === 0 && framed.page.stayed === true && framed.page.offline === true
+      && /^scalemax-page:\/\/w/.test(framed.page.own)),
     workspaceEditorTab: Boolean(workspace && workspace.uiTabs === 1 && workspace.uiTitle === 'hello.txt'),
     ...(liveKey ? {
       // Discover picks whichever official endpoint authenticates the key.
@@ -2558,7 +2724,7 @@ async function run(win) {
   } : { probeFailed: false };
 
   const ok = probe !== null && Object.values(checks).every(Boolean);
-  console.log('SMOKE_RESULT ' + JSON.stringify({ ok, checks, probe, e2e, features, automation, workspace, live, report, errors, logs }, null, 2));
+  console.log('SMOKE_RESULT ' + JSON.stringify({ ok, checks, probe, e2e, features, automation, workspace, live, framed, report, errors, logs }, null, 2));
   // The smoke run owns its throwaway userData directory; never leave it behind.
   try {
     fs.rmSync(path.join(os.tmpdir(), 'scalemax-smoke-' + process.pid), { recursive: true, force: true });

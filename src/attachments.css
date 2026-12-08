@@ -1,0 +1,305 @@
+/* Files that go with a message (src/attachments-ui.js): chips above the message box and under a
+   sent message, the drop area, and the viewer. Colour only says what kind of file it is. */
+
+.attachment-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+  max-height: 168px;
+  padding: 8px 14px 4px;
+  overflow-y: auto;
+}
+
+.file-chip {
+  --file-ink: var(--riso-ink-2);
+  --file-wash: var(--riso-ink-tint-strong);
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: min(260px, 100%);
+  border-radius: 10px;
+  background: var(--riso-paper-raised);
+  box-shadow: inset 0 0 0 1px var(--riso-rule);
+  animation: file-chip-in var(--sm-dur-2) var(--sm-ease-out);
+}
+@keyframes file-chip-in {
+  from { opacity: 0; transform: scale(0.97); }
+}
+.file-chip[data-kind="pdf"] { --file-ink: var(--riso-red-text); --file-wash: var(--riso-red-wash); }
+.file-chip[data-kind="word"] { --file-ink: var(--riso-pink-text); --file-wash: var(--sm-info-wash); }
+.file-chip[data-kind="sheet"] { --file-ink: var(--riso-green-text); --file-wash: var(--riso-green-wash); }
+.file-chip[data-kind="slides"] { --file-ink: var(--riso-yellow-text); --file-wash: var(--riso-yellow-wash); }
+.file-chip[data-kind="code"] { --file-ink: var(--riso-blue-text); --file-wash: var(--riso-blue-wash); }
+.file-chip[data-kind="folder"] { --file-ink: var(--riso-yellow-text); --file-wash: var(--riso-yellow-wash); }
+.file-chip[data-kind="bad"] { --file-ink: var(--riso-red-text); --file-wash: var(--riso-red-wash); }
+
+.file-chip-open {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 6px 10px 6px 6px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+button.file-chip-open {
+  cursor: pointer;
+  transition: background-color var(--sm-dur-1) var(--sm-ease-out);
+}
+button.file-chip-open:hover {
+  background: var(--riso-ink-tint);
+}
+.file-chip-open:focus-visible,
+.file-chip-remove:focus-visible,
+.file-chip-action:focus-visible,
+.file-viewer-text:focus-visible {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: -2px;
+}
+
+.file-chip-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  background: var(--file-wash);
+  color: var(--file-ink);
+}
+.file-chip-icon svg,
+.file-chip-remove svg,
+.drop-area-icon svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+.file-chip-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: file-chip-spin 800ms linear infinite;
+}
+@keyframes file-chip-spin {
+  to { transform: rotate(1turn); }
+}
+
+.file-chip-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.file-chip-name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 17px;
+  color: var(--riso-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-chip-line {
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--riso-ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Why a file could not be read is said in full. */
+.file-chip.is-error {
+  max-width: 100%;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--riso-red) 35%, transparent);
+}
+.file-chip.is-error .file-chip-line {
+  color: var(--riso-red-text);
+  white-space: normal;
+}
+
+.file-chip-action {
+  flex: none;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--riso-blue-text);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.file-chip:has(.file-chip-action) {
+  max-width: min(400px, 100%);
+}
+.file-chip-action:hover {
+  background: var(--riso-ink-tint);
+}
+.file-chip-remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--riso-ink-3);
+  cursor: pointer;
+}
+.file-chip-remove svg {
+  width: 14px;
+  height: 14px;
+}
+.file-chip-remove:hover {
+  background: var(--riso-ink-tint-strong);
+  color: var(--riso-ink);
+}
+
+/* Under a message that was sent: on the message's side of the page. */
+.msg-files {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+  white-space: normal;
+}
+
+/* ---- Dropping files ------------------------------------------------------------------------ */
+
+.drop-area {
+  position: fixed;
+  z-index: 900;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--riso-paper) 72%, transparent);
+  backdrop-filter: blur(3px);
+  pointer-events: none;
+  animation: file-chip-fade 120ms ease-out;
+}
+@keyframes file-chip-fade {
+  from { opacity: 0; }
+}
+.drop-area-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: min(380px, 100%);
+  padding: 36px 40px;
+  border: 2px dashed color-mix(in srgb, var(--riso-blue) 55%, transparent);
+  border-radius: 20px;
+  background: var(--riso-paper-raised);
+  box-shadow: var(--sm-shadow-2);
+}
+.drop-area-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 8px;
+  border-radius: 14px;
+  background: var(--riso-blue-wash);
+  color: var(--riso-blue-text);
+}
+.drop-area-icon svg {
+  width: 24px;
+  height: 24px;
+}
+.drop-area-title {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--riso-ink);
+}
+.drop-area-text {
+  font-size: 13px;
+  color: var(--riso-ink-3);
+}
+
+/* ---- What was read of a file ---------------------------------------------------------------- */
+
+.file-viewer {
+  width: min(760px, calc(100vw - 48px));
+  max-height: min(680px, calc(100vh - 64px));
+  padding: 0;
+}
+.file-viewer[open] {
+  display: flex;
+  flex-direction: column;
+}
+.file-viewer-words {
+  min-width: 0;
+  margin-right: auto;
+}
+.file-viewer .file-viewer-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-viewer-line {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--riso-ink-3);
+}
+.file-viewer-copy {
+  flex: none;
+  min-width: 84px;
+}
+.file-viewer-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.file-viewer-note {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--riso-yellow-wash);
+  color: var(--riso-yellow-text);
+  font-size: 13px;
+}
+.file-viewer-text {
+  flex: 1;
+  min-height: 120px;
+  margin: 0;
+  padding: 14px 16px;
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink-2);
+  font-family: var(--sm-font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.file-viewer-text[data-state="loading"]::before {
+  content: "Opening…";
+  color: var(--riso-ink-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-chip,
+  .drop-area {
+    animation: none;
+  }
+  .file-chip-spinner {
+    animation-duration: 2.4s;
+  }
+}

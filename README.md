@@ -1,6 +1,6 @@
 # ScaleMax IDE
 
-ScaleMax IDE is a desktop app for AI-assisted work, for macOS, Windows and (in this version, new and not yet released) Linux. It has two products. **ScaleMax Code** is a coding agent in your project: it explores, changes the code and runs your tests. **ScaleMax Cowork** does research, documents and everyday work on your computer with you. Both pair a chat-first task workspace with a tabbed code workspace, an assistant configurator with MCP tools, skills and plugins, a browser the assistant can drive, an Experts · Skills · Connectors catalog, scheduled tasks, and a frameless window on macOS. The app is built with Electron; the renderer is plain ES modules with no build step, so `src/` is the source of truth you edit directly. Two files are generated and committed: the code editor, CodeMirror 6, ships as `src/vendor/codemirror.js`, made by `node build/vendor-codemirror.cjs`, and the libraries for Word, Excel, PowerPoint and PDF files ship as `lib/vendor/documents.cjs`, made by `node build/vendor-documents.cjs`. Never edit either by hand.
+ScaleMax IDE is a desktop app for AI-assisted work, for macOS, Windows and (in this version, new and not yet released) Linux. It has two products. **ScaleMax Code** is a coding agent in your project: it explores, changes the code and runs your tests. **ScaleMax Cowork** does research, documents and everyday work on your computer with you. Both pair a chat-first task workspace with a tabbed code workspace, an assistant configurator with MCP tools, skills and plugins, a browser the assistant can drive, an Experts · Skills · Connectors catalog, scheduled tasks, and a frameless window on macOS. The app is built with Electron; the renderer is plain ES modules with no build step, so `src/` is the source of truth you edit directly. Some files are generated and committed: the code editor, CodeMirror 6, ships as `src/vendor/codemirror.js`, made by `node build/vendor-codemirror.cjs`, and the libraries for Word, Excel, PowerPoint and PDF files ship as `lib/vendor/documents.cjs`, made by `node build/vendor-documents.cjs`, and the viewer's libraries ship in `src/frames/vendor/`, made by `node build/vendor-viewer.cjs`. Never edit them by hand.
 
 ## Screenshots
 
@@ -91,6 +91,7 @@ New in this version (not yet released; none of it has been tried in the running 
 - **Plugins** — install a bundle of commands, skills, hooks and MCP servers from a folder, a Git address or a marketplace (Preferences → Plugins). Commands and skills work at once; hooks run only after you allow them and servers are added only after you confirm their exact commands, and any change to the plugin asks again
 - **More hook events** — besides PreToolUse, PostToolUse, UserPromptSubmit and Stop: PostToolUseFailure, SessionStart, SubagentStop, Notification and PreCompact. A Stop hook can now send a reply on (at most three times)
 - **Word, Excel, PowerPoint and PDF** — in both products the assistant writes documents with headings, tables, images, headers, footers and page numbers; workbooks with typed cells, formulas, frozen headers and filters; presentations; and PDFs. It reads the text of all four. Each file it writes is in the reply's changes card and can be undone. Files it reads are opened in a separate helper process with memory and time limits (a headless run parses them in a worker thread of its own process, with a heap limit)
+- **Documents, web pages and folders, inside the app** — a PDF, Word, Excel or PowerPoint file opens in ScaleMax itself, from a card under a reply, an attached file or the Files tab (macros never run; a `.doc`, `.xls` or `.ppt` opens in its own app). A web page the assistant made runs in a preview that follows the file as it changes, at computer or phone width; it has no internet until you press **Load them**. Drop a whole folder on the message box to attach it, or on the file tree to copy it in.
 - **A browser the assistant can drive** — the **Browser** button opens the ScaleMax Browser, a window of its own where the assistant opens pages, reads them, clicks, types and takes screenshots while you watch, including your own dev server on localhost. Other addresses on your network are refused, it never fills in passwords, card numbers or one-time codes (you type those). A file a page downloads is held outside your project, in a private temporary folder, and is never saved in Plan; it goes into the task's folder only when the assistant saves it, which asks first in Basic and Manual, always asks for the hooks settings file (`.scalemax/settings.json`), and is refused for programs and scripts that would run when opened. A download you start yourself in the browser window asks you and goes to your Downloads folder. Before it opens a page on a site where you are signed in in that window, at an address you did not type yourself in the conversation (a link from a mail, a page or a file, or one the assistant wrote), it asks: **Open <site> while you are signed in there?**, once per site per reply (**Allow <site> in this reply**), in Plan, Manual and Basic; Bypass does not ask, and your own dev server on localhost never does. Each subagent gets browser tabs of its own, closed when it ends, and asks the same way; an "explore" subagent has no browser. Preferences → Browser switches it off and clears its sign-ins
 - **Gmail, Drive and Calendar in Cowork** — once a card is connected, Cowork can search and read mail, write drafts, send mail (it asks every time, in every mode except Plan, where it is refused), search and read Drive files, upload a file of the task folder to Drive (it asks every time, in every mode except Plan, where it is refused, and says which file, its size and which folder it goes to), and list, create and change events (it asks whenever guests would hear about it). For now each card is connected with a Google OAuth app of your own; a one-click ScaleMax sign-in for Google is not available yet. Connections made with an earlier version need connecting again before the assistant can write
 - **Headless runs and an SDK** — `ScaleMax IDE --headless -p "…" --cwd <folder>` runs one conversation without a window and prints it as text or JSON lines, for scripts and CI. It uses your saved provider and settings without changing them. `sdk/` wraps it for Node.js (see [SDK](#sdk))
@@ -290,7 +291,9 @@ scalemax-ide/
 │                         # ci-update-check.cjs (updates an installed release on Windows),
 │                         # icon rendering, signing (build.cjs, after-pack.cjs, entitlements.mac.plist)
 │   ├── vendor-codemirror.cjs # regenerates src/vendor/codemirror.js from pinned versions
-│   └── vendor-documents.cjs  # regenerates lib/vendor/documents.cjs from pinned versions
+│   ├── vendor-katex.cjs  # regenerates src/vendor/katex.js (the maths reader) from a pinned version
+│   ├── vendor-documents.cjs  # regenerates lib/vendor/documents.cjs from pinned versions
+│   └── vendor-viewer.cjs # regenerates src/frames/vendor/ (pdf.js and the Office readers) from pinned versions
 ├── dist/                 # build output (generated)
 ├── docs/screenshots/     # the screenshots in this README (not shipped in the app)
 ├── relay/                # the bug-report relay, a Cloudflare Worker (not shipped in the app)
@@ -326,6 +329,15 @@ scalemax-ide/
 │   ├── cli-auth.cjs      # GitHub sign-in through the GitHub CLI (downloads gh if missing)
 │   ├── mcp.cjs           # MCP client: stdio + Streamable HTTP servers
 │   ├── media.cjs         # image/video generation, polling, downloads (main process)
+│   ├── attachments.cjs   # files attached to a message: kept in the app's data, read as text (file-types.cjs says what each is)
+│   ├── dictation.cjs     # the microphone in the message box: speech to text with the ScaleMax key
+│   ├── file-actions.cjs  # open, show in folder, download, previews, and the file tree's rename, new and Trash
+│   ├── folder-files.cjs  # the files of a dropped folder: what is taken, what is left out
+│   ├── page-frames.cjs   # documents and web pages in frames of their own (scalemax-page:): what each may load
+│   ├── media-files.cjs   # sizes and names of kept pictures and videos; media-share.cjs saves, copies and drags them out
+│   ├── context-menu.cjs  # the right-click menu; window-setup.cjs and window-state.cjs remember the window's place and zoom
+│   ├── balance.cjs       # what is left on the ScaleMax key, for the sidebar
+│   ├── reply-model.cjs   # Try again with another model: which model one answer uses; reply-pictures.cjs: pictures a reply shows from the folder
 │   ├── mcp-oauth.cjs     # zero-setup MCP sign-in: discovery, dynamic client registration, PKCE
 │   ├── mcp-directory.cjs # official MCP servers behind one-click connector sign-in
 │   ├── tool-loop.cjs     # chat tool-calling loop, approvals and streamed steps
@@ -352,7 +364,7 @@ scalemax-ide/
 │   ├── app.js            # renderer logic: views, tasks, chat, catalogs, automations
 │   ├── workspace-ui.js   # Workspace tab: tabs, tree, splitters, inline review of a reply's edits
 │   ├── editor.js         # CodeMirror 6 setup: languages, keys, per-tab state, review helpers
-│   ├── vendor/           # codemirror.js (generated bundle, ~1 MB) + its licence notices
+│   ├── vendor/           # codemirror.js and katex.js (generated bundles) + their licence notices
 │   ├── gitflow-ui.js     # commit dialog, Git panel actions, branch switch, worktree header + gitflow.css
 │   ├── sessions-ui.js    # rewind, fork, Recent sessions (⌘⇧O), export transcript
 │   ├── sessions.mjs      # pure helpers for rewind/fork/export
@@ -375,12 +387,26 @@ scalemax-ide/
 │   ├── composer-fit.js   # which words the message box's one row has room for
 │   ├── markdown.js       # replies as formatted text (DOM only, never HTML) + markdown.css
 │   ├── reply-ui.js       # replies in progress (one per task), steps + reply.css
+│   ├── message-actions-ui.js # the buttons under a message: copy, edit, read aloud, try again, fork + messages.css; versions.mjs keeps the old answers
+│   ├── reading-ui.js     # following a reply without jumping, Latest, day marks, why a reply failed; find-ui.js: find in this chat
+│   ├── reply-tools.js    # the buttons of code blocks and tables, files a reply names; reply-links.mjs, reply-text.mjs, math.js, morph.js are its parts
 │   ├── changes-ui.js     # the changes card under a reply and the review dialog + changes.css
 │   ├── jobs-ui.js        # background commands bar/dialog and command sandbox preferences + jobs.css
 │   ├── updates-ui.js     # Preferences > Updates (Update now) and the status bar notice
 │   ├── report-ui.js      # Report a bug: the card, its dialog, /bug and the search entry
 │   ├── specs-ui.js       # specs chip/dialog and the "Run this plan" card + specs.css
 │   ├── media-ui.js       # image/video generation options, results in chat, download
+│   ├── viewer-ui.js      # the big picture view: zoom, move, next, download, copy + viewer.css; player-ui.js plays videos
+│   ├── media-chat.js     # pictures and videos in the chat (media-view.js, media-actions.js, media-wait.js, media-job.mjs are its parts)
+│   ├── files-ui.js       # the cards under a reply: Open, Download, Show in folder + files.css (file-bridge.js, file-menu.js, file-kinds.mjs)
+│   ├── workspace-preview.js # pictures, sound, video, Markdown and tables shown in the Files tab; workspace-files.js: new, rename, Trash
+│   ├── page-viewer.js    # PDF, Word, Excel, PowerPoint and web pages in the window + page-viewer.css; frames/ is what runs inside
+│   ├── transcript-html.mjs # a conversation as a web page or a PDF
+│   ├── attachments-ui.js # files in the message box + attachments.css; drafts.js keeps what was not sent yet
+│   ├── dictation-ui.js   # the microphone button + dictation.css
+│   ├── composer-help.js  # hints in the message box + composer-help.css; model-picks.js, recipes.js, personalize-ui.js
+│   ├── task-menu-ui.js   # a chat's menu: rename, pin, archive, delete + task-menu.css; task-list.mjs sorts them
+│   ├── window-ui.js      # find, zoom and the window's own keys + window.css; toast-ui.js; theme-boot.js (no light flash)
 │   ├── mcp-presets.js    # one-step MCP servers (sign-in, public URL, local)
 │   ├── mcp-directory.js  # renderer mirror of the one-click directory (connector ids only)
 │   ├── pixel-characters.mjs # pixel art as grids: expert portraits, the companion, the two product marks
