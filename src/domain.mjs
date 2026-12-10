@@ -1,6 +1,7 @@
 import { EXPERTS, SKILLS, COMMUNITY_SKILLS, CONNECTORS } from './data.js';
 import { validateCustomExpert, validateCustomSkill, normalizeCustomList } from './custom-catalog.js';
 import { PERSONAL_FIELDS, cleanPersonal, personalInstruction } from './personal.mjs';
+import { voiceSettings } from './voice.mjs';
 
 export function isRecord(value) {
   if (value === null || typeof value !== 'object') return false;
@@ -44,13 +45,31 @@ export const DEFAULT_SETTINGS = Object.freeze({
   companion: true,
   // The permission to return to after a plan is run (Plan is read-only, so it cannot carry it out).
   prePlanPermission: 'basic',
-  // What the composer sends: chat, or an image / video generation with the chosen model.
+  // What the composer sends: chat, or an image / video generation with the chosen model. 'voice'
+  // is chat, hands-free: listen, write it down, send, read the answer aloud, listen again
+  // (src/voice-ui.js).
   composerMode: 'chat',
   imageModel: '',
   videoModel: '',
   imageOptions: {},
   videoOptions: {},
+  // Voice (Preferences > Voice, src/voice-ui.js): the ScaleMax voice that reads answers aloud ('' is
+  // the default voice), its speed, whether dictated words are sent at once, whether the speaker in
+  // the message box starts on, and the push-to-talk keys (src/voice.mjs PTT_SHORTCUTS).
+  voiceId: '',
+  voiceSpeed: 1,
+  voiceAutoSend: false,
+  voiceReadAloud: false,
+  voiceShortcut: 'default',
 });
+
+/** What the composer sends: 'chat', 'image', 'video' or 'voice' (chat, hands-free). */
+export const COMPOSER_MODES = Object.freeze(['chat', 'image', 'video', 'voice']);
+
+/** The model menu's tab for a composer mode: voice mode answers with the chat model. */
+export function composerTab(mode) {
+  return mode === 'image' || mode === 'video' ? mode : 'chat';
+}
 
 const MEDIA_OPTION = /^[A-Za-z0-9:x._-]{1,32}$/;
 const MODEL_ID = /^[^\x00-\x1f\x7f]{1,256}$/;
@@ -320,7 +339,11 @@ export function normalizeSettings(value) {
   // Where "Run this plan" puts the permission back; never Plan itself, never unconsented Bypass.
   const prePlan = own(value, 'prePlanPermission');
   if (prePlan === 'manual' || prePlan === 'basic') result.prePlanPermission = prePlan;
-  if (['chat', 'image', 'video'].includes(own(value, 'composerMode'))) result.composerMode = value.composerMode;
+  if (COMPOSER_MODES.includes(own(value, 'composerMode'))) result.composerMode = value.composerMode;
+  Object.assign(result, voiceSettings({
+    voiceId: own(value, 'voiceId'), voiceSpeed: own(value, 'voiceSpeed'), voiceAutoSend: own(value, 'voiceAutoSend'),
+    voiceReadAloud: own(value, 'voiceReadAloud'), voiceShortcut: own(value, 'voiceShortcut'),
+  }));
   for (const key of ['imageModel', 'videoModel']) {
     if (typeof own(value, key) === 'string' && MODEL_ID.test(value[key])) result[key] = value[key];
   }
