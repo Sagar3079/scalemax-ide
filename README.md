@@ -83,6 +83,7 @@ ScaleMax IDE checks GitHub for a newer version when it starts and every six hour
 
 New in this version (not yet released; none of it has been tried in the running app yet):
 
+- **Voice mode (1.0.0 beta 11, with a ScaleMax key)** — **push-to-talk:** hold ⌘⇧Space on a Mac (Ctrl+Space on Windows and Linux; Settings → Voice offers others, or off), say what you want, let go, and your words land in the message box; a quick tap listens until you tap again, and the microphone button does the same with clicks. **Send what I say at once** (off by default) sends them too. **Read aloud:** the speaker beside the microphone reads each finished answer of the task on screen with ScaleMax Voice, without code and Markdown signs and cut at about 1,500 characters ("the rest is on screen"); Stop or Escape ends it. **Hands-free:** the voice-mode button listens, sends what you said when you pause, reads the answer, and listens again; the strip above the message box says what it is doing, with Stop always there, and after a restart it waits for **Listen**. **Settings → Voice** picks the voice (with a sample), its speed, sending at once, reading aloud from the start, and the push-to-talk keys. What you say is written down with ScaleMax Transcribe (transcription minutes) and answers are spoken with ScaleMax Voice (voice characters), both from your key; when either runs out, ScaleMax says so with **Top up**. The microphone opens only for a few seconds after you ask to be heard, never by itself
 - **Two products: ScaleMax Code and ScaleMax Cowork** — pick one with the pills above the message box, the product chip next to it, or `/mode code` and `/mode cowork`. **Code** works in your project like a careful engineer: it reads before it edits, makes small changes and runs your tests. **Cowork** does everyday work with you: research on the web, files and documents, your clipboard, and Gmail, Drive and Calendar when you connect them. Each task keeps the product it started in; a started task offers "New task in Code" (or Cowork) instead of switching. An empty task shows three examples to start from, and the status bar shows the product of the task on screen
 - **Long tasks** — a reply can take up to 400 rounds of tool calls and work for up to 8 hours (Preferences → Long tasks: 1 to 24 hours). When it reaches a limit it says where it stopped, and **Continue** lets it carry on. Long replies summarize their own older steps to stay within the model's context, and the summary's cost shows in the reply
 - **Keeps working when you close the window** — replies go on with the window closed (on Windows and Linux ScaleMax asks first and shows a tray icon), and reopening the window shows them live again. A notification tells you when a reply that ran a minute or more finishes, or needs your approval; it names the task, never what the reply said. ScaleMax keeps the computer from sleeping while a reply works (the screen can still turn off). Each can be switched off in Preferences → Long tasks
@@ -330,7 +331,8 @@ scalemax-ide/
 │   ├── mcp.cjs           # MCP client: stdio + Streamable HTTP servers
 │   ├── media.cjs         # image/video generation, polling, downloads (main process)
 │   ├── attachments.cjs   # files attached to a message: kept in the app's data, read as text (file-types.cjs says what each is)
-│   ├── dictation.cjs     # the microphone in the message box: speech to text with the ScaleMax key
+│   ├── dictation.cjs     # the microphone in the message box: speech to text with the ScaleMax key (ScaleMax Transcribe 1)
+│   ├── voice.cjs         # voice mode: answers read aloud with ScaleMax Voice 1, the voice list and samples
 │   ├── file-actions.cjs  # open, show in folder, download, previews, and the file tree's rename, new and Trash
 │   ├── folder-files.cjs  # the files of a dropped folder: what is taken, what is left out
 │   ├── page-frames.cjs   # documents and web pages in frames of their own (scalemax-page:): what each may load
@@ -404,6 +406,7 @@ scalemax-ide/
 │   ├── transcript-html.mjs # a conversation as a web page or a PDF
 │   ├── attachments-ui.js # files in the message box + attachments.css; drafts.js keeps what was not sent yet
 │   ├── dictation-ui.js   # the microphone button + dictation.css
+│   ├── voice-ui.js       # voice mode: push-to-talk, the speaker, hands-free, Settings → Voice + voice.css; voice.mjs and voice-settings.mjs are its rules
 │   ├── composer-help.js  # hints in the message box + composer-help.css; model-picks.js, recipes.js, personalize-ui.js
 │   ├── task-menu-ui.js   # a chat's menu: rename, pin, archive, delete + task-menu.css; task-list.mjs sorts them
 │   ├── window-ui.js      # find, zoom and the window's own keys + window.css; toast-ui.js; theme-boot.js (no light flash)
