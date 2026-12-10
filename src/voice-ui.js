@@ -143,6 +143,8 @@ async function playNext() {
   state.speaking = { item, source: null, requests: new Set() };
   render();
   say('Reading the answer aloud.');
+  // One voice at a time: a message's own "Read aloud" (the computer's voice) stops.
+  window.dispatchEvent(new CustomEvent('scalemax:voice-reading'));
   let pending = fetchPart(item.parts[0]);
   for (let index = 0; index < item.parts.length; index += 1) {
     const result = await pending;
@@ -680,6 +682,12 @@ export function bindVoice(app) {
   $('#voice-mode-btn')?.addEventListener('click', () => { void setVoiceMode(state.loop === 'off'); });
   window.addEventListener('scalemax:reply-ended', handleReplyEnded);
   window.addEventListener('scalemax:composer-mode', () => renderVoice(app));
+  // A message's own "Read aloud" started (src/message-actions-ui.js): this voice stops for it.
+  window.addEventListener('scalemax:system-reading', () => {
+    if (!state.speaking) return;
+    stopSpeaking({ quiet: true });
+    if (state.loop === 'speaking') pause('');
+  });
   document.addEventListener('keydown', onKeyDown, true);
   document.addEventListener('keyup', onKeyUp, true);
   // The window lost the keyboard while the keys were held: what was said is written down.

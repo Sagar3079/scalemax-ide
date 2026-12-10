@@ -1,7 +1,7 @@
 import { EXPERTS, SKILLS, COMMUNITY_SKILLS, CONNECTORS } from './data.js';
 import { validateCustomExpert, validateCustomSkill, normalizeCustomList } from './custom-catalog.js';
 import { PERSONAL_FIELDS, cleanPersonal, personalInstruction } from './personal.mjs';
-import { voiceSettings } from './voice.mjs';
+import { voiceSettings } from './voice-settings.mjs';
 
 export function isRecord(value) {
   if (value === null || typeof value !== 'object') return false;
@@ -55,7 +55,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   videoOptions: {},
   // Voice (Preferences > Voice, src/voice-ui.js): the ScaleMax voice that reads answers aloud ('' is
   // the default voice), its speed, whether dictated words are sent at once, whether the speaker in
-  // the message box starts on, and the push-to-talk keys (src/voice.mjs PTT_SHORTCUTS).
+  // the message box starts on, and the push-to-talk keys (src/voice-settings.mjs PTT_SHORTCUTS).
   voiceId: '',
   voiceSpeed: 1,
   voiceAutoSend: false,
