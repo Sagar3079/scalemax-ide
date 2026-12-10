@@ -50,6 +50,7 @@ const { createMediaStudio } = require('./lib/media.cjs');
 const { createMediaShare } = require('./lib/media-share.cjs');
 const { createAttachments, attachmentChannels, usedIds } = require('./lib/attachments.cjs');
 const { createDictation, dictationChannels } = require('./lib/dictation.cjs');
+const { createVoice, voiceChannels } = require('./lib/voice.cjs');
 const { applyBranding, ICON_PATH } = require('./lib/app-branding.cjs');
 const { applyShellPath } = require('./lib/shell-path.cjs');
 
@@ -176,10 +177,12 @@ function trustedSender(event) {
 }
 
 // Web permissions the page asks Chromium for. Only writing to the clipboard (Copy buttons) and
-// showing a video full screen are used, and the microphone for a few seconds after the user
-// pressed the dictation button (lib/dictation.cjs `allows`); everything else (camera, location,
-// notifications, screen capture, reading the clipboard, …) is refused without a prompt.
-// A document or a web page shown in a frame gets none of them.
+// showing a video full screen are used, and `media` — the microphone, sound only, never the camera
+// or the screen — for a few seconds after the user pressed the dictation button, held the
+// push-to-talk key or voice mode started listening (lib/dictation.cjs `arm` and `allows`), and
+// only for the app's own page; everything else (camera, location, notifications, screen capture,
+// reading the clipboard, …) is refused without a prompt. A document or a web page shown in a frame
+// gets none of them.
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen']);
 function guardPermissions() {
   const allowed = (contents, permission, details) => Boolean(mainWindow && contents === mainWindow.webContents && details?.isMainFrame !== false
@@ -567,6 +570,9 @@ const dictation = createDictation({
     return process.platform !== 'win32' || systemPreferences.getMediaAccessStatus('microphone') !== 'denied';
   },
 });
+// Voice mode (lib/voice.cjs): answers read aloud with ScaleMax Voice and the list of its voices,
+// with the saved ScaleMax key; the window gets the sound as bytes. Listening is `dictation` above.
+const voice = createVoice({ provider });
 // The ScaleMax Browser (lib/browser.cjs, lib/browser-tools.cjs): a window of its own that the
 // assistant drives in both modes and the user can watch and use. Each reply works on its own task's
 // tabs (openChatSession). Preferences > "Let the assistant use the browser" is the main-only state
@@ -3292,6 +3298,9 @@ for (const [channel, run] of Object.entries(attachmentIpc)) {
 }
 for (const [channel, run] of Object.entries(dictationChannels(dictation))) {
   ipcMain.handle(channel, wrap(run, { code: 'DICTATION_ERROR', message: 'Dictation did not work. Try again.' }));
+}
+for (const [channel, run] of Object.entries(voiceChannels(voice))) {
+  ipcMain.handle(channel, wrap(run, { code: 'VOICE_ERROR', message: 'Voice did not work. Try again.' }));
 }
 
 // ---------------------------------------------------------------------------

@@ -224,6 +224,15 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     // 'credits' or 'settings'
     open: (place) => ipcRenderer.invoke('dictation:open', place)
   },
+  voice: {
+    // { id, text, voice, speed } -> { audio: Uint8Array (MP3 or WAV), mime }: one part of an answer, read aloud.
+    speak: (input) => ipcRenderer.invoke('voice:speak', input),
+    cancel: (id) => ipcRenderer.invoke('voice:cancel', id),
+    // -> { voices: [{ id, name, language, languageLabel, gender, description }] }
+    voices: (options) => ipcRenderer.invoke('voice:voices', options && typeof options === 'object' ? { fresh: options.fresh === true } : {}),
+    // A voice id -> { audio, mime }: a few seconds of that voice.
+    preview: (voiceId) => ipcRenderer.invoke('voice:preview', voiceId)
+  },
 
   approvals: {
     /**
