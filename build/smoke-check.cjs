@@ -1338,6 +1338,14 @@ async function run(win) {
         navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'open', () => 'refused'),
         new Promise((resolve) => setTimeout(() => resolve('refused'), 4000)),
       ]);
+      // Voice mode (lib/voice.cjs, src/voice-ui.js): the window reaches it, and with a provider
+      // that is not ScaleMax nothing is sent and its two buttons stay hidden.
+      const voiceAnswer = api.voice ? await api.voice.speak({ id: 'v-smoke01', text: 'Hello.' }) : null;
+      const voice = [
+        voiceAnswer && voiceAnswer.ok === false ? voiceAnswer.error.code : 'none',
+        Boolean(document.querySelector('#read-aloud-btn')?.hidden), Boolean(document.querySelector('#voice-mode-btn')?.hidden),
+        Boolean(document.querySelector('#voice-card')),
+      ].join('|');
       // A file attached to a message is kept, read and sent by id; a program is refused.
       const attachBytes = new TextEncoder().encode('smoke file words');
       const attachedFile = await api.attachments.add({ name: 'notes.txt', data: attachBytes });
@@ -1991,6 +1999,7 @@ async function run(win) {
         clipboardText: clipboardReply && clipboardReply.ok ? clipboardReply.data.text : (clipboardReply?.error?.message || null),
         notificationPermission,
         microphone,
+        voice,
         attachments,
         specChipShown,
         specAnswered,
@@ -2506,6 +2515,7 @@ async function run(win) {
     clipboardAsks: Boolean(e2e && e2e.clipboardAsked && /password/.test(e2e.clipboardSummary)
       && /^clipboard said: Error: the user denied/.test(e2e.clipboardText || '')),
     webPermissionsDenied: Boolean(e2e && e2e.notificationPermission === 'denied' && e2e.microphone === 'refused'),
+    voiceNeedsScaleMax: Boolean(e2e && e2e.voice === 'NO_KEY|true|true|true'),
     attachedFiles: Boolean(e2e && e2e.attachments === 'smoke file words|true|true'),
     untrustedSenderRefused: Boolean(foreign && foreign.providerCode === 'UNTRUSTED_SENDER' && foreign.storeValue === null
       && foreign.storeWritten === false),
