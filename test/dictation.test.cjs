@@ -136,3 +136,41 @@ test('the window can only ask for the two known places', async () => {
   assert.deepEqual(await setup({ platform: 'linux' }).dictation.open('settings'), { opened: false });
   assert.ok(multipart({ a: '1' }, Buffer.from('x'), 'b').toString().endsWith('\r\n--b--\r\n'));
 });
+
+test('words are written down by ScaleMax Transcribe, and by the older id where a gateway has not got it yet', async () => {
+  const { MODEL, FALLBACK_MODEL, refusesModel } = require('../lib/dictation.cjs');
+  assert.equal(MODEL, 'scalemax-transcribe-1');
+  const form = async (init) => {
+    const boundary = /boundary=(\w+)$/.exec(init.headers['Content-Type'])[1];
+    return new Response(init.body, { headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` } }).formData();
+  };
+  const plain = setup();
+  await plain.dictation.transcribe({ id: 'd-abcdef', audio: wav() });
+  assert.equal((await form(plain.sent[0].init)).get('model'), MODEL);
+  assert.equal(plain.sent.length, 1);
+  let calls = 0;
+  const older = setup({
+    answer: () => (calls++ === 0
+      ? json({ error: { message: "Unknown 'model'. Accepted values: whisper-1.", param: 'model', code: 'invalid_request_error' } }, 400)
+      : json({ text: 'hello again' })),
+  });
+  assert.deepEqual(await older.dictation.transcribe({ id: 'd-abcdef', audio: wav() }), { text: 'hello again' });
+  assert.equal(older.sent.length, 2);
+  assert.equal((await form(older.sent[1].init)).get('model'), FALLBACK_MODEL);
+  assert.deepEqual(new Uint8Array(await (await form(older.sent[1].init)).get('file').arrayBuffer()), wav(), 'the same recording');
+  // Any other refusal is not sent again.
+  const refused = setup({ answer: () => json({ error: { message: "'file' is empty.", param: 'file' } }, 400) });
+  await assert.rejects(refused.dictation.transcribe({ id: 'd-abcdef', audio: wav() }), { code: 'DICTATION_FAILED' });
+  assert.equal(refused.sent.length, 1);
+  assert.equal(refusesModel(400, { param: 'model' }), true);
+  assert.equal(refusesModel(400, { message: 'Unknown model.' }), true);
+  assert.equal(refusesModel(402, { param: 'model' }), false);
+  assert.equal(refusesModel(400, null), false);
+});
+
+test('out of transcription minutes or voice credits offers Top up', () => {
+  const minutes = refusal(402, { code: 'insufficient_transcription_minutes' });
+  assert.equal(minutes.code, 'NO_MINUTES');
+  assert.match(minutes.message, /Top up/);
+  assert.match(refusal(402, { code: 'insufficient_voice_credits' }).message, /Top up/);
+});
