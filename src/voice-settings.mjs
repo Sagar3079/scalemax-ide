@@ -7,6 +7,8 @@
 export const PTT_SHORTCUTS = Object.freeze(['default', 'ctrl-space', 'mod-shift-space', 'alt-space', 'off']);
 
 const VOICE_ID = /^smv_[0-9a-f]{10}$/;
+/** The voice main uses when none is picked (lib/voice.cjs DEFAULT_VOICE; English, female). */
+export const DEFAULT_VOICE_ID = 'smv_398fd146e4';
 
 /** { voiceId, voiceSpeed, voiceAutoSend, voiceReadAloud, voiceShortcut } from whatever was stored. */
 export function voiceSettings(value) {

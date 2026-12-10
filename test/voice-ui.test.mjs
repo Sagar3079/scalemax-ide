@@ -7,6 +7,14 @@ import {
 } from '../src/voice.mjs';
 import { COMPOSER_MODES, DEFAULT_SETTINGS, composerTab, normalizeSettings } from '../src/domain.mjs';
 import { shortcutList } from '../src/shortcuts.mjs';
+import { DEFAULT_VOICE_ID } from '../src/voice-settings.mjs';
+import { createRequire } from 'node:module';
+
+const { DEFAULT_VOICE } = createRequire(import.meta.url)('../lib/voice.cjs');
+
+test('the window and main agree on the default voice', () => {
+  assert.equal(DEFAULT_VOICE_ID, DEFAULT_VOICE);
+});
 
 test('an answer is read without code, Markdown signs or addresses', () => {
   const answer = [

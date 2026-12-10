@@ -19,6 +19,7 @@ import {
   cancelDictation, dictationPhase, finishDictation, onDictation, startDictation,
 } from './dictation-ui.js';
 import { renderModelButton } from './composer-ui.js';
+import { DEFAULT_VOICE_ID } from './voice-settings.mjs';
 import {
   PTT_SHORTCUTS, VOICE_SPEEDS, pttChoices, pttLabel, pttMatches, pttReleased, speakableAnswer, speechParts, speedLabel, voiceNotice,
 } from './voice.mjs';
@@ -26,6 +27,9 @@ import {
 const $ = (selector) => document.querySelector(selector);
 // A press of the push-to-talk keys shorter than this is a tap: it listens until the next tap.
 const TAP_MS = 350;
+// Hands-free: after this many recordings in a row with no words in them, it waits for Listen
+// (each one is written down, and a noisy room should not keep paying for nothing).
+const EMPTY_RUNS = 3;
 
 const LOOP_TEXT = {
   paused: 'Voice mode is on. Press Listen when you are ready.',
@@ -47,6 +51,7 @@ const state = {
   loop: 'off',
   waitingTask: '',
   pausedText: '',
+  emptyRuns: 0,
   ptt: { down: false, at: 0 },
   notice: null,
   voices: null,
@@ -223,6 +228,7 @@ function listen() {
     setLoop('waiting');
     return;
   }
+  if (state.loop === 'paused') state.emptyRuns = 0;
   if (!startDictation({ hands: true })) {
     pause('The microphone is not ready. Press Listen to try again.');
     return;
@@ -281,6 +287,7 @@ function handleDictation(event) {
   if (!app) return;
   const handsFree = state.loop !== 'off';
   if (event.type === 'words') {
+    state.emptyRuns = 0;
     if (!event.inTask) {
       if (handsFree) pause('Your words went to the other task. Press Listen to go on here.');
       return;
@@ -303,7 +310,9 @@ function handleDictation(event) {
   if (!handsFree) return;
   if (event.type === 'silence') {
     if (state.loop !== 'listening') return;
+    state.emptyRuns += 1;
     if (event.nobody) pause('Nothing was heard, so voice mode is waiting. Press Listen to go on.');
+    else if (state.emptyRuns >= EMPTY_RUNS) pause('No words were heard. Press Listen to go on.');
     else listen();
   } else if (event.type === 'failed' || event.type === 'cancelled') {
     if (state.loop === 'listening') pause(event.type === 'failed' ? '' : 'Stopped. Press Listen to go on.');
@@ -384,21 +393,24 @@ export function render() {
   const app = state.app;
   const works = available(app);
   const speaker = $('#read-aloud-btn');
+  // Set only when it changes: this runs on every change of the message box, and a new title is
+  // news to src/tooltip-ui.js.
+  const label = (node, text) => {
+    if (node.getAttribute('aria-label') === text) return;
+    node.setAttribute('aria-label', text);
+    node.title = text;
+  };
   if (speaker) {
     speaker.hidden = !works;
     speaker.setAttribute('aria-pressed', String(state.readAloud));
-    const label = state.readAloud ? 'Stop reading answers aloud' : 'Read answers aloud';
-    speaker.setAttribute('aria-label', label);
-    speaker.title = label;
+    label(speaker, state.readAloud ? 'Stop reading answers aloud' : 'Read answers aloud');
   }
   const mode = $('#voice-mode-btn');
   if (mode) {
     mode.hidden = !works;
     const on = state.loop !== 'off';
     mode.setAttribute('aria-pressed', String(on));
-    const label = on ? 'Turn voice mode off' : 'Voice mode: talk and listen, hands-free';
-    mode.setAttribute('aria-label', label);
-    mode.title = label;
+    label(mode, on ? 'Turn voice mode off' : 'Voice mode: talk and listen, hands-free');
   }
   const bar = $('#voice-bar');
   if (!bar) return;
@@ -493,7 +505,8 @@ export function renderVoiceSettings() {
     const voices = Array.isArray(state.voices) ? state.voices : [];
     const wanted = values.voiceId || '';
     const known = voices.some((voice) => voice.id === wanted);
-    const options = [option('', 'Default voice'), ...voices.map((voice) => option(voice.id, voiceLabel(voice)))];
+    const standard = voices.find((voice) => voice.id === DEFAULT_VOICE_ID);
+    const options = [option('', standard ? `Default (${voiceLabel(standard)})` : 'Default voice'), ...voices.filter((voice) => voice !== standard).map((voice) => option(voice.id, voiceLabel(voice)))];
     if (wanted && !known) options.push(option(wanted, 'Your chosen voice'));
     const signature = options.map((node) => `${node.value}=${node.textContent}`).join('|');
     if (select.dataset.signature !== signature) {
@@ -564,11 +577,7 @@ async function preview() {
     return;
   }
   audioContext();
-  const voiceId = settings().voiceId || (Array.isArray(state.voices) && state.voices[0]?.id) || '';
-  if (!voiceId) {
-    state.app?.showToast?.('The voices are not loaded yet. Try again in a moment.');
-    return;
-  }
+  const voiceId = settings().voiceId || DEFAULT_VOICE_ID;
   const playing = { source: null };
   state.previewing = playing;
   renderVoiceSettings();
@@ -690,11 +699,12 @@ export function bindVoice(app) {
   });
   document.addEventListener('keydown', onKeyDown, true);
   document.addEventListener('keyup', onKeyUp, true);
-  // The window lost the keyboard while the keys were held: what was said is written down.
+  // The window lost the keyboard while the keys were held: what was said is written down. While
+  // the system still asks about the microphone (it takes the keyboard), it goes on as a tap.
   window.addEventListener('blur', () => {
     if (!state.ptt.down) return;
     state.ptt.down = false;
-    finishDictation();
+    if (dictationPhase() === 'recording') finishDictation();
   });
   window.addEventListener?.('pagehide', () => stopSpeaking({ quiet: true }));
   bindSettings();
