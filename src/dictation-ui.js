@@ -1,6 +1,8 @@
 /**
  * Dictation: press the microphone in the message box, talk, press it again, and the words land
- * where the caret is, ready to change. Nothing is ever sent by itself.
+ * where the caret is, ready to change. Nothing is sent by itself unless the user turned on
+ * "Send what I say at once" (Preferences > Voice) or voice mode is on (src/voice-ui.js, which also
+ * starts and ends recordings from the push-to-talk keys through startDictation / finishDictation).
  *
  * The page records and turns the recording into a small WAV (16 kHz, one channel); main sends it
  * with the saved ScaleMax key (lib/dictation.cjs) and gives back the words. The button is there
@@ -18,7 +20,15 @@ const TICK_MS = 90;
 const BARS = 72;
 
 const $ = (selector) => document.querySelector(selector);
-const state = { app: null, phase: 'idle', session: 0, taskId: '', heard: null, wav: null, requestId: '', levels: [], notice: null };
+const state = {
+  app: null, phase: 'idle', session: 0, taskId: '', heard: null, wav: null, requestId: '', levels: [], notice: null, hands: false, listener: null,
+};
+// Hands-free (voice mode): a recording ends by itself after this much quiet once words were heard,
+// and is let go when nobody spoke at all for a while.
+const SPEAKING = 0.3;
+const QUIET_MS = 1400;
+const NOBODY_MS = 15_000;
+const HANDS_MAX_SECONDS = 2 * 60;
 
 const TOO_SHORT = 'That was too short. Press the microphone, speak, then press it again.';
 const NO_SOUND = 'No sound was heard. Check your microphone, then try again.';
@@ -102,7 +112,7 @@ export function microphoneMessage(name) {
 /** What to say, and which button to offer, for main's refusal. */
 export function dictationNotice(error, { canRetry = false } = {}) {
   const text = typeof error?.message === 'string' && error.message ? error.message : FAILED;
-  if (error?.code === 'NO_CREDITS') return { text, action: 'credits' };
+  if (error?.code === 'NO_CREDITS' || error?.code === 'NO_MINUTES') return { text, action: 'topup' };
   if (error?.code === 'MIC_BLOCKED') return { text, action: 'settings' };
   const final = ['NO_KEY', 'KEY_REFUSED', 'SPEND_LIMIT', 'TOO_LONG', 'INVALID_AUDIO'].includes(error?.code);
   return { text, ...(canRetry && !final ? { action: 'retry' } : {}) };
@@ -139,6 +149,7 @@ function icon(...paths) {
 }
 
 const ACTIONS = {
+  topup: ['Top up', () => { void state.app?.topUp?.(); }],
   credits: ['Get voice credits', () => open('credits')],
   settings: ['Open settings', () => open('settings')],
   retry: ['Try again', () => { void write(state.session); }],
@@ -214,11 +225,26 @@ function strip(phase, notice) {
   return [element('span', 'dictation-text', notice?.text || FAILED), ...(label ? [button('button secondary compact', label, run)] : []), close];
 }
 
+/** Tells voice mode what became of a recording (src/voice-ui.js onDictation). */
+function notify(event) {
+  try { state.listener?.(event); } catch { /* voice mode's own trouble stays there */ }
+}
+
 function fail(notice) {
   release();
   if (notice.action !== 'retry') state.wav = null;
+  // Hands-free: a recording with nothing in it is not worth a message; voice mode listens again.
+  if (state.hands && [TOO_SHORT, NO_SOUND, NO_SPEECH].includes(notice.text)) {
+    state.hands = false;
+    show('idle');
+    say('');
+    notify({ type: 'silence' });
+    return;
+  }
+  state.hands = false;
   show('failed', notice);
   say(notice.text);
+  notify({ type: 'failed', notice });
 }
 
 function dismiss() {
@@ -234,14 +260,32 @@ function tick() {
   const time = $('#dictation-bar .dictation-time');
   if (time && time.textContent !== dictationClock(seconds)) time.textContent = dictationClock(seconds);
   heard.analyser.getFloatTimeDomainData(heard.samples);
-  state.levels.push(loudness(heard.samples));
+  const level = loudness(heard.samples);
+  state.levels.push(level);
   if (state.levels.length > BARS) state.levels.shift();
   const bars = document.querySelectorAll('#dictation-bar .dictation-level');
   bars.forEach((bar, index) => {
     const level = state.levels[state.levels.length - bars.length + index] || 0;
     bar.style.transform = `scaleY(${(0.08 + level * 0.92).toFixed(3)})`;
   });
-  if (seconds >= MAX_SECONDS) void finish();
+  if (seconds >= (state.hands ? HANDS_MAX_SECONDS : MAX_SECONDS)) { void finish(); return; }
+  if (!state.hands) return;
+  // Hands-free: words were heard and then it went quiet, or nobody has spoken for a while.
+  const now = performance.now();
+  if (level >= SPEAKING) heard.spokeAt = now;
+  if (heard.spokeAt && now - heard.spokeAt >= QUIET_MS) void finish();
+  else if (!heard.spokeAt && now - heard.startedAt >= NOBODY_MS) quiet();
+}
+
+/** Hands-free, nobody spoke: the microphone is let go without a word, and voice mode is told. */
+function quiet() {
+  state.session += 1;
+  state.wav = null;
+  state.hands = false;
+  release();
+  show('idle');
+  say('');
+  notify({ type: 'silence', nobody: true });
 }
 
 // ---- Recording --------------------------------------------------------------------------
@@ -258,10 +302,11 @@ function release() {
   void heard.context.close().catch(() => {});
 }
 
-async function start() {
+async function start({ hands = false } = {}) {
   const api = window.scalemaxAPI?.dictation;
   if (!api) return;
   const session = state.session += 1;
+  state.hands = hands === true;
   const stale = () => state.session !== session;
   state.taskId = state.app.currentTaskId;
   state.wav = null;
@@ -302,7 +347,8 @@ async function start() {
     return;
   }
   show('recording');
-  say('Listening. Press Enter in the message box when you are done, or Escape to cancel.');
+  say(state.hands ? 'Listening. Stop talking for a moment when you are done, or press Escape to stop.'
+    : 'Listening. Press Enter in the message box when you are done, or Escape to cancel.');
 }
 
 /** The end of a recording: what was heard becomes a WAV, and the WAV becomes words. */
@@ -348,11 +394,17 @@ async function write(session) {
   state.wav = null;
   if (!result.data?.text) { fail({ text: NO_SPEECH }); return; }
   show('idle');
-  put(result.data.text);
+  const hands = state.hands;
+  state.hands = false;
+  const inTask = put(result.data.text);
   say('Your words are in the message box.');
+  notify({ type: 'words', text: result.data.text, taskId: state.taskId, inTask, hands });
 }
 
-/** The words go to the task they were spoken in, also when another one is on screen by now. */
+/**
+ * The words go to the task they were spoken in, also when another one is on screen by now. True
+ * when they went into the message box on screen.
+ */
 function put(text) {
   const { app } = state;
   const input = $('#chat-input');
@@ -362,9 +414,9 @@ function put(text) {
     draft.text = placeDictation(draft.text, null, null, text).value;
     noteDraft(state.taskId);
     app.showToast?.(`Your words are in the message box of “${task.title || 'the other task'}”.`);
-    return;
+    return false;
   }
-  if (!input) return;
+  if (!input) return false;
   const placed = placeDictation(input.value, input.selectionStart, input.selectionEnd, text);
   input.focus();
   input.setSelectionRange(placed.from, placed.to);
@@ -374,24 +426,61 @@ function put(text) {
   if (!typed) input.value = placed.value;
   input.setSelectionRange(placed.caret, placed.caret);
   if (!typed) input.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
 }
 
 function cancel() {
   if (state.phase === 'idle' || state.phase === 'failed') return;
   state.session += 1;
   state.wav = null;
+  state.hands = false;
   if (state.requestId) void window.scalemaxAPI?.dictation?.cancel?.(state.requestId);
   state.requestId = '';
   release();
   show('idle');
   say('Dictation cancelled.');
   $('#chat-input')?.focus();
+  notify({ type: 'cancelled' });
 }
 
 function press() {
   if (state.phase === 'recording') void finish();
   else if (state.phase === 'asking') cancel();
   else if (state.phase !== 'writing') void start();
+}
+
+// ---- Voice mode (src/voice-ui.js) ----------------------------------------------------------
+
+/** 'idle' | 'asking' | 'recording' | 'writing' | 'failed'. */
+export function dictationPhase() {
+  return state.phase;
+}
+
+/** Starts listening, as the microphone button does; `hands` ends it by itself after a pause. */
+export function startDictation({ hands = false } = {}) {
+  if (!state.app || ['asking', 'recording', 'writing'].includes(state.phase)) return false;
+  if ($('#dictate-btn')?.hidden) return false;
+  void start({ hands });
+  return true;
+}
+
+/** Turns what was heard into words (the push-to-talk keys were let go, or pressed again). */
+export function finishDictation() {
+  if (state.phase === 'recording') void finish();
+  else if (state.phase === 'asking') cancel();
+}
+
+/** Throws a recording away (voice mode's Stop). */
+export function cancelDictation() {
+  cancel();
+}
+
+/**
+ * Voice mode hears what became of each recording: { type: 'words', text, taskId, inTask, hands },
+ * { type: 'failed', notice }, { type: 'cancelled' } or { type: 'silence' }.
+ */
+export function onDictation(listener) {
+  state.listener = typeof listener === 'function' ? listener : null;
 }
 
 // ---- Hooks ------------------------------------------------------------------------------

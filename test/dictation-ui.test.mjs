@@ -50,7 +50,8 @@ test('the clock, the language and the level', () => {
 });
 
 test('what went wrong, and the one button that helps', () => {
-  assert.equal(dictationNotice({ code: 'NO_CREDITS', message: 'Out.' }, { canRetry: true }).action, 'credits');
+  assert.equal(dictationNotice({ code: 'NO_CREDITS', message: 'Out.' }, { canRetry: true }).action, 'topup', 'the app\'s own Top up');
+  assert.equal(dictationNotice({ code: 'NO_MINUTES', message: 'Out.' }, { canRetry: true }).action, 'topup');
   assert.equal(dictationNotice({ code: 'MIC_BLOCKED', message: 'Off.' }).action, 'settings');
   assert.equal(dictationNotice({ code: 'OFFLINE', message: 'No.' }, { canRetry: true }).action, 'retry');
   assert.equal(dictationNotice({ code: 'OFFLINE', message: 'No.' }).action, undefined, 'nothing recorded yet: nothing to send again');
