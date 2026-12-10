@@ -88,9 +88,10 @@ export function keyLabel(keys, { mac = true } = {}) {
 
 /**
  * Preferences > Keyboard shortcuts: [{ label, keys: [label, …] }], each entry's keys as written on
- * this platform. Keys that belong to one view say where.
+ * this platform. Keys that belong to one view say where. `talk`: the push-to-talk keys as written
+ * (src/voice.mjs pttLabel), when voice works; '' leaves them out.
  */
-export function shortcutList({ mac = true } = {}) {
+export function shortcutList({ mac = true, talk = '' } = {}) {
   const k = (key, extra = {}) => keyLabel({ mod: true, key, ...extra }, { mac });
   return [
     { label: 'New task', keys: [k('N')] },
@@ -105,6 +106,7 @@ export function shortcutList({ mac = true } = {}) {
     { label: 'Chat, Files, Assistant, Experts, Schedule, Settings, Apps', keys: [`${k('1')}–${k('7')}`] },
     { label: 'Send the message', keys: [mac ? '↩' : 'Enter'], note: `${mac ? '⇧↩' : 'Shift+Enter'} starts a new line` },
     { label: 'Stop the reply', keys: ['Esc'], note: 'In the message box' },
+    ...(talk ? [{ label: 'Talk to ScaleMax', keys: [talk], note: 'Hold and talk; let go to write it down. Settings > Voice changes the keys' }] : []),
     { label: 'Save the file (Files)', keys: [k('S')] },
     { label: 'Make everything bigger', keys: [k('+')] },
     { label: 'Make everything smaller', keys: [k('−')] },
