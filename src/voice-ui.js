@@ -13,6 +13,8 @@
  *     It never opens the microphone by itself after a start of the app: it waits for Listen.
  *   - Preferences > Voice: the voice (and a sample of it), its speed, sending at once, reading
  *     aloud from the start, and the push-to-talk keys.
+ * The speaker, voice mode and push-to-talk show only once main says the gateway has ScaleMax Voice
+ * switched on (lib/voice.cjs status); an answer refused for that reason hides them again.
  * Nothing names who makes the voices: ScaleMax Voice and ScaleMax Transcribe are ScaleMax's own.
  */
 import {
@@ -32,6 +34,10 @@ const TAP_MS = 350;
 // Hands-free: after this many recordings in a row with no words in them, it waits for Listen
 // (each one is written down, and a noisy room should not keep paying for nothing).
 const EMPTY_RUNS = 3;
+// Whether ScaleMax Voice is switched on: not known (main could not ask) is asked again after
+// RETRY_MS, "no" after RECHECK_MS (it is switched on at the gateway, not in the app).
+const RETRY_MS = 30_000;
+const RECHECK_MS = 10 * 60_000;
 
 const LOOP_TEXT = {
   paused: 'Voice mode is on. Press Listen when you are ready.',
@@ -71,6 +77,9 @@ const state = {
   voicesState: 'idle',
   previewing: null,
   lastAvailable: null,
+  // Main's answer to "is ScaleMax Voice switched on": 'unknown' | 'checking' | 'yes' | 'no'.
+  capability: { state: 'unknown', at: -Infinity },
+  lastUsable: null,
 };
 
 // ---- Small DOM helpers -----------------------------------------------------------------
@@ -100,9 +109,45 @@ function isMac() {
   return /Mac/i.test(globalThis.navigator?.platform || '');
 }
 
-/** Voice works here: the desktop app, ScaleMax connected with a key, a microphone API. */
-function available(app = state.app) {
+/** Voice could work here: the desktop app, ScaleMax connected with a key. */
+function usable(app = state.app) {
   return Boolean(window.scalemaxAPI?.voice && window.scalemaxAPI?.dictation && app?.provider?.kind === 'scalemax' && app?.provider?.hasKey);
+}
+
+/** Voice works here: it could, and main said the gateway has ScaleMax Voice switched on. */
+function available(app = state.app) {
+  return usable(app) && state.capability.state === 'yes';
+}
+
+/** Whether the speaker, voice mode and the push-to-talk keys are offered (src/app.js shortcut list). */
+export function voiceReady() {
+  return available();
+}
+
+/** Asks main whether ScaleMax Voice is switched on, then draws the buttons again. */
+async function checkVoice({ fresh = false } = {}) {
+  const api = window.scalemaxAPI?.voice;
+  const asked = { state: 'checking', at: performance.now() };
+  state.capability = asked;
+  const result = typeof api?.status === 'function' ? await api.status({ fresh }).catch(() => null) : null;
+  // A newer question (another provider or key) was asked meanwhile: its answer counts.
+  if (state.capability !== asked) return;
+  const answer = result?.ok ? (result.data?.available === true ? 'yes' : 'no') : 'unknown';
+  state.capability = { state: answer, at: performance.now() };
+  if (state.app) renderVoice(state.app);
+}
+
+/** The gateway refused ScaleMax Voice for a speech request: voice hides, and says why once. */
+function voiceMissing(notice) {
+  state.capability = { state: 'no', at: performance.now() };
+  if (state.loop !== 'off') {
+    state.loop = 'off';
+    state.waitingTask = '';
+    if (dictating()) cancelDictation();
+  }
+  stopSpeaking({ quiet: true });
+  showNotice(notice);
+  if (state.app) renderVoice(state.app);
 }
 
 function settings() {
@@ -173,6 +218,10 @@ async function playNext() {
     const result = await pending;
     if (state.session !== session) return;
     if (!result?.ok) {
+      if (result?.error?.code === 'NOT_AVAILABLE') {
+        voiceMissing(voiceNotice(result.error));
+        return;
+      }
       stopSpeaking({ quiet: true });
       showNotice(voiceNotice(result?.error));
       if (state.loop === 'speaking') pause('');
@@ -488,6 +537,17 @@ export function render() {
 /** Called whenever the provider or the composer changes (src/app.js updateSendEnabled). */
 export function renderVoice(app) {
   if (!state.app) return;
+  // A new provider or key: ask main again; otherwise again only after a while (see RETRY_MS).
+  const could = usable(app);
+  if (could !== state.lastUsable) {
+    state.lastUsable = could;
+    if (could) state.capability = { state: 'unknown', at: -Infinity };
+  }
+  if (could) {
+    const { state: known, at } = state.capability;
+    const age = performance.now() - at;
+    if ((known === 'unknown' && age >= RETRY_MS) || (known === 'no' && age >= RECHECK_MS)) void checkVoice({ fresh: known === 'no' });
+  }
   if (!available(app) && (state.loop !== 'off' || state.speaking)) {
     state.loop = 'off';
     stopSpeaking({ quiet: true });
@@ -506,9 +566,11 @@ export function renderVoice(app) {
   }
   render();
   const works = available(app);
-  if (works !== state.lastAvailable) {
-    state.lastAvailable = works;
+  const shown = `${works}|${could}|${state.capability.state}`;
+  if (shown !== state.lastAvailable) {
+    state.lastAvailable = shown;
     renderVoiceSettings();
+    app.renderShortcutList?.();
   }
   if (works && state.voicesState === 'idle') void loadVoices();
 }
@@ -550,7 +612,9 @@ export function renderVoiceSettings() {
   const note = $('#voice-settings-note');
   if (note) {
     let text = 'Answers are read aloud with ScaleMax Voice (voice characters). What you say is written down with ScaleMax Transcribe (transcription minutes). Both come from your ScaleMax key.';
-    if (!works) text = 'Voice needs your ScaleMax key. Add it in Assistant to talk to ScaleMax and hear its answers.';
+    if (!usable(app)) text = 'Voice needs your ScaleMax key. Add it in Assistant to talk to ScaleMax and hear its answers.';
+    else if (state.capability.state === 'no') text = 'ScaleMax Voice is not ready yet. The speaker and voice mode appear by themselves once it is.';
+    else if (!works) text = 'Checking whether ScaleMax Voice is ready…';
     else if (state.voicesState === 'loading') text = 'Loading the voices…';
     else if (state.voicesState === 'failed') text = 'The voices could not be loaded. The default voice is used until they can be.';
     note.textContent = text;

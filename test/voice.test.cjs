@@ -151,10 +151,62 @@ test('sound is recognised by its first bytes', () => {
   assert.equal(isAudio(null), false);
 });
 
-test('the window reaches voice through four channels', async () => {
+test('the window reaches voice through five channels', async () => {
   const { voice } = setup({ answer: () => json({ data: [] }) });
   const channels = voiceChannels(voice);
-  assert.deepEqual(Object.keys(channels).sort(), ['voice:cancel', 'voice:preview', 'voice:speak', 'voice:voices']);
+  assert.deepEqual(Object.keys(channels).sort(), ['voice:cancel', 'voice:preview', 'voice:speak', 'voice:status', 'voice:voices']);
   assert.deepEqual(await channels['voice:voices'](null, { fresh: 'yes' }), { voices: [] });
   assert.deepEqual(await channels['voice:cancel'](null, 'v-nothing1'), { cancelled: false });
+  assert.deepEqual(await channels['voice:status'](null, { fresh: 'yes' }), { available: false });
+});
+
+test('voice shows only where the gateway lists ScaleMax Voice as switched on', async () => {
+  const models = (rows, status = 200) => json({ object: 'list', data: rows }, status);
+  let answer = () => models([{ model_id: 'scalemax-transcribe-1', engine: 'scalemax' }, { model_id: MODEL, engine: 'scalemax' }]);
+  let fingerprint = 'aaaa';
+  const { voice, sent, clock } = setup({ answer: (...args) => answer(...args) });
+  assert.deepEqual(await voice.status(), { available: true });
+  assert.equal(sent[0].target, 'voice/models?engine=scalemax');
+  assert.equal(sent[0].init.method, 'GET');
+  await voice.status();
+  assert.equal(sent.length, 1, 'kept');
+  answer = () => models([]);
+  assert.deepEqual(await voice.status({ fresh: true }), { available: false }, 'listed but switched off (before the cutover)');
+  for (const [status, body] of [[400, { error: { message: "'engine' must be one of: a, b.", param: 'engine' } }], [404, { error: { code: 'not_found' } }], [401, {}], [403, {}]]) {
+    answer = () => json(body, status);
+    assert.deepEqual(await voice.status({ fresh: true }), { available: false }, `${status}: a gateway without it`);
+  }
+  answer = () => models([{ model_id: MODEL, engine: 'scalemax' }]);
+  clock.now += 11 * 60_000;
+  assert.deepEqual(await voice.status(), { available: true }, 'asked again after a while: it was switched on');
+  for (const broken of [() => json('<html>', 502), () => { throw new TypeError('fetch failed'); }]) {
+    answer = broken;
+    await assert.rejects(voice.status({ fresh: true }), (error) => ['LIST_FAILED', 'OFFLINE'].includes(error.code), 'not known: the window asks later');
+  }
+  // Another key is asked for itself.
+  const keyed = setup({ answer: () => models([{ model_id: MODEL }]) });
+  keyed.voice = createVoice({
+    provider: { get: () => ({ kind: 'scalemax', hasKey: true }), hubAccount: () => ({ available: true, fingerprint }), mediaFetch: async (target) => { keyed.sent.push({ target }); return models([{ model_id: MODEL }]); } },
+    now: () => keyed.clock.now,
+  });
+  await keyed.voice.status();
+  await keyed.voice.status();
+  fingerprint = 'bbbb';
+  await keyed.voice.status();
+  assert.equal(keyed.sent.length, 2);
+  const none = setup({ info: { kind: 'custom', hasKey: true } });
+  await assert.rejects(none.voice.status(), { code: 'NO_KEY' });
+  assert.equal(none.sent.length, 0);
+});
+
+test('a gateway that does not know ScaleMax Voice: the answer says so once, and voice hides until it does', async () => {
+  const refusal = { error: { message: 'The selected voice model is not currently available.', type: 'not_found_error', code: 'model_not_found', param: 'model' } };
+  assert.equal(speechRefusal(404, refusal.error).code, 'NOT_AVAILABLE');
+  assert.equal(speechRefusal(400, { message: "'model' is required.", param: 'model' }).code, 'NOT_AVAILABLE');
+  assert.equal(speechRefusal(404, { code: 'not_found' }).code, 'VOICE_FAILED');
+  assert.doesNotMatch(speechRefusal(404, refusal.error).message, /currently available|model/i);
+  const { voice, sent } = setup({ answer: () => json(refusal, 404) });
+  await assert.rejects(voice.speak({ id: 'v-abc123', text: 'Hi.' }), { code: 'NOT_AVAILABLE' });
+  assert.deepEqual(await voice.status(), { available: false });
+  assert.equal(sent.length, 1, 'known from the answer, not asked again');
 });

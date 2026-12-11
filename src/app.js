@@ -21,7 +21,7 @@ import {
 } from './context-ui.js';
 import { renderMessageFiles, pickFiles, addText } from './attachments-ui.js';
 import { renderDictation } from './dictation-ui.js';
-import { renderVoice } from './voice-ui.js';
+import { renderVoice, voiceReady } from './voice-ui.js';
 import { pttLabel } from './voice.mjs';
 import { renderComposerHelp } from './composer-help.js';
 import { renderPersonalize } from './personalize-ui.js';
@@ -2214,7 +2214,8 @@ const app = {
   renderShortcutList() {
     const list = $('#shortcuts-list');
     if (!list) return;
-    const talk = this.provider?.kind === 'scalemax' && this.provider?.hasKey ? pttLabel(this.settings?.voiceShortcut || 'default', { mac: this.isMac() }) : '';
+    // Only where voice mode is offered (ScaleMax with a key, and ScaleMax Voice switched on).
+    const talk = voiceReady() ? pttLabel(this.settings?.voiceShortcut || 'default', { mac: this.isMac() }) : '';
     list.replaceChildren(...shortcutList({ mac: this.isMac(), talk }).map((entry) => {
       const row = element('div', 'shortcut-row');
       const keys = element('dd', 'shortcut-keys');

@@ -225,6 +225,8 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     open: (place) => ipcRenderer.invoke('dictation:open', place)
   },
   voice: {
+    // -> { available }: whether the gateway has ScaleMax Voice switched on (the buttons show only then).
+    status: (options) => ipcRenderer.invoke('voice:status', options && typeof options === 'object' ? { fresh: options.fresh === true } : {}),
     // { id, text, voice, speed } -> { audio: Uint8Array (MP3 or WAV), mime }: one part of an answer, read aloud.
     speak: (input) => ipcRenderer.invoke('voice:speak', input),
     cancel: (id) => ipcRenderer.invoke('voice:cancel', id),

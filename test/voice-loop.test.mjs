@@ -457,3 +457,45 @@ test('push-to-talk with "Send what I say at once" still sends one word: a person
   await flush();
   assert.deepEqual(app.sent.map((each) => each.text), ['Yes.']);
 });
+
+// ---- Only where ScaleMax Voice is switched on ----------------------------------------------------
+
+/** A new provider: voice asks main again whether ScaleMax Voice is there. */
+async function reconnect(status) {
+  bridge.status = status;
+  app.provider = { kind: 'custom', hasKey: true };
+  voice.renderVoice(app);
+  app.provider = { kind: 'scalemax', hasKey: true };
+  voice.renderVoice(app);
+  await flush();
+}
+
+test('the speaker and voice mode show only once main says ScaleMax Voice is switched on', async () => {
+  await reset();
+  await reconnect({ ok: true, data: { available: false } });
+  assert.equal(speakerButton.hidden, true);
+  assert.equal(modeButton.hidden, true);
+  pushToTalk('keydown');
+  await flush();
+  assert.equal(dictationPhase(), 'idle', 'no push-to-talk either');
+  await reconnect({ ok: false, error: { code: 'OFFLINE', message: 'No.' } });
+  assert.equal(speakerButton.hidden, true, 'not known yet: hidden');
+  await reconnect({ ok: true, data: { available: true } });
+  assert.equal(speakerButton.hidden, false);
+  assert.equal(modeButton.hidden, false);
+});
+
+test('an answer the gateway cannot read (no ScaleMax Voice there) hides voice and stops the loop', async () => {
+  await reset();
+  await reconnect({ ok: true, data: { available: true } });
+  await voiceModeOn();
+  await talk();
+  bridge.speak = () => ({ ok: false, error: { code: 'NOT_AVAILABLE', message: 'ScaleMax Voice is not ready yet. Answers stay on screen until it is.' } });
+  await replyEnded('A');
+  assert.equal(speakerButton.hidden, true);
+  assert.equal(modeButton.hidden, true);
+  assert.equal(dictationPhase(), 'idle', 'it does not listen again');
+  assert.match(voiceBar.textContent, /not ready yet/);
+  await replyEnded('A');
+  assert.equal(bridge.spoken.length, 1, 'nothing more is asked of it');
+});
