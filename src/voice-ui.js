@@ -96,6 +96,11 @@ function settings() {
   return state.app?.settings || {};
 }
 
+/** The microphone is open, or what it heard is being written down. */
+function dictating() {
+  return ['asking', 'recording', 'writing'].includes(dictationPhase());
+}
+
 // ---- Sound -------------------------------------------------------------------------------
 
 /** The page's one AudioContext, woken by a click or a key (the system may keep it asleep before). */
@@ -178,9 +183,12 @@ async function playNext() {
   if (state.session === session) void playNext();
 }
 
-/** Reads an answer aloud (after the ones already waiting). False when there was nothing to read. */
+/**
+ * Reads an answer aloud (after the ones already waiting). False when there was nothing to read,
+ * or while the microphone is open: the voice would be recorded, so the answer stays on screen.
+ */
 export function speakAnswer(taskId, text) {
-  if (!available()) return false;
+  if (!available() || dictating()) return false;
   const spoken = speakableAnswer(text);
   if (!spoken) return false;
   state.queue.push({ taskId, parts: speechParts(spoken) });
@@ -233,6 +241,8 @@ function listen() {
     pause('The microphone is not ready. Press Listen to try again.');
     return;
   }
+  // Listening here and now: an answer still running elsewhere is not read into this recording.
+  state.waitingTask = '';
   setLoop('listening');
   say('Listening.');
 }
@@ -266,7 +276,7 @@ export async function setVoiceMode(on) {
   const was = state.loop;
   state.loop = 'off';
   state.waitingTask = '';
-  if (['listening'].includes(was) || ['asking', 'recording', 'writing'].includes(dictationPhase())) cancelDictation();
+  if (was === 'listening' || dictating()) cancelDictation();
   stopSpeaking({ quiet: true });
   if (app.settings.composerMode === 'voice') await useComposerMode('chat');
   say('Voice mode is off.');
@@ -275,7 +285,7 @@ export async function setVoiceMode(on) {
 
 /** Voice mode's Stop: stops listening and reading aloud, and waits for Listen. */
 function stopAll() {
-  if (['asking', 'recording', 'writing'].includes(dictationPhase())) cancelDictation();
+  if (dictating()) cancelDictation();
   stopSpeaking({ quiet: true });
   if (state.loop !== 'off') pause('Stopped. Press Listen to go on.');
   else render();
@@ -286,6 +296,16 @@ function handleDictation(event) {
   const app = state.app;
   if (!app) return;
   const handsFree = state.loop !== 'off';
+  if (event.type === 'started') {
+    // Talking over the voice stops it (the microphone button as well as the keys), and an answer
+    // still to come is not read into the recording: voice mode listens now.
+    if (state.speaking) stopSpeaking({ quiet: true });
+    if (handsFree) {
+      state.waitingTask = '';
+      if (state.loop === 'waiting' || state.loop === 'speaking') setLoop('listening');
+    }
+    return;
+  }
   if (event.type === 'words') {
     state.emptyRuns = 0;
     if (!event.inTask) {
@@ -324,6 +344,11 @@ function handleReplyEnded(event) {
   if (!detail.taskId) return;
   if (state.loop !== 'off' && detail.taskId === state.waitingTask) {
     state.waitingTask = '';
+    // The microphone is open: the answer is not read into it (it stays on screen).
+    if (dictating()) {
+      setLoop('listening');
+      return;
+    }
     if (!detail.ok) {
       pause(detail.cancelled ? 'The answer was stopped. Press Listen to go on.' : 'The answer ended early. Press Listen to go on.');
       return;
@@ -440,7 +465,7 @@ export function renderVoice(app) {
   if (state.loop !== 'off' && app.settings?.composerMode !== 'voice') {
     state.loop = 'off';
     state.waitingTask = '';
-    if (['asking', 'recording', 'writing'].includes(dictationPhase())) cancelDictation();
+    if (dictating()) cancelDictation();
     stopSpeaking({ quiet: true });
   }
   if (state.loop === 'off' && app.settings?.composerMode === 'voice' && available(app)) {

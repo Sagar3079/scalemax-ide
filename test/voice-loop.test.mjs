@@ -289,3 +289,64 @@ test('dictation\'s Top up asks for the Voice credits page too', async () => {
   stripButton(dictationBar, 'Top up').click();
   assert.deepEqual(app.topUps, [{ next: '/voice/credits' }]);
 });
+
+// ---- An answer never plays while the microphone is open -----------------------------------------
+
+test('listening in another task forgets the answer it waited for: that answer is not read into the microphone', async () => {
+  await reset();
+  await voiceModeOn();
+  await talk();
+  assert.deepEqual(app.sent.map((each) => each.taskId), ['A']);
+  assert.equal(modeButton.getAttribute('aria-pressed'), 'true');
+  // The user moves to task B and talks there while A's answer is still being written.
+  app.currentTaskId = 'B';
+  pushToTalk('keydown');
+  await flush();
+  assert.equal(dictationPhase(), 'recording');
+  await replyEnded('A');
+  assert.equal(bridge.spoken.length, 0, 'A\'s answer is not read aloud while B\'s recording is open');
+  assert.equal(playing(), false);
+  assert.equal(dictationPhase(), 'recording');
+  bridge.transcript = 'And now the changelog please';
+  await talk();
+  assert.deepEqual(app.sent.map((each) => [each.taskId, each.text]), [['A', 'Please tidy the readme file'], ['B', 'And now the changelog please']]);
+  assert.equal(bridge.spoken.length, 0);
+  await replyEnded('B');
+  assert.equal(bridge.spoken.length, 1, 'B\'s own answer is read');
+});
+
+test('the microphone button pressed while voice mode waits: the answer is not read into that recording', async () => {
+  await reset();
+  await voiceModeOn();
+  await talk();
+  body.querySelector('#dictate-btn').click();
+  await flush();
+  assert.equal(dictationPhase(), 'recording');
+  await replyEnded('A');
+  assert.equal(bridge.spoken.length, 0);
+  assert.equal(playing(), false);
+  assert.equal(dictationPhase(), 'recording');
+});
+
+test('read aloud waits for nobody: an answer that ends while you dictate stays on screen', async () => {
+  await reset();
+  speakerButton.click();
+  pushToTalk('keydown');
+  await flush();
+  assert.equal(dictationPhase(), 'recording');
+  await replyEnded('A');
+  assert.equal(bridge.spoken.length, 0);
+  assert.equal(playing(), false);
+});
+
+test('starting to dictate stops an answer being read aloud', async () => {
+  await reset();
+  speakerButton.click();
+  await replyEnded('A', 'One sentence here. Another sentence there.');
+  await flush();
+  assert.equal(playing(), true);
+  body.querySelector('#dictate-btn').click();
+  await flush();
+  assert.equal(playing(), false, 'talking over the voice stops it, from the button too');
+  assert.equal(dictationPhase(), 'recording');
+});

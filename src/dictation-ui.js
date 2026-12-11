@@ -314,6 +314,8 @@ async function start({ hands = false } = {}) {
   state.wav = null;
   show('asking');
   say('Turning on the microphone.');
+  // Voice mode stops reading aloud, so its voice is not recorded.
+  notify({ type: 'started', hands: state.hands });
   const armed = await api.arm();
   if (stale()) return;
   if (!armed?.ok) { fail(dictationNotice(armed?.error)); return; }
@@ -478,8 +480,9 @@ export function cancelDictation() {
 }
 
 /**
- * Voice mode hears what became of each recording: { type: 'words', text, taskId, inTask, hands },
- * { type: 'failed', notice }, { type: 'cancelled' } or { type: 'silence' }.
+ * Voice mode hears when a recording starts ({ type: 'started', hands }) and what became of it:
+ * { type: 'words', text, taskId, inTask, hands }, { type: 'failed', notice }, { type: 'cancelled' }
+ * or { type: 'silence', nobody? }.
  */
 export function onDictation(listener) {
   state.listener = typeof listener === 'function' ? listener : null;
