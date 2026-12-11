@@ -10,6 +10,7 @@
  * message box finishes it.
  */
 import { draftOf, noteDraft } from './drafts.js';
+import { VOICE_TOP_UP } from './voice.mjs';
 
 const RATE = 16_000;
 const MAX_SECONDS = 5 * 60;
@@ -149,7 +150,8 @@ function icon(...paths) {
 }
 
 const ACTIONS = {
-  topup: ['Top up', () => { void state.app?.topUp?.(); }],
+  // Transcription minutes are sold on the Voice credits page, not the rail's token page.
+  topup: ['Top up', () => { void state.app?.topUp?.(VOICE_TOP_UP); }],
   credits: ['Get voice credits', () => open('credits')],
   settings: ['Open settings', () => open('settings')],
   retry: ['Try again', () => { void write(state.session); }],

@@ -21,7 +21,7 @@ import {
 import { renderModelButton } from './composer-ui.js';
 import { DEFAULT_VOICE_ID } from './voice-settings.mjs';
 import {
-  PTT_SHORTCUTS, VOICE_SPEEDS, pttChoices, pttLabel, pttMatches, pttReleased, speakableAnswer, speechParts, speedLabel, voiceNotice,
+  PTT_SHORTCUTS, VOICE_SPEEDS, VOICE_TOP_UP, pttChoices, pttLabel, pttMatches, pttReleased, speakableAnswer, speechParts, speedLabel, voiceNotice,
 } from './voice.mjs';
 
 const $ = (selector) => document.querySelector(selector);
@@ -344,7 +344,8 @@ function showNotice(notice) {
 }
 
 function noticeAction(notice) {
-  if (notice?.action === 'topup') return button('button secondary compact', 'Top up', () => { void state.app?.topUp?.(); });
+  // Voice characters and transcription minutes are sold on the Voice credits page.
+  if (notice?.action === 'topup') return button('button secondary compact', 'Top up', () => { void state.app?.topUp?.(VOICE_TOP_UP); });
   if (notice?.action === 'settings') {
     return button('button secondary compact', 'Open settings', () => { void window.scalemaxAPI?.dictation?.open?.('settings'); });
   }

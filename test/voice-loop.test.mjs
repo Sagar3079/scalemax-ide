@@ -1,0 +1,291 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { FakeElement, installDom } from './picture-dom.mjs';
+
+// Voice mode's loop (src/voice-ui.js) and dictation's hands-free recording (src/dictation-ui.js),
+// run together without a browser: the page is the stand-in DOM of test/picture-dom.mjs; the
+// microphone, the recorder, Web Audio, the clock and the bridge to main are small fakes below.
+// The clock moves only when a test says so (advance), one recording tick (90 ms) at a time.
+
+const body = installDom();
+
+// ---- Events on the window and the document ------------------------------------------------
+
+function bus() {
+  const listeners = {};
+  return {
+    add: (type, listener) => { (listeners[type] ||= []).push(listener); },
+    remove: (type, listener) => { listeners[type] = (listeners[type] || []).filter((each) => each !== listener); },
+    fire(event) {
+      for (const listener of [...(listeners[event.type] || [])]) listener(event);
+      return !event.defaultPrevented;
+    },
+  };
+}
+const windowEvents = bus();
+globalThis.addEventListener = windowEvents.add;
+globalThis.removeEventListener = windowEvents.remove;
+globalThis.dispatchEvent = windowEvents.fire;
+const documentEvents = bus();
+document.addEventListener = documentEvents.add;
+document.removeEventListener = documentEvents.remove;
+
+/** A key pressed in the page (push-to-talk, Escape). */
+function key(type, fields = {}) {
+  const event = {
+    type, key: '', code: '', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, repeat: false, isComposing: false,
+    defaultPrevented: false, target: document.body, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...fields,
+  };
+  documentEvents.fire(event);
+  return event;
+}
+const pushToTalk = (type) => key(type, { key: ' ', code: 'Space', metaKey: type === 'keydown', shiftKey: type === 'keydown' });
+
+// ---- The page ------------------------------------------------------------------------------
+
+function add(tag, id) {
+  const node = new FakeElement(tag);
+  node.setAttribute('id', id);
+  body.append(node);
+  return node;
+}
+const speakerButton = add('button', 'read-aloud-btn');
+const modeButton = add('button', 'voice-mode-btn');
+const voiceBar = add('div', 'voice-bar');
+add('div', 'voice-status');
+add('button', 'dictate-btn');
+const dictationBar = add('div', 'dictation-bar');
+add('div', 'dictation-status');
+const input = add('textarea', 'chat-input');
+Object.assign(input, {
+  selectionStart: 0,
+  selectionEnd: 0,
+  setSelectionRange(from, to) { this.selectionStart = from; this.selectionEnd = to; },
+  dispatchEvent: () => true,
+});
+
+/** The buttons of the strip above the message box, by their words. */
+function stripButton(bar, words) {
+  return bar.querySelectorAll('button').find((node) => node.textContent === words) || null;
+}
+const stripText = () => voiceBar.querySelector('.voice-bar-text')?.textContent || '';
+
+// ---- Clock, microphone, recorder, sound --------------------------------------------------------
+
+const clock = { now: 0 };
+Object.defineProperty(globalThis, 'performance', { value: { now: () => clock.now }, configurable: true, writable: true });
+const intervals = new Map();
+let nextInterval = 1;
+globalThis.setInterval = (run) => { const id = nextInterval; nextInterval += 1; intervals.set(id, run); return id; };
+globalThis.clearInterval = (id) => { intervals.delete(id); };
+
+const flush = async (rounds = 8) => { for (let round = 0; round < rounds; round += 1) await new Promise((resolve) => setImmediate(resolve)); };
+
+/** Moves the clock on by `ms`, one recording tick at a time. */
+async function advance(ms) {
+  for (let spent = 0; spent < ms; spent += 90) {
+    clock.now += 90;
+    for (const run of [...intervals.values()]) run();
+    await flush(2);
+  }
+  await flush();
+}
+
+const sound = { level: 0, sources: [], recorders: [] };
+class FakeSource {
+  constructor() { this.listeners = []; this.started = false; this.stopped = false; }
+  connect() {}
+  addEventListener(type, listener) { if (type === 'ended') this.listeners.push(listener); }
+  start() { this.started = true; }
+  stop() { this.stopped = true; queueMicrotask(() => this.end()); }
+  end() { const listeners = this.listeners; this.listeners = []; for (const listener of listeners) listener(); }
+}
+globalThis.AudioContext = class {
+  constructor() { this.state = 'running'; this.destination = {}; }
+  resume() { return Promise.resolve(); }
+  close() { return Promise.resolve(); }
+  createAnalyser() { return { fftSize: 1024, getFloatTimeDomainData: (samples) => samples.fill(sound.level) }; }
+  createMediaStreamSource() { return { connect() {} }; }
+  async decodeAudioData() { return { duration: 1 }; }
+  createBufferSource() { const source = new FakeSource(); sound.sources.push(source); return source; }
+};
+globalThis.OfflineAudioContext = class {
+  async decodeAudioData() { return { getChannelData: () => new Float32Array(16_000).fill(0.1) }; }
+};
+globalThis.MediaRecorder = class {
+  constructor() { this.state = 'inactive'; this.mimeType = 'audio/webm'; this.listeners = {}; sound.recorders.push(this); }
+  addEventListener(type, listener) { (this.listeners[type] ||= []).push(listener); }
+  start() { this.state = 'recording'; }
+  stop() {
+    if (this.state === 'inactive') return;
+    this.state = 'inactive';
+    queueMicrotask(() => {
+      for (const listener of this.listeners.dataavailable || []) listener({ data: new Blob([new Uint8Array([1, 2, 3])]) });
+      for (const listener of this.listeners.stop || []) listener({});
+    });
+  }
+};
+const microphone = { open: 0 };
+Object.defineProperty(globalThis, 'navigator', {
+  value: {
+    language: 'en-GB',
+    platform: 'MacIntel',
+    mediaDevices: {
+      getUserMedia: async () => {
+        microphone.open += 1;
+        const track = { stop() { microphone.open -= 1; }, addEventListener() {} };
+        return { getTracks: () => [track] };
+      },
+    },
+  },
+  configurable: true,
+  writable: true,
+});
+
+/** The current playing part ends, as if it was heard to the end. */
+async function partHeard() {
+  await flush();
+  const source = sound.sources.findLast((each) => each.started && !each.stopped);
+  assert.ok(source, 'a part is playing');
+  source.end();
+  await flush();
+}
+const playing = () => sound.sources.some((each) => each.started && !each.stopped && each.listeners.length > 0);
+
+// ---- The bridge to main ----------------------------------------------------------------------
+
+const bridge = {
+  transcript: 'Please tidy the readme file',
+  transcribed: [],
+  spoken: [],
+  cancelled: [],
+  speak: null,
+  status: { ok: true, data: { available: true } },
+  statusAsked: 0,
+};
+const sayBack = () => ({ ok: true, data: { audio: new Uint8Array([1, 2, 3, 4]), mime: 'audio/mpeg' } });
+window.scalemaxAPI = {
+  dictation: {
+    arm: async () => ({ ok: true }),
+    transcribe: async (request) => {
+      bridge.transcribed.push(request);
+      const text = typeof bridge.transcript === 'function' ? bridge.transcript() : bridge.transcript;
+      return text && typeof text === 'object' ? text : { ok: true, data: { text } };
+    },
+    cancel: async () => ({ ok: true }),
+    open: async () => ({ ok: true, data: { opened: true } }),
+  },
+  voice: {
+    speak: async (request) => {
+      bridge.spoken.push(request);
+      return (bridge.speak || sayBack)(request);
+    },
+    cancel: async (id) => { bridge.cancelled.push(id); return { ok: true, data: { cancelled: true } }; },
+    voices: async () => ({ ok: true, data: { voices: [] } }),
+    preview: async () => ({ ok: false }),
+    status: async () => { bridge.statusAsked += 1; return bridge.status; },
+  },
+};
+
+// ---- The app -----------------------------------------------------------------------------------
+
+const app = {
+  settings: { composerMode: 'chat', voiceAutoSend: false, voiceReadAloud: false, permission: 'basic' },
+  provider: { kind: 'scalemax', hasKey: true },
+  currentTaskId: 'A',
+  tasks: [{ id: 'A', title: 'First' }, { id: 'B', title: 'Second' }],
+  replies: new Set(),
+  sent: [],
+  toasts: [],
+  topUps: [],
+  sendResult: true,
+  async persist() {},
+  showToast(text) { this.toasts.push(text); },
+  async topUp(options) { this.topUps.push(options); },
+  // As src/app.js: a sent message's reply runs, and handleSend resolves once it has ended (after
+  // 'scalemax:reply-ended'); replyEnded below ends it.
+  async handleSend() {
+    if (!this.sendResult) return false;
+    const taskId = this.currentTaskId;
+    this.sent.push({ taskId, text: input.value });
+    input.value = '';
+    this.replies.add(taskId);
+    return new Promise((resolve) => { running.set(taskId, resolve); });
+  },
+};
+const running = new Map();
+
+const { bindDictation, dictationPhase, renderDictation } = await import('../src/dictation-ui.js');
+const voice = await import('../src/voice-ui.js');
+bindDictation(app);
+voice.bindVoice(app);
+await flush();
+
+/** Back to the start: voice mode off, nothing recording or playing, nothing said. */
+async function reset() {
+  await voice.setVoiceMode(false);
+  voice.stopSpeaking({ quiet: true });
+  stripButton(voiceBar, 'Close')?.click();
+  dictationBar.querySelector('.dictation-close')?.click();
+  Object.assign(app.settings, { composerMode: 'chat', voiceAutoSend: false, voiceReadAloud: false, permission: 'basic', bypassConsent: false });
+  Object.assign(app, { currentTaskId: 'A', sent: [], toasts: [], topUps: [], sendResult: true });
+  app.provider = { kind: 'scalemax', hasKey: true };
+  app.replies.clear();
+  for (const done of running.values()) done(false);
+  running.clear();
+  Object.assign(bridge, {
+    transcript: 'Please tidy the readme file', transcribed: [], spoken: [], cancelled: [], speak: null, status: { ok: true, data: { available: true } },
+  });
+  if (speakerButton.getAttribute('aria-pressed') === 'true') speakerButton.click();
+  input.value = '';
+  sound.level = 0;
+  await flush();
+}
+
+/** Talks for a moment and then stops, as a person does. */
+async function talk(ms = 600) {
+  sound.level = 0.2;
+  await advance(ms);
+  sound.level = 0;
+  await advance(1500);
+}
+
+/** The answer of a task ends (src/app.js sends this after every reply). */
+async function replyEnded(taskId, text = 'Done. The readme is tidy now.', { ok = true, cancelled = false } = {}) {
+  app.replies.delete(taskId);
+  window.dispatchEvent(new CustomEvent('scalemax:reply-ended', { detail: { taskId, ok, cancelled, text } }));
+  running.get(taskId)?.(true);
+  running.delete(taskId);
+  await flush();
+}
+
+async function voiceModeOn() {
+  modeButton.click();
+  await flush();
+}
+
+// ---- Top up --------------------------------------------------------------------------------------
+
+test('voice mode\'s Top up asks for the Voice credits page, not the token page', async () => {
+  await reset();
+  await voiceModeOn();
+  await talk();
+  assert.equal(app.sent.length, 1);
+  bridge.speak = () => ({ ok: false, error: { code: 'NO_CREDITS', message: 'You are out of voice characters. Top up to keep hearing answers.' } });
+  await replyEnded('A');
+  assert.match(stripText(), /out of voice characters/);
+  stripButton(voiceBar, 'Top up').click();
+  assert.deepEqual(app.topUps, [{ next: '/voice/credits' }]);
+});
+
+test('dictation\'s Top up asks for the Voice credits page too', async () => {
+  await reset();
+  bridge.transcript = () => ({ ok: false, error: { code: 'NO_MINUTES', message: 'You are out of transcription minutes.' } });
+  assert.equal(pushToTalk('keydown').defaultPrevented, true);
+  await advance(900);
+  pushToTalk('keyup');
+  await flush();
+  assert.equal(dictationPhase(), 'failed');
+  stripButton(dictationBar, 'Top up').click();
+  assert.deepEqual(app.topUps, [{ next: '/voice/credits' }]);
+});

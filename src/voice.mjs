@@ -145,6 +145,13 @@ export function pttChoices({ mac = true } = {}) {
 
 // ---- When voice does not work ------------------------------------------------------------
 
+/**
+ * Where voice's Top up goes (src/app.js topUp, lib/topup-link.cjs): the Voice credits page, which
+ * sells voice characters and transcription minutes. The rail's Top up page sells the key's tokens
+ * or credit, which voice does not use.
+ */
+export const VOICE_TOP_UP = Object.freeze({ next: '/voice/credits' });
+
 /** What to say, and which button to offer ('topup', 'settings', 'retry'), for main's refusal. */
 export function voiceNotice(error, { canRetry = false } = {}) {
   const text = typeof error?.message === 'string' && error.message ? error.message : 'Voice did not work. Try again.';

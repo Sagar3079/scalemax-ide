@@ -3,7 +3,9 @@
 // a one-time link the app asks for with the saved key (lib/provider.cjs accountLinkFetch).
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createTopupLink, trustedLink, MESSAGES, SIGN_IN_URL, PLANS_URL } = require('../lib/topup-link.cjs');
+const {
+  createTopupLink, trustedLink, MESSAGES, SIGN_IN_URL, PLANS_URL, TOP_UP_PAGES,
+} = require('../lib/topup-link.cjs');
 const { createProvider } = require('../lib/provider.cjs');
 
 const TOKEN = 'ab'.repeat(32);
@@ -116,6 +118,52 @@ test('what the window is told never names a link, a key or a supplier', () => {
   }
   assert.equal(SIGN_IN_URL, 'https://dashboard.scalemax.pro/login?next=/billing');
   assert.equal(PLANS_URL, 'https://dashboard.scalemax.pro/pricing');
+});
+
+test('voice Top up asks for the Voice credits page, not the token page', async () => {
+  const provider = fakeProvider(json(200, { ok: true, url: LINK, next: '/voice/credits' }));
+  const { link, opened } = topup(provider);
+  const result = await link.open({ next: '/voice/credits' });
+  assert.deepEqual(JSON.parse(provider.calls[0].body), { next: '/voice/credits' });
+  assert.deepEqual(opened, [LINK]);
+  assert.equal(result.outcome, 'signed_in');
+  assert.equal(TOP_UP_PAGES.includes('/voice/credits'), true);
+});
+
+test('a dashboard that cannot sign in to Voice credits yet still opens that page, never the token page', async () => {
+  const refused = topup(fakeProvider(json(400, { ok: false, code: 'invalid_next', error: 'x' })));
+  const result = await refused.link.open({ next: '/voice/credits' });
+  assert.deepEqual(refused.opened, ['https://dashboard.scalemax.pro/voice/credits']);
+  assert.deepEqual(result, { signedIn: false, outcome: 'page_opened', message: MESSAGES.page_opened });
+  const offline = topup(fakeProvider(() => { throw new Error('offline'); }));
+  assert.equal((await offline.link.open({ next: '/voice/credits' })).outcome, 'unreachable');
+  assert.deepEqual(offline.opened, ['https://dashboard.scalemax.pro/login?next=/voice/credits']);
+  const noKey = topup(fakeProvider(json(200, { ok: true, url: LINK }), { available: false }));
+  assert.equal((await noKey.link.open({ next: '/voice/credits' })).outcome, 'no_key');
+  assert.deepEqual(noKey.opened, [PLANS_URL]);
+});
+
+test('only the pages on the list can be asked for; anything else is the token page', async () => {
+  for (const next of [undefined, '', '/admin', 'https://evil.example/', '/voice/credits/../admin', '/billing?x=1', 42, { toString: () => '/voice/credits' }]) {
+    const provider = fakeProvider(json(200, { ok: true, url: LINK }));
+    const { link } = topup(provider);
+    await link.open(next === undefined ? undefined : { next });
+    assert.deepEqual(JSON.parse(provider.calls[0].body), { next: '/billing' }, String(next));
+  }
+});
+
+test('a Voice Top up right after a token Top up opens its own page', async () => {
+  let clock = 1000;
+  const provider = fakeProvider((init) => json(200, { ok: true, url: LINK, next: JSON.parse(init.body).next }));
+  const { link, opened } = topup(provider, { now: () => clock });
+  await link.open();
+  clock += 500;
+  await link.open({ next: '/voice/credits' });
+  assert.deepEqual(provider.calls.map((call) => JSON.parse(call.body).next), ['/billing', '/voice/credits']);
+  assert.equal(opened.length, 2);
+  clock += 500;
+  await link.open({ next: '/voice/credits' });
+  assert.equal(provider.calls.length, 2, 'a quick second click of the same page reuses it');
 });
 
 test('quick repeat clicks make one link and open one page', async () => {

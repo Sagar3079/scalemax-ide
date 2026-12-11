@@ -629,10 +629,11 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
   /**
    * The ScaleMax account behind the saved key (lib/topup-link.cjs). topUp opens the top-up page in
    * the browser, signed in through a one-time link; neither the key nor the link crosses here.
+   * `{ next: '/voice/credits' }` asks for the Voice credits page instead (main keeps the list).
    */
   account: {
-    /** @returns {Promise<{ok: boolean, data?: {signedIn: boolean, outcome: string, message: string}, error?: object}>} */
-    topUp: () => ipcRenderer.invoke('account:topup'),
+    /** @param {{next?: string}} [input] @returns {Promise<{ok: boolean, data?: {signedIn: boolean, outcome: string, message: string}, error?: object}>} */
+    topUp: (input) => ipcRenderer.invoke('account:topup', { next: typeof input?.next === 'string' ? input.next : '' }),
     /** What is left on the key: { kind: 'tokens' | 'credit' | 'unlimited', left, level }, or null. @param {{fresh?: boolean}} input */
     balance: (input) => ipcRenderer.invoke('account:balance', input)
   },

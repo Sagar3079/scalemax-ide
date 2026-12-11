@@ -2144,11 +2144,12 @@ for (const [channel, run] of Object.entries(hubChannels)) {
   ipcMain.handle(channel, wrap(run, HUB_FALLBACK));
 }
 
-// Top up: opens the browser on the ScaleMax top-up page. The window learns only what happened
+// Top up: opens the browser on the ScaleMax top-up page (or, for voice, the Voice credits page:
+// lib/topup-link.cjs takes only the pages on its list). The window learns only what happened
 // (signed in or not, and one sentence to show); never the link.
 const balance = require('./lib/balance.cjs').createBalance({ provider });
 ipcMain.handle('account:balance', wrap((_event, input) => balance.get({ fresh: input?.fresh === true }), { code: 'BALANCE_ERROR', message: 'The balance could not be read.' }));
-ipcMain.handle('account:topup', wrap(() => topupLink.open(), { code: 'TOPUP_ERROR', message: 'Top up could not open your browser.' }));
+ipcMain.handle('account:topup', wrap((_event, input) => topupLink.open({ next: typeof input?.next === 'string' ? input.next : '' }), { code: 'TOPUP_ERROR', message: 'Top up could not open your browser.' }));
 
 // OAuth channels. The client secret is written here and never read back: the
 // renderer only ever sees whether one is stored. Access and refresh tokens never

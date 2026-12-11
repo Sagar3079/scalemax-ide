@@ -2092,8 +2092,9 @@ const app = {
 
   // The rail's Top up: the ScaleMax top-up page in the browser, already signed in with the saved
   // key through a one-time link (lib/topup-link.cjs). The main process says what happened in one
-  // sentence; the link and the key never come here.
-  async topUp() {
+  // sentence; the link and the key never come here. Voice passes { next: '/voice/credits' }:
+  // voice characters and transcription minutes are sold there, not on the token page.
+  async topUp({ next = '' } = {}) {
     const button = $('#topup-btn');
     if (button?.getAttribute('aria-busy') === 'true') return;
     const open = window.scalemaxAPI?.account?.topUp;
@@ -2103,7 +2104,7 @@ const app = {
     }
     button?.setAttribute('aria-busy', 'true');
     try {
-      const result = await open();
+      const result = await open(next ? { next } : undefined);
       this.showToast(result?.ok && result.data?.message ? result.data.message : (result?.error?.message || 'Top up could not open your browser.'));
     } catch {
       this.showToast('Top up could not open your browser.');
