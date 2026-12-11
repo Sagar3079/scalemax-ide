@@ -19,9 +19,11 @@ import {
   cancelDictation, dictationPhase, finishDictation, onDictation, startDictation,
 } from './dictation-ui.js';
 import { renderModelButton } from './composer-ui.js';
+import { effectivePermission } from './domain.mjs';
 import { DEFAULT_VOICE_ID } from './voice-settings.mjs';
 import {
-  PTT_SHORTCUTS, VOICE_SPEEDS, VOICE_TOP_UP, pttChoices, pttLabel, pttMatches, pttReleased, speakableAnswer, speechParts, speedLabel, voiceNotice,
+  PTT_SHORTCUTS, VOICE_SPEEDS, VOICE_TOP_UP, handsFreeWords, pttChoices, pttLabel, pttMatches, pttReleased, speakableAnswer, speechParts, speedLabel,
+  voiceNotice,
 } from './voice.mjs';
 
 const $ = (selector) => document.querySelector(selector);
@@ -38,6 +40,15 @@ const LOOP_TEXT = {
   speaking: 'Reading the answer aloud…',
 };
 
+// Hands-free heard words it does not send by itself (src/voice.mjs handsFreeWords): they wait in
+// the message box, and voice mode waits for Send or Listen.
+const HELD_TEXT = {
+  filler: 'Your words are in the message box. Press Send, or Listen to go on.',
+  short: 'Your words are in the message box. Press Send, or Listen to go on.',
+  bypass: 'Bypass is on, so voice mode does not send by itself. Your words are in the message box: press Send.',
+  unattended: 'Are you still there? Your words are in the message box. Press Send, or Listen to go on.',
+};
+
 const state = {
   app: null,
   readAloud: false,
@@ -52,6 +63,8 @@ const state = {
   waitingTask: '',
   pausedText: '',
   emptyRuns: 0,
+  // Hands-free answers sent since the last key or click, and when that was (performance.now()).
+  attention: { turns: 0, at: 0 },
   ptt: { down: false, at: 0 },
   notice: null,
   voices: null,
@@ -216,6 +229,11 @@ function queueEmpty() {
 
 // ---- Hands-free --------------------------------------------------------------------------
 
+/** Someone pressed a key or clicked: hands-free may send by itself again. */
+function noteAttention() {
+  state.attention = { turns: 0, at: performance.now() };
+}
+
 function setLoop(loop) {
   state.loop = loop;
   render();
@@ -268,6 +286,7 @@ export async function setVoiceMode(on) {
       return;
     }
     audioContext();
+    noteAttention();
     await useComposerMode('voice');
     state.loop = 'paused';
     listen();
@@ -315,6 +334,18 @@ function handleDictation(event) {
     if (!handsFree && settings().voiceAutoSend !== true) return;
     const taskId = app.currentTaskId;
     if (handsFree) {
+      // Not sent by itself: one word alone, Bypass permissions, or nobody at the computer for a while.
+      const verdict = handsFreeWords(event.text, {
+        hands: event.hands !== false,
+        permission: effectivePermission(settings()),
+        turns: state.attention.turns,
+        idleMs: performance.now() - state.attention.at,
+      });
+      if (verdict !== 'send') {
+        pause(HELD_TEXT[verdict] || HELD_TEXT.short);
+        return;
+      }
+      state.attention.turns += 1;
       state.waitingTask = taskId;
       setLoop('waiting');
       say('Sent. Waiting for the answer.');
@@ -387,7 +418,7 @@ function stripContent() {
     const action = noticeAction(state.notice);
     if (action) nodes.push(action);
     if (state.loop === 'paused') {
-      const go = button('button primary compact voice-listen', 'Listen', () => { audioContext(); listen(); });
+      const go = button('button primary compact voice-listen', 'Listen', () => { audioContext(); noteAttention(); listen(); });
       nodes.push(go);
     } else {
       const stop = button('button secondary compact voice-stop', 'Stop', () => stopAll());
@@ -658,6 +689,7 @@ function bindSettings() {
 // ---- Keys ---------------------------------------------------------------------------------
 
 function onKeyDown(event) {
+  noteAttention();
   if (event.defaultPrevented) return;
   // Escape stops reading aloud before it stops a reply.
   if (event.key === 'Escape' && !event.isComposing && (state.speaking || state.loop === 'listening')) {
@@ -725,6 +757,8 @@ export function bindVoice(app) {
   });
   document.addEventListener('keydown', onKeyDown, true);
   document.addEventListener('keyup', onKeyUp, true);
+  // A click anywhere counts as someone at the computer (hands-free's unattended limit).
+  document.addEventListener('pointerdown', noteAttention, true);
   // The window lost the keyboard while the keys were held: what was said is written down. While
   // the system still asks about the microphone (it takes the keyboard), it goes on as a tap.
   window.addEventListener('blur', () => {

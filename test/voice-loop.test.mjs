@@ -350,3 +350,110 @@ test('starting to dictate stops an answer being read aloud', async () => {
   assert.equal(playing(), false, 'talking over the voice stops it, from the button too');
   assert.equal(dictationPhase(), 'recording');
 });
+
+// ---- Nobody at the computer ----------------------------------------------------------------------
+
+/** One hands-free turn: talk, the words go, the answer ends and is read, voice mode listens again. */
+async function turn(taskId = 'A') {
+  await talk();
+  await replyEnded(taskId);
+  await partHeard();
+}
+
+test('after five answers with nobody at the keyboard or mouse, voice mode asks before it sends again', async () => {
+  await reset();
+  await voiceModeOn();
+  for (let count = 0; count < 5; count += 1) await turn();
+  assert.equal(app.sent.length, 5);
+  assert.equal(dictationPhase(), 'recording', 'it listened again');
+  bridge.transcript = 'Delete the old branch';
+  await talk();
+  assert.equal(app.sent.length, 5, 'the sixth is not sent by itself');
+  assert.equal(input.value, 'Delete the old branch');
+  assert.match(stripText(), /still there/i);
+  assert.ok(stripButton(voiceBar, 'Listen'), 'it waits for Listen');
+  assert.equal(dictationPhase(), 'idle');
+  // A person pressed Listen: it goes on, five more.
+  stripButton(voiceBar, 'Listen').click();
+  await flush();
+  assert.equal(dictationPhase(), 'recording');
+});
+
+test('a key or a click counts as someone there', async () => {
+  await reset();
+  await voiceModeOn();
+  for (let count = 0; count < 4; count += 1) await turn();
+  documentEvents.fire({ type: 'pointerdown', target: document.body });
+  for (let count = 0; count < 4; count += 1) await turn();
+  assert.equal(app.sent.length, 8);
+  key('keydown', { key: 'a', code: 'KeyA' });
+  await turn();
+  assert.equal(app.sent.length, 9);
+});
+
+test('ten minutes with nobody at the keyboard or mouse: voice mode asks too', async () => {
+  await reset();
+  await voiceModeOn();
+  await talk();
+  clock.now += 10 * 60_000;
+  await replyEnded('A');
+  await partHeard();
+  await talk();
+  assert.equal(app.sent.length, 1);
+  assert.match(stripText(), /still there/i);
+});
+
+test('with Bypass permissions, voice mode never sends by itself: the words wait for a tap', async () => {
+  await reset();
+  Object.assign(app.settings, { permission: 'bypass', bypassConsent: true });
+  await voiceModeOn();
+  await talk();
+  assert.equal(app.sent.length, 0);
+  assert.equal(input.value, 'Please tidy the readme file');
+  assert.match(stripText(), /Bypass/);
+  assert.ok(stripButton(voiceBar, 'Listen'));
+  assert.equal(dictationPhase(), 'idle', 'the microphone is shut');
+});
+
+test('Bypass without its consent is Basic: hands-free sends', async () => {
+  await reset();
+  Object.assign(app.settings, { permission: 'bypass', bypassConsent: false });
+  await voiceModeOn();
+  await talk();
+  assert.equal(app.sent.length, 1);
+});
+
+test('"Thank you." and "you" heard in a quiet room are nothing: not written, not sent, listened again', async () => {
+  await reset();
+  await voiceModeOn();
+  for (const heard of ['Thank you.', 'you', '[Music]']) {
+    bridge.transcript = heard;
+    await talk();
+    assert.equal(app.sent.length, 0, heard);
+    assert.equal(input.value, '', heard);
+  }
+  assert.match(stripText(), /No words were heard/, 'three in a row: it waits for Listen');
+  assert.equal(dictationPhase(), 'idle');
+});
+
+test('one word alone is not sent by itself: it waits in the message box for a tap', async () => {
+  await reset();
+  await voiceModeOn();
+  bridge.transcript = 'Yes.';
+  await talk();
+  assert.equal(app.sent.length, 0);
+  assert.equal(input.value, 'Yes.');
+  assert.match(stripText(), /message box/);
+  assert.ok(stripButton(voiceBar, 'Listen'));
+});
+
+test('push-to-talk with "Send what I say at once" still sends one word: a person held the keys', async () => {
+  await reset();
+  app.settings.voiceAutoSend = true;
+  bridge.transcript = 'Yes.';
+  pushToTalk('keydown');
+  await advance(900);
+  pushToTalk('keyup');
+  await flush();
+  assert.deepEqual(app.sent.map((each) => each.text), ['Yes.']);
+});

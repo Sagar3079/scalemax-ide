@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  CODE_ON_SCREEN, READ_LIMIT, REST_ON_SCREEN, VOICE_SPEEDS, pttChoices, pttKeys, pttLabel, pttMatches, pttReleased, speakableAnswer, speechParts,
-  speedLabel, voiceNotice, voiceSettings,
+  CODE_ON_SCREEN, HANDS_FREE_MS, HANDS_FREE_TURNS, READ_LIMIT, REST_ON_SCREEN, VOICE_SPEEDS, fillerTranscript, handsFreeWords, pttChoices, pttKeys,
+  pttLabel, pttMatches, pttReleased, speakableAnswer, speechParts, speedLabel, transcriptWords, voiceNotice, voiceSettings,
 } from '../src/voice.mjs';
 import { COMPOSER_MODES, DEFAULT_SETTINGS, composerTab, normalizeSettings } from '../src/domain.mjs';
 import { shortcutList } from '../src/shortcuts.mjs';
@@ -169,4 +169,22 @@ test('the page has voice\'s controls, and no customer words name who makes the v
     const visible = [...text.matchAll(/'([^'\n]{12,})'|"([^"\n]{12,})"|>([^<\n]{12,})</g)].map((match) => match[1] || match[2] || match[3]);
     for (const words of visible) assert.equal(vendors.test(words), false, `${source}: ${words}`);
   }
+});
+
+test('hands-free sends only what a person would: two words or more, not filler, not under Bypass, not unattended', () => {
+  for (const filler of ['you', 'You.', 'Thank you.', 'thank you very much', 'Thanks for watching!', '[Music]', '(applause)', '...', '', '  ', 'Bye.']) {
+    assert.equal(fillerTranscript(filler), true, filler);
+    assert.equal(handsFreeWords(filler), 'filler', filler);
+  }
+  for (const words of ['Yes', 'Continue', 'Thank you, now run the tests', 'You can delete it']) assert.equal(fillerTranscript(words), false, words);
+  assert.equal(transcriptWords("Don't stop now"), 3);
+  assert.equal(transcriptWords('नमस्ते दुनिया'), 2);
+  assert.equal(handsFreeWords('Yes.'), 'short');
+  assert.equal(handsFreeWords('Run the tests'), 'send');
+  assert.equal(handsFreeWords('Run the tests', { permission: 'bypass' }), 'bypass');
+  assert.equal(handsFreeWords('Run the tests', { turns: HANDS_FREE_TURNS }), 'unattended');
+  assert.equal(handsFreeWords('Run the tests', { turns: HANDS_FREE_TURNS - 1, idleMs: HANDS_FREE_MS }), 'unattended');
+  assert.equal(handsFreeWords('Run the tests', { turns: HANDS_FREE_TURNS - 1, idleMs: HANDS_FREE_MS - 1 }), 'send');
+  assert.equal(handsFreeWords('Yes.', { hands: false }), 'send', 'a recording a person ended by hand');
+  assert.equal(handsFreeWords('Yes.', { hands: false, permission: 'bypass' }), 'bypass');
 });

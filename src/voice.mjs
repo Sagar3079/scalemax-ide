@@ -143,6 +143,46 @@ export function pttChoices({ mac = true } = {}) {
     || choice.label !== all[0].label.replace(' (suggested)', ''));
 }
 
+// ---- What hands-free sends by itself ----------------------------------------------------------
+
+// Hands-free with nobody at the keyboard or the mouse: after this many answers in a row, or this
+// long, voice mode asks before it sends again (a television or a colleague can be heard too).
+export const HANDS_FREE_TURNS = 5;
+export const HANDS_FREE_MS = 10 * 60_000;
+
+// What a quiet or noisy room is often written down as. Heard alone, it is not a message.
+const FILLERS = new Set([
+  'you', 'thank you', 'thank you very much', 'thank you so much', 'thanks', 'thanks for watching', 'thank you for watching',
+  'thank you so much for watching', 'subscribe', 'please subscribe', 'like and subscribe', 'bye', 'bye bye', 'the end',
+  'uh', 'um', 'hmm', 'mm', 'mhm', 'ah', 'oh', 'music', 'applause', 'laughter', 'silence',
+]);
+
+/** How many words were heard. */
+export function transcriptWords(text) {
+  return (String(text ?? '').match(/[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}]+)*/gu) || []).length;
+}
+
+/** Whether what was heard is only filler ("Thank you.", "you", "[Music]") or no words at all. */
+export function fillerTranscript(text) {
+  const plain = String(text ?? '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  return !plain || FILLERS.has(plain);
+}
+
+/**
+ * What hands-free voice mode does with the words it heard: 'send', or why it does not send them
+ * by itself: 'filler' (nothing a person would send), 'short' (one word alone), 'bypass' (Bypass
+ * permissions are on: the user presses Send), 'unattended' (HANDS_FREE_TURNS answers or
+ * HANDS_FREE_MS with no key or click). `hands`: the recording ended by itself (false: a person
+ * ended it, so a word alone is meant).
+ */
+export function handsFreeWords(text, { hands = true, permission = 'basic', turns = 0, idleMs = 0 } = {}) {
+  if (hands && fillerTranscript(text)) return 'filler';
+  if (hands && transcriptWords(text) < 2) return 'short';
+  if (permission === 'bypass') return 'bypass';
+  if (turns >= HANDS_FREE_TURNS || idleMs >= HANDS_FREE_MS) return 'unattended';
+  return 'send';
+}
+
 // ---- When voice does not work ------------------------------------------------------------
 
 /**

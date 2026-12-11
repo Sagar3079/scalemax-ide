@@ -10,7 +10,7 @@
  * message box finishes it.
  */
 import { draftOf, noteDraft } from './drafts.js';
-import { VOICE_TOP_UP } from './voice.mjs';
+import { VOICE_TOP_UP, fillerTranscript } from './voice.mjs';
 
 const RATE = 16_000;
 const MAX_SECONDS = 5 * 60;
@@ -397,6 +397,9 @@ async function write(session) {
   if (!result?.ok) { fail(dictationNotice(result?.error, { canRetry: true })); return; }
   state.wav = null;
   if (!result.data?.text) { fail({ text: NO_SPEECH }); return; }
+  // Hands-free: "Thank you." or "you" alone is how a quiet room is often written down. Nothing
+  // lands in the message box, and voice mode counts it as nothing heard.
+  if (state.hands && fillerTranscript(result.data.text)) { fail({ text: NO_SPEECH }); return; }
   show('idle');
   const hands = state.hands;
   state.hands = false;
