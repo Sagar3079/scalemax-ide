@@ -239,7 +239,8 @@ async function reset() {
   if (speakerButton.getAttribute('aria-pressed') === 'true') speakerButton.click();
   input.value = '';
   sound.level = 0;
-  await flush();
+  // ScaleMax Voice is switched on again (an earlier test may have said it is not).
+  await reconnect({ ok: true, data: { available: true } });
 }
 
 /** Talks for a moment and then stops, as a person does. */
@@ -498,4 +499,165 @@ test('an answer the gateway cannot read (no ScaleMax Voice there) hides voice an
   assert.match(voiceBar.textContent, /not ready yet/);
   await replyEnded('A');
   assert.equal(bridge.spoken.length, 1, 'nothing more is asked of it');
+});
+
+// ---- The loop, step by step -------------------------------------------------------------------
+
+test('a hands-free turn: listen, end on a pause, send, wait, read in parts (the next asked for while one plays), listen again', async () => {
+  await reset();
+  await voiceModeOn();
+  assert.equal(voiceBar.dataset.loop, 'listening');
+  assert.equal(dictationPhase(), 'recording');
+  assert.equal(microphone.open, 1);
+  sound.level = 0.2;
+  await advance(600);
+  sound.level = 0;
+  await advance(1200);
+  assert.equal(dictationPhase(), 'recording', 'a short pause is not the end');
+  await advance(400);
+  assert.equal(bridge.transcribed.length, 1, 'about 1.4 s of quiet after words ends it');
+  assert.equal(microphone.open, 0, 'the microphone is let go');
+  assert.deepEqual(app.sent.map((each) => each.text), ['Please tidy the readme file']);
+  assert.equal(voiceBar.dataset.loop, 'waiting');
+  const sentence = `${'This sentence is a little over a hundred and fifty characters long, so that the answer has to be read in more than one part. '.repeat(1).trim()}`;
+  await replyEnded('A', [sentence, sentence, sentence].join(' '));
+  assert.equal(voiceBar.dataset.loop, 'speaking');
+  await flush();
+  assert.equal(bridge.spoken.length, 2, 'the second part is asked for while the first plays');
+  assert.ok(bridge.spoken[0].text.length <= 220);
+  assert.equal(playing(), true);
+  await partHeard();
+  assert.equal(voiceBar.dataset.loop, 'speaking');
+  await partHeard();
+  assert.equal(voiceBar.dataset.loop, 'listening', 'then it listens again');
+  assert.equal(dictationPhase(), 'recording');
+});
+
+test('three recordings in a row without words: voice mode waits for Listen', async () => {
+  await reset();
+  bridge.transcript = '';
+  await voiceModeOn();
+  await talk();
+  await talk();
+  assert.equal(dictationPhase(), 'recording', 'twice: it listens again');
+  await talk();
+  assert.equal(dictationPhase(), 'idle');
+  assert.match(stripText(), /No words were heard/);
+  assert.equal(bridge.transcribed.length, 3);
+  assert.equal(app.sent.length, 0);
+});
+
+test('nobody speaks for 15 seconds: the microphone is let go without writing anything down', async () => {
+  await reset();
+  await voiceModeOn();
+  await advance(14_000);
+  assert.equal(dictationPhase(), 'recording');
+  await advance(1100);
+  assert.equal(dictationPhase(), 'idle');
+  assert.equal(microphone.open, 0);
+  assert.equal(bridge.transcribed.length, 0, 'nothing was sent to be written down');
+  assert.match(stripText(), /Nothing was heard/);
+  assert.ok(stripButton(voiceBar, 'Listen'));
+});
+
+test('hands-free talk is cut at two minutes and written down', async () => {
+  await reset();
+  await voiceModeOn();
+  sound.level = 0.2;
+  await advance(119_000);
+  assert.equal(bridge.transcribed.length, 0);
+  await advance(1100);
+  assert.equal(bridge.transcribed.length, 1);
+  sound.level = 0;
+});
+
+test('push-to-talk tapped (not held) listens until the next tap: a pause does not end it', async () => {
+  await reset();
+  pushToTalk('keydown');
+  await advance(90);
+  pushToTalk('keyup');
+  await talk();
+  await advance(5000);
+  assert.equal(dictationPhase(), 'recording');
+  pushToTalk('keydown');
+  await flush();
+  assert.equal(bridge.transcribed.length, 1);
+  assert.equal(input.value, 'Please tidy the readme file');
+  assert.equal(app.sent.length, 0, '"Send what I say at once" is off');
+});
+
+test('words that could not be sent wait in the message box, and voice mode waits for Send or Listen', async () => {
+  await reset();
+  app.sendResult = false;
+  await voiceModeOn();
+  await talk();
+  assert.equal(app.sent.length, 0);
+  assert.equal(input.value, 'Please tidy the readme file');
+  assert.match(stripText(), /message box/);
+  assert.ok(stripButton(voiceBar, 'Listen'));
+  assert.equal(dictationPhase(), 'idle');
+});
+
+test('an answer that ended early or was stopped is not read, and voice mode waits', async () => {
+  await reset();
+  await voiceModeOn();
+  await talk();
+  await replyEnded('A', '', { ok: false });
+  assert.match(stripText(), /ended early/);
+  assert.equal(bridge.spoken.length, 0);
+  stripButton(voiceBar, 'Listen').click();
+  await flush();
+  await talk();
+  await replyEnded('A', '', { ok: false, cancelled: true });
+  assert.match(stripText(), /was stopped/);
+});
+
+test('out of voice characters: Top up is offered, nothing more is read, and the microphone stays shut', async () => {
+  await reset();
+  await voiceModeOn();
+  await talk();
+  bridge.speak = () => ({ ok: false, error: { code: 'NO_CREDITS', message: 'You are out of voice characters. Top up to keep hearing answers.' } });
+  await replyEnded('A');
+  assert.ok(stripButton(voiceBar, 'Top up'));
+  assert.ok(stripButton(voiceBar, 'Listen'), 'it waits');
+  assert.equal(dictationPhase(), 'idle');
+  assert.equal(microphone.open, 0);
+  assert.equal(playing(), false);
+});
+
+test('Stop and Turn off cancel the parts already asked for', async () => {
+  await reset();
+  bridge.speak = () => new Promise(() => {});
+  await voiceModeOn();
+  await talk();
+  await replyEnded('A');
+  assert.equal(bridge.spoken.length, 1);
+  stripButton(voiceBar, 'Stop').click();
+  await flush();
+  assert.deepEqual(bridge.cancelled, [bridge.spoken[0].id]);
+  assert.match(stripText(), /Stopped/);
+  stripButton(voiceBar, 'Listen').click();
+  await flush();
+  await talk();
+  await replyEnded('A');
+  assert.equal(bridge.spoken.length, 2);
+  stripButton(voiceBar, 'Turn off').click();
+  await flush();
+  assert.deepEqual(bridge.cancelled, [bridge.spoken[0].id, bridge.spoken[1].id]);
+  assert.equal(modeButton.getAttribute('aria-pressed'), 'false');
+  assert.equal(app.settings.composerMode, 'chat');
+});
+
+test('Escape while listening throws the recording away and waits for Listen', async () => {
+  await reset();
+  await voiceModeOn();
+  sound.level = 0.2;
+  await advance(300);
+  key('keydown', { key: 'Escape' });
+  await flush();
+  sound.level = 0;
+  assert.equal(dictationPhase(), 'idle');
+  assert.equal(microphone.open, 0);
+  assert.equal(bridge.transcribed.length, 0);
+  assert.match(stripText(), /Stopped/);
 });
