@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="hub.css" />
   <link rel="stylesheet" href="attachments.css" />
   <link rel="stylesheet" href="dictation.css" />
+  <link rel="stylesheet" href="voice.css" />
   <link rel="stylesheet" href="composer-help.css" />
   <link rel="stylesheet" href="files.css" />
   <link rel="stylesheet" href="messages.css" />
@@ -271,6 +272,9 @@
                 <!-- Listening, writing it down, or why not (src/dictation-ui.js). -->
                 <div id="dictation-bar" class="dictation-bar" role="group" aria-label="Dictation" hidden></div>
                 <span id="dictation-status" class="sr-only" role="status"></span>
+                <!-- Voice mode: reading an answer aloud, and hands-free listening, with Stop (src/voice-ui.js). -->
+                <div id="voice-bar" class="voice-bar" role="group" aria-label="Voice" hidden></div>
+                <span id="voice-status" class="sr-only" role="status"></span>
                 <!-- One row: what goes with the message (file, picture, specs), how the task runs
                      (permissions, folder, product), then who answers and Send. Words that can give
                      way sit in a .chip-fit wrapper: they show when the row has room for them and
@@ -329,6 +333,14 @@
                     </button>
                     <button id="dictate-btn" class="composer-icon-button" type="button" aria-label="Dictate" title="Dictate" aria-pressed="false" hidden>
                       <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" /></svg>
+                    </button>
+                    <!-- Read each finished answer aloud (src/voice-ui.js; Settings > Voice). -->
+                    <button id="read-aloud-btn" class="composer-icon-button voice-toggle" type="button" aria-label="Read answers aloud" title="Read answers aloud" aria-pressed="false" hidden>
+                      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M11 5 6.5 9H3.5v6h3l4.5 4V5Z" /><path class="voice-toggle-waves" d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /></svg>
+                    </button>
+                    <!-- Hands-free voice mode: listen, send, read the answer aloud, listen again (src/voice-ui.js). -->
+                    <button id="voice-mode-btn" class="composer-icon-button voice-toggle" type="button" aria-label="Voice mode: talk and listen, hands-free" title="Voice mode: talk and listen, hands-free" aria-pressed="false" hidden>
+                      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" /></svg>
                     </button>
                     <!-- Stop takes Send's place while a reply runs (app.js renderReplyState); Escape does the same. -->
                     <button id="cancel-btn" class="button secondary send-slot" type="button" title="Stop (Esc)" aria-label="Stop the reply" aria-keyshortcuts="Escape" hidden>
@@ -821,6 +833,50 @@
                   <p id="auto-compact-desc" class="status-text">When the selected model publishes a context limit, ScaleMax summarizes older turns before they crowd out the current work. Type <code>/compact</code> or use Compact in chat at any time; original messages stay visible here.</p>
                 </div>
                 <button id="auto-compact-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="auto-compact-label" aria-describedby="auto-compact-desc"><span class="switch-thumb"></span></button>
+              </div>
+            </section>
+            <!-- Voice (src/voice-ui.js): the voice that reads answers aloud, its speed, sending what you say at once, the speaker's start, the push-to-talk keys. -->
+            <section id="voice-card" class="settings-card voice-card" aria-labelledby="voice-title">
+              <h2 id="voice-title">Voice</h2>
+              <p id="voice-settings-note" class="status-text" role="status" aria-live="polite">Voice needs your ScaleMax key. Add it in Assistant to talk to ScaleMax and hear its answers.</p>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="voice-select-label" for="voice-select">Voice</label>
+                  <p id="voice-select-desc" class="status-text">The voice that reads answers aloud.</p>
+                </div>
+                <div class="voice-pick">
+                  <select id="voice-select" aria-labelledby="voice-select-label" aria-describedby="voice-select-desc"><option value="">Default voice</option></select>
+                  <button id="voice-preview-btn" class="button secondary compact voice-preview" type="button" aria-pressed="false">Play a sample</button>
+                </div>
+              </div>
+              <div class="button-row"><button id="voice-reload" class="button secondary" type="button" hidden>Load the voices again</button></div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="voice-speed-label" for="voice-speed">Speed</label>
+                  <p id="voice-speed-desc" class="status-text">How quickly answers are read.</p>
+                </div>
+                <select id="voice-speed" aria-labelledby="voice-speed-label" aria-describedby="voice-speed-desc"><option value="1">Normal (1×)</option></select>
+              </div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="voice-autosend-label" for="voice-autosend-toggle">Send what I say at once</label>
+                  <p id="voice-autosend-desc" class="status-text">Off: your words wait in the message box so you can check them first. Voice mode always sends them.</p>
+                </div>
+                <button id="voice-autosend-toggle" class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="voice-autosend-label" aria-describedby="voice-autosend-desc"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="voice-readaloud-label" for="voice-readaloud-toggle">Read answers aloud from the start</label>
+                  <p id="voice-readaloud-desc" class="status-text">The speaker in the message box starts on. Code is left out, and a long answer stops after about 1,500 characters: the rest is on screen.</p>
+                </div>
+                <button id="voice-readaloud-toggle" class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="voice-readaloud-label" aria-describedby="voice-readaloud-desc"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="voice-shortcut-label" for="voice-shortcut">Push-to-talk keys</label>
+                  <p id="voice-shortcut-hint" class="status-text" role="status">Hold the keys and talk; let go to write it down.</p>
+                </div>
+                <select id="voice-shortcut" aria-labelledby="voice-shortcut-label" aria-describedby="voice-shortcut-hint"><option value="default">Suggested</option></select>
               </div>
             </section>
             <!-- How long a reply may work, and what happens while it works away from the window (src/long-tasks-ui.js; main reads the settings). -->

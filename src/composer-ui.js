@@ -7,7 +7,7 @@
  */
 import {
   MODE_IDS, PERMISSION_MODES, REASONING_EFFORTS, effectivePermission, folderName, isTaskLocked,
-  modeInfo, modeSummary, normalizeMode, storedTaskMode, isTaskModeFixed,
+  modeInfo, modeSummary, normalizeMode, storedTaskMode, isTaskModeFixed, composerTab,
 } from './domain.mjs';
 import { renderProductMark } from './pixel-characters.mjs';
 import { bindComposerFit } from './composer-fit.js';
@@ -186,7 +186,7 @@ function modelsForTab(app, group, tab) {
 }
 
 function isChecked(app, group, model, tab) {
-  if (!group.active || app.settings.composerMode !== tab) return false;
+  if (!group.active || composerTab(app.settings.composerMode) !== tab) return false;
   if (tab === 'chat') return model.id === app.provider?.model;
   return model.id === (tab === 'image' ? app.settings.imageModel : app.settings.videoModel);
 }
@@ -524,7 +524,8 @@ async function chooseModel(app, id, profileId = app.provider?.profileId, tab = '
     }
     applyProviderMeta(app, { ...result.data, profileId: app.provider?.profileId, profileName: app.provider?.profileName });
   }
-  if (app.settings.composerMode !== 'chat') {
+  // Voice mode answers with the chat model too: choosing one keeps it on.
+  if (composerTab(app.settings.composerMode) !== 'chat') {
     app.settings.composerMode = 'chat';
     await app.persist('settings');
     window.dispatchEvent(new CustomEvent('scalemax:composer-mode'));
@@ -1930,7 +1931,7 @@ function writeProjectNotes(app) {
   const input = $('#chat-input');
   // handleSend opens the task's folder first (or says why it cannot).
   if (!input || chatBusy(app)) return;
-  if (app.settings.composerMode !== 'chat') {
+  if (composerTab(app.settings.composerMode) !== 'chat') {
     // Project notes come from a chat request, never from an image or video prompt.
     app.settings.composerMode = 'chat';
     void app.persist('settings');

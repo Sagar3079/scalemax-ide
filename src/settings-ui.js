@@ -8,6 +8,7 @@
 export const SETTINGS_GROUPS = Object.freeze([
   Object.freeze({ label: 'General', heading: 'appearance-title' }),
   Object.freeze({ label: 'Chats', heading: 'projects-title' }),
+  Object.freeze({ label: 'Voice', heading: 'voice-title' }),
   Object.freeze({ label: 'Long tasks', heading: 'long-tasks-title' }),
   Object.freeze({ label: 'Safety', heading: 'commands-title' }),
   Object.freeze({ label: 'Extensions', heading: 'hooks-title' }),

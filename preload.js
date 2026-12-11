@@ -224,6 +224,17 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     // 'credits' or 'settings'
     open: (place) => ipcRenderer.invoke('dictation:open', place)
   },
+  voice: {
+    // -> { available }: whether the gateway has ScaleMax Voice switched on (the buttons show only then).
+    status: (options) => ipcRenderer.invoke('voice:status', options && typeof options === 'object' ? { fresh: options.fresh === true } : {}),
+    // { id, text, voice, speed } -> { audio: Uint8Array (MP3 or WAV), mime }: one part of an answer, read aloud.
+    speak: (input) => ipcRenderer.invoke('voice:speak', input),
+    cancel: (id) => ipcRenderer.invoke('voice:cancel', id),
+    // -> { voices: [{ id, name, language, languageLabel, gender, description }] }
+    voices: (options) => ipcRenderer.invoke('voice:voices', options && typeof options === 'object' ? { fresh: options.fresh === true } : {}),
+    // A voice id -> { audio, mime }: a few seconds of that voice.
+    preview: (voiceId) => ipcRenderer.invoke('voice:preview', voiceId)
+  },
 
   approvals: {
     /**
@@ -620,10 +631,11 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
   /**
    * The ScaleMax account behind the saved key (lib/topup-link.cjs). topUp opens the top-up page in
    * the browser, signed in through a one-time link; neither the key nor the link crosses here.
+   * `{ next: '/voice/credits' }` asks for the Voice credits page instead (main keeps the list).
    */
   account: {
-    /** @returns {Promise<{ok: boolean, data?: {signedIn: boolean, outcome: string, message: string}, error?: object}>} */
-    topUp: () => ipcRenderer.invoke('account:topup'),
+    /** @param {{next?: string}} [input] @returns {Promise<{ok: boolean, data?: {signedIn: boolean, outcome: string, message: string}, error?: object}>} */
+    topUp: (input) => ipcRenderer.invoke('account:topup', { next: typeof input?.next === 'string' ? input.next : '' }),
     /** What is left on the key: { kind: 'tokens' | 'credit' | 'unlimited', left, level }, or null. @param {{fresh?: boolean}} input */
     balance: (input) => ipcRenderer.invoke('account:balance', input)
   },

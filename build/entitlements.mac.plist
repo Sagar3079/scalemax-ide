@@ -8,9 +8,10 @@
   - automation.apple-events: commands the user runs from the app (osascript and similar) may
     control other apps after macOS asks, as they would from Terminal
     (Info.plist NSAppleEventsUsageDescription).
-  - device.audio-input: the microphone, for dictating a message; macOS asks first
-    (Info.plist NSMicrophoneUsageDescription) and the app opens it only after the user presses the
-    microphone button (lib/dictation.cjs).
+  - device.audio-input: the microphone, for dictating a message and for voice mode; macOS asks
+    first (Info.plist NSMicrophoneUsageDescription) and the app opens it only right after the user
+    pressed the microphone button, held the push-to-talk keys or voice mode began to listen
+    (lib/dictation.cjs).
   No library-validation exception: the app loads no third-party native modules.
 -->
 <plist version="1.0">

@@ -656,6 +656,8 @@ async function toggleReading(app, taskId, message) {
   reading.message = message;
   reading.taskId = taskId;
   showAllReading();
+  // One voice at a time: ScaleMax Voice reading an answer (src/voice-ui.js) stops.
+  window.dispatchEvent?.(new CustomEvent('scalemax:system-reading'));
   const list = await voices();
   if (reading.run !== run) return;
   if (!list.length) {
@@ -697,6 +699,8 @@ export function chatShown(taskId) {
 /** Wires the conversation up, once: what its messages offer, its code blocks and tables, and reading it. */
 export function bindMessageUi(app) {
   bindReplyTools(app);
+  // ScaleMax Voice started reading an answer aloud (src/voice-ui.js): the computer's voice stops.
+  window.addEventListener?.('scalemax:voice-reading', () => stopReading());
   bindReading();
   bindFind();
   let shown = '';

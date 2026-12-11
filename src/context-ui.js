@@ -17,6 +17,7 @@ import { openConversation, openRow, pictureButton } from './media-view.js';
 import { draftOf, noteDraft, loadDrafts } from './drafts.js';
 import { bindAttachments, renderFiles, takeFiles, putFiles, readyFiles, filesReading, filesFailed, pickFiles } from './attachments-ui.js';
 import { bindDictation } from './dictation-ui.js';
+import { bindVoice } from './voice-ui.js';
 import { bindComposerHelp } from './composer-help.js';
 import { bindPersonalize } from './personalize-ui.js';
 import { activeTabContent } from './workspace-ui.js';
@@ -647,6 +648,8 @@ export function bindComposerContext(app) {
     if (option) choose(option.dataset.path);
   });
   bindDictation(app);
+  // Push-to-talk, the speaker and hands-free voice mode, on top of dictation (src/voice-ui.js).
+  bindVoice(app);
   bindComposerHelp(app);
   bindPersonalize(app);
   renderPending();

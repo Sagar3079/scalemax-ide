@@ -1,6 +1,6 @@
 {
   "name": "scalemax-ide",
-  "version": "1.0.0-beta.10",
+  "version": "1.0.0-beta.11",
   "description": "ScaleMax IDE — your AI-powered development workspace",
   "main": "main.js",
   "author": "ScaleMax",
@@ -43,7 +43,7 @@
         "NSDocumentsFolderUsageDescription": "ScaleMax IDE opens the project folders you choose in Documents.",
         "NSDownloadsFolderUsageDescription": "ScaleMax IDE opens the project folders you choose in Downloads.",
         "NSAppleEventsUsageDescription": "Commands you run from ScaleMax IDE can control other apps.",
-        "NSMicrophoneUsageDescription": "ScaleMax IDE listens only while you dictate a message, and turns what you say into text."
+        "NSMicrophoneUsageDescription": "ScaleMax IDE listens only while you dictate a message or talk to it in voice mode, and turns what you say into text."
       }
     },
     "dmg": {

@@ -21,6 +21,8 @@ import {
 } from './context-ui.js';
 import { renderMessageFiles, pickFiles, addText } from './attachments-ui.js';
 import { renderDictation } from './dictation-ui.js';
+import { renderVoice, voiceReady } from './voice-ui.js';
+import { pttLabel } from './voice.mjs';
 import { renderComposerHelp } from './composer-help.js';
 import { renderPersonalize } from './personalize-ui.js';
 import { keepDraft, showDraft, sentDraft } from './drafts.js';
@@ -2090,8 +2092,9 @@ const app = {
 
   // The rail's Top up: the ScaleMax top-up page in the browser, already signed in with the saved
   // key through a one-time link (lib/topup-link.cjs). The main process says what happened in one
-  // sentence; the link and the key never come here.
-  async topUp() {
+  // sentence; the link and the key never come here. Voice passes { next: '/voice/credits' }:
+  // voice characters and transcription minutes are sold there, not on the token page.
+  async topUp({ next = '' } = {}) {
     const button = $('#topup-btn');
     if (button?.getAttribute('aria-busy') === 'true') return;
     const open = window.scalemaxAPI?.account?.topUp;
@@ -2101,7 +2104,7 @@ const app = {
     }
     button?.setAttribute('aria-busy', 'true');
     try {
-      const result = await open();
+      const result = await open(next ? { next } : undefined);
       this.showToast(result?.ok && result.data?.message ? result.data.message : (result?.error?.message || 'Top up could not open your browser.'));
     } catch {
       this.showToast('Top up could not open your browser.');
@@ -2211,7 +2214,9 @@ const app = {
   renderShortcutList() {
     const list = $('#shortcuts-list');
     if (!list) return;
-    list.replaceChildren(...shortcutList({ mac: this.isMac() }).map((entry) => {
+    // Only where voice mode is offered (ScaleMax with a key, and ScaleMax Voice switched on).
+    const talk = voiceReady() ? pttLabel(this.settings?.voiceShortcut || 'default', { mac: this.isMac() }) : '';
+    list.replaceChildren(...shortcutList({ mac: this.isMac(), talk }).map((entry) => {
       const row = element('div', 'shortcut-row');
       const keys = element('dd', 'shortcut-keys');
       entry.keys.forEach((key, index) => {
@@ -3494,6 +3499,8 @@ const app = {
       }
       // A stopped step may still have changed files, so every Workspace step counts here.
       this.showReplyChanges(folder, { changes: partial?.changes, steps: partial?.steps });
+      // Voice mode waits for this (src/voice-ui.js): nothing is read aloud.
+      window.dispatchEvent?.(new CustomEvent('scalemax:reply-ended', { detail: { taskId, ok: false, cancelled } }));
       return true;
     }
     // Model time only (tool runs and approvals excluded); plain sends report the whole wait.
@@ -3524,6 +3531,8 @@ const app = {
     // A broken MCP server never blocks the reply, but the user should know.
     const toolError = Array.isArray(result.data.toolErrors) ? result.data.toolErrors[0] : null;
     if (toolError?.message) say(`MCP${toolError.serverId ? ` ${toolError.serverId}` : ''}: ${toolError.message}`);
+    // The finished answer, for voice mode and the speaker in the message box (src/voice-ui.js).
+    window.dispatchEvent?.(new CustomEvent('scalemax:reply-ended', { detail: { taskId, ok: true, text: typeof result.data.text === 'string' ? result.data.text : '' } }));
     return true;
   },
 
@@ -3645,6 +3654,7 @@ const app = {
     if (input) input.disabled = false;
     keepDraft(this);
     renderDictation(this);
+    renderVoice(this);
     renderComposerHelp();
     if (send) {
       // Files alone can go too, and a message whose files are still being read goes once they are.
