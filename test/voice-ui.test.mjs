@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import {
   CODE_ON_SCREEN, HANDS_FREE_MS, HANDS_FREE_TURNS, READ_LIMIT, REST_ON_SCREEN, VOICE_SPEEDS, fillerTranscript, handsFreeWords, pttChoices, pttKeys,
   pttLabel, pttMatches, pttReleased, speakableAnswer, speechParts, speedLabel, transcriptWords, voiceNotice, voiceSettings,
@@ -152,6 +153,50 @@ test('voice refusals offer Top up, settings or another try, in plain words', () 
   assert.match(voiceNotice(undefined).text, /Try again/);
 });
 
+// Who supplies ScaleMax Voice is never named, here either: this repository is public, so the
+// names are kept as SHA-256 hashes of the lower-case word (or two words), and a failure says where,
+// not which. VOICE_SUPPLIERS may appear nowhere in the docs; MODEL_MAKERS (makers of chat models
+// sold by name elsewhere in the app) may not appear in voice's own words.
+const VOICE_SUPPLIERS = new Set([
+  '98e3aa01fc64e00feccc0f275944616050a447bcbb64537596d7405a12383cc6',
+  '7da6940c6ef99d18fbf4bf9d83b3b62ce5e1de7889d4aa8a815ad23c754aa327',
+  'e853b4e183ed08708fa41b2f88448464fcfd3b5e1b60d5ab5be260189df707b0',
+  'ce63f29292acc06915e24d355f100d223d362b7cc913a7e1e620ffa5de33a76a',
+  '32161e08e0f2abdf7c0fb1869be703ffcf11500aa031aa0e0c5a0cf98d034259',
+  'd77ef71ea8ab36c0b88a1d6dc06e0fa8fb744369b8af9d2d52c0b2d58e29ebcc',
+  '4b51ad0662f77659e4ba1744efc11d8fa416ed2c704c2074359b8eba510cd277',
+  '795076e21a0da8643ac785548faa16c1ad45680f3efaaa837e3c7cdba6184772',
+  'ffb301e28a65f3046dd636ef12d04f8d2fc2e2b3b0001b0d88ce5e770dbca2da',
+]);
+const MODEL_MAKERS = new Set([
+  'e1517be14d06cdb72af7bb52a289a0d5eab667e8b52ec4bac02914e1245f8a40',
+  'add92b9cde2bdbf3daaf65a0db79e9b1a7fa428b71b4d6ce38c742eb6dca0c1c',
+  '5d72436256ada53828b51895a94bb8489e9f1ac4fe937a8024ef1594e7045ff6',
+  'ba7955598f2007bc8cee7329ece0f63ee59f2dbb40d59ad17aadfee76b1092ae',
+]);
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+function namesOne(text, hashes) {
+  const words = String(text).toLowerCase().match(/[a-z]+/g) || [];
+  return words.some((word, index) => hashes.has(sha256(word)) || (index + 1 < words.length && hashes.has(sha256(`${word} ${words[index + 1]}`))));
+}
+
+test('the check finds a name it is given, in any case and over two words', () => {
+  const both = new Set([...VOICE_SUPPLIERS, ...MODEL_MAKERS]);
+  assert.equal(namesOne('Spoken by ScaleMax Voice, written down by ScaleMax Transcribe.', both), false);
+  assert.equal(namesOne('A Parrot said it', new Set([sha256('parrot')])), true);
+  assert.equal(namesOne('Made By Two-Words here', new Set([sha256('two words')])), true);
+});
+
+test('no document of this public repository names who supplies ScaleMax Voice', () => {
+  const root = new URL('../', import.meta.url);
+  const docs = ['README.md', 'HANDOFF.md', 'PRODUCT.md', 'PROJECT_SUMMARY.md', 'DESIGN.md', 'relay/README.md', 'sdk/README.md'];
+  for (const name of fs.readdirSync(new URL('docs/', root), { recursive: true })) if (String(name).endsWith('.md')) docs.push(`docs/${name}`);
+  for (const doc of docs) {
+    const lines = fs.readFileSync(new URL(doc, root), 'utf8').split('\n');
+    lines.forEach((line, index) => assert.equal(namesOne(line, VOICE_SUPPLIERS), false, `${doc}:${index + 1} names a supplier`));
+  }
+});
+
 test('the page has voice\'s controls, and no customer words name who makes the voices', () => {
   const html = fs.readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
   for (const id of ['read-aloud-btn', 'voice-mode-btn', 'voice-bar', 'voice-status', 'voice-select', 'voice-preview-btn', 'voice-speed', 'voice-autosend-toggle', 'voice-readaloud-toggle', 'voice-shortcut']) {
@@ -160,14 +205,14 @@ test('the page has voice\'s controls, and no customer words name who makes the v
   assert.match(html, /href="voice\.css"/);
   const card = html.slice(html.indexOf('<section id="voice-card"'), html.indexOf('</section>', html.indexOf('<section id="voice-card"')));
   const sources = ['../src/voice-ui.js', '../src/voice.mjs', '../src/dictation-ui.js', '../lib/voice.cjs', '../lib/dictation.cjs'];
-  const vendors = /\b(cartesia|sonic|elevenlabs|eleven labs|minimax|capcut|vibi|plivo|pipecat|grok|gemini|scribe|whisper)\b/i;
+  const vendors = new Set([...VOICE_SUPPLIERS, ...MODEL_MAKERS]);
   assert.ok(card.includes('Push-to-talk keys'));
-  assert.equal(vendors.test(card), false);
+  assert.equal(namesOne(card, vendors), false);
   for (const source of sources) {
     const text = fs.readFileSync(new URL(source, import.meta.url), 'utf8');
     // Words in quotes are what a person can see or hear; ids sent to the gateway are not.
     const visible = [...text.matchAll(/'([^'\n]{12,})'|"([^"\n]{12,})"|>([^<\n]{12,})</g)].map((match) => match[1] || match[2] || match[3]);
-    for (const words of visible) assert.equal(vendors.test(words), false, `${source}: ${words}`);
+    for (const words of visible) assert.equal(namesOne(words, vendors), false, `${source}: ${words}`);
   }
 });
 

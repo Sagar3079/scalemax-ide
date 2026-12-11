@@ -1234,7 +1234,7 @@ The owner: "alot of things working in website is ontw working in app like donwlo
 
 ### 2026-12-10 — Voice mode, 1.0.0 beta 11 (`feat/voice-mode`)
 
-Phase 4 of ScaleMax Voice (the monorepo's plan `docs/superpowers/plans/2026-12-09-scalemax-voice-cartesia.md`, §A.8), built on beta 10's dictation.
+Phase 4 of ScaleMax Voice (the ScaleMax Voice plan in the monorepo, Part A §A.8), built on beta 10's dictation.
 
 1. **Main (`lib/voice.cjs`, `lib/dictation.cjs`).** `voice:speak` reads one part of an answer with `POST audio/speech` (model `scalemax-voice-1`, an `smv_` voice id or the English default, speed 0.6–1.5, mp3) and hands the bytes to the window; `voice:voices` lists `GET voice/voices?engine=scalemax&library=system` (kept 10 minutes; only `smv_` ids, name and language reach the window); `voice:preview` plays the gateway's own `voice/voices/scalemax/<id>/preview` with the key (never an address from a list). Dictation now sends `scalemax-transcribe-1` and, only when a gateway refuses the model by name (400, param `model`), the same recording once more as `whisper-1`. 402 `insufficient_voice_credits` and `insufficient_transcription_minutes` say so in plain words and offer the app's own Top up. The key stays in `lib/provider.cjs`.
 2. **Microphone rule unchanged and deliberate:** `media` is allowed for sound only, for the app's own page, for ten seconds after `dictation:arm` (the button, the push-to-talk keys, or voice mode beginning to listen). It is not in `ALLOWED_PERMISSIONS` as a blanket permission: that would also allow it without asking and for video. The smoke check's "the microphone stays shut" still holds.
