@@ -332,7 +332,7 @@ export function normalizeSettings(value) {
   if (result.permission === 'bypass' && !result.bypassConsent) result.permission = 'basic';
   if (typeof own(value, 'thinking') === 'boolean') result.thinking = value.thinking;
   if (typeof own(value, 'projectNotes') === 'boolean') result.projectNotes = value.projectNotes;
-  for (const key of ['sandbox', 'sandboxNetwork', 'autoCompact', 'automationsInBackground', 'companion', 'repliesInBackground', 'replyNotifications', 'preventSleep']) {
+  for (const key of ['sandbox', 'sandboxNetwork', 'autoCompact', 'automationsInBackground', 'companion', 'repliesInBackground', 'replyNotifications', 'preventSleep', 'checkUpdates', 'countMe']) {
     if (typeof own(value, key) === 'boolean') result[key] = value[key];
   }
   if (integerIn(own(value, 'longTaskHours'), 1, 24)) result.longTaskHours = value.longTaskHours;

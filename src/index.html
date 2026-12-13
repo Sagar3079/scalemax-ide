@@ -1016,6 +1016,13 @@
               <p class="body-copy">There is no cloud sign-in. Task history and settings are stored as plain local data on this device, not as encrypted records. Keep exports somewhere you trust.</p>
               <p class="body-copy">API keys are protected separately in an encrypted secret store when available, or kept only for the current session. Messages and explicitly attached files are sent to the provider you configure.</p>
               <div class="button-row"><button id="export-data-btn" class="button secondary" type="button">Export local data</button></div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="count-label" for="count-toggle">Count this copy</label>
+                  <p id="count-desc" class="status-text">Helps ScaleMax know how many people use the app. Once a day it sends a random number, the version, and this computer's system and chip. Never your name, keys, messages or files.</p>
+                </div>
+                <button id="count-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="count-label" aria-describedby="count-desc"><span class="switch-thumb"></span></button>
+              </div>
             </section>
             <!-- Bug reports (src/report-ui.js, lib/bug-report.cjs): to the developer through relay/. Shown once main says reports are on. -->
             <section id="report-card" class="settings-card report-card" aria-labelledby="report-title" hidden>

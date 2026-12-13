@@ -1247,6 +1247,16 @@ Phase 4 of ScaleMax Voice (the ScaleMax Voice plan in the monorepo, Part A §A.8
    - **Voice shows only once ScaleMax Voice is switched on:** `voice:status` (`lib/voice.cjs status`) asks `GET voice/models?engine=scalemax` for `scalemax-voice-1` (400/401/403/404 or not listed: no; unreachable: not known), kept 10 minutes per key. The speaker, voice mode, push-to-talk and the shortcut list's "Talk to ScaleMax" wait for yes; asked again for a new provider or key, after 30 s when not known, after 10 minutes when no. A speech request refused for its model (404/400, param `model`) is `NOT_AVAILABLE`: voice hides, the loop stops and the strip says why once.
    - **Release only after** the gateway's Phase 1 is deployed **and** the cutover has switched `scalemax-voice-1` on; before that every ScaleMax user sees no voice buttons (dictation still works through its `whisper-1` fallback).
 
+### 2026-12-13 — how many people use the app, 1.0.0 beta 12 (`feat/app-count`)
+
+The owner: "also track how many users use app".
+
+1. **The count** (`lib/app-count.cjs`). A minute after the start and then every hour, `tick()` posts `{ id, version, system, arch }` to `https://dashboard.scalemax.pro/api/app/active`, at most once per Indian day. `id` is a random UUID kept main-only under `appCount`. Only a packaged app counts: not development, the smoke run, or a machine with `CI` set. The answer is ignored, and a failure is tried again an hour later.
+2. **The switch:** Settings → Your data stays yours → **Count this copy** (`settings.countMe`, on unless switched off).
+3. **The website's side** (the monorepo): migration 0426 `app_active_days`, `lib/app-users.ts`, and the admin page **Analytics → App users**. It keeps no network address. The privacy policy says what is sent.
+4. **Fixed on the way:** `normalizeSettings` dropped `checkUpdates`, so **Check for updates automatically** came back on after a restart.
+5. **Release only after** the website's side is live: until then the post gets a 404 and is tried again.
+
 ### Suggested next session
 
 0. **First, §0 → Next steps:** a real-app pass by a person, the virtual machine's probe on a Windows PC and a Linux host, then the owner's Apple enrolment and Google verification; on `main`, deploy the relay, set `REPORT_URL`, test one real report and release 1.0.0-beta.8. The items below are the older backlog.

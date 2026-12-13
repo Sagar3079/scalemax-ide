@@ -13,6 +13,7 @@ const { createWorkspace } = require('./lib/workspace.cjs');
 const { createStore } = require('./lib/state.cjs');
 const { createLocalSecrets } = require('./lib/local-secrets.cjs');
 const { createUpdater } = require('./lib/updates.cjs');
+const { createAppCounter } = require('./lib/app-count.cjs');
 const { installWithSquirrel } = require('./lib/mac-updates.cjs');
 const { createReporter } = require('./lib/bug-report.cjs');
 const { createMcpManager } = require('./lib/mcp.cjs');
@@ -1354,6 +1355,20 @@ function scheduleUpdateChecks() {
   };
   setTimeout(run, UPDATE_FIRST_CHECK_MS).unref?.();
   setInterval(run, UPDATE_CHECK_EVERY_MS).unref?.();
+}
+
+// Counts the copies in use, once a day, unless Settings says not to (lib/app-count.cjs). Only a
+// released app on a person's computer: not development, the smoke run or a build machine.
+const appCounter = createAppCounter({
+  version: app.getVersion(),
+  store: stateStore,
+  enabled: () => (stateStore.get('settings') || {}).countMe !== false,
+});
+function scheduleCount() {
+  const count = () => { void appCounter.tick(); };
+  if (!app.isPackaged || process.env.SCALEMAX_SMOKE === '1' || process.env.CI) return;
+  setTimeout(count, 60 * 1000).unref?.();
+  setInterval(count, 60 * 60 * 1000).unref?.();
 }
 
 // ---------------------------------------------------------------------------
@@ -3384,6 +3399,7 @@ app.whenReady().then(() => {
 
   createWindow();
   scheduleUpdateChecks();
+  scheduleCount();
   // CI only: the paths that exist only inside the packaged app (lib/packaged-check.cjs, started
   // by build/ci-launch.cjs --packaged); it writes its results and quits.
   const packagedCheck = require('./lib/packaged-check.cjs').wanted({ isPackaged: app.isPackaged });

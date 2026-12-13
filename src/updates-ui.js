@@ -80,6 +80,8 @@ function render() {
 
   const auto = $('#updates-auto-toggle');
   if (auto) auto.setAttribute('aria-checked', String(state.app?.settings?.checkUpdates !== false));
+  // Count this copy (lib/app-count.cjs), in the card above.
+  $('#count-toggle')?.setAttribute('aria-checked', String(state.app?.settings?.countMe !== false));
 
   // The status bar says so while a newer version waits or downloads.
   const notice = $('#statusbar-update');
@@ -141,6 +143,11 @@ export function bindUpdatesUi(app) {
   $('#updates-page')?.addEventListener('click', () => api?.openPage?.());
   $('#updates-auto-toggle')?.addEventListener('click', async () => {
     app.settings.checkUpdates = app.settings.checkUpdates === false;
+    render();
+    await app.persist('settings');
+  });
+  $('#count-toggle')?.addEventListener('click', async () => {
+    app.settings.countMe = app.settings.countMe === false;
     render();
     await app.persist('settings');
   });
