@@ -71,6 +71,13 @@ ScaleMax IDE checks GitHub for a newer version when it starts and every six hour
 - **Integrity:** a download is used only if its size and SHA-256 checksum match what GitHub publishes for that release file.
 - **Privacy:** GitHub sees your computer's address and the app's version number, nothing else. To stop the automatic checks, turn off **Check for updates automatically** in the same place.
 
+### Counting copies
+
+From 1.0.0 beta 12, each copy of the app says once a day that it is in use, so the developer knows how many people use it.
+- **What's sent:** a random number the copy made for itself, the version, whether it runs on Mac, Windows or Linux, and the chip (arm64 or x64). Never your name, keys, messages, files or folders.
+- **Where it goes:** to `dashboard.scalemax.pro`, which keeps it without your network address.
+- **To stop it:** turn off **Count this copy** in **Settings**, under **Your data stays yours**.
+
 ### Bug reports
 
 **Report a bug** in **Preferences & about** (or `/bug` in the message box, or "bug" in search) sends the developer a short message about a problem.
@@ -346,6 +353,7 @@ scalemax-ide/
 │   ├── metrics.cjs       # token usage and USD cost accounting for replies and compaction
 │   ├── commands.cjs      # cross-platform shell, macOS terminal wrapper, Windows environment and .cmd launching, cleaned output
 │   ├── updates.cjs       # newer releases on GitHub, checked downloads, Update now
+│   ├── app-count.cjs     # once a day: this copy is in use (a random number, version, system, chip)
 │   ├── bug-report.cjs    # bug reports: the message, version and system to the relay
 │   ├── local-secrets.cjs # encryption for saved keys and tokens without the keychain
 │   ├── jobs.cjs          # main-level background commands: output, input, stop and process groups
