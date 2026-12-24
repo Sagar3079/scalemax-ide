@@ -1,19 +1,21 @@
 /**
- * The Connectors page: the apps connected to the ScaleMax key (the same connections as
- * dashboard.scalemax.pro/connectors, so an app connected in one place is connected in the other),
- * then the connectors kept on this computer (src/catalog-ui.js still owns those cards).
+ * Add-ons > Apps: one list of the apps a chat can use, "Connected" and "Available". They come from two
+ * places: the apps of the ScaleMax key (the same connections as dashboard.scalemax.pro/connectors, so
+ * one connected here is connected there) and those signed in on this computer only (src/catalog-ui.js).
+ * An app both have stands in the list once; its dialog offers the other way.
  *
- * Main does the work (lib/hub-connectors.cjs, through window.scalemaxAPI.hub); this file draws
- * the list and asks. No key, token or sign-in address is kept here: a token typed into the dialog
- * goes to main once and the field is emptied. DOM by createElement / textContent only.
+ * Main does the work (lib/hub-connectors.cjs, through window.scalemaxAPI.hub); this file draws the
+ * list and asks. No key, token or sign-in address is kept here: a token typed into the dialog goes
+ * to main once and the field is emptied. DOM by createElement / textContent only.
  */
 import { CONNECTORS } from './data.js';
 import { askConfirm } from './confirm-dialog.js';
 import { connectorBadge } from './connector-badge.js';
-import {
-  ALL, CONNECTED, CUSTOM, cardState, isMine, categories, matches, statusLine, ordered, sameApps,
-  notice, connectFallback, summary,
-} from './hub-view.mjs';
+import { cardState, statusLine, sameApps, notice, connectFallback, listedApps, appRank, toolsNote } from './hub-view.mjs';
+import { TOKEN_ONLY_CONNECTORS, appLine, matchesWords } from './addons-view.mjs';
+import { loadAddOns, onAddOns } from './addons-store.js';
+import { alwaysSetting, localApps, onLocalApps, openLocalApp, setAppOpener, toolNamesSection } from './catalog-ui.js';
+import { buttonNode, closeDetail, factNode, factsNode, openDetail, redraw, rowNode, sectionNode, switchNode } from './addons-rows.js';
 
 // The list is asked for again when the page is opened or the window comes back after this long.
 const STALE_MS = 15_000;
@@ -29,12 +31,11 @@ const state = {
   connectors: [],
   pending: [],
   toolCounts: {},
+  toolNames: {},
   toolsError: '',
   // id -> what is being done to that app ('connect', 'toggle', 'end').
   busy: new Map(),
   query: '',
-  category: ALL,
-  showAllLocal: false,
   // The app the token form is for, or null (the form for a server by address has no app).
   tokenFor: null,
   request: 0,
@@ -46,14 +47,6 @@ function hub() {
 
 function byId(id) {
   return document.getElementById(id);
-}
-
-function el(tag, className = '', text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  if (tag === 'button') node.type = 'button';
-  return node;
 }
 
 function show(node, visible) {
@@ -79,7 +72,7 @@ async function refresh(app, { force = false } = {}) {
   }
   const request = ++state.request;
   state.loading = true;
-  renderBusy();
+  if (!state.loaded) render(app);
   let result;
   try {
     result = await bridge.list({ refresh: force });
@@ -99,6 +92,7 @@ async function refresh(app, { force = false } = {}) {
     state.connectors = Array.isArray(data.connectors) ? data.connectors : [];
     state.pending = Array.isArray(data.pending) ? data.pending : [];
     state.toolCounts = data.toolCounts && typeof data.toolCounts === 'object' ? data.toolCounts : {};
+    state.toolNames = data.toolNames && typeof data.toolNames === 'object' ? data.toolNames : {};
     state.toolsError = typeof data.toolsError === 'string' ? data.toolsError : '';
   } else {
     state.error = { code: result?.error?.code || 'HUB_ERROR', message: failure(result, 'The list of apps could not be loaded.') };
@@ -118,270 +112,193 @@ function stale() {
 
 // ---- Drawing ---------------------------------------------------------------------------------
 
-function renderBusy() {
-  const button = byId('hub-refresh');
-  if (!button) return;
-  button.disabled = state.loading;
-  button.textContent = state.loading ? 'Refreshing…' : 'Refresh';
-}
-
 function renderNotice(app) {
   const box = byId('hub-notice');
   if (!box) return;
   const note = notice({ bridge: Boolean(hub()?.list), available: state.available, reason: state.reason, error: state.error, loaded: state.loaded });
   show(box, Boolean(note.text));
+  box.dataset.tone = state.error ? 'warn' : '';
   const text = byId('hub-notice-text');
   if (text) text.textContent = note.text;
   const action = byId('hub-notice-action');
   if (!action) return;
   show(action, Boolean(note.action));
-  action.textContent = note.action === 'retry' ? 'Try again' : 'Open Assistant';
+  action.textContent = note.action === 'retry' ? 'Try again' : 'Open Models and keys';
   action.dataset.action = note.action;
   action.onclick = () => {
     if (action.dataset.action === 'retry') void refresh(app, { force: true });
-    else if (action.dataset.action === 'assistant') app.showView?.('assistant');
+    else if (action.dataset.action === 'settings') app.showView?.('settings', 'models');
   };
 }
-
-function chip(label, value) {
-  const button = el('button', 'hub-chip', label);
-  button.dataset.category = value;
-  button.setAttribute('aria-pressed', String(state.category === value));
-  return button;
-}
-
-function renderChips() {
-  const row = byId('hub-chips');
-  if (!row) return;
-  const names = categories(state.connectors);
-  const known = [ALL, CONNECTED, ...(state.connectors.some((item) => item.custom) ? [CUSTOM] : []), ...names];
-  if (!known.includes(state.category)) state.category = ALL;
-  const focused = document.activeElement?.closest?.('#hub-chips') ? document.activeElement.dataset.category : null;
-  row.replaceChildren(
-    chip('All', ALL),
-    chip('Connected', CONNECTED),
-    ...(known.includes(CUSTOM) ? [chip('Added by address', CUSTOM)] : []),
-    ...names.map((name) => chip(name, name)),
-  );
-  if (focused) [...row.children].find((node) => node.dataset.category === focused)?.focus();
-}
-
-function control(button, connector, action) {
-  button.dataset.hubKey = `${connector.id}:${action}`;
-  button.disabled = state.busy.has(connector.id);
-  return button;
-}
-
-function endButton(app, connector) {
-  const button = control(el('button', 'button danger', connector.custom ? 'Remove' : 'Disconnect'), connector, 'end');
-  button.setAttribute('aria-label', `${connector.custom ? 'Remove' : 'Disconnect'} ${connector.name}`);
-  button.addEventListener('click', () => void endConnection(app, connector));
-  return button;
-}
-
-function actions(app, connector, cardIs) {
-  const row = el('div', 'connector-actions');
-  const busy = state.busy.get(connector.id);
-  if (cardIs === 'connected') {
-    const label = el('span', 'hub-switch');
-    const toggle = control(el('button', 'switch'), connector, 'toggle');
-    toggle.setAttribute('role', 'switch');
-    toggle.setAttribute('aria-checked', String(connector.enabled));
-    toggle.setAttribute('aria-label', `Use ${connector.name} in chat`);
-    toggle.append(el('span', 'switch-thumb'));
-    toggle.addEventListener('click', () => void setEnabled(app, connector, !connector.enabled));
-    label.append(toggle, el('span', '', connector.enabled ? 'On in chat' : 'Off'));
-    row.append(label, el('span', 'hub-spacer'), endButton(app, connector));
-    return row;
-  }
-  if (cardIs === 'pending') {
-    const cancel = control(el('button', 'button secondary', 'Cancel'), connector, 'cancel');
-    cancel.setAttribute('aria-label', `Stop waiting for the ${connector.name} sign-in`);
-    cancel.addEventListener('click', () => void cancelSignIn(app, connector));
-    const again = control(el('button', 'connector-more', 'Open the page again'), connector, 'connect');
-    again.setAttribute('aria-label', `Open the ${connector.name} sign-in page again`);
-    again.addEventListener('click', () => void connect(app, connector));
-    row.append(cancel, again);
-    return row;
-  }
-  if (cardIs === 'coming_soon') {
-    const soon = el('button', 'button secondary', 'Coming soon');
-    soon.disabled = true;
-    row.append(soon);
-    if (connector.custom) row.append(el('span', 'hub-spacer'), endButton(app, connector));
-    return row;
-  }
-  // A catalog token app reconnects with a new token; everything else runs its connect step again.
-  const byToken = cardIs === 'token' || (cardIs === 'attention' && connector.authKind === 'token' && !connector.custom);
-  const words = cardIs === 'attention' ? ['Reconnect', 'Opening…']
-    : cardIs === 'turn_on' ? ['Turn on', 'Turning on…']
-      : byToken ? ['Add token', 'Add token'] : ['Connect', 'Opening…'];
-  const main = control(el('button', 'button primary', busy === 'connect' ? words[1] : words[0]), connector, 'connect');
-  main.setAttribute('aria-label', `${words[0]} ${connector.name}`);
-  main.addEventListener('click', () => (byToken ? openTokenDialog(app, connector) : void connect(app, connector)));
-  row.append(main);
-  if (cardIs === 'attention' || connector.custom) row.append(el('span', 'hub-spacer'), endButton(app, connector));
-  return row;
-}
-
-const STATE_WORDS = { connected: 'Connected', attention: 'Needs sign-in', pending: 'Waiting', coming_soon: 'Coming soon' };
-const DOTS = { ok: 'ok', warn: 'fail', wait: 'pending' };
 
 function hostOf(url) {
   try { return new URL(url).hostname; } catch { return ''; }
 }
 
-function card(app, connector) {
+const lineOf = (connector) => (connector.custom ? `Added by address${hostOf(connector.url) ? `: ${hostOf(connector.url)}` : ''}` : appLine(connector));
+// A catalogue app with a token reconnects with a new token; everything else runs its sign-in again.
+const byToken = (connector, cardIs) => cardIs === 'token' || (['attention', 'connected'].includes(cardIs) && connector.authKind === 'token' && !connector.custom);
+const start = (app, connector, cardIs) => (byToken(connector, cardIs) ? openTokenDialog(app, connector) : void connect(app, connector));
+
+/** The controls at the end of a row of the ScaleMax key. */
+function controlsOf(app, connector, cardIs) {
+  const busy = state.busy.get(connector.id);
+  const button = (label, onClick, action = 'main') => buttonNode({
+    label, onClick, key: `key:${connector.id}:${action}`, aria: `${label}: ${connector.name}`, busy: state.busy.has(connector.id),
+  });
+  if (cardIs === 'connected') {
+    return [switchNode({
+      label: `Chats may use ${connector.name}`, tip: `Chats may use ${connector.name}`, checked: connector.enabled, key: `key:${connector.id}:switch`,
+      busy: state.busy.has(connector.id), onClick: () => void setEnabled(app, connector, !connector.enabled),
+    })];
+  }
+  if (cardIs === 'pending') return [button('Cancel', () => void cancelSignIn(app, connector), 'cancel')];
+  if (cardIs === 'attention') return [button(busy === 'connect' ? 'Opening…' : 'Sign in again', () => start(app, connector, cardIs))];
+  return [button(busy === 'connect' ? 'Opening…' : 'Connect', () => start(app, connector, cardIs))];
+}
+
+/** A row of the ScaleMax key as the list takes it: { id, name, state, words, node() }. */
+function keyApp(app, connector) {
   const cardIs = cardState(connector, state.pending);
-  const node = el('article', 'connector-card hub-card');
-  node.dataset.hubId = connector.id;
-  node.setAttribute('aria-busy', String(state.busy.has(connector.id)));
-
-  const head = el('div', 'hub-card-head');
-  const badge = connectorBadge(connector.id, connector.name);
-  const title = el('div', 'hub-card-title');
-  title.append(el('strong', 'connector-name', connector.name));
-  const under = connector.custom ? `Added by address${hostOf(connector.url) ? ` · ${hostOf(connector.url)}` : ''}` : connector.category;
-  if (under) {
-    const line = el('span', 'hub-card-category', under);
-    if (connector.custom && connector.url) line.title = connector.url;
-    title.append(line);
-  }
-  head.append(badge, title);
-  if (STATE_WORDS[cardIs]) {
-    const tag = el('span', 'badge hub-state', STATE_WORDS[cardIs]);
-    tag.dataset.state = cardIs;
-    head.append(tag);
-  }
-
-  const parts = [head];
-  if (connector.description && !(connector.custom && connector.description === hostOf(connector.url))) {
-    const description = el('p', 'connector-desc', connector.description);
-    description.title = connector.description;
-    parts.push(description);
-  }
-  const line = statusLine(connector, cardIs, Number(state.toolCounts[connector.id]) || 0);
-  if (line.text) {
-    const status = el('p', 'hub-status');
-    status.dataset.tone = line.tone;
-    if (DOTS[line.tone]) status.append(el('span', `status-dot ${DOTS[line.tone]}`));
-    const words = el('span', '', line.text);
-    words.title = line.text;
-    status.append(words);
-    parts.push(status);
-  }
-  const foot = el('div', 'connector-card-foot');
-  foot.append(actions(app, connector, cardIs));
-  node.append(...parts, foot);
-  return node;
+  const status = statusLine(connector, cardIs);
+  return {
+    id: connector.id, name: connector.name, state: cardIs, words: [connector.name, connector.category, connector.description, appLine(connector)],
+    node: () => rowNode({
+      key: `key:${connector.id}`, badge: connectorBadge(connector.id, connector.name), name: connector.name,
+      line: status.text || lineOf(connector), tone: status.tone, busy: state.busy.has(connector.id),
+      end: controlsOf(app, connector, cardIs), onOpen: () => openKeyApp(app, connector.id),
+    }),
+  };
 }
 
-function renderLists(app) {
-  const mineList = byId('hub-mine');
-  const allList = byId('hub-list');
-  if (!mineList || !allList) return;
-  // Redrawing replaces the buttons: the focus goes to the same control, or the same card.
-  const active = document.activeElement;
-  const focusKey = active?.closest?.('#hub-mine, #hub-list') ? active.dataset.hubKey || `${active.closest('[data-hub-id]')?.dataset.hubId || ''}:` : '';
-
-  const filter = { query: state.query, category: state.category, pending: state.pending };
-  const shown = ordered(state.connectors, state.pending).filter((item) => matches(item, filter));
-  const mine = shown.filter((item) => isMine(item, state.pending));
-  const rest = shown.filter((item) => !isMine(item, state.pending));
-  mineList.replaceChildren(...mine.map((item) => card(app, item)));
-  allList.replaceChildren(...rest.map((item) => card(app, item)));
-
-  show(byId('hub-mine-section'), mine.length > 0);
-  // "Connected" alone hides the rest of the list, not an empty heading.
-  show(byId('hub-all-section'), state.category !== CONNECTED || mine.length === 0);
-  const mineTitle = byId('hub-mine-title');
-  if (mineTitle) mineTitle.textContent = `Connected · ${mine.length}`;
-  const allTitle = byId('hub-all-title');
-  if (allTitle) {
-    allTitle.textContent = state.category === CONNECTED ? 'Connected'
-      : `${mine.length ? 'More apps' : 'All apps'} · ${rest.length}`;
-  }
-  const empty = byId('hub-empty');
-  if (empty) {
-    const nothing = state.category === CONNECTED ? mine.length === 0 : rest.length === 0 && mine.length === 0;
-    show(empty, nothing);
-    if (nothing && empty.firstChild) {
-      empty.firstChild.textContent = state.category === CONNECTED && !state.query.trim()
-        ? 'Nothing is connected yet. ' : 'No app matches that. ';
-    }
-  }
-  const total = byId('hub-summary');
-  if (total) {
-    const filtered = state.query.trim() || state.category !== ALL;
-    total.textContent = `${filtered ? `${shown.length} shown · ` : ''}${summary(state.connectors, state.pending)}`;
-  }
-
-  if (focusKey) {
-    const [id] = focusKey.split(':');
-    const scope = document.querySelector(`#view-connectors [data-hub-id="${CSS.escape(id)}"]`);
-    const target = (focusKey.endsWith(':') ? null : document.querySelector(`#view-connectors [data-hub-key="${CSS.escape(focusKey)}"]`))
-      || scope?.querySelector('button:not(:disabled)');
-    target?.focus();
-  }
+function localRow(app, item, { alone = true } = {}) {
+  const entry = CONNECTORS.find((one) => one.id === item.id);
+  return {
+    id: item.id, name: item.name, state: item.state, words: [item.name, entry?.category, entry?.description, item.line],
+    node: () => rowNode({
+      key: `local:${item.id}`, badge: connectorBadge(item.id, item.name), name: item.name, tag: alone ? '' : 'this computer only',
+      line: item.line, tone: item.tone, end: item.end, onOpen: () => openLocal(app, item.id),
+    }),
+  };
 }
 
-/** The cards catalog-ui.js draws for the connectors kept on this computer: which of them show. */
-function renderLocal() {
-  const list = byId('connectors-list');
-  if (!list) return;
-  const same = sameApps(CONNECTORS, state.available ? state.connectors : []);
-  const words = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  // A chip for one kind of app in the list above says nothing about these.
-  const chipHides = state.category !== ALL && state.category !== CONNECTED;
-  let repeats = 0;
-  let visible = 0;
-  for (const node of list.children) {
-    const id = node.querySelector('[data-connector-action]')?.dataset.connectorAction;
-    const entry = CONNECTORS.find((item) => item.id === id);
-    const signedIn = node.dataset.localConnected === 'true';
-    const repeat = Boolean(id && same.has(id) && !signedIn);
-    const text = entry ? `${entry.name} ${entry.category} ${entry.description}`.toLowerCase() : node.textContent.toLowerCase();
-    const found = words.every((word) => text.includes(word));
-    const kept = found && !chipHides && (state.category !== CONNECTED || signedIn);
-    if (kept && repeat) repeats += 1;
-    const showing = kept && (!repeat || state.showAllLocal);
-    if (node.hidden !== !showing) node.hidden = !showing;
-    if (showing) visible += 1;
-  }
-  const title = byId('connectors-title');
-  if (title) title.textContent = `On this computer · ${visible}`;
-  const toggle = byId('hub-local-toggle');
-  if (toggle) {
-    show(toggle, repeats > 0);
-    toggle.textContent = state.showAllLocal ? 'Hide repeats' : 'Show all';
-    toggle.setAttribute('aria-pressed', String(state.showAllLocal));
-  }
-  const note = byId('hub-local-note');
-  if (note) {
-    show(note, repeats > 0 || visible === 0);
-    note.textContent = repeats > 0
-      ? `${repeats} app${repeats === 1 ? ' that is' : 's that are'} also in the list above ${state.showAllLocal ? (repeats === 1 ? 'is shown here too' : 'are shown here too') : (repeats === 1 ? 'is not repeated here' : 'are not repeated here')}. Signing in here stays on this computer and is not shared with the website.`
-      : 'Nothing here matches.';
-  }
+/** Both sources as one list: { connected, available }, each in the order it is shown. */
+function appRows(app) {
+  const local = localApps(app);
+  const apps = listedApps(state.available ? state.connectors : [], state.pending);
+  const twins = sameApps(local, apps);
+  const isIn = (item) => !['available', 'token'].includes(item.state);
+  // Signed in on this computer: the same app of the key waits in its dialog, not in a second row.
+  const localIn = new Set(local.filter(isIn).map((item) => item.id));
+  const keyIn = new Set(apps.filter((item) => item.connected).map((item) => item.id));
+  const rows = [
+    ...apps.filter((item) => item.connected || state.pending.includes(item.id) || !localIn.has(item.id)).map((item) => keyApp(app, item)),
+    ...local.filter((item) => isIn(item) || item.state === 'token' || !twins.has(item.id)).map((item) => localRow(app, item, { alone: !keyIn.has(item.id) })),
+  ];
+  const connected = rows.filter((row) => ['attention', 'pending', 'connected'].includes(row.state));
+  const rest = rows.filter((row) => !connected.includes(row));
+  const order = { attention: 0, pending: 1, connected: 2 };
+  return {
+    connected: connected.sort((a, b) => order[a.state] - order[b.state] || appRank(a) - appRank(b) || a.name.localeCompare(b.name)),
+    available: rest.sort((a, b) => appRank(a) - appRank(b) || a.name.localeCompare(b.name)),
+  };
 }
 
 function render(app) {
-  renderBusy();
+  const mineList = byId('hub-mine');
+  const allList = byId('hub-list');
+  if (!mineList || !allList) return;
   renderNotice(app);
-  const body = byId('hub-body');
-  // The list stays up while a refresh fails (a dropped connection): the notice says so above it.
-  show(body, state.available && (!state.error || state.connectors.length > 0));
-  if (body && !body.hidden) {
-    renderChips();
-    renderLists(app);
-    const tools = byId('hub-tools-note');
-    if (tools) {
-      show(tools, Boolean(state.toolsError));
-      tools.textContent = state.toolsError ? `The tools of your connected apps could not be loaded: ${state.toolsError} They are asked for again with your next message.` : '';
-    }
+  const { connected, available } = appRows(app);
+  const found = (rows) => rows.filter((row) => matchesWords(state.query, ...row.words));
+  const mine = found(connected);
+  // While the key's list is on its way the first time, the group says so: half of it would jump.
+  const waiting = state.loading && !state.loaded && Boolean(hub()?.list);
+  const rest = waiting && !state.query.trim() ? [] : found(available);
+  // Connecting an app moves its row to the other list: the keyboard goes with it.
+  const active = document.activeElement?.closest?.('#hub-mine, #hub-list') ? document.activeElement : null;
+  const held = active && { key: active.dataset.key || '', row: active.closest('[data-row]')?.dataset.row || '' };
+  redraw(mineList, mine.map((row) => row.node()));
+  redraw(allList, rest.map((row) => row.node()));
+  if (held && !document.activeElement?.closest?.('#hub-mine, #hub-list')) {
+    const all = [...document.querySelectorAll('#hub-mine [data-key], #hub-list [data-key]')].filter((node) => !node.disabled);
+    (all.find((node) => node.dataset.key === held.key) || all.find((node) => node.closest('[data-row]')?.dataset.row === held.row))?.focus();
   }
-  show(byId('hub-add-custom'), state.available);
-  renderLocal();
+
+  show(byId('hub-mine-section'), mine.length > 0);
+  show(byId('hub-loading'), waiting && !state.query.trim());
+  show(byId('hub-all-section'), rest.length > 0 || (waiting && !state.query.trim()));
+  const none = Boolean(state.query.trim()) && !mine.length && !rest.length;
+  show(byId('hub-empty'), none);
+  const text = byId('hub-empty-text');
+  if (text) text.textContent = `No app matches “${state.query.trim()}”.`;
+  const tools = byId('hub-tools-note');
+  if (tools) {
+    tools.textContent = toolsNote(state.toolsError, state.connectors.filter((item) => item.connected && item.enabled));
+    show(tools, Boolean(tools.textContent) && mine.length > 0);
+  }
+  show(byId('hub-more'), state.available);
+}
+
+// ---- The dialog of an app ---------------------------------------------------------------------------
+
+const then = (run) => () => { closeDetail(); void run(); };
+const twinOf = (id) => {
+  const twin = CONNECTORS.find((entry) => entry.id === id && !TOKEN_ONLY_CONNECTORS.includes(entry.id));
+  return twin || null;
+};
+
+/** An app of the ScaleMax key: who is signed in, its tools, and what can be done with it. */
+function openKeyApp(app, id) {
+  const connector = state.connectors.find((item) => item.id === id);
+  if (!connector) return;
+  const cardIs = cardState(connector, state.pending);
+  const status = statusLine(connector, cardIs);
+  const mine = connector.connected;
+  const count = Number(state.toolCounts[id]) || 0;
+  const facts = [];
+  if (mine) facts.push(factNode('Account', connector.accountLabel || 'Signed in'));
+  if (connector.custom && connector.url) facts.push(factNode('Address', connector.url));
+  if (mine) facts.push(factNode('Also on', 'scalemax.pro, with the same switch'));
+  if (mine && count && !state.toolNames[id]) facts.push(factNode('Tools', String(count)));
+  const buttons = [];
+  const twin = !mine && cardIs !== 'pending' ? twinOf(id) : null;
+  if (twin) buttons.push(buttonNode({ label: 'Sign in on this computer only…', onClick: () => openLocal(app, id) }));
+  if (mine || connector.custom) buttons.push(buttonNode({ label: connector.custom ? 'Remove' : 'Disconnect', kind: 'danger', onClick: then(() => endConnection(app, connector)) }));
+  if (cardIs === 'pending') buttons.push(buttonNode({ label: 'Open the page again', onClick: then(() => connect(app, connector)) }));
+  else if (connector.available || mine) {
+    buttons.push(buttonNode({
+      label: cardIs === 'connected' ? 'Change account' : cardIs === 'attention' ? 'Sign in again' : 'Connect',
+      kind: mine ? 'secondary' : 'primary', onClick: then(() => start(app, connector, cardIs)),
+    }));
+  }
+  openDetail({
+    title: connector.name, line: lineOf(connector),
+    parts: [
+      cardIs === 'attention' ? sectionNode('Not working', status.text) : null,
+      facts.length ? factsNode(facts) : null,
+      mine ? null : sectionNode('Sign-in', cardIs === 'pending' ? `${status.text}.` : `${HOW[cardIs] || HOW.connect} It then works here and on scalemax.pro.`),
+      cardIs === 'connected' ? alwaysSetting(app, `app:${id}`) : null,
+      mine ? toolNamesSection(state.toolNames[id], count) : null,
+    ],
+    buttons,
+  });
+}
+const HOW = Object.freeze({
+  connect: 'Opens the app in your browser.', token: 'Uses a token you create in the app.', turn_on: 'Needs none.',
+});
+
+/** An app signed in on this computer; where the key has it too, its dialog offers that. */
+function openLocal(app, id) {
+  const connector = state.available ? listedApps(state.connectors).find((item) => item.id === id && !item.connected) : null;
+  openLocalApp(app, id, connector ? [buttonNode({ label: 'Use on scalemax.pro too…', onClick: () => openKeyApp(app, id) })] : []);
+}
+
+/** The dialog of an app found by the search: as it is connected, else as the list offers it. */
+function openAny(app, id) {
+  const connected = localApps(app).some((item) => item.id === id && item.state === 'connected');
+  if (!connected && state.available && listedApps(state.connectors, state.pending).some((item) => item.id === id)) openKeyApp(app, id);
+  else openLocal(app, id);
 }
 
 // ---- Doing -----------------------------------------------------------------------------------
@@ -440,13 +357,12 @@ async function setEnabled(app, connector, enabled) {
 async function endConnection(app, connector) {
   const sure = await askConfirm(connector.custom ? {
     title: `Remove ${connector.name}?`,
-    message: 'The server, its sign-in and its tools are removed from your ScaleMax key: here and on the website.',
+    message: 'The server and its sign-in are removed from your ScaleMax key, here and on scalemax.pro.',
     confirmLabel: 'Remove',
     danger: true,
   } : {
     title: `Disconnect ${connector.name}?`,
-    message: 'The assistant stops using it, here and on the website. ScaleMax deletes the sign-in it holds for this key.',
-    note: 'You can connect it again at any time.',
+    message: 'Chats stop using it, here and on scalemax.pro. ScaleMax deletes the sign-in it holds for your key.',
     confirmLabel: 'Disconnect',
     danger: true,
   });
@@ -496,7 +412,7 @@ function openTokenDialog(app, connector, why = '') {
   state.tokenFor = connector;
   byId('hub-dialog-title').textContent = `Add a token for ${connector.name}`;
   byId('hub-dialog-description').textContent = why
-    || `${connector.name} is connected with a token you create in ${connector.name} itself. It then works here and on the website.`;
+    || `Create a token in ${connector.name} and paste it here. The app then works here and on scalemax.pro.`;
   byId('hub-token-hint').textContent = connector.tokenHint || '';
   const link = /^https:\/\//.test(connector.tokenHelpUrl || '') ? connector.tokenHelpUrl : '';
   show(byId('hub-token-help'), Boolean(link));
@@ -508,7 +424,7 @@ function openCustomDialog(app) {
   if (!openDialog('custom')) { app.showToast('The form is not available'); return; }
   state.tokenFor = null;
   byId('hub-dialog-title').textContent = 'Add an app by its address';
-  byId('hub-dialog-description').textContent = 'For an app that is not in the list: give the address of its remote MCP server. It is added to your ScaleMax key, so it shows up on the website too.';
+  byId('hub-dialog-description').textContent = 'The address of the app\'s MCP server. It is added to your ScaleMax key, so it works on scalemax.pro too.';
   for (const id of ['hub-custom-name', 'hub-custom-url']) {
     const field = byId(id);
     if (field) field.value = '';
@@ -550,9 +466,8 @@ async function submitToken(app) {
     field.select?.();
     return;
   }
-  const count = Number(result.data?.toolCount) || 0;
   closeDialog();
-  app.showToast(`${connector.name} is connected${count ? ` · ${count} tool${count === 1 ? '' : 's'}` : ''}`);
+  app.showToast(`${connector.name} is connected`);
   await refresh(app, { force: true });
 }
 
@@ -579,11 +494,7 @@ async function submitCustom(app) {
   closeDialog();
   if (data.pending) {
     app.showToast(`Finish signing in to ${name} in your browser${data.tokenIgnored ? ' (the token was not needed)' : ''}`);
-  } else {
-    const count = Number(data.toolCount) || 0;
-    app.showToast(`${name} is connected${count ? ` · ${count} tool${count === 1 ? '' : 's'}` : ''}`);
-  }
-  state.category = ALL;
+  } else app.showToast(`${name} is connected`);
   await refresh(app, { force: true });
 }
 
@@ -605,34 +516,22 @@ export function bindHubUi(app) {
   const search = byId('hub-search');
   search?.addEventListener('input', () => {
     state.query = search.value;
-    renderLists(app);
-    renderLocal();
-  });
-  byId('hub-chips')?.addEventListener('click', (event) => {
-    const button = event.target.closest('.hub-chip');
-    if (!button) return;
-    state.category = button.dataset.category || ALL;
     render(app);
   });
   byId('hub-clear')?.addEventListener('click', () => {
     state.query = '';
-    state.category = ALL;
     if (search) search.value = '';
     render(app);
     search?.focus();
   });
-  byId('hub-refresh')?.addEventListener('click', () => void refresh(app, { force: true }));
   byId('hub-add-custom')?.addEventListener('click', () => openCustomDialog(app));
-  byId('hub-local-toggle')?.addEventListener('click', () => {
-    state.showAllLocal = !state.showAllLocal;
-    renderLocal();
-  });
+  setAppOpener((id) => openAny(app, id));
 
   const dialog = byId('hub-dialog');
   if (dialog) {
     byId('hub-token-form')?.addEventListener('submit', (event) => { event.preventDefault(); void submitToken(app); });
     byId('hub-custom-form')?.addEventListener('submit', (event) => { event.preventDefault(); void submitCustom(app); });
-    for (const id of ['hub-dialog-close', 'hub-token-cancel', 'hub-custom-cancel']) byId(id)?.addEventListener('click', closeDialog);
+    for (const id of ['hub-token-cancel', 'hub-custom-cancel']) byId(id)?.addEventListener('click', closeDialog);
     byId('hub-token-help-copy')?.addEventListener('click', () => copy(app, byId('hub-token-help-url')?.textContent, 'Link'));
     // The window never leaves the app: main opens web links in the browser (main.js window-open handler).
     byId('hub-token-help-open')?.addEventListener('click', () => {
@@ -643,16 +542,16 @@ export function bindHubUi(app) {
     dialog.addEventListener('close', () => { clearSecrets(); state.tokenFor = null; });
   }
 
-  // catalog-ui.js redraws its cards and marks the ones signed in on this computer.
-  const local = byId('connectors-list');
-  if (local && typeof MutationObserver === 'function') {
-    new MutationObserver(() => renderLocal()).observe(local, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-local-connected'] });
-  }
+  // A sign-in on this computer, or a switch of an add-on: the same list shows it.
+  onLocalApps(() => render(app));
+  onAddOns(() => render(app));
 
   // Main says when a sign-in finished in the browser, when the key changed and when tools loaded.
   hub()?.onChanged?.(() => void refresh(app));
   document.addEventListener('scalemax:view', (event) => {
-    if (event.detail === 'connectors') void refresh(app, { force: stale() });
+    if (event.detail !== 'add-ons') return;
+    void loadAddOns();
+    void refresh(app, { force: stale() });
   });
   // Back from the browser (a sign-in there, or a change made on the website).
   window.addEventListener('focus', () => {

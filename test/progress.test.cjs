@@ -37,14 +37,14 @@ test('text pieces are gathered and sent together', () => {
 });
 
 test('a repair that changes sent text sends the whole round again', () => {
-  const restore = (text) => text.replace('Model X-app', 'kiro-app');
+  const restore = (text) => text.replace('Model X-app', 'desk-app');
   const { forward, sent, tick } = forwarder({ restore });
   forward.push({ requestId: R, phase: 'delta', kind: 'text', text: 'Open Model X' });
   tick();
   assert.deepEqual(sent.at(-1), { requestId: R, phase: 'delta', kind: 'text', text: 'Open Model X' });
   forward.push({ requestId: R, phase: 'delta', kind: 'text', text: '-app now' });
   tick();
-  assert.deepEqual(sent.at(-1), { requestId: R, phase: 'text-set', kind: 'text', text: 'Open kiro-app now' });
+  assert.deepEqual(sent.at(-1), { requestId: R, phase: 'text-set', kind: 'text', text: 'Open desk-app now' });
   forward.push({ requestId: R, phase: 'delta', kind: 'text', text: '.' });
   tick();
   assert.deepEqual(sent.at(-1), { requestId: R, phase: 'delta', kind: 'text', text: '.' });
@@ -101,7 +101,7 @@ test('real timers send within the interval', async () => {
 
 test('finished lines are repaired once; only the line being written is repaired again', () => {
   const seen = [];
-  const restore = (text) => { seen.push(text); return text.split('Model X-app').join('kiro-app'); };
+  const restore = (text) => { seen.push(text); return text.split('Model X-app').join('desk-app'); };
   const { forward, sent, tick } = forwarder({ restore });
   forward.push({ requestId: R, phase: 'delta', kind: 'text', text: 'First line about Model X-app.\nSecond ' });
   tick();
@@ -110,8 +110,24 @@ test('finished lines are repaired once; only the line being written is repaired 
   forward.push({ requestId: R, phase: 'delta', kind: 'text', text: '-app\nThird.' });
   tick();
   assert.equal(sent.map((event) => (event.phase === 'text-set' ? event.text : '')).filter(Boolean).at(-1),
-    'First line about kiro-app.\nSecond line: kiro-app\nThird.');
+    'First line about desk-app.\nSecond line: desk-app\nThird.');
   // The first line went through the repair once, however many sends followed.
   assert.equal(seen.filter((text) => text.includes('First line')).length, 1);
   assert.ok(seen.every((text) => text.length < 40), 'no send repaired the whole text again');
+});
+
+test('the live figures go out at once and leave the gathering of text and output alone', () => {
+  const { forward, sent, tick, hasTimer } = forwarder();
+  forward.push({ requestId: R, phase: 'thinking', round: 0 });
+  forward.push({ requestId: R, phase: 'delta', kind: 'text', text: 'One ' });
+  forward.push({ requestId: R, phase: 'meter', tps: 40, writing: true, context: 900 });
+  forward.push({ requestId: R, phase: 'delta', kind: 'text', text: 'piece.' });
+  assert.deepEqual(sent.map((event) => event.phase), ['thinking', 'meter'], 'the text is still being gathered');
+  assert.deepEqual(sent[1], { requestId: R, phase: 'meter', tps: 40, writing: true, context: 900 });
+  assert.equal(hasTimer(), true);
+  tick();
+  assert.deepEqual(sent.slice(2), [{ requestId: R, phase: 'delta', kind: 'text', text: 'One piece.' }]);
+  forward.close();
+  forward.push({ requestId: R, phase: 'meter', tps: 41 });
+  assert.equal(sent.length, 3);
 });

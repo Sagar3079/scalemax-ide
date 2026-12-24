@@ -948,3 +948,14 @@ test('a document write tells its prompt the path, the kind and whether it replac
   assert.deepEqual(tools.resolve('document_update_xlsx').approvalSubject({ path: 'b.xlsx', overwrite: true }), { action: 'update', path: 'b.xlsx', kind: 'Excel workbook' });
   assert.equal(tools.resolve('document_read').approvalSubject, undefined);
 });
+
+// Found with a real model on 2026-12-24: the schema named only `type` and explained the other fields
+// in words, so models that send nothing but named fields wrote empty headings and gave the tool up.
+test('every field a block or a slide can have is named in the schema, not only in words', () => {
+  const { TOOLS } = require('../lib/document-tools.cjs');
+  const item = (tool, list) => Object.keys(TOOLS.find((entry) => entry.toolName === tool).parameters.properties[list].items.properties).sort();
+  const block = ['align', 'alt', 'caption', 'header', 'items', 'level', 'ordered', 'path', 'rows', 'runs', 'text', 'type', 'width'];
+  assert.deepEqual(item('write_docx', 'blocks'), block);
+  assert.deepEqual(item('write_pdf', 'blocks'), block);
+  assert.deepEqual(item('write_pptx', 'slides'), ['alt', 'bullets', 'caption', 'header', 'image', 'layout', 'left', 'notes', 'right', 'rows', 'subtitle', 'title']);
+});

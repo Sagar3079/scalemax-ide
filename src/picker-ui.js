@@ -24,7 +24,10 @@ import { icon, watchProperty } from './select-ui.js';
 const controls = new WeakMap();
 let serial = 0;
 
-const locale = () => globalThis.navigator?.language || 'en-GB';
+// The app's words are English, and its times have 24 hours (src/home.mjs); only the day a week
+// starts on is this computer's.
+const locale = () => 'en-GB';
+const weekStart = () => weekStartFor(globalThis.navigator?.language || 'en-GB');
 const utc = (date) => new Date(Date.UTC(date.year, date.month - 1, date.day));
 const today = () => {
   const now = new Date();
@@ -254,8 +257,7 @@ class DateField extends PanelField {
     grid.className = 'sm-calendar-grid';
     grid.setAttribute('role', 'grid');
     grid.setAttribute('aria-labelledby', titleId);
-    const weekStart = weekStartFor(locale());
-    const weeks = monthGrid(this.view.year, this.view.month, weekStart);
+    const weeks = monthGrid(this.view.year, this.view.month, weekStart());
     const names = document.createElement('div');
     names.className = 'sm-calendar-week sm-calendar-names';
     names.setAttribute('role', 'row');
@@ -342,7 +344,7 @@ class DateField extends PanelField {
   onKeydown(event) {
     if (!(event.target instanceof Element) || !event.target.classList.contains('sm-calendar-day')) return;
     if (event.altKey || event.ctrlKey || event.metaKey) return;
-    const column = (new Date(Date.UTC(this.focused.year, this.focused.month - 1, this.focused.day)).getUTCDay() - weekStartFor(locale()) + 7) % 7;
+    const column = (new Date(Date.UTC(this.focused.year, this.focused.month - 1, this.focused.day)).getUTCDay() - weekStart() + 7) % 7;
     let next = null;
     switch (event.key) {
       case 'ArrowLeft': next = addDays(this.focused, -1); break;
@@ -380,7 +382,7 @@ class TimeField extends PanelField {
   text() {
     const time = parseTime(this.input.value);
     if (!time) return '';
-    return new Intl.DateTimeFormat(locale(), { hour: 'numeric', minute: '2-digit' }).format(new Date(2000, 0, 1, time.hour, time.minute));
+    return new Intl.DateTimeFormat(locale(), { hour: '2-digit', minute: '2-digit' }).format(new Date(2000, 0, 1, time.hour, time.minute));
   }
 
   hourLabels() {

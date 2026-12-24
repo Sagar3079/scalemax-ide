@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { BUILTIN_COMMANDS, parseSlash, filterCommands, mergeCommands, costSummary, bindSlashUi } from '../src/slash-ui.js';
+import { BUILTIN_COMMANDS, parseSlash, filterCommands, mergeCommands, bindSlashUi } from '../src/slash-ui.js';
 import { mentionTargets, folderSuggestions } from '../src/context-ui.js';
 import { hookLabel } from '../src/hooks-ui.js';
 
@@ -37,28 +37,13 @@ test('the menu: exact name first, then names that start with what was typed, the
   ]);
   assert.deepEqual(commands.slice(BUILTIN_COMMANDS.length).map((command) => [command.name, command.source]), [['planner', 'project'], ['git:commit', 'user'], ['Mine', 'user']]);
   assert.equal(commands.at(-1).description.length, 200);
-  assert.deepEqual(filterCommands(commands, 'plan').map((command) => command.name), ['plan', 'planner']);
+  assert.deepEqual(filterCommands(commands, 'plan').map((command) => command.name), ['plan', 'planner', 'mode']);
   assert.deepEqual(filterCommands(commands, 'mode').map((command) => command.name), ['mode', 'model']);
   // Names first ("compact", then "git:commit" by its last part), then descriptions ("List the commands").
   assert.deepEqual(filterCommands(commands, 'com').map((command) => command.name), ['compact', 'git:commit', 'help', 'review']);
   assert.deepEqual(filterCommands(commands, 'sprint').map((command) => command.name), ['planner']);
   assert.equal(filterCommands(commands, '').length, commands.length);
   assert.deepEqual(filterCommands(commands, 'zzz'), []);
-});
-
-test('/cost: the task\'s totals from its stored replies', () => {
-  assert.equal(costSummary({ messages: [] }), 'No usage recorded for this task yet.');
-  const metrics = (input, output, nano) => ({
-    usage: { inputTokens: input, outputTokens: output, totalTokens: input + output },
-    costStatus: 'priced', costNanoUsd: nano, model: 'm',
-  });
-  const task = { messages: [
-    { role: 'user', text: 'a' },
-    { role: 'assistant', text: 'b', metrics: metrics(1200, 300, 2_000_000) },
-    { role: 'user', text: 'c' },
-    { role: 'assistant', text: 'd', metrics: metrics(3000, 500, 1_000_000) },
-  ] };
-  assert.equal(costSummary(task), 'This task so far: 5k tokens · <$0.01 (4,200 in · 800 out) over 2 replies.');
 });
 
 test('@-mentions: files, folders, web pages and background commands, in order and once each', () => {
@@ -136,8 +121,8 @@ test('the menu: "/" opens it, arrows move, Escape closes, Enter runs or complete
 
   await type('/re');
   assert.equal(menu.hidden, false);
-  // Names first (a ready-made start too: "compare"), then commands whose description fits ("fresh", "read").
-  assert.deepEqual(shown(), ['refactor', 'review', 'compare', 'clear', 'init', 'plan']);
+  // Names first (a ready-made start too: "compare"), then commands whose description fits ("read").
+  assert.deepEqual(shown(), ['refactor', 'review', 'compare', 'init']);
   assert.equal(input.getAttribute('aria-controls'), 'slash-menu');
   assert.equal(input.getAttribute('aria-activedescendant'), 'slash-option-0');
   const option = menu.children[0];
@@ -148,7 +133,7 @@ test('the menu: "/" opens it, arrows move, Escape closes, Enter runs or complete
   assert.equal(input.getAttribute('aria-activedescendant'), 'slash-option-1');
   key('ArrowUp');
   key('ArrowUp');
-  assert.equal(input.getAttribute('aria-activedescendant'), 'slash-option-5', 'it wraps around');
+  assert.equal(input.getAttribute('aria-activedescendant'), 'slash-option-3', 'it wraps around');
   key('ArrowDown');
   // Tab completes a command that takes an argument, and the menu closes.
   assert.equal(key('Tab').defaultPrevented, true);

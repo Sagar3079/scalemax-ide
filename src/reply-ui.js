@@ -4,33 +4,32 @@
  * (lib/progress.cjs): the text and thinking as the model writes them, every tool call as a step,
  * and a command's output while it runs. The live bubble is built once and then patched, and the
  * Markdown of the text being written is redrawn at most once per frame.
- * Finished replies keep their steps, folded above the answer (renderMessageSteps).
+ * What happens between two texts is one muted line ("Thought 6 s, read 3 files", src/reply-work.mjs);
+ * opened, it shows the thinking and the steps in their order. Finished replies look the same
+ * (renderReplyWork). Under it all, one line says what the reply does now and for how long.
  * A subagent (agent_task, lib/subagents.cjs) is a group in the steps: its own steps nest under the
  * step of its call, live and after the reply is finished.
  * Every step shows how long it ran. The window measures it from the progress events (main sends
- * no durations): a call runs from its 'tool' event (after any approval) to its 'tool-done'.
- * Finished replies keep those times with their steps (timedSteps, partialReply), so they show
- * again after a reload.
- * The companion (src/mascot.js) sits beside the status line and shows what the reply is doing;
- * each subagent's group has a teammate.
+ * no durations): a call runs from its 'tool' event (after any approval) to its 'tool-done', a
+ * thought from the start of its round to the first word or call. Finished replies keep those times
+ * with their steps (timedSteps, partialReply), so they show again after a reload.
  */
 import { createMarkdownStream, renderMarkdown } from './markdown.js';
 import { holdsPlace } from './reading-ui.js';
 import {
-  toolActivity, normalizeSteps, stepSummary, normalizeChanges, normalizeTodos, normalizeMetrics, metricsLabel, durationText, AGENT_KINDS,
+  toolActivity, normalizeSteps, normalizeChanges, normalizeTodos, normalizeMetrics, AGENT_KINDS,
   STEP_OUTCOMES, stepOutcomeLabel, stepTitleForm, limitText,
 } from './domain.mjs';
-import { renderMascot, mascotSpec, setMascotState, companionStateFor, mascotCaption } from './mascot.js';
+import { normalizeAddOns } from './task-fields.mjs';
+import { renderHead } from './mascot.js';
+import { callOf, replyStretches, spanText, workLine } from './reply-work.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 // A running command's output kept on screen (the end of it).
 const MAX_LIVE_OUTPUT = 16 * 1024;
 const MAX_LIVE_TEXT = 1024 * 1024;
 // Closer than this to the bottom, the transcript follows the reply as it grows.
 const FOLLOW_PX = 48;
-const STATE_TEXT = { running: 'running', approval: 'waiting for approval', ok: 'done', error: 'failed', stopped: 'stopped', declined: 'not run' };
-// 'declined': a call that was not run on purpose (denied, Plan, a hook): a neutral dash, not a cross.
-const ICON_PATHS = { ok: 'm5 12.5 4.5 4.5L19 7.5', error: 'M7 7l10 10M17 7 7 17', stopped: 'M8 8h8v8H8z', declined: 'M7 12h10' };
+const STATE_TEXT = { running: 'running', ok: 'done', error: 'failed', stopped: 'stopped' };
 // The tense a step's title takes in each state: what it will do while it waits for approval (or
 // never ran), what it is doing while it runs, what it did once done (domain.mjs stepTitleForm).
 // A failed call did not do what its past-tense title says ("Sent an email"): it reads as what it tried.
@@ -47,7 +46,7 @@ function element(tag, className, text) {
   return node;
 }
 function elapsedText(ms) {
-  return durationText(Math.max(0, ms), { live: true });
+  return spanText(Math.max(0, ms), { whole: true });
 }
 // How long a step ran: measured when it finished, or until `now` for one still running or waiting
 // (a stopped reply keeps the time it had run). Null when it never ran (an approval was refused).
@@ -55,21 +54,6 @@ function stepDuration(step, now) {
   if (Number.isSafeInteger(step.durationMs) && step.durationMs >= 0) return step.durationMs;
   return step.state === 'running' && Number.isFinite(step.startedAt) ? Math.max(0, Math.round(now - step.startedAt)) : null;
 }
-function stepIcon(state) {
-  const holder = element('span', 'reply-step-icon');
-  holder.setAttribute('aria-hidden', 'true');
-  const path = ICON_PATHS[state];
-  if (!path) return holder;
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('focusable', 'false');
-  const line = document.createElementNS(SVG_NS, 'path');
-  line.setAttribute('d', path);
-  svg.append(line);
-  holder.append(svg);
-  return holder;
-}
-
 /** A new reply for `taskId`; `kind` is 'chat' or 'media' (image and video generation). */
 export function createReply({ taskId, requestId, kind = 'chat', thinking = false, mediaKind = '' }) {
   return {
@@ -82,8 +66,28 @@ export function createReply({ taskId, requestId, kind = 'chat', thinking = false
     current: null,
     // Thinking of earlier rounds, and of this one.
     reasoningDone: '', reasoningRound: '',
+    // Each thought by itself: { text, startedAt, ms (null while it goes on), before } where `before`
+    // is the number of items there were when it began.
+    thoughts: [], thought: null,
     view: null,
   };
+}
+// A thought shorter than this with nothing to read is no thought.
+const MIN_THOUGHT_MS = 1000;
+// The model starts to think in a new round. Kept once there is something to say about it.
+function startThought(reply, at) {
+  if (!Array.isArray(reply.thoughts)) return;
+  // The round before ended with nothing at all: asked again, and nothing was thought.
+  if (reply.thought && !reply.thought.text && reply.thought.before === reply.items.length) reply.thought = null;
+  endThought(reply, at);
+  reply.thought = { text: '', startedAt: at, ms: null, before: reply.items.length };
+}
+function endThought(reply, at) {
+  const { thought } = reply;
+  if (!thought) return;
+  reply.thought = null;
+  thought.ms = Math.max(0, Math.round(at - thought.startedAt));
+  if (!reply.thoughts.includes(thought) && reply.thinking && thought.ms >= MIN_THOUGHT_MS) reply.thoughts.push(thought);
 }
 export function replyReasoning(reply) {
   return [reply.reasoningDone, reply.reasoningRound].filter(Boolean).join('\n\n');
@@ -120,6 +124,7 @@ export function applyProgress(reply, event, now = Date.now()) {
       reply.reasoningDone = replyReasoning(reply);
       reply.reasoningRound = '';
       reply.reasoningKept = '';
+      startThought(reply, at);
       return { kind: 'status' };
     case 'delta':
     case 'text-set': {
@@ -128,9 +133,20 @@ export function applyProgress(reply, event, now = Date.now()) {
       if (event.kind === 'reasoning') {
         if (replace && !event.text && reply.reasoningRound) reply.reasoningKept = reply.reasoningRound;
         reply.reasoningRound = (replace ? event.text : reply.reasoningRound + event.text).slice(0, MAX_LIVE_TEXT);
+        if (Array.isArray(reply.thoughts)) {
+          // Asked again after it had written: the same thought starts over.
+          const last = reply.thoughts.at(-1);
+          if (!reply.thought && replace && !event.text && last?.text) Object.assign(reply, { thought: last });
+          if (!reply.thought) startThought(reply, at);
+          const { thought } = reply;
+          if (replace && !event.text && thought.text) thought.kept = thought.text;
+          thought.text = reply.reasoningRound;
+          if (thought.text && !reply.thoughts.includes(thought)) reply.thoughts.push(thought);
+        }
         return { kind: 'reasoning' };
       }
       if (event.kind !== 'text') return null;
+      if (event.text) endThought(reply, at);
       let added = false;
       if (!reply.current) {
         reply.current = { type: 'text', text: '' };
@@ -146,6 +162,7 @@ export function applyProgress(reply, event, now = Date.now()) {
       return { kind: 'text', item: reply.current, added };
     }
     case 'preparing':
+      endThought(reply, at);
       reply.phase = 'preparing';
       reply.activity = toolActivity(event.serverId, event.toolName);
       return { kind: 'status' };
@@ -157,6 +174,7 @@ export function applyProgress(reply, event, now = Date.now()) {
     case 'approval':
     case 'tool': {
       if (typeof event.callId !== 'string') return null;
+      endThought(reply, at);
       let step = stepFor(reply, event.callId);
       const added = !step;
       if (!step) {
@@ -201,11 +219,18 @@ export function applyProgress(reply, event, now = Date.now()) {
       reply.todos = normalizeTodos(event.items);
       return { kind: 'todos' };
     }
+    case 'add-ons':
+      // Every add-on the reply uses so far: kept with it when it ends early (partialReply), so the
+      // next message has their tools. Nothing to draw: "Turned on Documents" is a step.
+      reply.addOns = normalizeAddOns(event.items);
+      return null;
     case 'retry':
       // The provider failed and the round is asked again (any text it showed was reset already):
       // `attempt` of `of` retries, when main says.
       reply.phase = 'retrying';
       reply.activity = null;
+      // The time until now went by in a request that failed: no thought, unless some of it came.
+      if (reply.thought && !reply.thought.text && !reply.thoughts.includes(reply.thought)) reply.thought = null;
       reply.retry = {
         attempt: Number.isSafeInteger(event.attempt) && event.attempt > 0 ? event.attempt : 1,
         of: Number.isSafeInteger(event.of) && event.of > 0 ? event.of : 0,
@@ -253,45 +278,53 @@ export function applyProgress(reply, event, now = Date.now()) {
   }
 }
 
-/** One line on what the reply is doing now ("Thinking…", "Running a command…"). */
+// A call that runs or waits, in the tense it needs: "Reading products.js", "Using GitHub".
+function callText(reply, form) {
+  const step = [...reply.items].reverse().find((item) => item.type === 'tool' && (item.state === 'running' || item.state === 'approval'));
+  const activity = reply.activity || (step && toolActivity(step.server, step.tool));
+  if (activity && !activity.friendly && step?.server) return form === 'intent' ? `Use ${step.server}` : `Using ${step.server}`;
+  const title = step ? stepTitleForm(step.title, form) : '';
+  // A title without a known verb reads the same in every tense: then the kind of work is said.
+  if (title && title !== step.title) return title;
+  return activity ? stepTitleForm(activity.text, form) : title;
+}
+
+/** One line on what the reply is doing now ("Thinking", "Reading products.js"). */
 export function statusText(reply) {
   if (reply.kind === 'media') {
-    const what = reply.mediaKind === 'video' ? 'video' : 'image';
-    if (reply.mediaPhase === 'queued') return 'Your video is in the queue…';
-    if (reply.mediaPhase === 'downloading') return `Downloading the ${what}…`;
-    const progress = Number.isFinite(reply.progress) && reply.progress > 0 ? ` ${reply.progress}%` : '';
-    return `Generating ${what}${progress}…`;
+    const what = reply.mediaKind === 'video' ? 'video' : 'picture';
+    if (reply.mediaPhase === 'queued') return 'Your video is in the queue';
+    if (reply.mediaPhase === 'downloading') return `Getting the ${what}`;
+    const progress = Number.isFinite(reply.progress) && reply.progress > 0 ? `, ${reply.progress}%` : '';
+    return `Making the ${what}${progress}`;
   }
   // Subagents at work: a call of theirs waiting for approval first, then how many run.
   const agents = reply.phase === 'tool' || reply.phase === 'working' ? workingAgents(reply) : [];
-  const asking = agents.find((item) => item.agent.phase === 'approval');
-  if (asking) return `Waiting for your approval · Subagent: ${asking.agent.description || asking.title}`;
-  if (agents.length) return agents.length === 1 ? 'Running a subagent…' : `Running ${agents.length} subagents…`;
-  const activity = reply.activity;
+  if (agents.some((item) => item.agent.phase === 'approval')) return 'A subagent waits for your answer';
+  if (agents.length) return agents.length === 1 ? 'Running a subagent' : `Running ${agents.length} subagents`;
   switch (reply.phase) {
-    case 'approval':
-      if (!activity) return 'Waiting for your approval…';
+    case 'approval': {
       // What it will do once allowed ("…to run a command"), not what it is doing.
-      return activity.friendly ? `Waiting for your approval to ${lowerFirst(stepTitleForm(activity.text, 'intent'))}` : `Waiting for your approval · ${activity.text}`;
+      const wish = callText(reply, 'intent');
+      return wish ? `Waits for your answer: ${lowerFirst(wish)}` : 'Waits for your answer';
+    }
     case 'tool':
-      if (!activity) return 'Working…';
-      return activity.friendly ? `${activity.text}…` : `Running ${activity.text}…`;
+      return callText(reply, 'progressive') || 'Working';
     case 'preparing':
-      return activity?.friendly ? `${activity.text}…` : 'Preparing a tool call…';
+      return reply.activity?.friendly ? reply.activity.text : 'Preparing the next step';
     case 'writing':
-      return 'Writing…';
+      return 'Writing';
     case 'compacting':
-      return 'Summarizing earlier steps to make room…';
+      return 'Summarising older steps';
     case 'working':
-      return 'Working…';
+      return 'Working';
     case 'retrying': {
       const retry = reply.retry;
-      if (retry?.of) return `Retrying (${Math.min(retry.attempt, retry.of)} of ${retry.of})…`;
-      return 'The provider did not answer in full; trying again…';
+      return retry?.of ? `No full answer yet, trying again (${Math.min(retry.attempt, retry.of)} of ${retry.of})` : 'No full answer yet, trying again';
     }
     default:
-      if (reply.thinking) return 'Thinking…';
-      return reply.items.length ? 'Working…' : 'Writing…';
+      if (reply.thinking) return 'Thinking';
+      return reply.items.length ? 'Working' : 'Writing';
   }
 }
 
@@ -318,31 +351,32 @@ function outputNode(text) {
   pre.setAttribute('aria-label', 'Command output');
   return pre;
 }
-// "0.4s" after a step's title; a running step's clock ticks (tickReply).
+// "2.4 s" at the end of a step's row; a running step's clock ticks (tickReply).
 function stepTime(step) {
   if (step.state === 'running' && Number.isFinite(step.startedAt)) {
     const node = element('span', 'reply-step-time is-running', elapsedText(Date.now() - step.startedAt));
     node.dataset.startedAt = String(step.startedAt);
     return node;
   }
-  const text = Number.isSafeInteger(step.durationMs) ? durationText(step.durationMs) : '';
+  // Most steps take no time worth a word.
+  const text = step.durationMs >= 1000 ? spanText(step.durationMs) : '';
   return text ? element('span', 'reply-step-time', text) : null;
 }
 /**
- * "Edit src/a.js — waiting for your approval", "Running npm test", "Edited src/a.js",
- * "Edit src/a.js — Denied by you": the title in the tense of its state, and what kept a call
- * from running in place of a failure.
+ * "Edit src/a.js, waits for your answer", "Running npm test", "Edited src/a.js", "Run npm test,
+ * failed", "Edit src/a.js, denied by you": the title in the tense of its state, and in words what
+ * came of it when it did not simply work.
  */
 function stepRow(step) {
   const row = element('div', 'reply-step-row');
   const title = element('span', 'reply-step-title', stepTitleForm(step.title, TITLE_FORMS[step.state] || 'past'));
-  const why = step.state === 'approval' ? 'waiting for your approval'
-    : step.state === 'declined' ? stepOutcomeLabel(step.outcome, step.hook) : '';
+  row.append(title);
   // A hook that blocked a call says so in its own title already ("… (blocked, 0.2s)").
-  const shown = Boolean(why) && step.outcome !== 'blocked';
-  if (shown) title.append(element('span', 'reply-step-why', ` — ${why}`));
-  row.append(stepIcon(step.state), title);
-  if (!shown) row.append(element('span', 'sr-only', `, ${why ? why.toLowerCase() : STATE_TEXT[step.state] || ''}`));
+  const why = step.state === 'approval' ? 'waits for your answer'
+    : step.state === 'declined' ? (step.outcome === 'blocked' ? '' : lowerFirst(stepOutcomeLabel(step.outcome, step.hook)))
+      : ['error', 'stopped'].includes(step.state) ? STATE_TEXT[step.state] : '';
+  if (why) row.append(element('span', 'reply-step-why', why));
+  else if (STATE_TEXT[step.state]) row.append(element('span', 'sr-only', `, ${STATE_TEXT[step.state]}`));
   const time = stepTime(step);
   if (time) row.append(time);
   return row;
@@ -353,18 +387,12 @@ function finishedState(step) {
   if (step.ok) return 'ok';
   return step.outcome ? 'declined' : 'error';
 }
-// A subagent's teammate: a small head printed like the companion, in the subagent's state.
-// `settled`: drawn again in a state it already had, so no entrance motion.
-function teammate(agent, settled = true) {
-  const holder = element('span', 'reply-agent-mate');
-  holder.setAttribute('aria-hidden', 'true');
-  holder.append(renderMascot(mascotSpec({ state: companionStateFor(agent), variant: 'teammate', settled })));
-  return holder;
-}
-// "Done · explore · 3.5k in · 109 out · $0.00072"
+// "3.6k tokens"; how it stands only where that is not plain: "Running, 3.6k tokens"
 function agentMeta(agent) {
-  return [AGENT_STATUS_TEXT[agent.status] || '', AGENT_KINDS.includes(agent.kind) ? agent.kind : '', metricsLabel(agent.metrics)]
-    .filter(Boolean).join(' · ');
+  const usage = agent.metrics?.usage || {};
+  const tokens = usage.totalTokens ?? (usage.inputTokens || 0) + (usage.outputTokens || 0);
+  const count = tokens < 1000 ? String(tokens) : tokens < 9950 ? `${(tokens / 1000).toFixed(1)}k` : `${Math.round(tokens / 1000)}k`;
+  return [(agent.status !== 'done' && AGENT_STATUS_TEXT[agent.status]) || '', tokens ? `${count} tokens` : ''].filter(Boolean).join(', ');
 }
 /** What a subagent did so far, in order: what it said as notes, its tool calls as steps. */
 function agentItems(agent) {
@@ -379,7 +407,7 @@ function agentItems(agent) {
     }
   }
   if (!list.childElementCount && (agent.status === 'queued' || agent.status === 'running')) {
-    list.append(element('div', 'reply-agent-empty', agent.status === 'queued' ? 'Waiting for a free slot…' : 'Starting…'));
+    list.append(element('div', 'reply-agent-empty', agent.status === 'queued' ? 'Waits for its turn' : 'Starting'));
   }
   if (agent.error && (agent.status === 'failed' || agent.status === 'stopped')) list.append(element('div', 'reply-step-error', agent.error));
   return list;
@@ -395,7 +423,7 @@ function liveAgentNode(step) {
   group.open = step.agentOpen !== false;
   group.addEventListener('toggle', () => { step.agentOpen = group.open; });
   const summary = element('summary', 'reply-agent-summary');
-  summary.append(teammate(step.agent), stepRow(step), element('span', 'reply-agent-meta', agentMeta(step.agent)));
+  summary.append(stepRow(step), element('span', 'reply-agent-meta', agentMeta(step.agent)));
   group.append(summary, agentItems(step.agent));
   node.append(group);
   return node;
@@ -409,116 +437,177 @@ function liveStepNode(step) {
   if (step.output) node.append(outputNode(step.output));
   return node;
 }
-function itemNode(view, item) {
-  const node = item.type === 'text' ? textNode(item) : liveStepNode(item);
-  view.nodes.set(item, node);
+// ---- Stretches of work: one muted line each, folded -------------------------------------------
+
+// The thinking of one round, as it is read when the line is open.
+function thoughtNode(text) {
+  const node = element('div', 'msg-reasoning-text', text);
+  node.hidden = !text;
   return node;
 }
+/** The line of a stretch with its list, empty; `className` tells a live one apart. */
+function stretchNode(line, className = '') {
+  const node = element('details', `msg-steps${className}`);
+  const summary = element('summary', 'msg-steps-summary');
+  const words = element('span', 'msg-steps-line', line);
+  summary.append(words);
+  const list = element('div', 'msg-steps-list');
+  node.append(summary, list);
+  return { node, words, list };
+}
+// A new line in the live reply; what follows is counted in it until the model writes again.
+function openStretch(view) {
+  view.stretch = { ...stretchNode('', ' live-steps'), entries: [] };
+  view.items.append(view.stretch.node);
+  return view.stretch;
+}
+// "Thought 6 s, read 3 files": what is done so far. What goes on now is the working line's to say.
+function sayStretch(stretch) {
+  const ms = stretch.entries.reduce((sum, entry) => sum + (entry.type === 'tool' ? 0 : entry.ms || 0), 0);
+  const tools = stretch.entries.filter((entry) => entry.type === 'tool');
+  const done = tools.filter((item) => ['ok', 'error', 'declined'].includes(item.state));
+  // Before the first of it is done there is a line only for something to read.
+  const line = workLine({ ms, calls: done.map((item) => callOf({ ...item, ok: item.state === 'ok' })) })
+    || (tools.some((item) => item.output || item.agent) ? 'Show what it does' : stretch.entries.some((entry) => entry.type !== 'tool' && entry.text) ? 'Show what it thinks' : '');
+  if (stretch.words.textContent !== line) stretch.words.textContent = line;
+  if (stretch.node.hidden !== !line) stretch.node.hidden = !line;
+}
+// Puts a thought, a step or a text at the end of the live reply.
+function place(view, entry) {
+  let node;
+  if (entry.type === 'text') {
+    node = textNode(entry);
+    view.stretch = null;
+    view.items.append(node);
+  } else {
+    const stretch = view.stretch || openStretch(view);
+    node = entry.type === 'tool' ? liveStepNode(entry) : thoughtNode(entry.text);
+    stretch.entries.push(entry);
+    stretch.list.append(node);
+    view.stretches.set(entry, stretch);
+    sayStretch(stretch);
+  }
+  view.nodes.set(entry, node);
+  return node;
+}
+// Everything of the reply that has no node yet, in order: a thought stands before the item that ended it.
+function placeNew(view, reply) {
+  const thoughts = (reply.thoughts || []).filter((thought) => !view.nodes.has(thought));
+  reply.items.forEach((item, index) => {
+    // (Some models write an empty line before a call: nothing to show, and no end of a stretch.)
+    if (view.nodes.has(item) || (item.type === 'text' && !item.text.trim())) return;
+    while (thoughts.length && thoughts[0].before <= index) place(view, thoughts.shift());
+    place(view, item);
+  });
+  for (const thought of thoughts) place(view, thought);
+}
+// A thought's time is known once it ends: the line it is in says so then.
+function sayThoughts(view, reply) {
+  for (const thought of reply.thoughts || []) {
+    if (thought.ms === null || view.timed.has(thought)) continue;
+    view.timed.add(thought);
+    const stretch = view.stretches.get(thought);
+    if (stretch) sayStretch(stretch);
+  }
+}
 
-const TODO_MARKS = { completed: 'Done', in_progress: 'Now', pending: 'To do' };
+const TODO_STATES = { completed: 'Done', in_progress: 'Now', pending: 'To do' };
 /**
- * The model's to-do list (todo_write) as a checklist: done items struck through, the current one
- * marked. Used live and under finished replies.
+ * The model's to-do list (todo_write): a row an item with its state at the right. Used live and
+ * under finished replies, where a list that is all done is folded.
  */
-export function renderTodoList(todos) {
+export function renderTodoList(todos, { live = false } = {}) {
   const items = normalizeTodos(todos);
   const done = items.filter((item) => item.status === 'completed').length;
-  const box = element('section', 'reply-todos');
+  const box = element('details', 'reply-todos');
+  box.open = live || done < items.length;
   box.setAttribute('aria-label', `To-do list, ${done} of ${items.length} done`);
-  box.append(element('div', 'reply-todos-head', `To-do · ${done}/${items.length} done`));
+  box.append(element('summary', 'reply-todos-head', `To do, ${done} of ${items.length} done`));
   const list = element('ol', 'reply-todos-list');
   for (const item of items) {
     const row = element('li', `reply-todo is-${item.status.replace('_', '-')}`);
-    row.append(element('span', 'reply-todo-mark', TODO_MARKS[item.status]), element('span', 'reply-todo-text', item.content));
+    row.append(element('span', 'reply-todo-text', item.content), element('span', 'reply-todo-mark', TODO_STATES[item.status]));
     list.append(row);
   }
   box.append(list);
   return box;
 }
 
+/** The files a reply changed so far, while it works: names and counts. Undo and Keep come with its end. */
+function liveChanges(changes) {
+  const list = element('ul', 'live-changes');
+  list.setAttribute('aria-label', 'Files changed so far');
+  for (const file of changes?.files || []) {
+    const row = element('li', 'live-change');
+    row.append(element('span', 'live-change-name', file.path), element('span', 'live-change-added', file.added ? `+${file.added}` : ''),
+      element('span', 'live-change-removed', file.removed ? `\u2212${file.removed}` : ''));
+    list.append(row);
+  }
+  return list;
+}
+
 /** The bubble of a reply in progress; patchReply keeps it current. */
 export function renderLiveReply(reply) {
-  // The bubble it replaces never draws again.
-  if (reply.view?.frame) window.cancelAnimationFrame(reply.view.frame);
-  if (reply.view?.agentFrame) window.cancelAnimationFrame(reply.view.agentFrame);
+  // The bubble it replaces never draws again. Lines the reader opened in it stay open.
+  const before = reply.view;
+  if (before?.frame) window.cancelAnimationFrame(before.frame);
+  if (before?.agentFrame) window.cancelAnimationFrame(before.agentFrame);
   const bubble = element('div', 'chat-bubble assistant live-reply');
   bubble.dataset.requestId = reply.requestId;
+  bubble.setAttribute('role', 'article');
+  bubble.setAttribute('aria-label', 'ScaleMax Code');
+  // `stretches`: the line each thought and step is in; `timed`: thoughts whose time is in it;
   // `agents`: subagent groups to redraw in the next frame (agentFrame).
-  const view = { bubble, nodes: new Map(), pending: new Set(), frame: 0, agents: new Set(), agentFrame: 0 };
+  const view = {
+    bubble, nodes: new Map(), stretches: new Map(), timed: new Set(), stretch: null,
+    pending: new Set(), frame: 0, agents: new Set(), agentFrame: 0,
+  };
   if (reply.kind === 'chat') {
-    view.reasoning = element('details', 'msg-reasoning live-reasoning');
-    const summary = element('summary', 'msg-reasoning-label', 'Thinking');
-    view.reasoning.append(summary);
-    view.reasoningText = element('div', 'msg-reasoning-text', replyReasoning(reply));
-    view.reasoning.append(view.reasoningText);
-    view.reasoning.hidden = !replyReasoning(reply);
-    // Open while the model thinks, folded once it answers; from a press on it, the reader's choice.
-    view.reasoning.open = !answering(reply);
-    summary.addEventListener('click', () => { view.reasoningChosen = true; });
     view.items = element('div', 'live-items');
     view.items.setAttribute('aria-busy', 'true');
-    for (const item of reply.items) view.items.append(itemNode(view, item));
+    placeNew(view, reply);
+    sayThoughts(view, reply);
+    for (const [entry, stretch] of view.stretches) if (before?.stretches?.get(entry)?.node.open) stretch.node.open = true;
+    view.changes = element('div', 'live-changes-box');
+    if (reply.changes) view.changes.append(liveChanges(reply.changes));
     view.todos = element('div', 'live-todos');
-    if (reply.todos?.length) view.todos.append(renderTodoList(reply.todos));
-    bubble.append(view.todos, view.reasoning, view.items);
+    if (reply.todos?.length) view.todos.append(renderTodoList(reply.todos, { live: true }));
+    bubble.append(view.items, view.changes, view.todos);
   }
-  const status = element('div', 'pending-reply-row live-status');
+  // What it does now, and for how long: the companion's head (off with body.companion-off,
+  // mascot.css), the words, the time.
+  const status = element('div', 'live-status');
   status.setAttribute('role', 'status');
-  const dots = element('span', 'thinking-dots');
-  dots.setAttribute('aria-hidden', 'true');
-  dots.append(element('span', 'thinking-dot'), element('span', 'thinking-dot'), element('span', 'thinking-dot'));
-  view.status = element('span', 'pending-reply-text', statusText(reply));
-  view.time = element('span', 'pending-reply-time', elapsedText(Date.now() - reply.startedAt));
-  status.append(dots, view.status, view.time);
-  // The companion beside the status line, with "working · 1m 12s" under the status. With the
-  // companion off (body.companion-off, mascot.css) the status line shows its dots and time again.
-  view.mood = companionStateFor(reply);
-  view.mascot = renderMascot(mascotSpec({ state: view.mood, variant: 'companion', settled: true }));
-  const figure = element('span', 'reply-companion-figure');
+  const figure = element('span', 'live-status-head');
   figure.setAttribute('aria-hidden', 'true');
-  figure.append(view.mascot);
-  view.caption = element('span', 'reply-companion-caption', mascotCaption(view.mood, elapsedText(Date.now() - reply.startedAt)));
-  const body = element('div', 'reply-companion-body');
-  body.append(status, view.caption);
-  view.companion = element('div', 'reply-companion');
-  view.companion.dataset.state = view.mood;
-  view.companion.append(figure, body);
-  bubble.append(view.companion);
+  figure.append(renderHead());
+  view.status = element('span', 'pending-reply-text');
+  view.time = element('span', 'pending-reply-time');
+  // The seconds are not read out one by one.
+  view.time.setAttribute('aria-hidden', 'true');
+  status.append(figure, view.status, view.time);
+  bubble.append(status);
   reply.view = view;
+  sayStatus(reply);
   return bubble;
 }
 
-// The companion follows the reply: its state when that changed, and the time in its caption.
-function updateCompanion(reply, now = Date.now()) {
-  const view = reply.view;
-  if (!view?.mascot) return;
-  const mood = companionStateFor(reply);
-  if (mood !== view.mood) {
-    setMascotState(view.mascot, mood);
-    view.mood = mood;
-    view.companion.dataset.state = mood;
+// The working line. Its time starts again with every new thing the reply does, so a step that
+// takes long shows; the time of the whole reply is in Usage.
+function sayStatus(reply, now = Date.now()) {
+  const text = statusText(reply);
+  // A percentage that counts up is still the same work.
+  const doing = text.replace(/, \d+%$/, '');
+  if (reply.doing !== doing) {
+    reply.doingSince = reply.doing === undefined ? reply.startedAt : now;
+    reply.doing = doing;
   }
-  view.caption.textContent = mascotCaption(mood, elapsedText(now - reply.startedAt));
+  const { status, time } = reply.view;
+  if (status.textContent !== text) status.textContent = text;
+  const passed = now - reply.doingSince >= 1000 ? elapsedText(now - reply.doingSince) : '';
+  if (time.textContent !== passed) time.textContent = passed;
 }
 
-/**
- * The companion under a finished reply (src/app.js puts it under the newest one): `state` is how
- * it looks ('done' or 'error' for a moment after the reply ended, then 'idle'), `outcome` and
- * `caption` say how the reply ended ("done · 1m 12s").
- */
-export function renderReplyCompanion({ state = 'idle', outcome = 'done', caption = '', settled = true } = {}) {
-  const row = element('div', 'reply-companion is-finished');
-  row.dataset.state = state;
-  row.dataset.outcome = outcome;
-  const figure = element('span', 'reply-companion-figure');
-  figure.setAttribute('aria-hidden', 'true');
-  figure.append(renderMascot(mascotSpec({ state, variant: 'companion', settled })));
-  row.append(figure);
-  if (caption) row.append(element('span', 'reply-companion-caption', caption));
-  return row;
-}
-
-const answering = (reply) => reply.items.some((item) => item.type === 'text');
 // Text that mostly grows at its end: what is there already keeps its selection.
 function growText(node, text) {
   const only = node.firstChild;
@@ -554,8 +643,6 @@ function drawAgents(view, container) {
     if (!node || !step.agent) continue;
     const meta = node.querySelector('.reply-agent-meta');
     if (meta) meta.textContent = agentMeta(step.agent);
-    const mate = node.querySelector('.reply-agent-mate .mascot');
-    if (mate) setMascotState(mate, companionStateFor(step.agent));
     node.querySelector('.reply-agent-items')?.replaceWith(agentItems(step.agent));
   }
   view.agents.clear();
@@ -570,17 +657,23 @@ export function patchReply(reply, change, container) {
   const view = reply?.view;
   if (!view || !view.bubble.isConnected || !change) return false;
   const stick = nearBottom(container);
+  if (view.items) {
+    placeNew(view, reply);
+    sayThoughts(view, reply);
+  }
   if (change.kind === 'todos' && view.todos) {
-    view.todos.replaceChildren(...(reply.todos?.length ? [renderTodoList(reply.todos)] : []));
-  } else if (change.kind === 'reasoning' && view.reasoning) {
-    const text = replyReasoning(reply);
-    const box = view.reasoningText;
-    const following = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
-    growText(box, text);
-    view.reasoning.hidden = !text;
-    if (following) box.scrollTop = box.scrollHeight;
-  } else if ((change.kind === 'text' || change.kind === 'step') && change.added && view.items) {
-    view.items.append(itemNode(view, change.item));
+    view.todos.replaceChildren(...(reply.todos?.length ? [renderTodoList(reply.todos, { live: true })] : []));
+  } else if (change.kind === 'changes' && view.changes) {
+    view.changes.replaceChildren(...(reply.changes ? [liveChanges(reply.changes)] : []));
+  } else if (change.kind === 'reasoning') {
+    const box = view.nodes.get(reply.thought);
+    if (box) {
+      const following = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+      growText(box, reply.thought.text);
+      box.hidden = !reply.thought.text;
+      sayStretch(view.stretches.get(reply.thought));
+      if (following) box.scrollTop = box.scrollHeight;
+    }
   } else if (change.kind === 'text') {
     view.pending.add(change.item);
     if (!view.frame) view.frame = window.requestAnimationFrame(() => drawPending(view, container));
@@ -590,7 +683,10 @@ export function patchReply(reply, change, container) {
       node.dataset.state = change.item.state;
       node.querySelector('.reply-step-row')?.replaceWith(stepRow(change.item));
     }
+    const stretch = view.stretches.get(change.item);
+    if (stretch) sayStretch(stretch);
   } else if (change.kind === 'agent') {
+    if (view.stretches.has(change.item)) sayStretch(view.stretches.get(change.item));
     // The step became a subagent's group: drawn as one now; after that its insides once per frame.
     const node = view.nodes.get(change.item);
     if (node && !node.classList.contains('reply-agent')) {
@@ -612,11 +708,10 @@ export function patchReply(reply, change, container) {
       const following = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
       growText(pre, shownOutput(change.item.output));
       if (following) pre.scrollTop = pre.scrollHeight;
+      if (view.stretches.has(change.item)) sayStretch(view.stretches.get(change.item));
     }
   }
-  if (view.reasoning?.open && !view.reasoningChosen && answering(reply)) view.reasoning.open = false;
-  view.status.textContent = statusText(reply);
-  updateCompanion(reply);
+  sayStatus(reply);
   follow(container, stick);
   return true;
 }
@@ -626,9 +721,7 @@ export function tickReply(reply) {
   const view = reply?.view;
   if (!view || !view.bubble.isConnected) return;
   const now = Date.now();
-  view.time.textContent = elapsedText(now - reply.startedAt);
-  view.status.textContent = statusText(reply);
-  updateCompanion(reply, now);
+  sayStatus(reply, now);
   // The clocks of the steps that are running, the subagents' own included.
   for (const node of view.bubble.querySelectorAll('.reply-step-time.is-running')) {
     const started = Number(node.dataset.startedAt);
@@ -661,6 +754,12 @@ function stoppedAgent(agent, now) {
   return { kind: agent.kind, status, steps, ...(agent.metrics ? { metrics: agent.metrics } : {}), ...(agent.rounds ? { rounds: agent.rounds } : {}) };
 }
 
+// A thought as a kept step: how long it was and how much of the reply's `reasoning` it is.
+const thoughtText = (thought) => (thought.text.trim() || (thought.kept || '').trim());
+const thoughtStep = (thought, now) => ({
+  type: 'thought', durationMs: thought.ms ?? Math.max(0, Math.round(now - thought.startedAt)), chars: thoughtText(thought).length,
+});
+
 /**
  * What a stopped reply leaves behind: the text written so far as the answer, the rest as steps
  * (a call that was still running is marked stopped). Null when nothing was written or done.
@@ -672,20 +771,29 @@ export function partialReply(reply, now = Date.now()) {
   // A retry that started the round again keeps what was written before it (applyProgress).
   const text = last?.type === 'text' ? (last.text.trim() || String(last.kept || '').trim()) : '';
   const earlier = last?.type === 'text' ? items.slice(0, -1) : items;
-  const steps = normalizeSteps(earlier.map((item) => (item.type === 'text'
-    ? { type: 'note', text: item.text }
-    : {
-      type: 'tool', title: item.title, ok: item.state === 'ok', server: item.server, tool: item.tool, output: item.output,
-      ...(item.state === 'running' || item.state === 'approval' ? { stopped: true } : {}),
-      ...outcomeFields(item),
-      ...durationField(item, now),
-      ...(item.agent ? { agent: stoppedAgent(item.agent, now) } : {}),
-    })));
-  const reasoning = [reply.reasoningDone, reply.reasoningRound || reply.reasoningKept || ''].filter(Boolean).join('\n\n');
+  const thoughts = [...(reply.thoughts || [])];
+  const steps = normalizeSteps([
+    ...earlier.flatMap((item, index) => {
+      const before = [];
+      while (thoughts.length && thoughts[0].before <= index) before.push(thoughtStep(thoughts.shift(), now));
+      return [...before, item.type === 'text'
+        ? { type: 'note', text: item.text }
+        : {
+          type: 'tool', title: item.title, ok: item.state === 'ok', server: item.server, tool: item.tool, output: item.output,
+          ...(item.state === 'running' || item.state === 'approval' ? { stopped: true } : {}),
+          ...outcomeFields(item),
+          ...durationField(item, now),
+          ...(item.agent ? { agent: stoppedAgent(item.agent, now) } : {}),
+        }];
+    }),
+    ...thoughts.map((thought) => thoughtStep(thought, now)),
+  ]);
+  const reasoning = reply.thoughts?.length ? reply.thoughts.map(thoughtText).filter(Boolean).join('\n\n')
+    : [reply.reasoningDone, reply.reasoningRound || reply.reasoningKept || ''].filter(Boolean).join('\n\n');
   const changes = reply.changes || null;
   const todos = normalizeTodos(reply.todos);
   if (!text && !steps.length && !reasoning && !changes && !todos.length) return null;
-  return { text, steps, reasoning, changes, todos };
+  return { text, steps, reasoning, changes, todos, ...(reply.addOns?.length ? { addOns: reply.addOns } : {}) };
 }
 
 const sameTitle = (a, b) => typeof a === 'string' && typeof b === 'string'
@@ -693,27 +801,41 @@ const sameTitle = (a, b) => typeof a === 'string' && typeof b === 'string'
 
 /**
  * Main's steps of a finished reply (they carry no times) with the running time the window measured
- * for each call. Main's steps and the live ones are in the same order, but main also lists calls
- * that never started (skipped, refused before running), so each of main's calls takes the next live
- * step with the same title. A subagent's own steps are matched the same way.
+ * for each call, and the thoughts between them ({ type: 'thought', durationMs, chars }; the words are
+ * in the reply's `reasoning`). Main's steps and the live ones are in the same order, but main also
+ * lists calls that never started (skipped, refused before running), so each of main's calls takes the
+ * next live step with the same title. A subagent's own steps are matched the same way.
  */
 export function timedSteps(steps, reply, now = Date.now()) {
-  if (!Array.isArray(steps) || !reply || !Array.isArray(reply.items)) return steps;
-  const live = reply.items.filter((item) => item && item.type === 'tool');
+  const thoughts = [...(reply?.thoughts || [])];
+  const listed = Array.isArray(steps) || !thoughts.length ? steps : [];
+  if (!Array.isArray(listed) || !reply || !Array.isArray(reply.items)) return steps;
+  const thoughtsUpTo = (index) => {
+    const found = [];
+    while (thoughts.length && thoughts[0].before <= index) found.push(thoughtStep(thoughts.shift(), now));
+    return found;
+  };
+  // Which live item one of main's steps is, or -1. An empty line is no note in main's list.
   let next = 0;
-  return steps.map((step) => {
-    if (!step || typeof step !== 'object' || step.type !== 'tool') return step;
-    let index = next;
-    while (index < live.length && !sameTitle(live[index].title, step.title)) index += 1;
-    if (index >= live.length) return step;
-    next = index + 1;
-    const item = live[index];
-    const timed = { ...step, ...durationField(item, now) };
+  const live = reply.items.map((item, index) => ({ item, index })).filter(({ item }) => item && (item.type === 'tool' || item.text?.trim()));
+  const match = (step) => {
+    if (step.type === 'note') return live[next]?.item.type === 'text' ? next : -1;
+    return live.findIndex(({ item }, index) => index >= next && item.type === 'tool' && sameTitle(item.title, step.title));
+  };
+  const timed = listed.flatMap((step) => {
+    const found = step && typeof step === 'object' && (step.type === 'tool' || step.type === 'note') ? match(step) : -1;
+    if (found < 0) return [step];
+    next = found + 1;
+    const { item, index } = live[found];
+    const before = thoughtsUpTo(index);
+    if (step.type === 'note') return [...before, step];
+    const own = { ...step, ...durationField(item, now) };
     if (item.agent && step.agent && typeof step.agent === 'object' && Array.isArray(step.agent.steps)) {
-      timed.agent = { ...step.agent, steps: timedSteps(step.agent.steps, item.agent, now) };
+      own.agent = { ...step.agent, steps: timedSteps(step.agent.steps, item.agent, now) };
     }
-    return timed;
+    return [...before, own];
   });
+  return [...timed, ...thoughtsUpTo(Infinity)];
 }
 
 /**
@@ -726,53 +848,66 @@ function finishedAgentNode(step) {
   const node = element('details', 'reply-step reply-agent');
   node.dataset.state = state;
   const head = element('summary', 'reply-step-summary');
-  head.append(teammate({ status: state === 'stopped' ? 'stopped' : agent.status }), stepRow({ ...step, state }),
-    element('span', 'reply-agent-meta', agentMeta(agent)));
-  const list = renderMessageSteps(agent.steps).querySelector('.msg-steps-list') || element('div', 'msg-steps-list');
-  list.classList.add('reply-agent-items');
+  head.append(stepRow({ ...step, state }), element('span', 'reply-agent-meta', agentMeta(agent)));
+  const list = element('div', 'reply-agent-items');
+  list.append(...normalizeSteps(agent.steps, { nested: true }).map(finishedNode));
   if (state === 'error' && step.preview) list.append(element('div', 'reply-step-error', step.preview));
   node.append(head, list);
   return node;
 }
 
-/** A finished reply's steps, folded above its answer ("4 steps · Read 3 files · Ran a command"). */
-export function renderMessageSteps(value) {
-  const steps = normalizeSteps(value);
-  const details = element('details', 'msg-steps');
-  const summary = element('summary', 'msg-steps-summary', stepSummary(steps));
-  // Calls nobody let run (denied, Plan, a hook) are not failures.
-  const failed = steps.filter((step) => step.type === 'tool' && finishedState(step) === 'error').length;
-  if (failed) summary.append(element('span', 'msg-steps-failed', ` · ${failed} failed`));
-  const list = element('div', 'msg-steps-list');
-  for (const step of steps) {
-    if (step.type === 'note') {
-      const note = element('div', 'reply-note md');
-      note.append(renderMarkdown(step.text));
-      list.append(note);
-      continue;
-    }
-    if (step.agent) {
-      list.append(finishedAgentNode(step));
-      continue;
-    }
-    const state = finishedState(step);
-    const node = element(step.output ? 'details' : 'div', 'reply-step');
-    node.dataset.state = state;
-    const row = stepRow({ ...step, state });
-    if (step.output) {
-      const head = element('summary', 'reply-step-summary');
-      head.append(row);
-      node.append(head, outputNode(step.output));
-    } else {
-      node.append(row);
-      // A failed call says why; a hook that blocked one says what it said, without alarm.
-      if (state === 'error' && step.preview) node.append(element('div', 'reply-step-error', step.preview));
-      else if (step.outcome === 'blocked' && step.preview) node.append(element('div', 'reply-step-why-detail', step.preview));
-    }
-    list.append(node);
+function noteNode(text) {
+  const note = element('div', 'reply-note md');
+  note.append(renderMarkdown(text));
+  return note;
+}
+// One entry of an open line: what was thought, what was said on the way, or a step.
+function finishedNode(step) {
+  if (step.type === 'thought') return thoughtNode(step.text || '');
+  if (step.type === 'note') return noteNode(step.text);
+  if (step.agent) return finishedAgentNode(step);
+  const state = finishedState(step);
+  const node = element(step.output ? 'details' : 'div', 'reply-step');
+  node.dataset.state = state;
+  const row = stepRow({ ...step, state });
+  if (step.output) {
+    const head = element('summary', 'reply-step-summary');
+    head.append(row);
+    node.append(head, outputNode(step.output));
+  } else {
+    node.append(row);
+    // A failed call says why; a hook that blocked one says what it said, without alarm.
+    if (state === 'error' && step.preview) node.append(element('div', 'reply-step-error', step.preview));
+    else if (step.outcome === 'blocked' && step.preview) node.append(element('div', 'reply-step-why-detail', step.preview));
   }
-  details.append(summary, list);
-  return details;
+  return node;
+}
+
+// The way of each finished reply, as long as the reply is there: a chat that is drawn again does not
+// build hundreds of steps again.
+const works = new WeakMap();
+/**
+ * What a finished reply did before its answer, in the order it happened: a folded line for each
+ * stretch of thinking and tools, and what the model said between them. [] for nothing.
+ */
+export function renderReplyWork(message) {
+  if (message?.role !== 'assistant') return [];
+  const kept = works.get(message);
+  if (kept && kept.steps === message.steps && kept.reasoning === message.reasoning) return kept.nodes;
+  // Replies of the first versions kept only the names of the tools.
+  const steps = message.steps?.length ? normalizeSteps(message.steps)
+    : (message.tools || []).map((call) => ({ type: 'tool', title: '', server: call.server, tool: call.tool, ok: call.ok === true }));
+  const nodes = replyStretches({ steps, reasoning: message.reasoning, thinkingMs: message.thinkingMs }).map((item) => {
+    if (item.type === 'note') return noteNode(item.text);
+    const shown = item.parts.filter((part) => (part.type === 'thought' ? part.text : part.title));
+    // Nothing to open: a plain line on the same edge.
+    if (!shown.length) return element('div', 'msg-steps-plain', item.line);
+    const { node, list } = stretchNode(item.line);
+    list.append(...shown.map(finishedNode));
+    return node;
+  });
+  works.set(message, { steps: message.steps, reasoning: message.reasoning, nodes });
+  return nodes;
 }
 
 // ---- A reply that reached a limit (lib/tool-loop.cjs `limit`) ------------------------------
@@ -788,7 +923,7 @@ export function renderLimitNote(message, { last = false, onContinue = null } = {
   if (!text) return null;
   const box = element('div', 'msg-limit');
   box.setAttribute('role', 'note');
-  box.append(element('span', 'msg-limit-text', `${text} Continue to let it pick up where it stopped.`));
+  box.append(element('span', 'msg-limit-text', text));
   if (last && typeof onContinue === 'function') {
     const button = element('button', 'button secondary compact msg-limit-continue', 'Continue');
     button.type = 'button';

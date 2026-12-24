@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-// The sidebar, search, shortcuts, toasts and focus fixes of src/app.js, on a small stand-in DOM:
+// Home, the strip's tabs, the views, search, shortcuts, toasts and focus of src/app.js, on a small stand-in DOM:
 // elements with classes, attributes, children and simple selectors (tag, #id, .class, [attr],
 // descendants, lists), enough for the code under test. Layout is given by hand (rect).
 
@@ -82,6 +82,7 @@ class FakeElement {
   removeAttribute(name) { this.attributes.delete(name); }
   addEventListener(type, listener) { (this.listeners[type] ||= []).push(listener); }
   removeEventListener() {}
+  prepend(node) { this.append(node); this.childNodes.splice(this.childNodes.indexOf(node), 1); this.childNodes.unshift(node); }
   focus() { document.activeElement = this; }
   select() {}
   scrollIntoView() {}
@@ -121,6 +122,10 @@ globalThis.document = {
   createTextNode: (text) => String(text),
 };
 window.scalemaxAPI = { getPlatform: () => 'darwin' };
+const stored = new Map();
+window.localStorage = { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => { stored.set(key, value); }, removeItem: (key) => stored.delete(key) };
+const told = [];
+document.dispatchEvent = (event) => { told.push(event); return true; };
 
 // The parts of index.html these tests use.
 function make(tag, id, { parent = body, classes = '', attrs = {} } = {}) {
@@ -131,19 +136,34 @@ function make(tag, id, { parent = body, classes = '', attrs = {} } = {}) {
   parent.append(node);
   return node;
 }
-const nav = make('nav', 'sidebar-nav');
-for (const view of ['chat', 'workspace', 'assistant', 'experts', 'automation', 'more']) {
+make('button', 'home-btn');
+make('button', 'new-task-btn');
+const strip = make('div', 'tabs');
+const main = make('main', 'main-content');
+main.rect = { left: 260, top: 40, width: 640, height: 620 };
+const card = make('div', 'page-card', { parent: main });
+card.rect = main.rect;
+card.dataset.view = 'chat';
+const nav = make('nav', 'sidebar-nav', { parent: card });
+for (const view of ['home', 'automation', 'add-ons', 'settings']) {
   const item = make('button', '', { parent: nav, classes: 'sidebar-item' });
   item.dataset.view = view;
   item.textContent = view;
 }
-make('button', 'new-task-btn');
-make('button', 'search-btn');
-make('span', 'task-count');
-make('div', 'tasks-list');
-const main = make('main', 'main-content');
-main.rect = { left: 260, top: 40, width: 640, height: 620 };
-const chatView = make('section', 'view-chat', { parent: main, classes: 'view active', attrs: { 'aria-labelledby': 'welcome-title' } });
+make('div', 'projects-list', { parent: card });
+const homeView = make('section', 'view-home', { parent: card, classes: 'view', attrs: { 'aria-labelledby': 'home-title' } });
+make('h1', 'home-title', { parent: homeView });
+const homeSearch = make('input', 'home-search', { parent: homeView });
+make('span', 'task-count', { parent: homeView });
+make('div', 'tasks-list', { parent: homeView });
+make('p', 'tasks-empty', { parent: homeView });
+const addOnsView = make('section', 'view-connectors', { parent: card, classes: 'view', attrs: { 'aria-labelledby': 'addons-title' } });
+make('h1', 'addons-title', { parent: addOnsView });
+for (const tab of ['apps', 'tools', 'skills', 'advanced']) {
+  make('button', `addons-tab-${tab}`, { parent: addOnsView }).dataset.addonsTab = tab;
+  make('div', `addons-${tab}`, { parent: addOnsView }).dataset.addonsPanel = tab;
+}
+const chatView = make('section', 'view-chat', { parent: card, classes: 'view active', attrs: { 'aria-labelledby': 'welcome-title' } });
 const toolbar = make('div', '', { parent: chatView, classes: 'view-toolbar' });
 toolbar.rect = { left: 260, top: 40, width: 640, height: 56 };
 const worktreeBar = make('div', 'worktree-bar', { parent: chatView });
@@ -151,10 +171,27 @@ worktreeBar.hidden = true;
 const picker = make('div', 'folder-picker', { parent: chatView });
 const pickerOpen = make('button', 'folder-picker-open', { parent: picker });
 const chatInput = make('textarea', 'chat-input', { parent: chatView });
-const moreView = make('section', 'view-more', { parent: main, classes: 'view', attrs: { 'aria-labelledby': 'more-title' } });
+const recent = make('section', 'chat-recent', { parent: chatView });
+make('h2', 'chat-recent-title', { parent: recent });
+make('div', 'chat-recent-list', { parent: recent });
+const moreView = make('section', 'view-more', { parent: card, classes: 'view', attrs: { 'aria-labelledby': 'more-title' } });
 const moreTitle = make('h1', 'more-title', { parent: moreView });
-make('dl', 'shortcuts-list', { parent: moreView });
-const editorView = make('div', 'editor-view', { parent: main });
+const settingsPage = make('div', '', { parent: moreView, classes: 'page' });
+settingsPage.scrollTop = 0;
+settingsPage.scrollTo = ({ top }) => { settingsPage.scrollTop = top; };
+const providerKind = make('select', 'provider-kind', { parent: settingsPage });
+const settingsNav = make('nav', 'settings-nav', { parent: moreView });
+for (const id of ['general', 'models', 'shortcuts']) make('div', '', { parent: settingsPage }).dataset.settings = id;
+make('dl', 'shortcuts-list', { parent: settingsPage });
+const splitter = make('div', 'side-splitter', { parent: main });
+const panel = make('aside', 'side-panel', { parent: main });
+const sideTabs = make('div', '', { parent: panel, classes: 'side-tabs' });
+for (const tab of ['files', 'changes', 'terminal', 'usage']) {
+  make('button', `side-tab-${tab}`, { parent: sideTabs }).dataset.side = tab;
+  make('section', tab === 'usage' ? 'usage-tab' : `side-${tab}`, { parent: panel, classes: 'side-view' }).dataset.sideView = tab;
+}
+make('button', 'side-btn', { parent: chatView });
+const editorView = make('div', 'editor-view', { parent: panel });
 const editorContent = make('div', '', { parent: editorView, classes: 'cm-content', attrs: { contenteditable: 'true' } });
 const providerTest = make('button', 'provider-test', { parent: main });
 make('span', 'provider-status', { parent: main });
@@ -171,19 +208,25 @@ const { default: app } = await import('../src/app.js');
 const { sessionPreview } = await import('../src/sessions-ui.js');
 const { nextRunningJob } = await import('../src/jobs-ui.js');
 const { archiveTask, pinTask } = await import('../src/task-menu-ui.js');
+const { makeTabs } = await import('../src/tabs.mjs');
+const { bindTabs } = await import('../src/tabs-ui.js');
+const { panelWidth, sideTab } = await import('../src/side-panel-ui.js');
 
 const ROOT = '/Users/you/api';
 const WORKTREE = '/Users/you/Library/Application Support/scalemax-ide/worktrees/api-task-1792746527836-6goj6v';
 function setup(tasks = []) {
   Object.assign(app, {
     tasks, currentTaskId: tasks[0]?.id || null, replies: new Map(), unreadTasks: new Set(), taskMoods: new Map(),
-    collapsedFolders: new Set(), customExperts: [], customSkills: [], searchActive: 0,
+    collapsedFolders: new Set(), wholeFolders: new Set(), homeFolder: '', tabs: makeTabs({ open: tasks[0] ? [tasks[0].id] : [], active: tasks[0]?.id }), customExperts: [], customSkills: [], searchActive: 0,
     workspace: { root: ROOT, files: [], recent: [], tree: {}, expanded: new Set() },
     settings: { ...app.settings },
   });
   for (const dialog of [searchDialog, sessionsDialog]) dialog.removeAttribute('open');
+  for (const view of [homeView, addOnsView, moreView]) view.classes.delete('active');
   chatView.classes.add('active');
-  moreView.classes.delete('active');
+  card.dataset.view = 'chat';
+  homeSearch.value = '';
+  told.length = 0;
   document.activeElement = body;
 }
 const task = (id, title, extra = {}) => ({ id, title, messages: [{ role: 'user', text: title }], createdAt: 1, updatedAt: 1, folder: { name: 'api', path: ROOT }, ...extra });
@@ -199,10 +242,11 @@ app.bindShortcuts();
 test('the shortcut keys run their commands, and stop the key so the menu does not run it twice', () => {
   setup([task('t1', 'Fix login')]);
   const calls = [];
-  const saved = { newTask: app.newTask, toggleSearch: app.toggleSearch };
-  app.newTask = () => calls.push('new-task');
+  const saved = { newChat: app.newChat, toggleSearch: app.toggleSearch };
+  app.newChat = () => calls.push('new-task');
   app.toggleSearch = (open) => calls.push(`search:${open}`);
   // The find bar of the conversation listens for it.
+  const dispatch = document.dispatchEvent;
   document.dispatchEvent = (event) => calls.push(event.type);
   try {
     assert.equal(keydown('n', { metaKey: true }).defaultPrevented, true);
@@ -218,7 +262,7 @@ test('the shortcut keys run their commands, and stop the key so the menu does no
     assert.deepEqual(calls, ['new-task', 'search:true', 'scalemax:find', 'search:true']);
   } finally {
     Object.assign(app, saved);
-    delete document.dispatchEvent;
+    document.dispatchEvent = dispatch;
   }
 });
 
@@ -231,7 +275,8 @@ test('⌘L and "/" bring up the chat with the focus in the message box; "/" in a
   assert.equal(document.activeElement, chatInput);
   assert.ok(chatView.classes.has('active'));
   assert.ok(!moreView.classes.has('active'));
-  assert.equal(nav.querySelector('.sidebar-item[data-view="chat"]').getAttribute('aria-current'), 'page');
+  assert.equal(card.dataset.view, 'chat');
+  assert.deepEqual(nav.children.map((item) => item.getAttribute('aria-current')), [null, null, null, null], 'the chat is a tab, not one of the places');
   // In the message box "/" starts a slash command.
   assert.equal(keydown('/').defaultPrevented, false);
   document.activeElement = editorContent;
@@ -240,24 +285,36 @@ test('⌘L and "/" bring up the chat with the focus in the message box; "/" in a
   assert.equal(document.activeElement, chatInput);
 });
 
-test('⌘6 and ⌘, open Preferences with the focus on its title, not on a control the switch hid', () => {
+test('⌘, opens Settings with the focus on its title, not on a control the switch hid', () => {
   setup([task('t1', 'Fix login')]);
   document.activeElement = chatInput;
-  keydown('6', { metaKey: true, code: 'Digit6' });
+  keydown(',', { metaKey: true });
   assert.ok(moreView.classes.has('active'));
   assert.equal(document.activeElement, moreTitle);
   assert.equal(moreTitle.getAttribute('tabindex'), '-1');
   assert.ok(moreTitle.classes.has('focus-target'));
-  setup([task('t1', 'Fix login')]);
-  keydown(',', { metaKey: true });
+  assert.equal(nav.children[3].getAttribute('aria-current'), 'page');
+  assert.equal(told.filter((event) => event.type === 'scalemax:view').at(-1).detail, 'settings');
+  // ⌘/ goes to a section of it: the title says which one.
+  document.activeElement = body;
+  keydown('/', { metaKey: true });
   assert.equal(document.activeElement, moreTitle);
+  assert.equal(moreTitle.textContent, 'Shortcuts');
+  // ⌘B is Home, with the keyboard in its search field.
+  keydown('b', { metaKey: true });
+  assert.ok(homeView.classes.has('active'));
+  assert.equal(document.activeElement, homeSearch);
+  // ⌘K on Home is that field too; from any other page it opens the search over it.
+  document.activeElement = body;
+  keydown('k', { metaKey: true });
+  assert.equal(document.activeElement, homeSearch);
 });
 
 test('while a dialog is up the shortcuts wait; the one that opened it goes back to its field', () => {
   setup([task('t1', 'Fix login')]);
   const calls = [];
-  const saved = app.newTask;
-  app.newTask = () => calls.push('new-task');
+  const saved = app.newChat;
+  app.newChat = () => calls.push('new-task');
   try {
     searchDialog.setAttribute('open', '');
     document.activeElement = body;
@@ -272,39 +329,302 @@ test('while a dialog is up the shortcuts wait; the one that opened it goes back 
     keydown('o', { metaKey: true, shiftKey: true });
     assert.equal(document.activeElement, sessionsSearch);
   } finally {
-    app.newTask = saved;
+    app.newChat = saved;
   }
 });
 
 test('a native menu item reaches the window as a scalemax:command event; anything else is ignored', () => {
   setup([task('t1', 'Fix login')]);
-  for (const listener of docListeners['scalemax:command']) listener({ detail: 'view:more' });
-  assert.ok(moreView.classes.has('active'));
+  for (const listener of docListeners['scalemax:command']) listener({ detail: 'view:add-ons' });
+  assert.ok(addOnsView.classes.has('active'));
   setup([task('t1', 'Fix login')]);
   for (const listener of docListeners['scalemax:command']) listener({ detail: 'reload' });
-  for (const listener of docListeners['scalemax:command']) listener({ detail: { toString: () => 'view:more' } });
+  for (const listener of docListeners['scalemax:command']) listener({ detail: { toString: () => 'view:add-ons' } });
   assert.ok(chatView.classes.has('active'));
 });
 
-test('the sidebar and Preferences show the keys; the nav items carry them for assistive tech', () => {
+test('the strip and Settings show the keys, also for assistive tech', () => {
   const rows = body.querySelector('#shortcuts-list').children;
   assert.ok(rows.length >= 6);
-  assert.match(rows[0].textContent, /New task.*⌘N/);
-  assert.equal(body.querySelector('#new-task-btn').title, 'New task (⌘N)');
-  assert.equal(body.querySelector('#new-task-btn').getAttribute('aria-keyshortcuts'), 'Meta+N');
-  assert.equal(nav.children[2].getAttribute('aria-keyshortcuts'), 'Meta+3');
+  assert.match(rows[0].textContent, /New chat.*⌘T.*⌘N/);
+  assert.equal(body.querySelector('#new-task-btn').title, 'New chat (⌘T)');
+  assert.equal(body.querySelector('#new-task-btn').getAttribute('aria-keyshortcuts'), 'Meta+T');
+  assert.equal(body.querySelector('#home-btn').getAttribute('aria-keyshortcuts'), 'Meta+B');
+  assert.equal(body.querySelector('#side-btn').title, 'Side panel (⌘J)');
   assert.equal(chatInput.getAttribute('aria-keyshortcuts'), 'Meta+L');
 });
 
-test('"Projects" counts projects (folders), not tasks', () => {
+test('the names of earlier pages still open what they were: a tab, a section, or the side panel', () => {
+  setup([task('t1', 'Fix login')]);
+  const panelOf = (tab) => body.querySelector(`#addons-${tab}`);
+  app.switchView('experts');
+  assert.equal(card.dataset.view, 'add-ons');
+  // Experts is a group of Skills, MCP servers and plugins are groups of Advanced.
+  assert.deepEqual([panelOf('skills').hidden, panelOf('apps').hidden], [false, true]);
+  assert.equal(body.querySelector('#addons-tab-skills').getAttribute('aria-selected'), 'true');
+  for (const old of ['mcp', 'plugins']) {
+    app.switchView('add-ons', 'apps');
+    app.switchView('add-ons', old);
+    assert.equal(panelOf('advanced').hidden, false, old);
+  }
+  app.switchView('connectors');
+  assert.equal(panelOf('apps').hidden, false);
+  app.switchView('automation');
+  app.switchView('add-ons');
+  assert.equal(panelOf('apps').hidden, false, 'its last tab comes back');
+  app.switchView('more');
+  assert.ok(moreView.classes.has('active'));
+  app.openAssistant();
+  assert.equal(moreTitle.textContent, 'Models and keys');
+  assert.deepEqual(settingsPage.children.filter((node) => node.dataset.settings).map((node) => [node.dataset.settings, node.hidden]), [['general', true], ['models', false], ['shortcuts', true]], 'one section at a time');
+  assert.equal(document.activeElement, providerKind);
+  app.switchView('nonsense');
+  assert.equal(card.dataset.view, 'settings', 'an unknown name changes nothing');
+  assert.deepEqual(told.filter((event) => event.type === 'scalemax:view').map((event) => event.detail), ['add-ons', 'add-ons', 'add-ons', 'add-ons', 'add-ons', 'add-ons', 'automation', 'add-ons', 'settings', 'settings']);
+  // Files is beside the chat now, so the chat comes up with it.
+  app.switchView('workspace');
+  assert.equal(card.dataset.view, 'chat');
+  assert.equal(sideTab(), 'files');
+  app.closeSide();
+});
+
+test('the side panel: one tab at a time, said as it opens, changes and closes; the focus is not left in it', () => {
+  setup([task('t1', 'Fix login')]);
+  app.switchView('home');
+  told.length = 0;
+  app.openSide('terminal');
+  assert.ok(chatView.classes.has('active'), 'beside the chat only');
+  assert.deepEqual([panel.hidden, splitter.hidden], [false, false]);
+  const shown = () => panel.querySelectorAll('.side-view').filter((view) => !view.hidden).map((view) => view.dataset.sideView);
+  assert.deepEqual(shown(), ['terminal']);
+  assert.equal(body.querySelector('#side-btn').getAttribute('aria-expanded'), 'true');
+  app.openSide('usage');
+  assert.deepEqual(shown(), ['usage']);
+  assert.equal(body.querySelector('#side-tab-usage').getAttribute('aria-selected'), 'true');
+  app.openSide('usage');
+  body.querySelector('#side-tab-usage').focus();
+  app.closeSide();
+  assert.equal(panel.hidden, true);
+  assert.equal(document.activeElement.id, 'side-btn');
+  assert.equal(sideTab(), null);
+  assert.deepEqual(told.filter((event) => event.type === 'scalemax:side').map((event) => event.detail.tab), ['terminal', 'usage', null]);
+  assert.deepEqual(JSON.parse(stored.get('scalemax-side-panel')), { open: false, tab: 'usage', width: 400 });
+  // ⌘J opens it where it was, and closes it.
+  keydown('j', { metaKey: true });
+  assert.equal(sideTab(), 'usage');
+  keydown('j', { metaKey: true });
+  assert.equal(sideTab(), null);
+  // The chat keeps 400px, the panel 320.
+  assert.deepEqual([panelWidth(900, 1264), panelWidth(100, 1264), panelWidth(500, 700), panelWidth(NaN, Infinity)], [856, 320, 320, 400]);
+});
+
+const titles = () => strip.children.map((tab) => tab.querySelector('.tab-title').textContent);
+const front = () => strip.children.find((tab) => tab.classes.has('is-front'))?.dataset.taskId || null;
+
+test('open chats are tabs: a chat opens its own, closing one goes to its neighbour and ends nothing', () => {
+  setup([task('t1', 'One'), task('t2', 'Two'), task('t3', 'Three')]);
+  app.renderTasks();
+  assert.deepEqual([titles(), front()], [['One'], 't1']);
+  app.openTask('t3');
+  app.openTask('t2');
+  assert.deepEqual([titles(), front()], [['One', 'Three', 'Two'], 't2']);
+  assert.deepEqual(app.tasks.map((item) => item.id), ['t1', 't2', 't3'], 'the chats keep their own order');
+  assert.equal(strip.children[2].querySelector('.tab-open').getAttribute('aria-current'), 'page');
+  app.openTask('t3');
+  assert.deepEqual(titles(), ['One', 'Three', 'Two'], 'one tab a chat');
+  const reply = { taskId: 't3', requestId: 'r', kind: 'chat' };
+  app.replies.set('t3', reply);
+  app.closeTab('t3');
+  assert.deepEqual([titles(), front(), app.currentTaskId], [['One', 'Two'], 't2', 't2'], 'the one at its right comes up');
+  assert.equal(document.activeElement?.id, 'chat-input', 'with the keyboard in its box');
+  assert.equal(app.replies.get('t3'), reply, 'its reply goes on');
+  assert.equal(app.tasks.length, 3, 'and the chat is still there');
+  app.replies.clear();
+  app.closeTab('t1');
+  assert.deepEqual([titles(), app.currentTaskId], [['Two'], 't2'], 'closing one that is not in front changes nothing else');
+  keydown('T', { metaKey: true, shiftKey: true });
+  assert.deepEqual([titles(), front()], [['Two', 'One'], 't1'], 'the last one closed comes back first');
+  assert.deepEqual(JSON.parse(stored.get('scalemax-tabs')).open, ['t2', 't1'], 'kept for the next start');
+  assert.deepEqual(told.filter((event) => event.type === 'scalemax:tabs').at(-1).detail, { open: ['t2', 't1'], active: 't1' });
+});
+
+test('⌘W closes the tab in front, a page over the chats first; the last tab leaves one empty chat', () => {
+  setup([task('t1', 'One'), task('t2', 'Two')]);
+  app.openTask('t2');
+  app.switchView('settings');
+  assert.equal(front(), null, 'no tab is in front while a page shows');
+  keydown('w', { metaKey: true });
+  assert.ok(chatView.classes.has('active'));
+  assert.deepEqual(titles(), ['One', 'Two'], 'the page went, no tab');
+  keydown('w', { metaKey: true });
+  assert.deepEqual([titles(), front()], [['One'], 't1']);
+  keydown('w', { metaKey: true });
+  assert.deepEqual(titles(), ['New chat']);
+  const empty = app.currentTaskId;
+  keydown('w', { metaKey: true });
+  assert.deepEqual([titles(), app.currentTaskId], [['New chat'], empty], 'an empty chat that is the only tab stays');
+  // "+" and ⌘T never make a second empty chat.
+  app.openTask('t1');
+  app.newChat();
+  app.newChat();
+  assert.deepEqual([titles(), app.currentTaskId], [['New chat', 'One'], empty]);
+});
+
+test('⌘1–⌘9 and Ctrl+Tab go through the tabs; an unseen reply has its dot and says so', () => {
+  setup([task('t1', 'One'), task('t2', 'Two'), task('t3', 'Three')]);
+  for (const id of ['t2', 't3']) app.openTask(id);
+  keydown('1', { metaKey: true, code: 'Digit1' });
+  assert.equal(front(), 't1');
+  keydown('9', { metaKey: true, code: 'Digit9' });
+  assert.equal(front(), 't3', '9 is the last one');
+  keydown('Tab', { ctrlKey: true });
+  assert.equal(front(), 't1', 'round and round');
+  keydown('Tab', { ctrlKey: true, shiftKey: true });
+  assert.equal(front(), 't3');
+  keydown('7', { metaKey: true, code: 'Digit7' });
+  assert.equal(front(), 't3', 'there is no seventh tab');
+  app.unreadTasks.add('t2');
+  app.renderTasks();
+  const tab = strip.children[1];
+  assert.equal(tab.dataset.state, 'unread');
+  assert.equal(tab.querySelector('.tab-open').getAttribute('aria-label'), 'Two, new reply');
+  assert.equal(tab.querySelector('.tab-state').textContent, '', 'a dot (shell.css), no word');
+  assert.equal(strip.children[0].dataset.state, '');
+  // A failure not seen yet is a word in the tab.
+  app.tasks.find((item) => item.id === 't2').messages.push({ role: 'assistant', text: '', time: 1, interrupted: 'failed' });
+  app.renderTasks();
+  assert.deepEqual([tab.dataset.state, tab.querySelector('.tab-state').textContent, tab.querySelector('.tab-open').getAttribute('aria-label')], ['failed', 'Failed', 'Two, failed']);
+});
+
+test('the tabs by mouse and keyboard: down brings one up, the middle button closes, arrows move, Delete closes', () => {
+  setup([task('t1', 'One'), task('t2', 'Two'), task('t3', 'Three')]);
+  for (const id of ['t2', 't3']) app.openTask(id);
+  if (!strip.listeners.mousedown) bindTabs(app);
+  const send = (type, target, extra = {}) => { for (const listener of strip.listeners[type]) listener({ target, button: 0, detail: 1, preventDefault() {}, ...extra }); };
+  const part = (index, name) => strip.children[index].querySelector(name);
+  send('mousedown', part(0, '.tab-title'));
+  assert.equal(front(), 't1');
+  const kept = strip.children[0];
+  send('click', part(0, '.tab-title'));
+  assert.equal(strip.children[0], kept, 'the element pressed is still there for the click');
+  // What is typed after a press on a tab goes into its chat; the press itself puts the keyboard on the tab.
+  const typing = body.querySelector('#chat-input');
+  part(0, '.tab-open').focus();
+  send('click', part(0, '.tab-title'));
+  assert.equal(document.activeElement, typing);
+  send('click', part(1, '.tab-title'), { detail: 0 });
+  assert.equal(front(), 't2', 'Enter on the button');
+  assert.equal(document.activeElement, typing);
+  document.activeElement = body;
+  app.openTask('t1');
+  assert.equal(document.activeElement, typing, 'so does a chat opened from a list');
+  app.openTask('t2');
+  part(1, '.tab-open').focus();
+  send('keydown', part(1, '.tab-open'), { key: 'ArrowRight' });
+  assert.equal(document.activeElement, part(2, '.tab-open'));
+  send('auxclick', part(0, '.tab-title'), { button: 1 });
+  assert.deepEqual(titles(), ['Two', 'Three']);
+  send('click', part(1, '.tab-close'));
+  assert.deepEqual(titles(), ['Two']);
+  app.openTask('t3');
+  send('keydown', part(1, '.tab-open'), { key: 'Delete' });
+  assert.deepEqual(titles(), ['Two']);
+  assert.equal(document.activeElement, part(0, '.tab-open'), 'the keyboard goes to the tab beside it');
+});
+
+test('a chat that is archived or deleted loses its tab, and the tab beside it takes its place', () => {
+  const tasks = [task('t1', 'One', { updatedAt: 3 }), task('t2', 'Two', { updatedAt: 2 }), task('t3', 'Three', { updatedAt: 1 })];
+  setup(tasks);
+  app.openTask('t3');
+  app.openTask('t1');
+  const saved = { showToast: app.showToast };
+  app.showToast = () => {};
+  try {
+    archiveTask(app, tasks[0]);
+    assert.equal(app.currentTaskId, 't3', 'the open one, not the next of the list');
+    assert.deepEqual(titles(), ['Three']);
+    app.tasks = app.tasks.filter((item) => item.id !== 't2');
+    app.renderTasks();
+    assert.deepEqual(titles(), ['Three']);
+  } finally {
+    Object.assign(app, saved);
+  }
+});
+
+test('Home counts its chats, lists them by day, and one folder\'s when it is picked', () => {
+  const now = Date.now();
+  const web = { name: 'web', path: '/Users/you/web' };
   setup([
-    task('t1', 'One'), task('t2', 'Two'), task('t3', 'Three'),
-    task('t4', 'Web', { folder: { name: 'web', path: '/Users/you/web' } }),
+    task('t1', 'One', { updatedAt: now }), task('t2', 'Two', { updatedAt: now - 1 }), task('t3', 'Three', { updatedAt: now - 40 * 86_400_000 }),
+    task('t4', 'Web', { folder: web, updatedAt: now - 2 }), { id: 'e', title: 'New chat', messages: [], createdAt: 1, updatedAt: now },
   ]);
   app.renderTasks();
   const count = body.querySelector('#task-count');
-  assert.equal(count.textContent, '2');
-  assert.equal(count.getAttribute('aria-label'), '2 projects');
+  assert.equal(count.textContent, '4', 'an empty chat is a tab, not a row');
+  assert.equal(count.getAttribute('aria-label'), '4 chats');
+  const groups = () => body.querySelectorAll('#tasks-list .task-group').map((group) => [group.dataset.group, group.querySelectorAll('.task-item').map((row) => row.dataset.taskId)]);
+  assert.deepEqual(groups(), [['today', ['t1', 't2', 't4']], ['older', ['t3']]]);
+  assert.equal(body.querySelector('#tasks-list .task-item').dataset.folderPath, ROOT);
+  const projects = body.querySelector('#projects-list').children;
+  assert.deepEqual(projects.map((row) => [row.querySelector('.place-name').textContent, row.querySelector('.place-count').textContent]), [['api', '3'], ['web', '1']]);
+  app.homeFolder = web.path;
+  app.renderTasks();
+  assert.deepEqual(groups(), [['today', ['t4']]]);
+  assert.equal(body.querySelector('#projects-list').children[1].getAttribute('aria-current'), 'true');
+  // The search looks in that folder only: the field and the empty list say so, and lead out of it.
+  assert.deepEqual([homeSearch.placeholder, homeSearch.getAttribute('aria-label')], ['Search in web', 'Search in web']);
+  homeSearch.value = 'thr';
+  app.renderTasks();
+  const nothing = body.querySelector('#tasks-empty');
+  assert.deepEqual([nothing.hidden, nothing.childNodes[0], nothing.children.map((node) => node.textContent)], [false, 'No chat in web mentions “thr”.', ['Search all folders']]);
+  app.homeFolder = '';
+  homeSearch.value = 'thr';
+  app.renderTasks();
+  assert.equal(homeSearch.placeholder, 'Search chats');
+  assert.deepEqual(groups(), [['older', ['t3']]]);
+  assert.equal(body.querySelector('#tasks-empty').hidden, true);
+  homeSearch.value = 'nothing like it';
+  app.renderTasks();
+  assert.equal(body.querySelector('#tasks-empty').textContent, 'No chat mentions “nothing like it”.');
+  // The empty chat offers the last ones of its folder.
+  homeSearch.value = '';
+  app.tasks[4].folder = web;
+  app.currentTaskId = 'e';
+  app.renderTasks();
+  assert.equal(recent.hidden, false);
+  assert.equal(body.querySelector('#chat-recent-title').textContent, 'Recent in web');
+  assert.deepEqual(body.querySelector('#chat-recent-list').children.map((row) => row.dataset.taskId), ['t4']);
+  app.openTask('t1');
+  assert.equal(recent.hidden, true);
+});
+
+test('a chat found by what was written shows the words around it; one found by its name does not', () => {
+  setup([
+    task('t1', 'Prices', { messages: [{ role: 'user', text: 'How much does it cost to send **twelve** heavy boxes to Pune?' }] }),
+    task('t2', 'Heavy boxes'), task('t3', 'Other'),
+  ]);
+  homeSearch.value = 'heavy boxes';
+  app.renderTasks();
+  const rows = body.querySelectorAll('#tasks-list .task-item');
+  assert.deepEqual(rows.map((row) => row.dataset.taskId), ['t1', 't2']);
+  assert.equal(rows[0].querySelector('.task-name').textContent, 'Prices');
+  assert.equal(rows[0].querySelector('.task-found').textContent, '\u2026to send twelve heavy boxes to Pune?');
+  assert.equal(rows[0].querySelector('.task-found .search-hit').textContent, 'heavy boxes');
+  assert.equal(rows[1].querySelector('.task-found'), null);
+  assert.equal(rows[1].querySelector('.search-hit').textContent, 'Heavy boxes');
+});
+
+test('many folders: the last used ones, the picked one, and the rest behind one press', () => {
+  setup(Array.from({ length: 16 }, (_, index) => task(`t${index}`, `Chat ${index}`, { updatedAt: 100 - index, folder: { name: `f${index}`, path: `/f${index}` } })));
+  app.renderTasks();
+  const names = () => body.querySelector('#projects-list').children.map((row) => row.querySelector('.place-name').textContent);
+  assert.deepEqual([names().length, names()[0], names().at(-1)], [11, 'f0', '6 more']);
+  app.homeFolder = '/f14';
+  app.renderTasks();
+  assert.deepEqual(names().slice(-2), ['f14', '5 more']);
+  app.wholeFolders.add('projects');
+  app.renderTasks();
+  assert.equal(names().length, 16);
 });
 
 test('a fork is marked before its title, where the row cannot cut the mark off', () => {
@@ -319,16 +639,14 @@ test('a fork is marked before its title, where the row cannot cut the mark off',
   assert.equal(rows[1].querySelector('.task-fork-tag'), null);
 });
 
-test('a finished, unseen task keeps its title in the row (its mark leads, the state prints under it)', () => {
+test('a finished, unseen chat keeps its name in the row, and the state stands where the time was', () => {
   setup([task('t2', 'Other'), task('t1', 'Add a GET /health endpoint')]);
   app.unreadTasks.add('t1');
-  app.settings.companion = false;
   app.renderTasks();
   const row = body.querySelectorAll('#tasks-list .task-item').find((node) => node.dataset.taskId === 't1');
-  assert.ok(row.classes.has('has-state'));
-  // The task's product prints after its title, before the state line.
-  assert.deepEqual(row.children.map((node) => node.className.split(' ')[0]), ['task-status', 'task-title', 'task-product-tag', 'task-state-line']);
+  assert.deepEqual(row.children.map((node) => node.className.split(' ')[0]), ['task-title', 'task-folder', 'task-status']);
   assert.equal(row.querySelector('.task-title').textContent, 'Add a GET /health endpoint');
+  assert.equal(row.querySelector('.task-status').textContent, 'New reply');
 });
 
 test('a task worktree is named after its project and branch, not its folder on disk', () => {
@@ -342,7 +660,8 @@ test('a task worktree is named after its project and branch, not its folder on d
   assert.equal(app.taskFolderShown(later).name, 'api (add-a-get-health-endpoint)');
   assert.equal(app.folderErrorText({ error: { code: 'ENOENT' } }, WORKTREE), 'The folder "api (add-a-get-health-endpoint)" is no longer available.');
   app.renderTasks();
-  assert.deepEqual(body.querySelectorAll('#tasks-list .task-group-name').map((node) => node.textContent), ['api (add-a-get-health-endpoint)']);
+  assert.deepEqual(body.querySelectorAll('#projects-list .place-name').map((node) => node.textContent), ['api (add-a-get-health-endpoint)']);
+  assert.deepEqual(body.querySelectorAll('#tasks-list .task-folder').map((node) => node.textContent), ['api (add-a-get-health-endpoint)', 'api (add-a-get-health-endpoint)']);
   // Without its own task, the record still names it.
   setup([later, { ...owner, folder: { name: 'api', path: ROOT } }]);
   assert.equal(app.worktreeLabel(WORKTREE), 'api (add-a-get-health-endpoint)');
@@ -352,13 +671,13 @@ test('a task worktree is named after its project and branch, not its folder on d
 
 test('pinned tasks head the list, archived ones end it, folded until opened', () => {
   setup([task('t1', 'One'), task('t2', 'Two', { pinned: 5 }), task('t3', 'Three', { archived: 6 })]);
-  app.collapsedFolders = new Set([':archived']);
+  app.collapsedFolders = new Set(['archived']);
   app.renderTasks();
   const groups = body.querySelectorAll('#tasks-list .task-group');
-  assert.deepEqual(groups.map((group) => group.querySelector('.task-group-name').textContent), ['Pinned', 'api', 'Archived']);
+  assert.deepEqual(groups.map((group) => group.querySelector('.task-group-name').textContent), ['Pinned', 'Older', 'Archived']);
   assert.deepEqual(groups.map((group) => group.querySelectorAll('.task-item').map((row) => row.dataset.taskId)), [['t2'], ['t1'], []], 'a folded group has no rows to draw');
   assert.equal(groups[2].querySelector('.task-group-rows').hidden, true);
-  assert.equal(groups[0].querySelector('.task-group-add'), null, 'only a folder takes new tasks');
+  assert.deepEqual(groups.map((group) => Boolean(group.querySelector('.task-group-toggle'))), [false, false, true], 'only the archived ones fold');
   app.toggleTaskGroup(groups[2]);
   assert.deepEqual(body.querySelectorAll('#tasks-list .task-group-archived .task-item').map((row) => row.dataset.taskId), ['t3']);
   // Each row has its "…" button; one row takes the Tab key.
@@ -369,19 +688,75 @@ test('pinned tasks head the list, archived ones end it, folded until opened', ()
   assert.equal(document.title, 'One \u2014 ScaleMax');
 });
 
-test('a very long project shows its newest tasks and a button for the rest', () => {
+test('a pinned or archived chat says its day: no "Today" stands above it', () => {
+  const now = new Date();
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 18, 42).getTime();
+  setup([task('t1', 'One', { updatedAt: yesterday }), task('t2', 'Two', { updatedAt: yesterday, pinned: 5 }), task('t3', 'Three', { updatedAt: yesterday, archived: 6 })]);
+  app.renderTasks();
+  const times = body.querySelectorAll('#tasks-list .task-group').map((group) => [group.dataset.group, group.querySelector('.task-time').textContent]);
+  assert.deepEqual(times, [['pinned', 'Yesterday'], ['yesterday', '18:42'], ['archived', 'Yesterday']]);
+});
+
+test('putting a chat away on Home stays on Home, with the keyboard on the row that takes its place', async () => {
+  const tasks = [task('t1', 'One', { updatedAt: 3 }), task('t2', 'Two', { updatedAt: 2 }), task('t3', 'Three', { updatedAt: 1 })];
+  setup(tasks);
+  app.collapsedFolders = new Set(['archived']);
+  app.tabs = makeTabs({ open: ['t1', 't3'], active: 't1' });
+  app.switchView('home');
+  app.renderTasks();
+  const row = (id) => body.querySelectorAll('#tasks-list .task-item').find((node) => node.dataset.taskId === id);
+  const { persist, showToast } = app;
+  let undo = null;
+  Object.assign(app, { persist: async () => {}, showToast: (_message, extra) => { undo = extra?.action; } });
+  try {
+    row('t1').focus();
+    archiveTask(app, tasks[0]);
+    assert.deepEqual([card.dataset.view, app.currentTaskId], ['home', 't3']);
+    assert.equal(document.activeElement, row('t2'));
+    undo.run();
+    assert.deepEqual([card.dataset.view, app.currentTaskId, app.tabs.open], ['home', 't1', ['t1', 't3']], 'and its tab is where it was');
+    archiveTask(app, tasks[2]);
+    assert.deepEqual(app.tabs.open, ['t1']);
+    undo.run();
+    assert.deepEqual([app.tabs.open, app.tabs.active], [['t1', 't3'], 't1'], 'one behind comes back behind');
+  } finally {
+    Object.assign(app, { persist, showToast });
+  }
+});
+
+test('a chat that comes to the front behind Home keeps its unseen reply until it is looked at', () => {
+  setup([task('t1', 'One', { updatedAt: 3 }), task('t2', 'Two', { updatedAt: 2 })]);
+  app.tabs = makeTabs({ open: ['t1', 't2'], active: 't1' });
+  app.unreadTasks.add('t2');
+  app.switchView('home');
+  const { persist } = app;
+  app.persist = async () => {};
+  try {
+    app.closeTab('t1');
+    assert.deepEqual([app.currentTaskId, app.unreadTasks.has('t2')], ['t2', true]);
+    const state = () => body.querySelectorAll('#tasks-list .task-item').find((node) => node.dataset.taskId === 't2').querySelector('.task-status')?.textContent;
+    assert.equal(state(), 'New reply');
+    app.switchView('chat');
+    assert.equal(app.unreadTasks.has('t2'), false);
+    assert.equal(state(), undefined, 'and Home says so, too');
+  } finally {
+    app.persist = persist;
+  }
+});
+
+test('a very long group shows its newest chats and a button for the rest', () => {
   setup(Array.from({ length: 45 }, (_, index) => task(`t${index}`, `Task ${index}`, { updatedAt: 100 - index })));
   app.wholeFolders = new Set();
   app.renderTasks();
   assert.equal(body.querySelectorAll('#tasks-list .task-item').length, 30);
   assert.equal(body.querySelector('#tasks-list .task-group-all').textContent, 'Show 15 more');
-  app.wholeFolders.add(ROOT);
+  app.wholeFolders.add('older');
   app.renderTasks();
   assert.equal(body.querySelectorAll('#tasks-list .task-item').length, 45);
   assert.equal(body.querySelector('#tasks-list .task-group-all'), null);
 });
 
-test('archiving a task says so with Undo, and the next task of its folder takes its place', () => {
+test('archiving the only open chat says so with Undo, and the next one of the list takes its place', () => {
   const tasks = [task('t1', 'One', { updatedAt: 3 }), task('t2', 'Two', { updatedAt: 2 }), task('t9', 'Web', { folder: { name: 'web', path: '/Users/you/web' } })];
   setup(tasks);
   app.renderTasks();
@@ -465,7 +840,7 @@ test('Search workspace: ↑ ↓ move through the results while the field keeps t
     // The fork's mark and a Markdown description as plain text.
     assert.equal(options()[1].querySelector('.task-fork-tag')?.textContent, 'fork');
     app.searchKeys({ key: 'Enter', isComposing: false, preventDefault() {} });
-    assert.deepEqual(opened, ['t2', 'closed']);
+    assert.deepEqual(opened, ['closed', 't2'], 'the closing dialog gives the focus back first, then the chat takes it');
   } finally {
     Object.assign(app, saved);
   }

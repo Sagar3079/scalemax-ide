@@ -19,6 +19,7 @@
 import { slugify, normalizeWorktree, friendlyFolderName, fullTaskTitle, worktreeName } from './sessions.mjs';
 import { reloadTabs } from './workspace-ui.js';
 import { askConfirm } from './confirm-dialog.js';
+import { modelTitle } from './meter-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
 const UNSAVED = 'Save or close your unsaved files first.';
@@ -161,7 +162,7 @@ function renderHeader(app) {
       node.title = data.upstream
         ? `${name}: ${plural(data.ahead, 'commit')} to push, ${plural(data.behind, 'commit')} to pull (${data.upstream})`
         : `${name}: no upstream yet`;
-      if (data.worktree?.linked) node.title += ' · a separate worktree';
+      if (data.worktree?.linked) node.title += ' · a separate copy';
       if (data.upstream && fetchView.root === header.root && fetchView.at) node.title += ` · fetched ${agoText(fetchView.at)}`;
     }
   }
@@ -267,6 +268,8 @@ function fileLetter(file) {
   const code = file.index !== '.' ? file.index : file.worktree;
   return code && code !== '.' ? code : 'M';
 }
+// In words, as the Files tab says it.
+const FILE_WORDS = Object.freeze({ M: 'changed', A: 'new', U: 'new', D: 'deleted', R: 'renamed', '!': 'conflict' });
 function fileClass(letter) {
   return { M: 'is-modified', A: 'is-added', U: 'is-untracked', D: 'is-deleted', R: 'is-modified', '!': 'is-conflict' }[letter] || '';
 }
@@ -304,14 +307,14 @@ function renderFiles(state, wanted) {
     box.checked = ticked(file, wanted);
     box.disabled = file.kind === 'conflict';
     const letter = fileLetter(file);
-    row.append(box, element('span', `git-status-code ${fileClass(letter)}`, letter),
+    row.append(box, element('span', `git-status-code ${fileClass(letter)}`, FILE_WORDS[letter] || 'changed'),
       element('span', 'commit-file-name', file.from ? `${file.from} → ${file.path}` : file.path));
     if (file.secret) {
       row.append(element('span', 'commit-file-note is-warning', 'Looks like a secret'));
       row.title = 'This file looks like it holds secrets (keys, passwords). It is not ticked, and its contents are never sent to write the message.';
     } else if (file.notes) {
       row.append(element('span', 'commit-file-note', 'ScaleMax project notes'));
-      row.title = 'ScaleMax\'s own notes about this project (.scalemax/SCALEMAX.md). Not ticked: they never hold back a merge, a pull request or removing a worktree. Tick them to commit them too.';
+      row.title = 'ScaleMax\'s own notes about this project (.scalemax/SCALEMAX.md). Not ticked: they never hold back a merge, a pull request or removing a separate copy. Tick them to commit them too.';
     } else if (file.kind === 'untracked' && file.path.endsWith('/')) {
       row.append(element('span', 'commit-file-note', 'New folder'));
     } else if (file.kind === 'conflict') {
@@ -329,7 +332,11 @@ function updateCommitControls() {
   const message = $('#commit-message')?.value.trim() || '';
   const fresh = Boolean($('#commit-where-new')?.checked);
   const branch = $('#commit-branch');
-  if (branch) branch.disabled = !fresh || commit.busy;
+  if (branch) {
+    branch.disabled = !fresh || commit.busy;
+    // Its name is asked for once a new branch is chosen.
+    branch.hidden = !fresh;
+  }
   // A new branch must not be one that exists already (Git would refuse it after the click).
   const taken = Boolean(formShown && fresh && branch && commit.branchNames.has(branch.value.trim()));
   if (branch) branch.setAttribute('aria-invalid', String(taken));
@@ -394,8 +401,8 @@ async function suggestMessage() {
   }
   if (stateNode) {
     stateNode.textContent = result.data.source === 'provider'
-      ? `Suggested by ${result.data.model || 'your provider'} · edit it as you like`
-      : result.data.note || 'Describes the files (no provider to write a summary)';
+      ? `Suggested by ${result.data.model ? modelTitle(commit.app, result.data.model) : 'the model'}. Change it as you like.`
+      : result.data.note || 'Names the files. No model is connected to write more.';
   }
   updateCommitControls();
 }
@@ -473,7 +480,7 @@ function renderAfter() {
   const result = $('#commit-result');
   if (result) {
     result.textContent = committed
-      ? `Committed ${committed.short} on ${committed.branch || 'HEAD'}: ${committed.subject}`
+      ? `Committed${committed.branch ? ` on ${committed.branch}` : ''}: ${committed.subject}`
       : state.files.length ? 'Nothing else to commit: only ScaleMax\'s project notes are not committed, and they stay out of the branch.'
         : 'Nothing to commit: every change is committed.';
   }
@@ -482,8 +489,8 @@ function renderAfter() {
   if (push) {
     push.hidden = !remote;
     push.disabled = commit.busy || state.detached || state.unborn || Boolean(state.upstream && !state.ahead);
-    push.textContent = !state.upstream ? `Push ${state.branch || 'branch'} to ${remote}`
-      : state.ahead ? `Push ${plural(state.ahead, 'commit')} to ${state.upstream}` : `Up to date with ${state.upstream}`;
+    push.textContent = !state.upstream ? `Push to ${remote}`
+      : state.ahead ? `Push ${plural(state.ahead, 'commit')}` : 'Everything is pushed';
   }
   const open = $('#commit-pr-open');
   if (open) {
@@ -496,7 +503,7 @@ function renderAfter() {
   const title = $('#commit-pr-title');
   if (title && !title.value) title.value = committed?.subject || task?.title || state.branch || '';
   const body = $('#commit-pr-body');
-  if (body && !body.value && task?.title) body.value = `Changes from the ScaleMax task “${task.title}”.`;
+  if (body && !body.value && task?.title) body.value = `Changes from the ScaleMax chat “${task.title}”.`;
   const base = $('#commit-pr-base');
   if (base && !base.value && commit.base) base.value = commit.base;
   const cancel = $('#commit-cancel');
@@ -575,7 +582,7 @@ export async function openCommitDialog(app, { folder = '', taskId = null, paths 
     $('#commit-message-state').textContent = '';
     const current = $('#commit-where-current');
     const fresh = $('#commit-where-new');
-    $('#commit-where-current-label').textContent = state.branch ? `Commit to ${state.branch}` : 'Commit to the current branch (HEAD is detached: create a branch)';
+    $('#commit-where-current-label').textContent = state.branch ? `Commit to ${state.branch}` : 'Commit here (not on a branch: a new one is needed)';
     current.disabled = state.detached;
     current.checked = !state.detached;
     fresh.checked = state.detached;
@@ -617,7 +624,7 @@ async function submitCommit() {
   const skipHooks = $('#commit-skip-hooks').checked;
   commit.busy = true;
   updateCommitControls();
-  setCommitStatus(skipHooks ? 'Committing…' : 'Committing… (the repository\'s commit hooks run first)');
+  setCommitStatus(skipHooks ? 'Committing…' : 'Committing… The project\'s own checks run first.');
   // In a task's worktree, its base branch: the branch left behind by a new one can be tidied away.
   const own = worktreeAt(app, commit.folder);
   const result = await call(api.commit, { folder: commit.folder, paths, message, branch, skipHooks, ...(own?.base ? { base: own.base } : {}) });
@@ -660,7 +667,7 @@ async function pushCommits() {
   }
   const fresh = await call(api.status, { folder: commit.folder });
   if (fresh.ok && fresh.data?.isRepo) commit.state = fresh.data;
-  setCommitStatus(`Pushed to ${result.data.upstream || 'the remote'}.`);
+  setCommitStatus(`Pushed${result.data.upstream ? ` to ${result.data.upstream}` : ''}.`);
   renderAfter();
   void afterGitChange(commit.app, commit.folder);
 }
@@ -784,7 +791,7 @@ async function openBranchDialog(app, opener = null) {
     // checkout, from a task worktree) cannot be switched to here. A task worktree is named by its
     // task, never by its generated folder name.
     const owner = branch.elsewhere ? app.tasks.find((item) => normalizeWorktree(item.worktree)?.path === branch.elsewhere) : null;
-    const where = !branch.elsewhere ? '' : owner ? 'a task worktree' : friendlyFolderName(branch.elsewhere, app.tasks);
+    const where = !branch.elsewhere ? '' : owner ? 'the copy of a chat' : friendlyFolderName(branch.elsewhere, app.tasks);
     radio.disabled = !branch.usable || Boolean(where);
     radio.addEventListener('change', () => renderBranchControls());
     row.append(radio, element('span', 'branch-name', branch.name));
@@ -792,7 +799,7 @@ async function openBranchDialog(app, opener = null) {
     else if (where) row.append(element('span', 'branch-note', `in ${where}`));
     else if (branch.upstream) row.append(element('span', 'branch-note', branch.upstream));
     if (!branch.usable) row.title = 'Switch to this branch in a terminal: its name is unusual.';
-    else if (owner) row.title = `Checked out in the separate worktree of the task “${owner.title}”. Switch there, or remove that worktree first.`;
+    else if (owner) row.title = `Checked out in the separate copy of the chat “${owner.title}”. Switch there, or remove that copy first.`;
     else if (where) row.title = `Checked out in ${where}. Switch that checkout to another branch first.`;
     row.classList.toggle('is-taken', Boolean(where));
     return row;
@@ -865,19 +872,27 @@ function renderWorktreeChip(app) {
   const chip = $('#worktree-chip');
   if (!chip) return;
   const task = app.currentTask();
-  const show = offerable(app, task);
-  chip.hidden = !show;
-  if (!show) return;
-  const on = offers.has(task.id);
-  const data = repoHere(app);
-  chip.setAttribute('aria-pressed', String(on));
-  chip.classList.toggle('is-on', on);
+  // It is asked for in the + menu (src/attachments-ui.js); here it only says so, and takes it back.
+  const on = offerable(app, task) && offers.has(task.id);
+  chip.hidden = !on;
+  if (!on) return;
+  chip.setAttribute('aria-pressed', 'true');
   const label = $('#worktree-chip-label');
-  if (label) label.textContent = on ? 'Separate worktree: on' : 'Separate worktree';
-  chip.title = on
-    ? `The first message makes a branch scalemax/… from ${data.branch || 'HEAD'} and a folder of its own for this task (outside the project). Click to work here instead.`
-    : 'Separate worktree: this task works on its own copy of the project, in a folder and Git branch of its own, so your files stay as they are until you merge it back';
-  chip.setAttribute('aria-description', 'Work on a separate copy of the project, in its own folder and Git branch, so your files stay as they are until you merge it back');
+  if (label) label.textContent = 'Separate copy';
+  chip.title = `The first message makes a copy of the project from ${repoHere(app)?.branch || 'HEAD'}, with a branch of its own. Press to work in the folder itself.`;
+}
+
+/** Whether the empty chat on screen can work in a separate copy of the project: null, or whether it will. */
+export function separateCopy(app) {
+  const task = app?.currentTask?.();
+  return offerable(app, task) ? offers.has(task.id) : null;
+}
+/** Asks for the separate copy, or takes that back. */
+export function toggleSeparateCopy(app) {
+  const task = app?.currentTask?.();
+  if (!offerable(app, task)) return;
+  if (!offers.delete(task.id)) offers.add(task.id);
+  renderWorktreeChip(app);
 }
 
 /** True when the task's first message should make its worktree first (prepareWorktree). */
@@ -907,10 +922,10 @@ export async function prepareWorktree(app, task, text) {
   }
   making.add(task.id);
   try {
-    app.showToast('Making a separate worktree for this task…');
+    app.showToast('Making a separate copy for this chat…');
     const result = await call(api.create, { folder: source.path, taskId: task.id, title: text });
     if (!result.ok) {
-      app.showToast(`${errorText(result, 'The worktree could not be made.')} Nothing was sent.`);
+      app.showToast(`${errorText(result, 'The separate copy could not be made.')} Nothing was sent.`);
       return false;
     }
     // Deleted or answered meanwhile: the worktree stays in ScaleMax's worktrees folder.
@@ -926,10 +941,10 @@ export async function prepareWorktree(app, task, text) {
     void app.persist('tasks');
     const outcome = await app.openTaskFolder(task);
     if (outcome !== 'ready' || app.workspace.root !== made.path) {
-      if (outcome === 'ready') app.showToast('The worktree was made, but its folder did not open. Nothing was sent.');
+      if (outcome === 'ready') app.showToast('The separate copy was made, but its folder did not open. Nothing was sent.');
       return false;
     }
-    app.showToast(`Working in a separate worktree on ${made.branch}`);
+    app.showToast(`Working in a separate copy on ${made.branch}`);
     return true;
   } finally {
     making.delete(task.id);
@@ -1035,15 +1050,15 @@ function renderWorktreeBar(app) {
     more.dataset.worktreeMenu = 'toggle';
     more.setAttribute('aria-haspopup', 'menu');
     more.setAttribute('aria-expanded', String(menuOpen));
-    more.title = 'More worktree actions';
+    more.title = 'More for this copy';
     const menu = element('div', 'worktree-menu');
     menu.setAttribute('role', 'menu');
-    menu.setAttribute('aria-label', 'More worktree actions');
+    menu.setAttribute('aria-label', 'More for this copy');
     menu.hidden = !menuOpen;
     for (const item of [
       worktreeAction({ win32: 'Show in File Explorer', linux: 'Show in Files' }[globalThis.window?.scalemaxAPI?.getPlatform?.()] || 'Show in Finder', 'reveal', worktree.path),
       ...(worktree.base ? [worktreeAction(`Merge into ${worktree.base}`, 'merge', `Merge ${worktree.branch} into ${worktree.base} in "${worktree.mainName}"`)] : []),
-      worktreeAction('Remove worktree', 'remove', `Delete this worktree's folder (the branch ${worktree.branch} is kept)`),
+      worktreeAction('Remove copy', 'remove', `Delete this copy's folder (the branch ${worktree.branch} is kept)`),
     ]) {
       item.classList.add('worktree-menu-item');
       item.setAttribute('role', 'menuitem');
@@ -1052,7 +1067,7 @@ function renderWorktreeBar(app) {
       menu.append(item);
     }
     actions.append(
-      worktreeAction('Commit…', 'commit', 'Commit the changes in this worktree'),
+      worktreeAction('Commit…', 'commit', 'Commit the changes in this copy'),
       worktreeAction('Create PR', 'pr', `Push ${worktree.branch} and open a pull request`),
       more,
       menu,
@@ -1074,12 +1089,12 @@ const moreButton = () => $('#worktree-bar [data-worktree-menu]');
 export function mergeQuestion(worktree, info = null) {
   // The branch is named on the line under the title (it can be long).
   const commits = Number.isInteger(info?.unmerged) ? info.unmerged : null;
-  const what = commits ? plural(commits, 'commit') : 'this worktree\'s branch';
+  const what = commits ? plural(commits, 'commit') : 'this copy\'s branch';
   return {
     title: `Merge ${what} into ${worktree.base}?`,
     context: friendlyFolderName(worktree),
     message: `Git merges it in the project folder "${worktree.mainName}", which must be on ${worktree.base} with no uncommitted changes. If the merge conflicts, it is undone at once and nothing changes.`,
-    note: commits === 0 ? `${worktree.base} already has everything from ${worktree.branch}.` : 'The worktree and its branch stay as they are.',
+    note: commits === 0 ? `${worktree.base} already has everything from ${worktree.branch}.` : 'The separate copy and its branch stay as they are.',
     confirmLabel: `Merge into ${worktree.base}`,
   };
 }
@@ -1094,9 +1109,9 @@ async function mergeWorktree(app, task, current) {
   infos.delete(task.id);
   if (!result.ok) {
     const commitFirst = result.error?.code === 'WORKTREE_DIRTY' && await askConfirm({
-      title: 'Commit the worktree\'s changes first?',
+      title: 'Commit the copy\'s changes first?',
       context: friendlyFolderName(worktree),
-      message: errorText(result, 'The worktree has changes that are not committed.'),
+      message: errorText(result, 'The separate copy has changes that are not committed.'),
       confirmLabel: 'Open Commit…',
       returnFocus: moreButton,
     });
@@ -1124,13 +1139,13 @@ export function removeQuestion(worktree, info = null, { others = 0 } = {}) {
     : `The branch ${worktree.branch} and its commits are kept.`;
   const notes = [];
   if (info?.notes) notes.push('ScaleMax\'s project notes there go with it.');
-  if (others) notes.push(`${plural(others, 'other task')} also ${others === 1 ? 'works' : 'work'} there.`);
+  if (others) notes.push(`${plural(others, 'other chat')} also ${others === 1 ? 'works' : 'work'} there.`);
   return {
-    title: 'Remove this task\'s worktree?',
+    title: 'Remove this chat\'s separate copy?',
     context: friendlyFolderName(worktree),
     message: `Its folder is deleted.${lost} ${kept}`,
     note: notes.join(' '),
-    confirmLabel: changed ? 'Remove and lose changes' : 'Remove worktree',
+    confirmLabel: changed ? 'Remove and lose changes' : 'Remove copy',
     danger: true,
   };
 }
@@ -1139,7 +1154,7 @@ async function removeWorktree(app, task, current) {
   const api = worktreeApi();
   if (!api?.remove) return;
   if (app.replies.has(task.id)) {
-    app.showToast('Wait for the reply to finish, or stop it, then remove the worktree.');
+    app.showToast('Wait for the reply to finish, or stop it, then remove the copy.');
     return;
   }
   if (app.workspace.root === current.path && app.hasUnsavedEdits()) {
@@ -1157,11 +1172,11 @@ async function removeWorktree(app, task, current) {
   if (!result.ok && ['WORKTREE_DIRTY', 'UNMERGED'].includes(result.error?.code)) {
     const dirty = result.error.code === 'WORKTREE_DIRTY';
     const anyway = await askConfirm({
-      title: dirty ? 'Remove the worktree and lose its changes?' : 'Remove the worktree anyway?',
+      title: dirty ? 'Remove the copy and lose its changes?' : 'Remove the copy anyway?',
       context: friendlyFolderName(worktree),
       message: errorText(result, ''),
       note: `The branch ${worktree.branch} is kept.`,
-      confirmLabel: dirty ? 'Remove and lose changes' : 'Remove worktree',
+      confirmLabel: dirty ? 'Remove and lose changes' : 'Remove copy',
       danger: true,
       returnFocus: moreButton,
     });
@@ -1169,7 +1184,7 @@ async function removeWorktree(app, task, current) {
     result = await call(api.remove, { folder: worktree.path, ...(worktree.base ? { base: worktree.base } : {}), force: true });
   }
   if (!result.ok) {
-    app.showToast(errorText(result, 'The worktree could not be removed.'));
+    app.showToast(errorText(result, 'The separate copy could not be removed.'));
     return;
   }
   // The branch Git had there when it went (the notice after removal names it).
@@ -1185,7 +1200,7 @@ async function removeWorktree(app, task, current) {
   // (its notice says its folder is gone).
   if (app.workspace.root === worktree.path) await app.runFolderJob(() => app.selectFolderNow(worktree.mainRoot));
   app.settleCurrentTask();
-  app.showToast(`Removed the worktree; the branch ${kept} is kept`);
+  app.showToast(`Removed the copy; the branch ${kept} is kept`);
 }
 
 async function runWorktreeAction(app, action, opener) {
@@ -1219,7 +1234,6 @@ export function bindGitFlowUi(app) {
   const dialog = $('#commit-dialog');
   if (dialog) {
     const close = () => dialog.close();
-    $('#commit-close')?.addEventListener('click', close);
     $('#commit-cancel')?.addEventListener('click', close);
     $('#commit-submit')?.addEventListener('click', () => void submitCommit());
     $('#commit-push')?.addEventListener('click', () => void pushCommits());
@@ -1276,7 +1290,6 @@ export function bindGitFlowUi(app) {
   $('#git-switch')?.addEventListener('click', (event) => void openBranchDialog(app, event.currentTarget));
   const branches = $('#branch-dialog');
   if (branches) {
-    $('#branch-close')?.addEventListener('click', () => branches.close());
     $('#branch-cancel')?.addEventListener('click', () => branches.close());
     $('#branch-switch')?.addEventListener('click', () => void switchBranch());
     $('#branch-stash')?.addEventListener('change', () => renderBranchControls());
@@ -1287,12 +1300,8 @@ export function bindGitFlowUi(app) {
     });
   }
   $('#worktree-chip')?.addEventListener('click', () => {
-    const task = app.currentTask();
-    if (!offerable(app, task)) return;
-    if (offers.has(task.id)) offers.delete(task.id);
-    else offers.add(task.id);
-    renderWorktreeChip(app);
-    app.showToast(offers.has(task.id) ? 'This task will work in a separate worktree' : 'This task works in the project folder itself');
+    toggleSeparateCopy(app);
+    $('#chat-input')?.focus();
   });
   $('#worktree-bar')?.addEventListener('click', (event) => {
     if (event.target.closest('[data-worktree-menu]')) {

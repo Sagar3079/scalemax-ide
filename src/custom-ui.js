@@ -1,5 +1,4 @@
 /** ScaleMax IDE: create, edit and delete custom experts and skills. */
-import { renderAvatar, AVATAR_STYLES, AVATAR_COLORS } from './avatars.js';
 import { validateCustomExpert, validateCustomSkill } from './custom-catalog.js';
 import { askConfirm } from './confirm-dialog.js';
 
@@ -7,28 +6,20 @@ const KINDS = {
   expert: {
     listKey: 'customExperts',
     validate: validateCustomExpert,
-    promptLabel: 'Persona prompt applied to chat',
-    promptHint: 'Describe how this expert thinks and answers. It is added to the system prompt of every chat request while the expert is selected.',
-    placeholder: 'Act as a … Start from the user goal, ask for missing context, and …',
+    promptLabel: 'Instructions',
+    promptHint: 'Added to every message while the expert is in use.',
+    placeholder: 'Act as a …',
   },
   skill: {
     listKey: 'customSkills',
     validate: validateCustomSkill,
-    promptLabel: 'Skill instructions',
-    promptHint: 'Write the instructions for this skill. Use {{input}} where the conversation material should go. Install the skill to apply it to chat, or Run it on the file open in the editor.',
+    promptLabel: 'Instructions',
+    promptHint: '{{input}} stands for the text or file it works on.',
     placeholder: 'Review {{input}} and produce …',
   },
 };
 
 const byId = (id) => document.getElementById(id);
-let selectedColor = AVATAR_COLORS[0];
-
-function option(value, label) {
-  const node = document.createElement('option');
-  node.value = value;
-  node.textContent = label;
-  return node;
-}
 
 function kindOf(value) {
   return value === 'skill' ? 'skill' : 'expert';
@@ -37,45 +28,6 @@ function kindOf(value) {
 function setStatus(message) {
   const node = byId('custom-status');
   if (node) node.textContent = message;
-}
-
-function renderPreview() {
-  const host = byId('custom-avatar-preview');
-  if (!host) return;
-  const kind = kindOf(byId('custom-kind')?.value);
-  host.hidden = kind !== 'expert';
-  if (kind !== 'expert') { host.replaceChildren(); return; }
-  const seed = byId('custom-edit-id')?.value || byId('custom-name')?.value.trim() || 'new-expert';
-  const accessory = byId('custom-accessory')?.value || null;
-  host.replaceChildren(renderAvatar({ seed, base: selectedColor, accessory }, { size: 64 }));
-}
-
-function renderColors() {
-  const host = byId('custom-colors');
-  if (!host) return;
-  host.replaceChildren(...AVATAR_COLORS.map((color, index) => {
-    const swatch = document.createElement('button');
-    swatch.type = 'button';
-    swatch.className = 'custom-color';
-    swatch.dataset.color = color;
-    swatch.setAttribute('role', 'radio');
-    swatch.setAttribute('aria-label', `Colour ${index + 1}`);
-    const checked = color === selectedColor;
-    swatch.setAttribute('aria-checked', String(checked));
-    swatch.tabIndex = checked ? 0 : -1;
-    // CSSOM is CSP-safe; inline style attributes in markup are not. The swatch shows the colour
-    // the character's clothes will be (styles.css .custom-color).
-    swatch.style.setProperty('--swatch', color);
-    return swatch;
-  }));
-}
-
-function selectColor(color, focus = false) {
-  if (!AVATAR_COLORS.includes(color)) return;
-  selectedColor = color;
-  renderColors();
-  if (focus) byId('custom-colors')?.querySelector(`[data-color="${color}"]`)?.focus();
-  renderPreview();
 }
 
 function fillForm(kind, record) {
@@ -88,8 +40,6 @@ function fillForm(kind, record) {
   set('custom-category', record?.category && record.category !== 'Custom' ? record.category : '');
   set('custom-description', record?.description || '');
   set('custom-prompt', record?.prompt || '');
-  set('custom-accessory', kind === 'expert' ? (record?.avatarAccessory || '') : '');
-  selectedColor = kind === 'expert' && AVATAR_COLORS.includes(record?.avatarColor) ? record.avatarColor : AVATAR_COLORS[0];
   const prompt = byId('custom-prompt');
   if (prompt) prompt.placeholder = config.placeholder;
   const label = byId('custom-prompt-label');
@@ -104,8 +54,6 @@ function fillForm(kind, record) {
     node.hidden = node.dataset.customField !== kind;
   }
   setStatus('');
-  renderColors();
-  renderPreview();
 }
 
 export function openCustomDialog(app, kind, id = null) {
@@ -120,7 +68,8 @@ export function openCustomDialog(app, kind, id = null) {
   byId('custom-name')?.focus();
 }
 
-function readForm(kind) {
+/** What the form says. A face chosen in an earlier version stays with its expert. */
+function readForm(kind, existing = null) {
   const value = (id) => byId(id)?.value ?? '';
   const input = {
     name: value('custom-name'),
@@ -130,8 +79,8 @@ function readForm(kind) {
   };
   if (kind === 'expert') {
     input.role = value('custom-role').trim() || 'Custom';
-    input.avatarColor = selectedColor;
-    input.avatarAccessory = value('custom-accessory') || null;
+    input.avatarColor = existing?.avatarColor || null;
+    input.avatarAccessory = existing?.avatarAccessory || null;
   }
   return input;
 }
@@ -144,7 +93,7 @@ function saveCustom(app, event) {
   const list = app[config.listKey] || [];
   const existing = editId ? list.find((item) => item.id === editId) : null;
   if (editId && !existing) { setStatus('That item no longer exists.'); return; }
-  const validated = config.validate(readForm(kind), existing ? { existingId: existing.id } : {});
+  const validated = config.validate(readForm(kind, existing), existing ? { existingId: existing.id } : {});
   if (!validated.ok) {
     setStatus(validated.error);
     (validated.error.startsWith('Name') ? byId('custom-name') : byId('custom-prompt'))?.focus();
@@ -195,28 +144,8 @@ export async function deleteCustom(app, kind, id) {
 export function bindCustomCatalogUi(app) {
   const dialog = byId('custom-dialog');
   if (!dialog) return;
-  const accessory = byId('custom-accessory');
-  if (accessory) {
-    accessory.replaceChildren(...AVATAR_STYLES.map((style) => option(style.accessory || '', style.label)));
-    accessory.addEventListener('change', renderPreview);
-  }
-  byId('custom-name')?.addEventListener('input', renderPreview);
-  const colors = byId('custom-colors');
-  colors?.addEventListener('click', (event) => {
-    const swatch = event.target.closest('.custom-color[data-color]');
-    if (swatch) selectColor(swatch.dataset.color, true);
-  });
-  // Radio-group keyboard model: arrows move the selection.
-  colors?.addEventListener('keydown', (event) => {
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
-    if (!step) return;
-    event.preventDefault();
-    const index = AVATAR_COLORS.indexOf(selectedColor);
-    selectColor(AVATAR_COLORS[(index + step + AVATAR_COLORS.length) % AVATAR_COLORS.length], true);
-  });
   byId('custom-form')?.addEventListener('submit', (event) => saveCustom(app, event));
   const close = () => { if (dialog.open) dialog.close(); };
-  byId('custom-close')?.addEventListener('click', close);
   byId('custom-cancel')?.addEventListener('click', close);
   byId('custom-delete')?.addEventListener('click', async () => {
     const kind = kindOf(byId('custom-kind')?.value);

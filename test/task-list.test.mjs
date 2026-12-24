@@ -1,10 +1,10 @@
-// The sidebar's task list: what a task remembers, what goes where, and the name a task gets
-// (src/task-list.mjs). The drawn list is in test/nav-ui.test.mjs.
+// What a chat remembers for the lists, and the name it gets (src/task-list.mjs). What goes where
+// is in test/home.test.mjs. The drawn list is in test/nav-ui.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   UnreadTasks, autoTitle, cleanTaskName, isArchived, isGreeting, isPinned, matchPieces, neighbourTask, rowsShown,
-  startTask, taskAfter, taskMarks, taskSections, titleFromMessage, windowTitle,
+  startTask, taskAfter, taskMarks, titleFromMessage, windowTitle,
 } from '../src/task-list.mjs';
 import { fullTaskTitle } from '../src/sessions.mjs';
 import { taskMenu } from '../src/task-menu-ui.js';
@@ -20,21 +20,6 @@ test('a task keeps its marks, and anything else saved in their place is dropped'
   for (const old of [{}, null, undefined, 'task']) assert.deepEqual(taskMarks(old), {}, 'a task saved by an older version');
   assert.equal(isPinned(task('a')), false);
   assert.equal(isArchived(task('a', { archived: 3 })), true);
-});
-
-test('pinned tasks stand on top, archived ones at the end, and neither in its folder', () => {
-  const tasks = [
-    task('new', { updatedAt: 9 }), task('late pin', { pinned: 20 }), task('first pin', { pinned: 10, folder: WEB }),
-    task('put away', { archived: 5 }), task('put away last', { archived: 8, pinned: 1 }), task('web', { folder: WEB }),
-    task('empty', { messages: [], pinned: 3 }),
-  ];
-  const sections = taskSections(tasks, 'new');
-  assert.deepEqual(sections.pinned.map(({ id }) => id), ['first pin', 'late pin'], 'in the order they were pinned');
-  assert.deepEqual(sections.archived.map(({ id }) => id), ['put away last', 'put away'], 'the last one put away first; archived wins over pinned');
-  const listed = sections.groups.flatMap((group) => group.tasks.map(({ id }) => id));
-  assert.ok(listed.includes('new') && listed.includes('web'));
-  for (const id of ['late pin', 'first pin', 'put away', 'put away last']) assert.ok(!listed.includes(id), id);
-  assert.deepEqual(taskSections(undefined, 'x').pinned, []);
 });
 
 test('the app starts in the last task that is not put away', () => {
@@ -86,6 +71,11 @@ test('a task is named in words, cut between them', () => {
   assert.ok(!/\s…$/.test(long));
   assert.ok('Summarise the quarterly report and compare it with the one from last year'.startsWith(long.slice(0, -1)));
   assert.ok(titleFromMessage('x'.repeat(200)).length <= 47);
+  assert.equal(titleFromMessage('Add a search box to the products page. It should filter while I type.'), 'Add a search box to the products page', 'a whole sentence, not the start of the next');
+  assert.equal(titleFromMessage('Hi there. Please summarise the quarterly report of the shop'), 'Hi there. Please summarise the quarterly…', 'too short to name a chat');
+  for (const code of ['find() in products.js is slow', 'package.json has two versions', 'getUser returns null', 'src/app.js is too long']) assert.equal(titleFromMessage(code), code, 'a name from the code keeps its letters');
+  assert.equal(titleFromMessage('Say hello in five words.'), 'Say hello in five words');
+  assert.equal(titleFromMessage('wait for it...'), 'Wait for it...');
   assert.equal(titleFromMessage(''), '');
   // A saved file is named by the whole first message, not by its cut.
   const text = 'summarise the quarterly report and compare it with the one from last year';

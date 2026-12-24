@@ -131,7 +131,7 @@ test('a reply refused for want of balance, or for the key, says so plainly and o
     const { code, help, message } = await ask(answer);
     assert.equal(code, 'INSUFFICIENT_CREDIT');
     assert.equal(help, 'credit');
-    assert.match(message, /^There is not enough balance on your key for this\. Top up, then try again\./);
+    assert.match(message, /^There is not enough balance on your key for this\. Add credit, then try again\./);
   }
   const cut = await ask(() => new Response(`data: ${JSON.stringify({ error: { message: 'Out of money', code: 'balance_too_low_for_output' } })}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } }), true);
   assert.equal(cut.code, 'INSUFFICIENT_CREDIT');
@@ -147,7 +147,7 @@ test('a reply refused for want of balance, or for the key, says so plainly and o
 });
 
 test('the words for what is left', async () => {
-  const { balanceText, balanceTone, shortNumber, failureHelp } = await import('../src/balance.mjs');
+  const { balanceAmount, balanceText, balanceTone, shortNumber, failureHelp } = await import('../src/balance.mjs');
   assert.deepEqual([0, 950, 1000, 12_345, 999_999, 1_290_000, 45_000_000, 3_100_000_000, NaN, -5].map(shortNumber),
     ['0', '950', '1K', '12K', '999K', '1.2M', '45M', '3.1B', '0', '0']);
   assert.equal(balanceText({ kind: 'tokens', left: 1_290_000 }), '1.2M tokens left');
@@ -157,6 +157,10 @@ test('the words for what is left', async () => {
   assert.equal(balanceText({ kind: 'credit', left: 0 }), 'No balance left');
   assert.equal(balanceText({ kind: 'unlimited', left: null }), 'Unlimited plan');
   for (const unknown of [null, undefined, {}, { kind: 'tokens', left: null }, { kind: 'other', left: 3 }]) assert.equal(balanceText(unknown), '');
+  // Beside the word "Balance" on Home: the amount alone.
+  assert.deepEqual([{ kind: 'tokens', left: 1_290_000 }, { kind: 'tokens', left: 0 }, { kind: 'credit', left: 4.259 }, { kind: 'credit', left: 0.004 },
+    { kind: 'credit', left: 0 }, { kind: 'unlimited', left: null }, null, { kind: 'other', left: 3 }].map(balanceAmount),
+  ['1.2M tokens', '0 tokens', '$4.25', 'Under $0.01', '$0.00', 'Unlimited plan', '', '']);
   assert.deepEqual(['ok', 'low', 'critical', 'empty'].map((level) => balanceTone({ kind: 'tokens', left: 1, level })), ['', 'low', 'low', 'empty']);
   assert.equal(balanceTone(null), '');
   assert.equal(failureHelp({ text: 'not enough balance' }), '', 'only a reply that failed');

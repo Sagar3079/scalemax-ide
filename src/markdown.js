@@ -284,7 +284,7 @@ function parseList(lines, start, first, depth) {
   let current = null;
   let loose = false;
   let blankPending = false;
-  // An open code fence inside the current item takes every line until it closes.
+  // A code fence that is still open inside the current item takes every line until it closes.
   let fence = null;
   // Lines indented at least this much belong to the current item (children and continuations).
   let limit = 0;
@@ -1022,11 +1022,6 @@ function renderCode(doc, block) {
   const lang = make(doc, 'span', 'md-code-lang');
   lang.textContent = block.lang || 'code';
   head.append(lang);
-  if (lines > 1) {
-    const count = make(doc, 'span', 'md-code-count');
-    count.textContent = `${lines} lines`;
-    head.append(count);
-  }
   const pre = make(doc, 'pre');
   const code = make(doc, 'code');
   code.textContent = block.text;

@@ -1,5 +1,5 @@
-// Updates (lib/updates.cjs through the bridge's `updates`): the Updates card in Preferences &
-// about, and a notice in the status bar while a newer version is waiting. Update now installs it
+// Updates (lib/updates.cjs through the bridge's `updates`): Settings > Updates, and a button in the
+// strip while a newer version is waiting. Update now installs it
 // on Windows and on a Developer ID signed Mac (the app closes and opens again; `method`
 // 'installer' or 'in-place'), opens its .dmg on an ad-hoc signed Mac (`method` 'open') and saves
 // the AppImage in Downloads on Linux (`method` 'save').
@@ -17,7 +17,7 @@ function megabytes(bytes) {
   return bytes > 0 ? `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB` : '';
 }
 
-/** The sentence under "Updates" for each state. */
+/** The sentence at the top of Updates for each state. */
 export function updateStatusText(updates) {
   const release = updates?.release;
   const current = updates?.current || '';
@@ -64,7 +64,11 @@ function render() {
     install.textContent = status === 'downloading' ? 'Downloading…' : 'Update now';
   }
   const check = $('#updates-check');
-  if (check) check.disabled = busy || !bridge();
+  if (check) {
+    check.disabled = busy || !bridge();
+    // A newer version is found already: what counts now is to install it.
+    check.hidden = Boolean(install && !install.hidden && status !== 'error');
+  }
   const page = $('#updates-page');
   if (page) page.hidden = !release;
 
@@ -80,10 +84,10 @@ function render() {
 
   const auto = $('#updates-auto-toggle');
   if (auto) auto.setAttribute('aria-checked', String(state.app?.settings?.checkUpdates !== false));
-  // Count this copy (lib/app-count.cjs), in the card above.
+  // Count this copy (lib/app-count.cjs), in Settings > Privacy.
   $('#count-toggle')?.setAttribute('aria-checked', String(state.app?.settings?.countMe !== false));
 
-  // The status bar says so while a newer version waits or downloads.
+  // The strip says so while a newer version waits or downloads.
   const notice = $('#statusbar-update');
   if (notice) {
     const waiting = Boolean(release) && ['available', 'downloading'].includes(status);
@@ -125,7 +129,7 @@ async function updateNow() {
     message: updates.method === 'in-place'
       ? `ScaleMax IDE downloads the update (${megabytes(release.size)}), prepares it, then closes and opens again as the new version.`
       : `ScaleMax IDE downloads the update (${megabytes(release.size)}), closes, installs it and opens again.`,
-    note: 'Replies that are still running stop when it closes. Your tasks and settings stay.',
+    note: 'Replies that are still running stop when it closes. Your chats and settings stay.',
     confirmLabel: 'Update now',
     returnFocus: $('#updates-install'),
   }))) return;
@@ -152,7 +156,7 @@ export function bindUpdatesUi(app) {
     await app.persist('settings');
   });
   $('#statusbar-update')?.addEventListener('click', () => {
-    app.showView?.('more');
+    app.showView?.('settings', 'updates');
     const target = $('#updates-install');
     target?.scrollIntoView?.({ block: 'center' });
     (target && !target.hidden ? target : $('#updates-check'))?.focus();

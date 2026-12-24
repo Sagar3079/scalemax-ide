@@ -200,7 +200,7 @@ test('a conversation too long to keep twice is offered as a new task', async () 
   const { app, task, log } = setup([user('q'), reply('x'.repeat(500_000))]);
   answers.push('cancel');
   assert.equal(await tryAgain(app, 't', task.messages[1]), false);
-  assert.deepEqual(asked, ['Go on in a new task?']);
+  assert.deepEqual(asked, ['Go on in a new chat?']);
   assert.equal(log.sent.length, 0);
   assert.equal(task.messages.length, 2);
 });

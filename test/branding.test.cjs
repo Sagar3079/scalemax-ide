@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { APP_NAME, ICON_PATH, buildMenuTemplate, aboutPanelOptions, applyBranding } = require('../lib/app-branding.cjs');
+const { APP_NAME, ICON_PATH, buildMenuTemplate, sendCommand, aboutPanelOptions, applyBranding } = require('../lib/app-branding.cjs');
 const { devAppPaths } = require('../build/dev-app.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -38,15 +38,20 @@ test('the menus list the window\'s commands with their shortcuts, and a click se
     return null;
   };
   const preferences = find('command:preferences');
-  assert.equal(preferences.menu, 'ScaleMax IDE', 'Preferences sit in the app menu on a Mac');
+  assert.equal(preferences.menu, 'ScaleMax IDE', 'Settings sit in the app menu on a Mac');
   assert.equal(preferences.item.accelerator, 'CmdOrCtrl+,');
   assert.equal(find('command:new-task').menu, 'File');
   assert.equal(find('command:new-task').item.accelerator, 'CmdOrCtrl+N');
   assert.equal(find('command:search').item.accelerator, 'CmdOrCtrl+K');
   assert.equal(find('command:recent-sessions').item.accelerator, 'CmdOrCtrl+Shift+O');
   assert.equal(find('command:focus-composer').menu, 'View');
-  assert.deepEqual(['chat', 'workspace', 'assistant', 'experts', 'automation', 'more', 'connectors'].map((view) => find(`command:view:${view}`).item.accelerator),
-    ['CmdOrCtrl+1', 'CmdOrCtrl+2', 'CmdOrCtrl+3', 'CmdOrCtrl+4', 'CmdOrCtrl+5', 'CmdOrCtrl+6', 'CmdOrCtrl+7']);
+  // The digits are the open chats' (in the window only); the places and the side panel's tabs have no key.
+  assert.equal(find('command:view:home').item.accelerator, 'CmdOrCtrl+B');
+  assert.equal(find('command:toggle-side').item.accelerator, 'CmdOrCtrl+J');
+  for (const id of ['view:automation', 'view:add-ons', 'side:files', 'side:changes', 'side:terminal', 'side:usage']) {
+    assert.equal(find(`command:${id}`).menu, 'View', id);
+    assert.equal('accelerator' in find(`command:${id}`).item, false, id);
+  }
   // The View menu keeps Electron's own items (reload, zoom, full screen).
   const view = template.find((menu) => menu.role === 'viewMenu');
   for (const role of ['reload', 'toggleDevTools', 'togglefullscreen']) assert.ok(view.submenu.some((item) => item.role === role), role);
@@ -56,11 +61,33 @@ test('the menus list the window\'s commands with their shortcuts, and a click se
   const win = { id: 1 };
   find('command:new-task').item.click({}, win);
   assert.deepEqual(sent, [[win, 'new-task']]);
-  // Elsewhere Preferences are in the File menu, before Quit.
+  // Elsewhere Settings are in the File menu, before Quit.
   const other = buildMenuTemplate({ platform: 'linux' });
   const file = other.find((menu) => menu.role === 'fileMenu').submenu;
   assert.ok(file.some((item) => item.id === 'command:preferences'));
   assert.equal(file.at(-1).role, 'quit');
+});
+
+test('the key that closes a tab never closes the window, nor another window than the one it is pressed in', () => {
+  const ctrlW = (item) => /^CmdOrCtrl\+W$/.test(item.accelerator || '');
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const template = buildMenuTemplate({ platform });
+    const items = template.flatMap((menu) => (Array.isArray(menu.submenu) ? menu.submenu : []));
+    assert.deepEqual(items.filter(ctrlW).map((item) => item.id), ['command:close-tab'], platform);
+    // Electron gives a "close" item without a key of its own Ctrl+W, and so does its whole Window menu off a Mac.
+    for (const item of items.filter((entry) => entry.role === 'close')) assert.equal(item.accelerator, 'CmdOrCtrl+Shift+W', platform);
+    const window = template.find((menu) => menu.role === 'windowMenu');
+    if (platform !== 'darwin') assert.deepEqual(window.submenu.map((item) => item.role), ['minimize', 'zoom'], platform);
+  }
+  const scripts = [];
+  const win = (name) => ({ name, closed: 0, isDestroyed: () => false, close() { this.closed += 1; }, webContents: { isDestroyed: () => false, executeJavaScript: async (script) => { scripts.push([name, script]); } } });
+  const main = win('main');
+  const browser = win('browser');
+  sendCommand(browser, 'close-tab', main);
+  assert.equal(browser.closed, 1, 'a window without tabs of ours closes, as its menu says');
+  sendCommand(main, 'close-tab', main);
+  assert.equal(main.closed, 0);
+  assert.deepEqual(scripts.map(([name]) => name), ['main']);
 });
 
 test('zoom is the app\'s own, so it is remembered; the Edit menu keeps every editing role', () => {
@@ -80,9 +107,9 @@ test('a menu command reaches the page as a fixed DOM event, and only a known com
   const scripts = [];
   const contents = { isDestroyed: () => false, executeJavaScript: async (script) => { scripts.push(script); } };
   const template = buildMenuTemplate({ platform: 'darwin' });
-  const item = template.flatMap((menu) => menu.submenu || []).find((entry) => entry.id === 'command:view:workspace');
+  const item = template.flatMap((menu) => menu.submenu || []).find((entry) => entry.id === 'command:side:files');
   item.click({}, { isDestroyed: () => false, webContents: contents });
-  assert.deepEqual(scripts, [`document.dispatchEvent(new CustomEvent('scalemax:command', { detail: "view:workspace" }))`]);
+  assert.deepEqual(scripts, [`document.dispatchEvent(new CustomEvent('scalemax:command', { detail: "side:files" }))`]);
   // No window (the app is in the Dock without one), or a closed one: nothing happens.
   item.click({}, undefined);
   item.click({}, { isDestroyed: () => true, webContents: contents });
@@ -156,17 +183,15 @@ test('icon files are the rendered agent icon', () => {
   }
 });
 
-test('the sidebar and About marks are the agent mark from scalemax-mark.svg', () => {
-  const mark = fs.readFileSync(path.join(ROOT, 'assets/icons/scalemax-mark.svg'), 'utf8');
+test('the empty chat and About show the ScaleMax Code mark, drawn by the app at 24px', () => {
   const html = fs.readFileSync(path.join(ROOT, 'src/index.html'), 'utf8');
-  const shapes = mark.match(/<(path|rect) [^>]+\/>/g);
-  assert.ok(shapes.length >= 5);
-  const marks = html.match(/<span class="brand-mark"[^>]*><svg[^>]*>.*?<\/svg><\/span>/g);
-  assert.equal(marks.length, 2);
-  for (const inline of marks) {
-    assert.match(inline, /viewBox="0 -1 22 22"/);
-    for (const shape of shapes) assert.ok(inline.includes(shape), shape);
-  }
+  for (const id of ['home-mark', 'about-mark']) assert.match(html, new RegExp(`<span id="${id}"[^>]* aria-hidden="true"></span>`), id);
+  assert.match(html, /<h1 id="welcome-title"[^>]*>ScaleMax Code<\/h1>/);
+  assert.match(html, /<h2 id="about-title">ScaleMax Code<\/h2>/);
+  const app = fs.readFileSync(path.join(ROOT, 'src/app.js'), 'utf8');
+  assert.match(app, /\[\$\('#home-mark'\), \$\('#about-mark'\)\][\s\S]{0,120}renderProductMark\(\{ size: 24 \}\)/);
+  // The app keeps its own mark as an icon file.
+  assert.ok(fs.readFileSync(path.join(ROOT, 'assets/icons/scalemax-mark.svg'), 'utf8').match(/<(path|rect) [^>]+\/>/g).length >= 5);
 });
 
 test('the branded development runtime stays inside node_modules', () => {

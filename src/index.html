@@ -7,9 +7,15 @@
   <meta name="color-scheme" content="light dark" />
   <title>ScaleMax</title>
   <script src="theme-boot.js"></script>
-  <link rel="stylesheet" href="sm-tokens.css" />
-  <link rel="stylesheet" href="styles.css" />
-  <link rel="stylesheet" href="experts.css" />
+  <!-- The colours, sizes and fonts (tokens), what every page is made of (base), the strip, Home and
+       the side panel (shell), the conversation (chat), then the pages and the features. -->
+  <link rel="stylesheet" href="tokens.css" />
+  <link rel="stylesheet" href="base.css" />
+  <link rel="stylesheet" href="shell.css" />
+  <link rel="stylesheet" href="chat.css" />
+  <link rel="stylesheet" href="meter.css" />
+  <link rel="stylesheet" href="addons.css" />
+  <link rel="stylesheet" href="pages.css" />
   <link rel="stylesheet" href="workspace.css" />
   <link rel="stylesheet" href="markdown.css" />
   <link rel="stylesheet" href="reply.css" />
@@ -30,8 +36,6 @@
   <link rel="stylesheet" href="messages.css" />
   <!-- The app's own dropdown, pickers, checkbox, slider and tooltip (src/controls-ui.js starts them). -->
   <link rel="stylesheet" href="controls.css" />
-  <!-- Last: the calm theme re-points the palette and reshapes the main surfaces (see its header). -->
-  <link rel="stylesheet" href="theme.css" />
   <link rel="stylesheet" href="task-menu.css" />
   <link rel="stylesheet" href="window.css" />
   <link rel="stylesheet" href="viewer.css" />
@@ -40,203 +44,134 @@
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
   <div id="app-shell">
+    <!-- The strip across the top: Home, the open chats, a new one (src/tabs-ui.js). It is
+         also the window's title bar: the empty parts of it drag the window. -->
     <header id="titlebar">
-      <button id="panel-toggle-btn" class="titlebar-btn" type="button" aria-label="Toggle sidebar" aria-controls="sidebar" aria-expanded="true" title="Toggle sidebar">
-        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /></svg>
-      </button>
-      <span class="titlebar-title">ScaleMax</span>
-      <!-- Said to screen readers when the provider changes; on screen the model is named by the
-           message box, the sidebar and the status bar. -->
-      <span id="app-status" class="status-label sr-only" role="status" aria-live="polite" aria-atomic="true">No model connected</span>
-      <!-- The ScaleMax Browser, where the assistant opens web pages (src/browser-ui.js); shown once main answers. -->
-      <button id="browser-btn" class="titlebar-browser" type="button" aria-label="Show the ScaleMax Browser" title="Show the ScaleMax Browser, where the assistant opens web pages" hidden>
-        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M3 12h18" /><path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.3-6.4 3.8-9Z" /></svg>
-        <span>Browser</span>
+      <!-- Windows: the app's menu, which the hidden title bar leaves without a place. -->
+      <button id="app-menu-btn" class="icon-button" type="button" aria-label="Menu" title="Menu" aria-haspopup="menu" hidden><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" /></svg></button>
+      <button id="home-btn" class="home-button" type="button" aria-label="Home" title="Home"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M2.5 7 8 2.5 13.5 7v6.5h-4v-4h-3v4h-4Z" /></svg><span class="home-word">Home</span></button>
+      <div id="tabs" class="tabs" role="list" aria-label="Open chats"></div>
+      <button id="new-task-btn" class="icon-button" type="button" aria-label="New chat" title="New chat"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></svg></button>
+      <span class="titlebar-space"></span>
+      <!-- The ScaleMax Browser, where the assistant opens web pages (src/browser-ui.js); shown while it is in use. -->
+      <button id="browser-btn" class="icon-button titlebar-browser" type="button" aria-label="Show the ScaleMax Browser" title="Show the ScaleMax Browser, where the model opens web pages" hidden>
+        <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12ZM2 8h12M8 2c1.7 1.7 2.5 3.7 2.5 6S9.7 12.3 8 14C6.3 12.3 5.5 10.3 5.5 8S6.3 3.7 8 2Z" /></svg>
         <span id="browser-btn-count" class="titlebar-browser-count" aria-hidden="true" hidden></span>
       </button>
+      <!-- Only while a newer version waits or downloads (src/updates-ui.js). -->
+      <button id="statusbar-update" class="button secondary titlebar-update" type="button" hidden>Update available</button>
+      <!-- Said to screen readers when the provider changes; on screen the message box names the model. -->
+      <span id="app-status" class="status-label sr-only" role="status" aria-live="polite" aria-atomic="true">No model connected</span>
     </header>
 
-    <div id="app-body">
-      <aside id="sidebar" aria-label="Workspace sidebar">
-        <div id="brand">
-          <span class="brand-mark" aria-hidden="true"><svg focusable="false" viewBox="0 -1 22 22" fill="none"><path d="M11 .9 12.8 2v2.1L11 5.1 9.2 4.1V2L11 .9Z" fill="currentColor"/><path d="M11 5v1.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><rect x="1.6" y="9.6" width="2.5" height="5.4" rx="1.25" fill="currentColor"/><rect x="17.9" y="9.6" width="2.5" height="5.4" rx="1.25" fill="currentColor"/><path fill="currentColor" fill-rule="evenodd" d="M8.6 6.4h4.8a4.6 4.6 0 0 1 4.6 4.6v3.1a4.6 4.6 0 0 1-4.6 4.6H8.6A4.6 4.6 0 0 1 4 14.1V11a4.6 4.6 0 0 1 4.6-4.6Zm.5 2.6h3.8a3.1 3.1 0 0 1 0 6.2H9.1a3.1 3.1 0 0 1 0-6.2Z"/><rect x="8.2" y="10.4" width="1.9" height="3.2" rx=".95" fill="currentColor"/><rect x="11.9" y="10.4" width="1.9" height="3.2" rx=".95" fill="currentColor"/></svg></span>
-          <div class="brand-text">
-            <span class="brand-name">ScaleMax</span>
-            <span class="brand-caption">Your work. Your workspace.</span>
-          </div>
-        </div>
-
-        <!-- The two products, at the head of the rail (src/composer-ui.js renderMode draws the state
-             and the pixel marks). On an empty task a click changes its product; on a task with
-             messages it starts a new task in the other one, because a task keeps its product. -->
-        <div id="product-switch" class="product-switch" role="group" aria-label="Product">
-          <button class="product-btn" type="button" data-product="coding" aria-pressed="false">
-            <span class="product-btn-art" aria-hidden="true"></span><span class="product-btn-name">Code</span>
-          </button>
-          <button class="product-btn" type="button" data-product="working" aria-pressed="true">
-            <span class="product-btn-art" aria-hidden="true"></span><span class="product-btn-name">Cowork</span>
-          </button>
-        </div>
-
-        <button id="new-task-btn" class="new-task-btn" type="button">
-          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
-          <span>New task</span>
-          <span class="rail-keys" aria-hidden="true">⌘N</span>
-        </button>
-        <button id="search-btn" class="titlebar-search" type="button" aria-label="Search workspace" aria-haspopup="dialog" aria-controls="search-dialog">
-          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
-          <span>Search</span>
-          <span class="rail-keys" aria-hidden="true">⌘K</span>
-        </button>
-
-        <nav id="sidebar-nav" class="sm-sidebar-nav" aria-label="Main navigation">
-          <div class="sm-sidebar-nav__section">
-            <h2 class="sm-sidebar-nav__section-title">Workspace</h2>
-            <!-- In the order the rail shows them (theme.css places the last three under the tasks). -->
-            <button class="sidebar-item sm-sidebar-nav__item active" data-view="chat" type="button" aria-controls="view-chat" aria-current="page">
-              <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l-3 3V11.5A7.5 7.5 0 0 1 9.5 4h3a7.5 7.5 0 0 1 7.5 7.5Z" /><path d="M7 10h8M7 14h5" /></svg></span>
-              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Chat</span></span>
-            </button>
-            <button class="sidebar-item sm-sidebar-nav__item" data-view="workspace" type="button" aria-controls="view-workspace">
-              <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></svg></span>
-              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Files</span></span>
-            </button>
-            <button class="sidebar-item sm-sidebar-nav__item" data-view="connectors" type="button" aria-controls="view-connectors">
-              <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5" /><path d="M6 8h12v4a6 6 0 0 1-12 0Z" /><path d="M12 18v3" /></svg></span>
-              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Apps</span></span>
-            </button>
-            <button class="sidebar-item sm-sidebar-nav__item" data-view="automation" type="button" aria-controls="view-automation">
-              <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
-              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Schedule</span></span>
-            </button>
-            <button class="sidebar-item sm-sidebar-nav__item" data-view="assistant" type="button" aria-controls="view-assistant">
-              <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="3" /><circle cx="15" cy="17" r="3" /></svg></span>
-              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Assistant</span></span>
-            </button>
-            <button class="sidebar-item sm-sidebar-nav__item" data-view="experts" type="button" aria-controls="view-experts">
-              <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="3" width="7" height="7" rx="2" /><rect x="3" y="14" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /></svg></span>
-              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Experts</span></span>
-            </button>
-            <button class="sidebar-item sm-sidebar-nav__item" data-view="more" type="button" aria-controls="view-more">
-              <span class="sm-sidebar-nav__item-icon" aria-hidden="true"><svg focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" /><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" /></svg></span>
-              <span class="sm-sidebar-nav__item-content"><span class="sm-sidebar-nav__item-title">Settings</span></span>
-            </button>
-          </div>
-        </nav>
-
-        <section id="tasks-section" class="sm-sidebar-nav__section" aria-labelledby="tasks-title">
-          <div class="sm-sidebar-nav__section-title tasks-heading">
-            <h2 id="tasks-title">Your tasks</h2>
-            <span id="task-count" class="count" role="status" aria-live="polite" aria-label="Task count">0</span>
-          </div>
-          <!-- One group per project folder with its tasks (src/app.js renderTasks). -->
-          <div id="tasks-list" aria-label="Tasks by project folder"></div>
-        </section>
-
-        <div id="sidebar-bottom">
-          <div class="local-mark" aria-hidden="true">
-            <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></svg>
-          </div>
-          <div class="user-meta">
-            <div id="user-name" class="user-name">Local workspace</div>
-            <div id="user-email" class="user-email">No model connected</div>
-            <div id="user-balance" class="user-email user-balance" hidden></div>
-          </div>
-          <!-- Opens the ScaleMax top-up page in the browser, already signed in with the key saved in
-               Assistant, through a one-time link (lib/topup-link.cjs). The key is never put in an address. -->
-          <button id="topup-btn" class="topup-btn" type="button" title="Add tokens or credits to your ScaleMax key. Opens in your browser, already signed in.">
-            <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
-            <span>Top up</span>
-          </button>
-        </div>
-      </aside>
-
-      <main id="main-content" tabindex="-1">
+    <main id="main-content" tabindex="-1">
+      <!-- One card holds every page: the places at the left of Home, Add-ons and Schedule, and one
+           .view beside them (src/app.js switchView marks the card with the view's name). -->
+      <div id="page-card" class="page-card" data-view="chat">
         <div id="global-error" class="notice danger-notice" role="alert" aria-atomic="true" hidden></div>
-        <!-- A tool call of a task that is not on screen (or of an automation) waits here until the
+        <!-- A tool call of a chat that is not on screen (or of a schedule) waits here until the
              user reviews it (src/composer-ui.js syncApprovalPrompt). It never takes the keyboard focus. -->
         <div id="approval-notice" class="approval-notice" role="status" hidden>
           <span class="sm-state-tag approval-notice-tag" data-state="waiting" aria-hidden="true">Waiting for you</span>
           <span id="approval-notice-text" class="approval-notice-text"></span>
           <button id="approval-notice-review" class="button secondary compact approval-notice-review" type="button" aria-haspopup="dialog" aria-controls="tool-approval-dialog" aria-describedby="approval-notice-text">Review</button>
         </div>
+        <div class="page-row">
+
+        <!-- The places, the folders and the account (src/home-ui.js). -->
+        <aside id="places" class="places" aria-label="Places">
+          <nav id="sidebar-nav" class="places-group" aria-label="Main navigation">
+            <button class="sidebar-item place" data-view="home" type="button" aria-controls="view-home"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M2.5 3.5h11V11H7l-3 2.5V11H2.5Z" /></svg><span class="place-name">All chats</span></button>
+            <button id="schedule-btn" class="sidebar-item place" data-view="automation" type="button" aria-controls="view-automation"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12ZM8 4.8V8l2.2 1.6" /></svg><span class="place-name">Schedule</span></button>
+            <button class="sidebar-item place" data-view="add-ons" type="button" aria-controls="view-connectors"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M6 3.5a1.5 1.5 0 0 1 3 0V5h3.5v3.2H11a1.4 1.4 0 0 0 0 2.8h1.5V14H3V5h3Z" /></svg><span class="place-name">Add-ons</span></button>
+            <button class="sidebar-item place" data-view="settings" type="button" aria-controls="view-more"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M2 5h5M11 5h3M9 6.75a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5ZM2 11h2M8 11h6M6 12.75a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5Z" /></svg><span class="place-name">Settings</span></button>
+          </nav>
+          <section class="places-group" aria-labelledby="projects-list-title">
+            <h2 id="projects-list-title" class="group-head">Folders</h2>
+            <!-- One row a folder with the number of its chats. -->
+            <div id="projects-list"></div>
+            <button id="add-folder-btn" class="place" type="button"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></svg><span class="place-name">Add a folder</span></button>
+          </section>
+          <section id="account" class="places-group" aria-labelledby="account-title">
+            <h2 id="account-title" class="group-head">Account</h2>
+            <!-- "Connect a model" while none is connected. -->
+            <div id="user-email" class="place-line" hidden></div>
+            <!-- What is left on the ScaleMax key (src/balance-ui.js). -->
+            <div id="user-balance" class="place-line user-balance" hidden></div>
+            <!-- Opens the ScaleMax top-up page in the browser, already signed in with the key saved in
+                 Settings, through a one-time link (lib/topup-link.cjs). The key is never put in an address. -->
+            <button id="topup-btn" class="place" type="button" title="Opens scalemax.pro in your browser, already signed in"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></svg><span class="place-name">Add credit</span></button>
+          </section>
+        </aside>
+
+        <section id="view-home" class="view" aria-labelledby="home-title">
+          <div class="page">
+            <h1 id="home-title" class="sr-only">All chats</h1>
+            <div class="home-bar">
+              <div class="search-field">
+                <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM10.7 10.7 14 14" /></svg>
+                <input id="home-search" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" spellcheck="false" />
+              </div>
+              <button id="home-new-chat" class="button primary home-new-chat" type="button">New chat</button>
+            </div>
+            <section id="tasks-section" aria-labelledby="home-title">
+              <!-- How many chats the list shows, for a screen reader. -->
+              <span id="task-count" class="sr-only" role="status" aria-live="polite">0</span>
+              <!-- The chats by the day they were last used (src/home-ui.js). It is drawn while another page
+                   shows too: the window's title and the badge follow it. -->
+              <div id="tasks-list" aria-label="Chats"></div>
+              <p id="tasks-empty" class="page-empty" hidden></p>
+            </section>
+          </div>
+        </section>
 
         <section id="view-chat" class="view active" aria-labelledby="welcome-title">
-          <div class="view-toolbar">
-            <span id="chat-crumb" class="chat-crumb">Workspace <span aria-hidden="true">/</span> Chat</span>
-            <!-- Three controls, so the toolbar stays one line in the narrowest window. -->
-            <div class="button-row chat-actions">
-              <button id="sessions-btn" class="button secondary" type="button" aria-haspopup="dialog" aria-controls="sessions-dialog" aria-label="Recent sessions" title="Recent sessions (⌘⇧O)">
-                <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.600-6.100L3.500 8.500" /><path d="M3.500 4v4.500H8" /><path d="M12 7.500V12l3 2" /></svg>
-              </button>
-              <button id="export-menu-btn" class="button secondary" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu" aria-label="Export" title="Export this task">
-                <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 15V4m-4 4 4-4 4 4" /><path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" /></svg>
-              </button>
-              <button id="delete-task-btn" class="button danger icon-only" type="button" aria-label="Delete task" title="Delete task">
-                <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M4 7h16" /><path d="M10 11v6M14 11v6" /><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12" /><path d="M9 7V4h6v3" /></svg>
-              </button>
+          <!-- The chat's name, what can be done with it, its figures and the side panel (src/chat-header-ui.js). -->
+          <header id="chat-header" class="view-toolbar chat-header">
+            <span id="chat-crumb" class="chat-crumb"></span>
+            <button id="export-menu-btn" class="icon-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu" aria-label="More" title="More"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M3.3 8h.4M7.8 8h.4M12.3 8h.4" /></svg></button>
+            <!-- The figures of this chat: speed, context, price (src/meter-ui.js). The button opens Usage in the side panel. -->
+            <button id="chat-meter" class="chat-meter" type="button" aria-controls="side-panel" hidden>
+              <span id="chat-meter-figures" class="chat-meter-figures" hidden></span>
+              <span id="context-meter" class="context-meter" hidden><span id="context-meter-label" class="context-meter-label"></span></span>
+              <span id="price-meter" class="price-meter" hidden></span>
+            </button>
+            <button id="side-btn" class="icon-button" type="button" aria-label="Side panel" title="Side panel" aria-controls="side-panel" aria-expanded="false"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M2.5 3h11v10h-11ZM10 3v10" /></svg></button>
+            <div id="export-menu" class="composer-menu export-menu" popover role="menu" aria-label="This chat">
+              <button id="copy-chat-btn" class="composer-menu-option" type="button" role="menuitem"><span class="composer-menu-option-name">Copy chat</span></button>
+              <button id="export-transcript-btn" class="composer-menu-option" type="button" role="menuitem"><span class="composer-menu-option-name">Save as Markdown…</span></button>
+              <button id="export-pdf-btn" class="composer-menu-option" type="button" role="menuitem"><span class="composer-menu-option-name">Save as PDF…</span></button>
+              <button id="export-page-btn" class="composer-menu-option" type="button" role="menuitem"><span class="composer-menu-option-name">Save as web page…</span></button>
+              <button id="export-task-btn" class="composer-menu-option" type="button" role="menuitem"><span class="composer-menu-option-name">Save the chat's data…</span></button>
+              <div class="menu-line" role="separator"></div>
+              <button id="sessions-btn" class="composer-menu-option" type="button" role="menuitem" aria-haspopup="dialog" aria-controls="sessions-dialog" title="Recent chats (⌘⇧O)"><span class="composer-menu-option-name">Recent chats…</span></button>
+              <div class="menu-line" role="separator"></div>
+              <button id="delete-task-btn" class="composer-menu-option is-danger" type="button" role="menuitem"><span class="composer-menu-option-name">Delete…</span></button>
             </div>
-            <div id="export-menu" class="composer-menu export-menu" popover role="menu" aria-label="Export">
-              <button id="copy-chat-btn" class="composer-menu-option" type="button" role="menuitem">
-                <span class="composer-menu-option-name">Copy chat</span>
-                <span class="composer-menu-option-desc">The whole conversation, ready to paste and share</span>
-              </button>
-              <button id="export-transcript-btn" class="composer-menu-option" type="button" role="menuitem">
-                <span class="composer-menu-option-name">Transcript</span>
-                <span class="composer-menu-option-desc">This conversation as a Markdown file</span>
-              </button>
-              <button id="export-pdf-btn" class="composer-menu-option" type="button" role="menuitem">
-                <span class="composer-menu-option-name">PDF</span>
-                <span class="composer-menu-option-desc">A tidy document to read, print or send</span>
-              </button>
-              <button id="export-page-btn" class="composer-menu-option" type="button" role="menuitem">
-                <span class="composer-menu-option-name">Web page</span>
-                <span class="composer-menu-option-desc">Opens in any browser, with the pictures inside</span>
-              </button>
-              <button id="export-task-btn" class="composer-menu-option" type="button" role="menuitem">
-                <span class="composer-menu-option-name">Task data</span>
-                <span class="composer-menu-option-desc">The whole task as JSON, to keep or import elsewhere</span>
-              </button>
-            </div>
-          </div>
-          <!-- A task in a separate worktree: its branch and what to do with it, on a row of its own
-               under the toolbar so it never squeezes the toolbar (src/gitflow-ui.js). -->
-          <div id="worktree-bar" class="worktree-bar" role="group" aria-label="Worktree of this task" hidden></div>
-          <div class="sm-home-page">
-            <header class="sm-home-header">
-              <div class="sm-home-header__title-wrap">
-                <!-- The companion greets on an empty task (src/mascot.js; Preferences turns it off). -->
-                <span id="home-companion" class="home-companion" aria-hidden="true"></span>
-                <h1 id="welcome-title" class="sm-home-header__title">Hi! What shall we do today?</h1>
-                <p class="sm-home-header__slogan">Pick one, then tell me what you need.</p>
-              </div>
+          </header>
+          <!-- A chat in a separate worktree: its branch and what to do with it (src/gitflow-ui.js). -->
+          <div id="worktree-bar" class="worktree-bar" role="group" aria-label="Separate copy of this chat" hidden></div>
+          <!-- The empty chat and the conversation (.has-transcript, src/app.js renderChat). -->
+          <div class="chat-page">
+            <header class="chat-hello">
+              <span id="home-mark" class="chat-hello-mark" aria-hidden="true"></span>
+              <h1 id="welcome-title" class="chat-hello-name">ScaleMax Code</h1>
             </header>
 
-            <!-- The product (ScaleMax Cowork or ScaleMax Code, the modes working and coding) decides
-                 which tools the assistant is offered (lib/modes.cjs). The two cards show on an empty
-                 task, which takes the product chosen; the chip in the toolbar below shows it while
-                 chatting, and a task keeps it once it has messages. The cards' words and pixel
-                 marks, the line and the examples are written by src/composer-ui.js renderMode. -->
-            <div id="mode-switch" class="sm-scene-tabs" role="group" aria-label="Product for this task">
-              <button class="mode-btn sm-scene-tabs__pill sm-scene-tabs__pill--active" data-mode="working" type="button" aria-pressed="true" aria-describedby="mode-note">
-                <span class="mode-card-art" aria-hidden="true"></span>
-                <span class="mode-card-title">Get work done</span>
-                <span class="mode-card-text">Research, documents, files and errands.</span>
-                <span class="mode-card-tag">ScaleMax Cowork</span>
-              </button>
-              <button class="mode-btn sm-scene-tabs__pill" data-mode="coding" type="button" aria-pressed="false" aria-describedby="mode-note">
-                <span class="mode-card-art" aria-hidden="true"></span>
-                <span class="mode-card-title">Write code</span>
-                <span class="mode-card-text">Fix bugs, build features, run your tests.</span>
-                <span class="mode-card-tag">ScaleMax Code</span>
-              </button>
-            </div>
-            <p id="mode-note" class="mode-note">Cowork does everyday work with you: research, documents, files and errands on this computer.</p>
-
-            <div class="sm-home-composer">
+            <div class="chat-column">
               <div id="chat-messages" class="chat-transcript" role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions text" tabindex="0"></div>
-              <div id="chat-card" class="sm-home-composer__card">
-                <!-- The task's folder is not the open one (src/app.js renderTaskFolderNotice). -->
+              <!-- In the message box's place on an empty chat while no model is connected (src/app.js renderFolderPicker). -->
+              <section id="connect-model-step" class="connect-model" aria-labelledby="connect-model-step-title" hidden>
+                <div class="connect-model-text">
+                  <h2 id="connect-model-step-title" class="connect-model-title">No model connected</h2>
+                  <p class="status-text">Paste your ScaleMax key, or use another provider.</p>
+                </div>
+                <button id="model-picker-open" class="button primary" type="button">Connect a model</button>
+              </section>
+              <!-- Messages that wait for the running reply (src/queue-ui.js). -->
+              <div id="queue-tray" class="queue-tray" role="list" aria-label="Waiting messages" hidden></div>
+              <div id="chat-card" class="message-box">
+                <!-- The chat's folder is not the open one (src/app.js renderTaskFolderNotice). -->
                 <div id="task-folder-notice" class="task-folder-notice" role="status" hidden>
                   <svg class="task-folder-notice-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" /></svg>
                   <span id="task-folder-notice-text" class="task-folder-notice-text"></span>
@@ -246,7 +181,7 @@
                 <div id="connect-model-notice" class="task-folder-notice connect-model-notice" role="status" hidden>
                   <svg class="task-folder-notice-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M9 7V3M15 7V3" /><path d="M6 7h12v4a6 6 0 0 1-12 0V7Z" /><path d="M12 17v4" /></svg>
                   <span id="connect-model-notice-text" class="task-folder-notice-text">Connect a model to start</span>
-                  <button id="connect-model-notice-action" class="button secondary compact task-folder-notice-action" type="button" aria-describedby="connect-model-notice-text">Open Assistant</button>
+                  <button id="connect-model-notice-action" class="button secondary compact task-folder-notice-action" type="button" aria-describedby="connect-model-notice-text">Open Settings</button>
                 </div>
                 <!-- Linux: what a sandboxed command may have made that runs code outside the sandbox (src/sandbox-guard-ui.js). -->
                 <section id="guard-notice" class="guard-notice" role="alert" aria-label="Sandbox check" hidden></section>
@@ -256,13 +191,11 @@
                   <span id="jobs-bar-text" class="jobs-bar-text"></span>
                   <button id="jobs-bar-show" class="button secondary compact jobs-bar-show" type="button" aria-haspopup="dialog" aria-describedby="jobs-bar-text">Show</button>
                 </div>
-                <!-- /cost: this task's usage so far, until closed (src/app.js renderCostPanel). Not a message: never sent or saved. -->
-                <section id="cost-panel" class="cost-panel" aria-label="Cost of this task" hidden></section>
                 <!-- Pictures that go with the next message (src/context-ui.js). -->
                 <div id="image-row" class="image-row" aria-label="Pictures for this message" hidden></div>
                 <!-- Files that go with the next message (src/attachments-ui.js). -->
                 <div id="attachment-row" class="attachment-row" role="group" aria-label="Files for this message" aria-live="polite" hidden></div>
-                <textarea id="chat-input" rows="3" placeholder="Describe an idea, ask a question, or plan your next step… (@ names a file, and you can paste a picture)" aria-label="Message"></textarea>
+                <textarea id="chat-input" rows="1" placeholder="Describe a task or ask a question" aria-label="Message"></textarea>
                 <!-- Files of the open folder while typing "@name" (src/context-ui.js). -->
                 <div id="mention-menu" class="mention-menu" role="listbox" aria-label="Files and background commands in this folder" hidden></div>
                 <!-- Commands while typing "/" at the start of a message (src/slash-ui.js). -->
@@ -275,129 +208,77 @@
                 <!-- Voice mode: reading an answer aloud, and hands-free listening, with Stop (src/voice-ui.js). -->
                 <div id="voice-bar" class="voice-bar" role="group" aria-label="Voice" hidden></div>
                 <span id="voice-status" class="sr-only" role="status"></span>
-                <!-- One row: what goes with the message (file, picture, specs), how the task runs
-                     (permissions, folder, product), then who answers and Send. Words that can give
-                     way sit in a .chip-fit wrapper: they show when the row has room for them and
-                     step aside before it ever breaks in two (styles.css .sm-home-composer__toolbar). -->
-                <div id="chat-toolbar" class="sm-home-composer__toolbar">
-                  <button id="attach-btn" class="composer-icon-button" type="button" aria-label="Attach files, folders or pictures" title="Attach files, folders or pictures (or drop them here)" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu">
-                    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m21 11.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9" /></svg>
+                <!-- One row: what goes with the message (+), what the assistant may do, who answers, then
+                     the microphone and Send. Everything else is in the + menu. -->
+                <div id="chat-toolbar" class="message-bar">
+                  <button id="attach-btn" class="icon-button" type="button" aria-label="Add" title="Add files, pictures and more" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></svg></button>
+                  <button id="permission-button" class="composer-chip is-strong" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="agent-menu">
+                    <span id="permission-label">Build</span>
+                    <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
                   </button>
-                  <!-- Feature specs of this folder (src/specs-ui.js). -->
-                  <button id="specs-open" class="composer-chip specs-chip" type="button" aria-haspopup="dialog" aria-controls="specs-dialog" hidden>
-                    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" /><path d="M14 3v4h4" /><path d="M9 12h6M9 16h4" /></svg>
-                    <span class="chip-fit"><span id="specs-open-label" class="specs-chip-label">Specs</span></span>
+                  <button id="model-button" class="composer-chip model-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-menu">
+                    <span id="model-button-name" class="model-button-name">Connect a model</span>
+                    <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
                   </button>
-                  <button id="permission-button" class="composer-chip" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="permission-menu" title="Tool permissions">
-                    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 3 8.3 7 10 4-1.7 7-5.6 7-10V6l-7-3Z" /></svg>
-                    <span id="permission-label">Basic</span>
-                    <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+                  <!-- How hard the model thinks, where it can be chosen (src/composer-ui.js). -->
+                  <button id="thinking-button" class="composer-chip thinking-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="thinking-menu" hidden>
+                    <span class="chip-fit"><span id="thinking-button-word">Thinking:</span></span>
+                    <span id="thinking-button-level">High</span>
+                    <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
                   </button>
-                  <button id="folder-chip" class="composer-chip folder-chip is-empty" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="folder-menu" title="Choose the folder this task works in">
-                    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" /></svg>
-                    <span id="folder-chip-label" class="folder-chip-label">Choose folder</span>
-                    <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
-                    <!-- Shown instead of the chevron once the task is fixed to its folder. -->
-                    <svg class="folder-chip-lock" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3" /></svg>
-                  </button>
-                  <!-- An empty task in a Git repository can work in a separate worktree (src/gitflow-ui.js). -->
-                  <button id="worktree-chip" class="composer-chip worktree-chip" type="button" aria-pressed="false" hidden>
-                    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M6 3v12" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></svg>
-                    <span class="chip-fit"><span id="worktree-chip-label">Separate worktree</span></span>
-                  </button>
-                  <!-- The task's product ("Cowork" or "Code"), still visible once the pills above are gone. -->
-                  <button id="mode-chip" class="composer-chip mode-chip" type="button" data-mode="working" aria-haspopup="menu" aria-expanded="false" aria-controls="mode-menu">
-                    <svg class="mode-chip-icon mode-chip-icon-working" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9Z" /><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" /></svg>
-                    <svg class="mode-chip-icon mode-chip-icon-coding" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m9 8-4 4 4 4" /><path d="m15 8 4 4-4 4" /></svg>
-                    <span class="chip-fit"><span id="mode-chip-label" class="mode-chip-label">Cowork</span></span>
-                    <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
-                  </button>
+                  <!-- The expert and the skill template in use, each with its × (src/app.js renderContextChips). -->
                   <span id="context-chips" class="context-chips"></span>
-                  <span class="chip-fit"><span id="active-settings-indicator" class="status-text active-settings-indicator" hidden></span></span>
-                  <div class="button-row send-actions">
-                    <!-- Shown once the conversation is long enough to summarize (app.js updateSendEnabled),
-                         beside the meter it empties. -->
-                    <button id="compact-btn" class="composer-icon-button compact-context-button" type="button" title="Summarize older messages so long chats fit the model's memory (or type /compact)" hidden>
-                      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3v6m-3-3 3 3 3-3M12 21v-6m-3 3 3-3 3 3M4 12h16" /></svg>
-                      <span class="sr-only">Compact</span>
-                    </button>
-                    <!-- How full the model's context window is for this task (app.js renderContextMeter). -->
-                    <span id="context-meter" class="context-meter" role="meter" aria-label="Context window used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
-                      <span id="context-meter-label" class="context-meter-label"></span>
-                      <span id="context-meter-bar" class="sm-meter context-meter-bar" aria-hidden="true"><span class="sm-meter__fill"></span><span id="context-meter-reply" class="sm-meter__reply"></span></span>
-                    </span>
-                    <button id="model-button" class="composer-chip model-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-menu">
-                      <span id="model-button-name" class="model-button-name">Connect a model</span>
-                      <span class="chip-fit"><span id="model-button-reasoning" class="model-button-reasoning" hidden></span></span>
-                      <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
-                    </button>
-                    <button id="dictate-btn" class="composer-icon-button" type="button" aria-label="Dictate" title="Dictate" aria-pressed="false" hidden>
-                      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" /></svg>
-                    </button>
-                    <!-- Read each finished answer aloud (src/voice-ui.js; Settings > Voice). -->
-                    <button id="read-aloud-btn" class="composer-icon-button voice-toggle" type="button" aria-label="Read answers aloud" title="Read answers aloud" aria-pressed="false" hidden>
-                      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M11 5 6.5 9H3.5v6h3l4.5 4V5Z" /><path class="voice-toggle-waves" d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /></svg>
-                    </button>
-                    <!-- Hands-free voice mode: listen, send, read the answer aloud, listen again (src/voice-ui.js). -->
-                    <button id="voice-mode-btn" class="composer-icon-button voice-toggle" type="button" aria-label="Voice mode: talk and listen, hands-free" title="Voice mode: talk and listen, hands-free" aria-pressed="false" hidden>
-                      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" /></svg>
-                    </button>
-                    <!-- Stop takes Send's place while a reply runs (app.js renderReplyState); Escape does the same. -->
-                    <button id="cancel-btn" class="button secondary send-slot" type="button" title="Stop (Esc)" aria-label="Stop the reply" aria-keyshortcuts="Escape" hidden>
-                      <span>Stop</span>
-                      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" /></svg>
-                    </button>
-                    <button id="send-btn" class="button primary send-slot" type="button" aria-label="Send message">
-                      <span id="send-label">Send</span>
-                      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
+                  <div class="send-actions">
+                    <button id="dictate-btn" class="icon-button" type="button" aria-label="Dictate" title="Dictate" aria-pressed="false" hidden><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 10a2 2 0 0 0 2-2V4a2 2 0 0 0-4 0v4a2 2 0 0 0 2 2ZM4 8a4 4 0 0 0 8 0M8 12v2" /></svg></button>
+                    <!-- Stop while a reply runs (src/app.js renderReplyState); Escape does the same. A line button: the violet is Send's. -->
+                    <button id="cancel-btn" class="button secondary stop-button" type="button" title="Stop (Esc)" aria-label="Stop the reply" aria-keyshortcuts="Escape" hidden><svg aria-hidden="true" focusable="false" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1" /></svg>Stop</button>
+                    <button id="send-btn" class="send-slot" type="button" aria-label="Send message">
+                      <span id="send-label" class="sr-only">Send</span>
+                      <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 13V3.5M4 7.2 8 3.2l4 4" /></svg>
                     </button>
                   </div>
                 </div>
               </div>
-              <!-- What can go with a message (src/attachments-ui.js). -->
-              <div id="attach-menu" class="composer-menu attach-menu" popover role="menu" aria-label="Attach">
-                <button id="attach-files" class="composer-menu-option" type="button" role="menuitem">
-                  <span class="composer-menu-option-name">Files</span>
-                  <span class="composer-menu-option-desc">PDF, Word, Excel, PowerPoint, code, text or ZIP</span>
+              <!-- Where an empty chat works: its folder, the branch, a separate copy of it. -->
+              <div id="composer-under" class="composer-under">
+                <span class="composer-under-word">Works in</span>
+                <button id="folder-chip" class="composer-chip folder-chip is-strong is-empty" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="folder-menu" title="Choose the folder this chat works in">
+                  <span id="folder-chip-label" class="folder-chip-label">Choose a folder</span>
+                  <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
                 </button>
-                <button id="attach-folder" class="composer-menu-option" type="button" role="menuitem">
-                  <span class="composer-menu-option-name">A folder</span>
-                  <span class="composer-menu-option-desc">Everything in it that can be read</span>
+                <button id="folder-branch" class="composer-chip folder-branch" type="button" aria-haspopup="dialog" aria-controls="branch-dialog" title="Switch branch" hidden>
+                  <span class="folder-branch-label">Branch <span id="folder-branch-name"></span></span>
+                  <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
                 </button>
-                <button id="image-btn" class="composer-menu-option" type="button" role="menuitem">
-                  <span class="composer-menu-option-name">Pictures</span>
-                  <span class="composer-menu-option-desc">You can also paste one, or drop it anywhere</span>
+                <!-- "Separate copy", once it is chosen in the + menu (src/gitflow-ui.js); pressed, it is taken back. -->
+                <button id="worktree-chip" class="composer-chip worktree-chip" type="button" aria-pressed="false" hidden>
+                  <span id="worktree-chip-label">Separate copy</span>
                 </button>
+              </div>
+              <!-- The + menu: what can go with a message (src/attachments-ui.js), and what is needed now and then. -->
+              <div id="attach-menu" class="composer-menu attach-menu" popover role="menu" aria-label="Add">
+                <button id="attach-files" class="composer-menu-option" type="button" role="menuitem"><span class="composer-menu-option-name">Files</span></button>
+                <button id="attach-folder" class="composer-menu-option" type="button" role="menuitem"><span class="composer-menu-option-name">A folder</span></button>
+                <button id="image-btn" class="composer-menu-option" type="button" role="menuitem"><span class="composer-menu-option-name">Pictures</span></button>
                 <button id="attach-open-file" class="composer-menu-option" type="button" role="menuitem" hidden>
                   <span class="composer-menu-option-name">The file you have open</span>
                   <span class="composer-menu-option-desc"></span>
                 </button>
+                <div class="menu-line" role="separator"></div>
+                <!-- Feature specs of this folder (src/specs-ui.js). -->
+                <button id="specs-open" class="composer-menu-option specs-chip" type="button" role="menuitem" aria-haspopup="dialog" aria-controls="specs-dialog" hidden><span id="specs-open-label" class="composer-menu-option-name">Specs</span></button>
+                <!-- Shown once the conversation is long enough to summarize (app.js updateSendEnabled). -->
+                <button id="compact-btn" class="composer-menu-option" type="button" role="menuitem" hidden><span class="composer-menu-option-name">Summarise older messages</span></button>
+                <!-- Read each finished answer aloud, and hands-free voice mode (src/voice-ui.js; Settings > Voice). -->
+                <button id="read-aloud-btn" class="composer-menu-option voice-toggle" type="button" role="menuitem" aria-label="Read answers aloud" aria-pressed="false" hidden><span class="composer-menu-option-name">Read answers aloud</span></button>
+                <button id="voice-mode-btn" class="composer-menu-option voice-toggle" type="button" role="menuitem" aria-label="Voice mode: talk and listen, hands-free" aria-pressed="false" hidden><span class="composer-menu-option-name">Voice mode</span></button>
+                <!-- The add-ons this chat may use (src/addons-ui.js). -->
+                <div id="addons-menu" class="addons-menu" hidden></div>
+                <p id="active-settings-indicator" class="composer-menu-note active-settings-indicator" hidden></p>
               </div>
-              <div id="permission-menu" class="composer-menu" popover role="menu" aria-label="Tool permissions">
-                <p class="composer-menu-title">Tool permissions</p>
-                <button class="composer-menu-option" type="button" role="menuitemradio" aria-checked="false" data-permission="plan">
-                  <span class="composer-menu-option-name">Plan</span>
-                  <span class="composer-menu-option-desc">Read-only: it investigates and proposes a plan, and changes nothing until you run it.</span>
-                </button>
-                <button class="composer-menu-option" type="button" role="menuitemradio" aria-checked="false" data-permission="manual">
-                  <span class="composer-menu-option-name">Manual</span>
-                  <span class="composer-menu-option-desc">Ask before every tool call.</span>
-                </button>
-                <button class="composer-menu-option" type="button" role="menuitemradio" aria-checked="false" data-permission="basic">
-                  <span class="composer-menu-option-name">Basic</span>
-                  <span class="composer-menu-option-desc">Read-only tools run automatically; ask before anything that changes something.</span>
-                </button>
-                <button class="composer-menu-option" type="button" role="menuitemradio" aria-checked="false" data-permission="bypass">
-                  <span class="composer-menu-option-name">Bypass all permissions</span>
-                  <span class="composer-menu-option-desc">Autonomous: every tool call runs without asking. Needs your consent.</span>
-                </button>
-              </div>
-              <!-- Rebuilt from the task's folder and the recent folders each time it opens (src/composer-ui.js). -->
-              <div id="folder-menu" class="composer-menu folder-menu" popover role="menu" aria-label="Folder for this task"></div>
-              <!-- Rebuilt each time it opens (src/composer-ui.js renderModeMenu): the two products, or on a
-                   task with messages its product and "New task in" the other one, and what it can use. -->
-              <div id="mode-menu" class="composer-menu mode-menu" popover role="menu" aria-label="Product"></div>
-              <div id="model-menu" class="composer-menu model-menu" popover role="dialog" aria-label="Model and reasoning">
+              <!-- Rebuilt from the chat's folder and the recent folders each time it opens (src/composer-ui.js). -->
+              <div id="folder-menu" class="composer-menu folder-menu" popover role="menu" aria-label="Folder for this chat"></div>
+              <div id="model-menu" class="composer-menu model-menu" popover role="dialog" aria-label="Model">
                 <div id="model-tabs" class="segmented model-tabs" role="tablist" aria-label="Model type">
                   <button class="segmented-option" type="button" role="tab" aria-selected="true" data-model-tab="chat">Chat</button>
                   <button class="segmented-option" type="button" role="tab" aria-selected="false" data-model-tab="image">Image</button>
@@ -406,198 +287,299 @@
                 <div id="model-menu-list" class="model-menu-list" role="radiogroup" aria-label="Models"></div>
                 <p id="model-menu-empty" class="status-text" hidden></p>
                 <p id="model-menu-media-note" class="status-text model-menu-note" hidden></p>
-                <div id="model-menu-reasoning" class="model-menu-section">
-                  <div class="model-menu-row">
-                    <span id="thinking-label" class="model-menu-label">Thinking</span>
-                    <button id="thinking-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="thinking-label"><span class="switch-thumb"></span></button>
-                  </div>
-                  <div class="model-menu-row">
-                    <span id="effort-label" class="model-menu-label">Reasoning</span>
-                    <div id="effort-options" class="segmented" role="radiogroup" aria-labelledby="effort-label">
-                      <button class="segmented-option" type="button" role="radio" aria-checked="false" data-effort="low">Low</button>
-                      <button class="segmented-option" type="button" role="radio" aria-checked="true" data-effort="medium">Medium</button>
-                      <button class="segmented-option" type="button" role="radio" aria-checked="false" data-effort="high">High</button>
-                    </div>
-                  </div>
-                  <p id="reasoning-note" class="status-text model-menu-note"></p>
-                </div>
               </div>
+              <!-- How hard the model thinks: off, then its levels (src/composer-ui.js). -->
+              <div id="thinking-menu" class="composer-menu thinking-menu" popover role="menu" aria-label="Thinking"></div>
+              <!-- Build or Plan for this chat. -->
+              <div id="agent-menu" class="composer-menu agent-menu" popover role="menu" aria-label="Build or plan"></div>
             </div>
 
-            <!-- What a new task still needs, under the message box: one row each. -->
-            <div class="home-steps">
-              <!-- A task starts in a folder: shown until one is chosen (src/app.js renderFolderPicker). -->
-              <section id="folder-picker" class="folder-picker" aria-labelledby="folder-picker-title" hidden>
-                <h2 id="folder-picker-title" class="folder-picker-title">Choose a project folder</h2>
-                <p class="folder-picker-text">ScaleMax works inside one folder. It stays with this task.</p>
-                <button id="folder-picker-open" class="button primary folder-picker-open" type="button">
-                  <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" /></svg>
-                  <span>Choose folder</span>
-                </button>
-                <div id="folder-picker-recent" class="folder-picker-recent" role="group" aria-labelledby="folder-picker-recent-title" hidden>
-                  <span id="folder-picker-recent-title" class="folder-picker-recent-title">Recent</span>
-                  <div id="folder-picker-recent-list" class="folder-picker-recent-list"></div>
-                </div>
-              </section>
-              <!-- And a model, while none is connected (src/app.js renderFolderPicker). -->
-              <section id="model-picker" class="folder-picker model-picker" aria-labelledby="model-picker-title" hidden>
-                <h2 id="model-picker-title" class="folder-picker-title">Connect a model</h2>
-                <p class="folder-picker-text">Paste your ScaleMax key, or use another provider.</p>
-                <button id="model-picker-open" class="button primary folder-picker-open" type="button">
-                  <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M9 7V3M15 7V3" /><path d="M6 7h12v4a6 6 0 0 1-12 0V7Z" /><path d="M12 17v4" /></svg>
-                  <span>Connect a model</span>
-                </button>
-              </section>
-            </div>
+            <!-- A chat works in one folder: shown until one is chosen (src/app.js renderFolderPicker). -->
+            <section id="folder-picker" class="folder-picker" aria-labelledby="folder-picker-title" hidden>
+              <h2 id="folder-picker-title" class="group-head">Choose a folder to work in</h2>
+              <div id="folder-picker-recent" role="group" aria-labelledby="folder-picker-title" hidden>
+                <div id="folder-picker-recent-list" class="line-list"></div>
+              </div>
+              <button id="folder-picker-open" class="button secondary folder-picker-open" type="button">Choose a folder…</button>
+            </section>
 
-            <!-- Three example prompts for the product on screen; each puts its words in the message
-                 box (src/composer-ui.js renderMode). -->
-            <div class="starter-section">
-              <span class="small-label">Try an example</span>
-              <div id="tag-row" class="tag-row" role="group" aria-label="Examples"></div>
-              <!-- Cowork's empty task: put a prompt on a schedule (src/long-tasks-ui.js; hidden in Code mode and once the task has messages, long-tasks.css). -->
-              <div class="home-schedule"><button id="home-schedule-task" class="tag-chip" data-icon="clock" type="button">Schedule a task</button></div>
-            </div>
+            <!-- The last chats of this folder, on an empty chat (src/home-ui.js). -->
+            <section id="chat-recent" class="chat-recent" aria-labelledby="chat-recent-title" hidden>
+              <h2 id="chat-recent-title" class="group-head">Recent</h2>
+              <div id="chat-recent-list" class="line-list"></div>
+            </section>
           </div>
         </section>
 
-        <section id="view-workspace" class="view" aria-labelledby="workspace-title">
-          <div class="ws">
-            <header class="ws-toolbar">
-              <h1 id="workspace-title" class="sr-only">Workspace</h1>
-              <div class="ws-crumb" aria-label="Current folder">
-                <svg class="ws-crumb-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></svg>
-                <span id="workspace-path" class="ws-crumb-path">No folder selected</span>
-              </div>
-              <!-- The branch and how far it is ahead of / behind its upstream (src/gitflow-ui.js). -->
-              <span id="workspace-branch" class="ws-toolbar-branch" hidden></span>
-              <span id="workspace-status" class="ws-toolbar-status" role="status" aria-live="polite" aria-atomic="true">Open a local folder to begin.</span>
-              <div class="ws-toolbar-actions">
-                <button id="workspace-refresh" class="button secondary compact" type="button" title="Reload the file tree">Refresh</button>
-                <button id="workspace-open" class="button secondary compact" type="button">Open folder</button>
-              </div>
-            </header>
-
-            <div class="ws-body">
-              <aside class="ws-explorer" aria-labelledby="files-title">
-                <div class="ws-pane-header">
-                  <h2 id="files-title">Explorer</h2>
-                  <button id="workspace-collapse" class="ws-icon-button" type="button" aria-label="Collapse all folders" title="Collapse all folders">
-                    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m7 15 5-5 5 5" /><path d="M5 5h14" /></svg>
-                  </button>
-                </div>
-                <div class="ws-filter">
-                  <label for="workspace-filter" class="sr-only">Filter files by name</label>
-                  <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
-                  <input id="workspace-filter" type="search" placeholder="Filter files by name" autocomplete="off" spellcheck="false" />
-                </div>
-                <div id="file-tree" class="ws-tree" role="tree" aria-label="Project files"></div>
-              </aside>
-
-              <div id="ws-splitter-explorer" class="ws-splitter ws-splitter-v" role="separator" aria-orientation="vertical" aria-label="Resize the explorer" aria-controls="file-tree" tabindex="0"></div>
-
-              <div class="ws-center">
-                <section class="ws-editor" aria-labelledby="editor-title">
-                  <div id="editor-tabs" class="ws-tabs" role="tablist" aria-label="Open files"></div>
-                  <div id="editor-tab" class="ws-editor-head">
-                    <div class="ws-editor-file">
-                      <h2 id="editor-title">Editor</h2>
-                      <span id="editor-path" class="ws-editor-path">No file selected</span>
-                    </div>
-                    <button id="editor-save" class="button secondary compact" type="button" aria-describedby="editor-status" title="Save (⌘S)">Save</button>
-                  </div>
-                  <div id="editor-review" class="ws-review" role="group" aria-label="Changes from the reply" hidden></div>
-                  <div class="ws-editor-body">
-                    <div id="editor-view" class="ws-code">
-                      <textarea id="editor-input" class="ws-input" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="File contents" aria-describedby="editor-status"></textarea>
-                    </div>
-                    <div id="workspace-empty" class="ws-empty">
-                      <svg class="ws-empty-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></svg>
-                      <h3 id="workspace-empty-title">Open a project folder</h3>
-                      <p id="workspace-empty-text">Browse files, edit with tabs, review Git changes and run commands, all on this computer.</p>
-                      <button id="workspace-open-empty" class="button primary" type="button">Open folder</button>
-                      <p class="ws-empty-keys"><kbd>⌘S</kbd> save · <kbd>⌘F</kbd> find · <kbd>⌘D</kbd> next match · <kbd>⌘/</kbd> comment · <kbd>Esc</kbd> then <kbd>Tab</kbd> leaves the editor</p>
-                    </div>
-                  </div>
-                </section>
-
-                <div id="ws-splitter-panel" class="ws-splitter ws-splitter-h" role="separator" aria-orientation="horizontal" aria-label="Resize the bottom panel" aria-controls="ws-panel" tabindex="0"></div>
-
-                <section id="ws-panel" class="ws-panel" aria-label="Workspace tools">
-                  <div class="ws-panel-tabs">
-                    <div role="tablist" aria-label="Workspace panels" class="ws-panel-tablist">
-                      <button id="ws-tab-terminal" class="ws-panel-tab" type="button" role="tab" aria-selected="true" aria-controls="ws-view-terminal" data-panel="terminal">Terminal</button>
-                      <button id="ws-tab-git" class="ws-panel-tab" type="button" role="tab" aria-selected="false" aria-controls="ws-view-git" data-panel="git" tabindex="-1">Git changes <span id="ws-git-count" class="ws-count" hidden></span></button>
-                      <button id="ws-tab-diff" class="ws-panel-tab" type="button" role="tab" aria-selected="false" aria-controls="ws-view-diff" data-panel="diff" tabindex="-1">Diff</button>
-                    </div>
-                    <button id="git-refresh" class="button secondary compact" type="button">Refresh Git</button>
-                  </div>
-                  <div class="ws-panel-views">
-                    <div id="ws-view-terminal" class="ws-panel-view" role="tabpanel" aria-labelledby="ws-tab-terminal" data-panel-view="terminal">
-                      <pre id="terminal-output" class="ws-terminal-output" role="log" aria-label="Command output" aria-live="polite" aria-relevant="additions text" tabindex="0"></pre>
-                      <form id="terminal-form" class="ws-terminal-form" novalidate>
-                        <span class="ws-prompt" aria-hidden="true">$</span>
-                        <label for="terminal-command" class="sr-only">Command</label>
-                        <input id="terminal-command" type="text" placeholder="Run a non-interactive command in the project folder" autocomplete="off" autocapitalize="off" spellcheck="false" required />
-                        <button id="terminal-run" class="button primary compact" type="submit">Run</button>
-                        <button id="terminal-cancel" class="button secondary compact" type="button">Cancel</button>
-                      </form>
-                    </div>
-                    <div id="ws-view-git" class="ws-panel-view" role="tabpanel" aria-labelledby="ws-tab-git" data-panel-view="git" hidden>
-                      <!-- The user's own Git actions, with their Git identity and hooks (src/gitflow-ui.js). -->
-                      <div class="ws-git-actions" role="group" aria-label="Git actions">
-                        <button id="git-commit" class="button secondary compact" type="button" aria-haspopup="dialog" aria-controls="commit-dialog">Commit…</button>
-                        <button id="git-pull" class="button secondary compact" type="button">Pull</button>
-                        <button id="git-switch" class="button secondary compact" type="button" aria-haspopup="dialog" aria-controls="branch-dialog">Switch branch…</button>
-                        <button id="git-stash-restore" class="button secondary compact" type="button" hidden>Restore stashed changes</button>
-                        <!-- The quiet fetch behind Refresh Git: "Fetched just now", or why it could not. -->
-                        <span id="git-fetch-state" class="git-fetch-state" role="status" aria-live="polite"></span>
-                      </div>
-                      <p id="git-status" class="status-text" role="status" aria-live="polite">Open a repository to review its changes.</p>
-                      <div id="git-files" class="ws-git-files" aria-label="Changed files"></div>
-                    </div>
-                    <div id="ws-view-diff" class="ws-panel-view" role="tabpanel" aria-labelledby="ws-tab-diff" data-panel-view="diff" hidden>
-                      <pre id="git-diff" class="code-output diff-output ws-diff" tabindex="0" aria-label="Git diff"></pre>
-                    </div>
-                  </div>
-                </section>
-              </div>
-            </div>
-
-            <footer class="ws-statusbar">
-              <span id="editor-status" class="ws-status-main" role="status" aria-live="polite">Choose a file before editing or saving.</span>
-              <span class="ws-status-spacer"></span>
-              <span id="editor-keys-hint" class="ws-status-item ws-keys-hint">Esc then Tab to leave the editor</span>
-              <span id="editor-location" class="ws-status-item">Ln 1, Col 1</span>
-              <span id="editor-language" class="ws-status-item">Plain text</span>
-              <span id="editor-branch" class="ws-status-item">No branch</span>
-            </footer>
-          </div>
-        </section>
-
-        <section id="view-assistant" class="view" aria-labelledby="assistant-title">
+        <section id="view-connectors" class="view" aria-labelledby="addons-title">
           <div class="page">
             <header class="page-header">
-              <div><h1 id="assistant-title" class="page-title">Assistant</h1><p class="page-sub">Connect a model and choose how your assistant works.</p></div>
+              <h1 id="addons-title" class="page-title">Add-ons</h1>
+              <!-- Filters the apps (src/hub-ui.js); shown on Apps. -->
+              <div id="addons-search" class="search-field">
+                <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM10.7 10.7 14 14" /></svg>
+                <input id="hub-search" type="search" placeholder="Search apps" aria-label="Search apps" autocomplete="off" spellcheck="false" />
+              </div>
+              <!-- Filters every list of Skills (src/catalog-ui.js). -->
+              <div id="skills-search" class="search-field" hidden>
+                <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM10.7 10.7 14 14" /></svg>
+                <input id="catalog-search" type="search" placeholder="Search skills" aria-label="Search skills and experts" autocomplete="off" spellcheck="false" />
+              </div>
             </header>
-            <form id="provider-form" class="settings-card" aria-labelledby="provider-title" novalidate>
-              <div class="card-heading"><div><h2 id="provider-title">Provider connection</h2></div></div>
+            <div class="word-tabs" role="tablist" aria-label="Add-ons">
+              <button id="addons-tab-apps" class="word-tab" type="button" role="tab" data-addons-tab="apps" aria-controls="addons-apps" aria-selected="true">Apps</button>
+              <button id="addons-tab-tools" class="word-tab" type="button" role="tab" data-addons-tab="tools" aria-controls="addons-tools" aria-selected="false" tabindex="-1">Tools</button>
+              <button id="addons-tab-skills" class="word-tab" type="button" role="tab" data-addons-tab="skills" aria-controls="addons-skills" aria-selected="false" tabindex="-1">Skills</button>
+              <button id="addons-tab-advanced" class="word-tab" type="button" role="tab" data-addons-tab="advanced" aria-controls="addons-advanced" aria-selected="false" tabindex="-1">Advanced</button>
+            </div>
 
+            <!-- One list of the apps of the ScaleMax key and those of this computer (src/hub-ui.js). -->
+            <div id="addons-apps" class="addons-panel" role="tabpanel" aria-labelledby="addons-tab-apps" data-addons-panel="apps">
+              <div id="hub-notice" class="hub-notice" role="status" aria-live="polite" hidden>
+                <p id="hub-notice-text"></p>
+                <button id="hub-notice-action" class="button secondary" type="button" hidden></button>
+              </div>
+              <section id="hub-mine-section" class="addon-group" aria-labelledby="hub-mine-title" hidden>
+                <h2 id="hub-mine-title" class="group-head">Connected</h2>
+                <div id="hub-mine" class="addon-rows"></div>
+                <p id="hub-tools-note" class="status-text is-warn" hidden></p>
+              </section>
+              <section id="hub-all-section" class="addon-group" aria-labelledby="hub-all-title">
+                <h2 id="hub-all-title" class="group-head">Available</h2>
+                <div id="hub-list" class="addon-rows"></div>
+                <p id="hub-loading" class="empty-state" role="status" hidden>Loading apps…</p>
+              </section>
+              <div id="hub-empty" class="addons-none" hidden>
+                <p id="hub-empty-text" role="status"></p>
+                <button id="hub-clear" class="button secondary" type="button">Show all apps</button>
+              </div>
+              <div id="hub-more" class="addon-row" hidden>
+                <span class="addon-name">Another app</span>
+                <span class="addon-line">By the address of its MCP server</span>
+                <span class="addon-end"><button id="hub-add-custom" class="button secondary" type="button" aria-haspopup="dialog" aria-controls="hub-dialog">Add…</button></span>
+              </div>
+            </div>
+
+            <!-- What comes with ScaleMax and waits until a chat needs it (src/addons-ui.js). -->
+            <div id="addons-tools" class="addons-panel" role="tabpanel" aria-labelledby="addons-tab-tools" data-addons-panel="tools" hidden>
+              <section class="addon-group" aria-labelledby="tools-title">
+                <div class="addon-head"><h2 id="tools-title" class="group-head">Built in</h2><span class="addon-head-cost">Tokens while in use</span></div>
+                <div id="tools-list" class="addon-rows"></div>
+                <!-- The ScaleMax Browser: its switch and its data are src/browser-ui.js's. -->
+                <div class="addon-row" data-row="tool:browser">
+                  <button class="addon-name" type="button" aria-haspopup="dialog">Browser</button>
+                  <span class="addon-line">Open web pages in a window you can watch, click and type there</span>
+                  <span class="addon-cost"></span>
+                  <span class="addon-end"><button id="browser-enabled-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-label="Chats may use Browser" title="Chats may use Browser" disabled><span class="switch-thumb"></span></button></span>
+                </div>
+                <div class="addon-row">
+                  <span class="addon-name">Browser data</span>
+                  <span class="addon-line">Its sign-ins, cookies and cache</span>
+                  <span class="addon-cost"></span>
+                  <span class="addon-end"><button id="browser-clear-btn" class="button secondary" type="button" aria-label="Clear browser data" disabled>Clear…</button></span>
+                </div>
+                <p id="browser-status" class="status-text addons-status" role="status" aria-live="polite"></p>
+              </section>
+            </div>
+
+            <div id="addons-skills" class="addons-panel" role="tabpanel" aria-labelledby="addons-tab-skills" data-addons-panel="skills" hidden>
+              <!-- The skills found, a group each place (src/skills-ui.js). -->
+              <section id="skills-prefs-card" aria-label="Skills found">
+                <div id="skills-prefs-panel" class="addons-stack"></div>
+              </section>
+              <section class="addon-group" aria-labelledby="skills-title">
+                <div class="addon-head"><h2 id="skills-title" class="group-head">Skill templates</h2><button id="add-skill-btn" class="button secondary" type="button" aria-haspopup="dialog" aria-controls="custom-dialog">New skill…</button></div>
+                <div id="skills-list" class="addon-rows"></div>
+              </section>
+              <section class="addon-group" aria-labelledby="experts-title">
+                <div class="addon-head"><h2 id="experts-title" class="group-head">Experts</h2><span class="addon-head-note">One guides every chat until you turn it off</span><button id="add-expert-btn" class="button secondary" type="button" aria-haspopup="dialog" aria-controls="custom-dialog">New expert…</button></div>
+                <div id="experts-grid" class="addon-rows"></div>
+              </section>
+              <section class="addon-group" aria-labelledby="community-title">
+                <h2 id="community-title" class="group-head">Collections on GitHub</h2>
+                <div id="community-list" class="addon-rows"></div>
+              </section>
+              <p id="catalog-empty" class="empty-state" hidden>Nothing matches.</p>
+              <p id="catalog-count" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+              <p class="status-text">A chat picks a skill when it fits; type / and its name to use one yourself. To add your own, put a folder with a SKILL.md in .scalemax/skills. A skill's scripts run like any other command.</p>
+            </div>
+
+            <div id="addons-advanced" class="addons-panel" role="tabpanel" aria-labelledby="addons-tab-advanced" data-addons-panel="advanced" hidden>
+              <section id="mcp-card" class="addon-group" aria-labelledby="mcp-title">
+                <div class="addon-head"><h2 id="mcp-title" class="group-head">MCP servers</h2><button id="mcp-add-btn" class="button secondary" type="button" aria-haspopup="dialog" aria-controls="mcp-dialog">Add a server…</button></div>
+                <div id="mcp-list" class="addon-rows" aria-label="Your MCP servers"></div>
+              </section>
+              <form id="mcp-quick-url" class="addons-field" novalidate>
+                <label for="mcp-quick-url-input">Add by address</label>
+                <div class="addons-field-row">
+                  <input id="mcp-quick-url-input" type="url" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://example.com/mcp" aria-describedby="mcp-quick-url-hint" />
+                  <button id="mcp-quick-url-add" class="button secondary" type="submit">Add</button>
+                </div>
+                <p id="mcp-quick-url-hint" class="status-text">Add only servers you trust: the model reads what their tools return.</p>
+              </form>
+              <div id="mcp-presets" class="addons-stack" aria-label="Known MCP servers"></div>
+              <section id="plugins-card" class="addon-group" aria-labelledby="plugins-title">
+                <div class="addon-head"><h2 id="plugins-title" class="group-head">Plugins</h2><button id="plugins-add-folder" class="button secondary" type="button">Install from a folder…</button></div>
+                <div id="plugins-panel" class="addon-rows" aria-live="polite"></div>
+              </section>
+              <form id="plugins-git-form" class="addons-field" novalidate>
+                <label for="plugins-git-url">Install from a Git repository</label>
+                <div class="addons-field-row"><input id="plugins-git-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/plugin" aria-describedby="plugins-hint" /><button id="plugins-git-install" class="button secondary" type="submit">Install</button></div>
+                <p id="plugins-hint" class="status-text">Its commands and skills work at once. Its hooks and MCP servers wait until you allow them, also after an update that changes them.</p>
+              </form>
+              <section class="addon-group" aria-labelledby="plugins-market-title">
+                <div class="addon-head"><h2 id="plugins-market-title" class="group-head">Marketplaces</h2><button id="plugins-refresh" class="button secondary" type="button">Refresh</button></div>
+                <div id="plugins-market" class="addon-rows"></div>
+              </section>
+              <form id="plugins-market-form" class="addons-field" novalidate>
+                <label for="plugins-market-url">Add a marketplace</label>
+                <div class="addons-field-row"><input id="plugins-market-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/marketplace.json" aria-describedby="plugins-market-hint" /><button id="plugins-market-add" class="button secondary" type="submit">Add</button></div>
+                <p id="plugins-market-hint" class="status-text">The address of a marketplace.json, or of a Git repository with one.</p>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-automation" class="view" aria-labelledby="automation-title">
+          <div class="page schedule-page">
+            <header class="page-header"><h1 id="automation-title" class="page-title">Schedule</h1></header>
+            <p id="scheduler-status" class="status-text" role="status" aria-live="polite" aria-atomic="true">Nothing is planned yet.</p>
+            <section class="schedule-list" aria-labelledby="schedules-title">
+              <h2 id="schedules-title" class="group-head">Your schedules</h2>
+              <div id="automation-list"></div>
+            </section>
+            <form id="automation-form" class="settings-card" aria-labelledby="automation-form-title" aria-describedby="automation-consent" novalidate>
+              <h2 id="automation-form-title">New schedule</h2>
+              <div class="form-group"><label for="automation-name">Name</label><input id="automation-name" type="text" autocomplete="off" placeholder="Weekly report" required /></div>
+              <div class="form-group"><label for="automation-prompt">Message</label><textarea id="automation-prompt" rows="4" placeholder="What it should do each time" required></textarea></div>
+              <div class="form-row">
+                <div class="form-group"><label for="automation-schedule">Repeat</label><select id="automation-schedule"><option value="once">Once</option><option value="hourly">Hourly</option><option value="daily" selected>Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="interval">Every N minutes</option></select></div>
+                <div class="form-group" data-automation-field="time"><label for="automation-time">Time <span class="small-label" id="automation-time-hint"></span></label><input id="automation-time" type="time" value="09:00" /></div>
+                <div class="form-group" data-automation-field="date" hidden><label for="automation-date">Date</label><input id="automation-date" type="date" /></div>
+                <div class="form-group" data-automation-field="interval" hidden><label for="automation-interval">Minutes</label><input id="automation-interval" type="number" min="1" max="525600" step="1" value="60" /></div>
+              </div>
+              <div class="form-row">
+                <div class="form-group" data-automation-field="weekday" hidden><label for="automation-weekday">Day</label><select id="automation-weekday"><option value="0">Sunday</option><option value="1" selected>Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option></select></div>
+                <div class="form-group" data-automation-field="monthday" hidden><label for="automation-monthday">Day of the month</label><input id="automation-monthday" type="number" min="1" max="31" value="1" step="1" /></div>
+              </div>
+              <!-- Where and how its runs work, whatever is open when it fires (src/app.js fillAutomationFolders; main honours Never only with the consent given here). -->
+              <div class="form-row automation-run-settings">
+                <div class="form-group"><label for="automation-folder">Folder</label><select id="automation-folder"></select></div>
+                <div class="form-group"><label for="automation-permission">Ask for permission</label><select id="automation-permission" aria-describedby="automation-permission-hint"><option value="basic">Before changes</option><option value="manual">Before every step</option><option value="bypass">Never</option><option value="plan">Plan, change nothing</option></select></div>
+              </div>
+              <p id="automation-permission-hint" class="status-text automation-permission-hint"></p>
+              <input id="automation-edit-id" type="hidden" value="" />
+              <p id="automation-consent" class="status-text">Each run is a request to your provider and may cost money. By creating the schedule you agree to them.</p>
+              <div class="button-row"><button id="automation-submit" class="button primary" type="submit">Create schedule</button><button id="automation-cancel-edit" class="button secondary" type="button" hidden>Cancel</button></div>
+            </form>
+            <!-- When schedules run (src/scheduler.js renderBackgroundToggle; main reads the setting before each check). -->
+            <section class="settings-card" aria-labelledby="automations-pref-title">
+              <h2 id="automations-pref-title">Background</h2>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="automations-background-label" for="automations-background-toggle">Run schedules when the window is closed</label>
+                  <p id="automations-background-desc" class="status-text"></p>
+                </div>
+                <button id="automations-background-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="automations-background-label" aria-describedby="automations-background-desc"><span class="switch-thumb"></span></button>
+              </div>
+            </section>
+          </div>
+        </section>
+        <section id="view-more" class="view settings-view" aria-labelledby="more-title">
+          <!-- "Home", then one row a section; the page shows one section at a time (src/settings-ui.js). What
+               the search finds in it is listed in src/settings-search.mjs. -->
+          <nav id="settings-nav" class="places settings-nav" aria-label="Settings sections"></nav>
+          <div class="page settings-page">
+            <h1 id="more-title" class="page-title">General</h1>
+            <div class="settings-section" data-settings="general">
+            <!-- What joins every chat's instructions (src/personalize-ui.js, src/personal.mjs). -->
+            <section class="settings-card personal-card" aria-labelledby="personal-title">
+              <h2 id="personal-title">About you, in every chat</h2>
               <div class="form-group">
+                <label for="about-you">What should it know about you?</label>
+                <textarea id="about-you" rows="3" placeholder="I run a small bakery. I am not a programmer." aria-describedby="about-you-left"></textarea>
+                <p id="about-you-left" class="status-text" aria-live="polite"></p>
+              </div>
+              <div class="form-group">
+                <label for="reply-style">How should it reply?</label>
+                <textarea id="reply-style" rows="3" placeholder="Short answers, in simple words." aria-describedby="reply-style-left"></textarea>
+                <p id="reply-style-left" class="status-text" aria-live="polite"></p>
+              </div>
+              <span id="personal-saved" class="status-text personal-saved" role="status"></span>
+            </section>
+            <!-- How long a reply may work, and what happens while it works away from the window (src/long-tasks-ui.js; main reads the settings). -->
+            <section class="settings-card" aria-labelledby="long-tasks-title">
+              <h2 id="long-tasks-title">Long replies</h2>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="long-task-hours-label" for="long-task-hours">Longest a reply may work</label>
+                  <p id="long-task-hours-desc" class="status-text">It also stops after 400 steps. Continue lets it go on.</p>
+                </div>
+                <select id="long-task-hours" class="long-task-hours" aria-labelledby="long-task-hours-label" aria-describedby="long-task-hours-desc"></select>
+              </div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="replies-background-label" for="replies-background-toggle">Keep replies working when the window is closed</label>
+                  <p id="replies-background-desc" class="status-text">They finish and are saved in their chats.</p>
+                </div>
+                <button id="replies-background-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="replies-background-label" aria-describedby="replies-background-desc"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="reply-notifications-label" for="reply-notifications-toggle">Notify me about long replies</label>
+                  <p id="reply-notifications-desc" class="status-text">When one of over a minute ends, fails or needs you.</p>
+                </div>
+                <button id="reply-notifications-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="reply-notifications-label" aria-describedby="reply-notifications-desc"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="prevent-sleep-label" for="prevent-sleep-toggle">Keep the computer awake while replies work</label>
+                  <p id="prevent-sleep-desc" class="status-text">The screen can still turn off.</p>
+                </div>
+                <button id="prevent-sleep-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="prevent-sleep-label" aria-describedby="prevent-sleep-desc"><span class="switch-thumb"></span></button>
+              </div>
+            </section>
+            </div>
+            <div class="settings-section" data-settings="appearance" hidden>
+            <section class="settings-card">
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="theme-select-label" for="theme-select">Theme</label>
+                </div>
+                <select id="theme-select" aria-labelledby="theme-select-label"><option value="light">Light</option><option value="dark">Dark</option><option value="system" selected>System</option></select>
+              </div>
+              <!-- The companion's head in the working line (src/mascot.js). -->
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="companion-label" for="companion-toggle">Show the companion</label>
+                  <p id="companion-desc" class="status-text">A small head beside a reply that works.</p>
+                </div>
+                <button id="companion-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="companion-label" aria-describedby="companion-desc"><span class="switch-thumb"></span></button>
+              </div>
+            </section>
+            </div>
+            <div class="settings-section" data-settings="shortcuts" hidden>
+            <!-- Filled from src/shortcuts.mjs (src/app.js renderShortcutList). -->
+            <section id="shortcuts-card" class="settings-card">
+              <dl id="shortcuts-list" class="shortcuts-list"></dl>
+            </section>
+            </div>
+            <div class="settings-section" data-settings="models" hidden>
+            <form id="provider-form" class="settings-card" aria-labelledby="more-title" novalidate>
+              <!-- Which of several saved providers the form shows; hidden while there is one (src/app.js renderProfiles). -->
+              <div id="profile-group" class="form-group" hidden>
                 <label for="profile-select">Saved providers</label>
                 <div class="profile-row">
-                  <select id="profile-select" aria-describedby="profile-hint"></select>
+                  <select id="profile-select"></select>
                   <input id="profile-name" type="text" maxlength="60" autocomplete="off" spellcheck="false" aria-label="Name of this provider" placeholder="Name" />
-                  <button id="profile-add" class="button secondary" type="button">Add provider</button>
-                  <button id="profile-remove" class="button danger" type="button">Remove</button>
+                  <button id="profile-remove" class="button danger" type="button">Remove…</button>
                 </div>
-                <p id="profile-hint" class="status-text">Each provider keeps its own key and models. Models from every saved provider appear in the model menu next to Send.</p>
               </div>
               <div class="form-group">
                 <label for="provider-kind">Provider</label>
                 <select id="provider-kind">
-                  <option value="scalemax" selected>ScaleMax (preconfigured)</option>
-                  <option value="custom">Custom OpenAI-compatible endpoint</option>
+                  <option value="scalemax" selected>ScaleMax</option>
+                  <option value="custom">Another endpoint that speaks the OpenAI API</option>
                 </select>
               </div>
 
@@ -606,14 +588,11 @@
                 <input id="provider-base-url" type="url" value="https://api.openai.com/v1" autocomplete="off" spellcheck="false" autocapitalize="off" />
               </div>
 
-              <div class="form-group" id="provider-detected-group">
-                <label for="provider-detected-base">Endpoint</label>
-                <p id="provider-detected-base" class="path-text">Not connected</p>
-              </div>
-
               <div class="form-group">
                 <label for="provider-api-key">API key</label>
                 <input id="provider-api-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="sm_live_…" />
+                <!-- For ScaleMax only; the address is the one that answered (src/app.js applyProviderKind). -->
+                <p id="provider-detected-group" class="status-text">Keys come from <a href="https://scalemax.pro" target="_blank" rel="noopener noreferrer">scalemax.pro</a>. <span id="provider-detected-base"></span></p>
               </div>
 
               <!-- The models the endpoint lists (after Test connection, or saved with it). A custom
@@ -637,212 +616,67 @@
                   <button id="provider-test" class="button secondary" type="button">Test connection</button>
                   <span id="provider-test-dot" class="status-dot" role="status" aria-label="Connection status"></span>
                 </span>
-                <button id="provider-save" class="button primary" type="submit">Save provider</button>
-                <button id="provider-clear" class="button danger" type="button">Clear provider</button>
+                <button id="provider-save" class="button primary" type="submit">Save</button>
+                <button id="provider-clear" class="button danger" type="button">Clear…</button>
               </div>
               <p id="provider-status" class="status-text" role="status" aria-live="polite" aria-atomic="true">No model connected.</p>
-
+              <div class="preference-row">
+                <div class="preference-text">
+                  <span>Another provider</span>
+                  <p id="profile-hint" class="status-text">Each keeps its own key. The model menu lists the models of all.</p>
+                </div>
+                <button id="profile-add" class="button secondary" type="button" aria-describedby="profile-hint">Add</button>
+              </div>
             </form>
-
             <form id="assistant-form" class="settings-card" aria-labelledby="behavior-title">
-              <div class="card-heading"><div><h2 id="behavior-title">Assistant behavior</h2></div></div>
+              <h2 id="behavior-title">Instructions</h2>
               <div class="form-group">
                 <label for="system-prompt">System prompt</label>
-                <textarea id="system-prompt" rows="5" placeholder="Describe how you want the assistant to respond."></textarea>
+                <textarea id="system-prompt" rows="5" placeholder="Goes with every message, before it."></textarea>
               </div>
               <div class="form-group">
                 <label for="temperature">Temperature</label>
                 <div class="range-row"><input id="temperature" type="range" min="0" max="2" step="0.1" value="0.7" /><output id="temperature-value" for="temperature" aria-live="polite">0.7</output></div>
-                <label class="checkbox-label" for="temperature-enabled"><input id="temperature-enabled" type="checkbox" /><span>Send temperature with requests (moving the slider turns this on; off uses the provider default)</span></label>
+                <label class="checkbox-label" for="temperature-enabled"><input id="temperature-enabled" type="checkbox" /><span>Send it with every message. Off, the provider decides.</span></label>
               </div>
-              <div class="form-group">
-                <label for="permission-select">Tool permissions</label>
-                <select id="permission-select">
-                  <option value="plan">Plan: read-only, propose a plan first</option>
-                  <option value="manual">Manual: ask before every tool call</option>
-                  <option value="basic" selected>Basic: read-only tools run automatically</option>
-                  <option value="bypass">Bypass all permissions (autonomous)</option>
-                </select>
-              </div>
-              <div class="button-row"><button id="assistant-save" class="button primary" type="submit">Save assistant settings</button><span id="assistant-saved" class="status-text" role="status" aria-live="polite" aria-atomic="true"></span></div>
+              <div class="button-row"><button id="assistant-save" class="button secondary" type="submit">Save instructions</button><span id="assistant-saved" class="status-text" role="status" aria-live="polite" aria-atomic="true"></span></div>
             </form>
-
-            <section id="mcp-card" class="settings-card" aria-labelledby="mcp-title">
-              <div class="card-heading mcp-heading">
-                <div class="mcp-heading-text"><h2 id="mcp-title">Tools from MCP servers</h2><p class="status-text">Enabled Model Context Protocol servers offer their tools to the model in chat. ScaleMax runs each tool call and lists it under the reply. The permission chip next to the message box decides which tool calls ask first (Manual, Basic or Bypass all).</p></div>
-                <button id="mcp-add-btn" class="button secondary" type="button" aria-haspopup="dialog" aria-controls="mcp-dialog">Custom server</button>
-              </div>
-              <form id="mcp-quick-url" class="mcp-quick-url" novalidate>
-                <label for="mcp-quick-url-input" class="small-label">Add by URL</label>
-                <div class="mcp-quick-url-row">
-                  <input id="mcp-quick-url-input" type="url" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://example.com/mcp" aria-describedby="mcp-quick-url-hint" />
-                  <button id="mcp-quick-url-add" class="button primary" type="submit">Add</button>
-                </div>
-                <p id="mcp-quick-url-hint" class="status-text">Paste a remote MCP server URL. If it needs an account, its sign-in page opens in your browser.</p>
-              </form>
-              <div id="mcp-presets" class="mcp-presets" aria-label="Popular MCP servers"></div>
-              <h3 class="mcp-subtitle">Your servers</h3>
-              <div id="mcp-list" class="mcp-list" aria-label="MCP servers"></div>
-            </section>
-          </div>
-        </section>
-
-        <section id="view-experts" class="view" aria-labelledby="catalog-title">
-          <div class="page page-wide">
-            <header class="page-header"><div><h1 id="catalog-title" class="page-title">Experts</h1><p class="page-sub">Experts, skills and reference repos for your chats.</p></div></header>
-            <div class="catalog-filters">
-              <div class="form-group"><label for="catalog-search">Search the catalog</label><input id="catalog-search" type="search" placeholder="Search by name or purpose" autocomplete="off" /></div>
-              <div class="form-group"><label for="catalog-category">Category</label><select id="catalog-category"><option value="all" selected>All</option></select></div>
-              <span id="catalog-count" class="status-text" role="status" aria-live="polite" aria-atomic="true"></span>
             </div>
-            <p class="notice">Use an expert or install a skill to change how the assistant works in chat. Apps the assistant can work in (Notion, GitHub, Google Drive and more) are under Apps.</p>
-            <section class="catalog-section" aria-labelledby="experts-title">
-              <div class="catalog-heading"><div><h2 id="experts-title">8 roles</h2></div><div class="catalog-heading-actions"><span class="small-label">Prompt context</span><button id="add-expert-btn" class="button secondary compact" type="button" aria-haspopup="dialog" aria-controls="custom-dialog">+ New expert</button></div></div>
-              <div id="experts-grid" class="catalog-grid"></div>
-            </section>
-            <section class="catalog-section" aria-labelledby="skills-title">
-              <div class="catalog-heading"><div><h2 id="skills-title">Skill templates</h2></div><div class="catalog-heading-actions"><span class="small-label">Install one to use it in chat</span><button id="add-skill-btn" class="button secondary compact" type="button" aria-haspopup="dialog" aria-controls="custom-dialog">+ New skill</button></div></div>
-              <div id="skills-list" class="catalog-grid"></div>
-            </section>
-            <section class="catalog-section" aria-labelledby="community-title">
-              <div class="catalog-heading"><div><h2 id="community-title">7 external reference repos</h2></div><span class="small-label">Community references</span></div>
-              <div id="community-list" class="catalog-grid"></div>
-            </section>
-          </div>
-        </section>
-
-        <section id="view-connectors" class="view" aria-labelledby="hub-title">
-          <div class="page page-wide">
-            <header class="page-header">
-              <div><h1 id="hub-title" class="page-title">Apps</h1><p class="page-sub">Connect an app once. It works here and on dashboard.scalemax.pro, because both use your ScaleMax key.</p></div>
-              <div class="hub-header-actions">
-                <button id="hub-refresh" class="button secondary" type="button">Refresh</button>
-                <button id="hub-add-custom" class="button secondary" type="button" aria-haspopup="dialog" aria-controls="hub-dialog">+ Add by address</button>
-              </div>
-            </header>
-            <div id="hub-notice" class="hub-notice" role="status" aria-live="polite" hidden>
-              <p id="hub-notice-text"></p>
-              <button id="hub-notice-action" class="button secondary compact" type="button" hidden></button>
-            </div>
-            <div id="hub-body" hidden>
-              <div class="catalog-filters hub-filters">
-                <div class="form-group"><label for="hub-search">Search apps</label><input id="hub-search" type="search" placeholder="Search by name or purpose" autocomplete="off" /></div>
-                <span id="hub-summary" class="status-text" role="status" aria-live="polite" aria-atomic="true"></span>
-              </div>
-              <div id="hub-chips" class="hub-chips" role="group" aria-label="Show"></div>
-              <p id="hub-tools-note" class="notice" hidden></p>
-              <section class="catalog-section hub-section" aria-labelledby="hub-mine-title" id="hub-mine-section" hidden>
-                <div class="catalog-heading"><div><h2 id="hub-mine-title">Connected</h2></div><span class="small-label">Used in Cowork and Code chats while switched on</span></div>
-                <div id="hub-mine" class="catalog-grid"></div>
-              </section>
-              <section class="catalog-section hub-section" aria-labelledby="hub-all-title" id="hub-all-section">
-                <div class="catalog-heading"><div><h2 id="hub-all-title">All apps</h2></div><span class="small-label">Sign in in your browser, or add a token</span></div>
-                <div id="hub-list" class="catalog-grid"></div>
-                <p id="hub-empty" class="status-text" hidden>No app matches that. <button id="hub-clear" class="connector-more" type="button">Show all apps</button></p>
-              </section>
-            </div>
-            <section class="catalog-section" aria-labelledby="connectors-title">
-              <div class="catalog-heading"><div><h2 id="connectors-title">On this computer</h2></div><div class="catalog-heading-actions"><span class="small-label">Sign-ins kept encrypted on this computer only</span><button id="hub-local-toggle" class="connector-more" type="button" aria-pressed="false" hidden>Show all</button></div></div>
-              <p id="hub-local-note" class="status-text" hidden></p>
-              <div id="connectors-list" class="catalog-grid"></div>
-            </section>
-          </div>
-        </section>
-
-        <section id="view-automation" class="view" aria-labelledby="automation-title">
-          <div class="page">
-            <header class="page-header"><div><h1 id="automation-title" class="page-title">Schedule</h1><p class="page-sub">Run a prompt on a schedule, with your consent.</p></div></header>
-            <div class="notice warning-notice" id="automation-consent"><strong>Runs in the background.</strong> Schedules fire on time while ScaleMax is running, also with its window closed (Settings → Scheduled tasks). They send prompts to your configured provider and may incur charges. A tool call that needs your approval while no window is open is denied, and the run says so. Creating a schedule consents to these recurring requests. Existing schedules from earlier versions remain paused until you explicitly enable them.</div>
-            <p id="scheduler-status" class="status-text" role="status" aria-live="polite" aria-atomic="true">Schedules run while ScaleMax is running, also with this window closed.</p>
-            <form id="automation-form" class="settings-card" aria-labelledby="automation-form-title" aria-describedby="automation-consent" novalidate>
-              <div class="card-heading"><div><h2 id="automation-form-title">New schedule</h2></div></div>
-              <div class="form-group"><label for="automation-name">Schedule name</label><input id="automation-name" type="text" placeholder="Give this recurring task a name" required /></div>
-              <div class="form-group"><label for="automation-prompt">Prompt to send</label><textarea id="automation-prompt" rows="4" placeholder="Write the instructions to send to your provider." required></textarea></div>
-              <div class="form-row">
-                <div class="form-group"><label for="automation-schedule">Repeat</label><select id="automation-schedule"><option value="once">Once</option><option value="hourly">Hourly</option><option value="daily" selected>Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="interval">Every N minutes</option></select></div>
-                <div class="form-group" data-automation-field="time"><label for="automation-time">Local time <span class="small-label" id="automation-time-hint"></span></label><input id="automation-time" type="time" value="09:00" /></div>
-                <div class="form-group" data-automation-field="date" hidden><label for="automation-date">Date</label><input id="automation-date" type="date" /></div>
-                <div class="form-group" data-automation-field="interval" hidden><label for="automation-interval">Every (minutes)</label><input id="automation-interval" type="number" min="1" max="525600" step="1" value="60" /></div>
-              </div>
-              <div class="form-row">
-                <div class="form-group" data-automation-field="weekday" hidden><label for="automation-weekday">Day of the week</label><select id="automation-weekday"><option value="0">Sunday</option><option value="1" selected>Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option></select></div>
-                <div class="form-group" data-automation-field="monthday" hidden><label for="automation-monthday">Day of the month</label><input id="automation-monthday" type="number" min="1" max="31" value="1" step="1" /></div>
-              </div>
-              <!-- Where and how its runs work, whatever is open when it fires (src/app.js fillAutomationFolders; main honours Bypass only with the consent given here). -->
-              <div class="form-row automation-run-settings">
-                <div class="form-group"><label for="automation-folder">Folder</label><select id="automation-folder"></select></div>
-                <div class="form-group"><label for="automation-mode">Product</label><select id="automation-mode"><option value="working">ScaleMax Cowork</option><option value="coding">ScaleMax Code</option></select></div>
-                <div class="form-group"><label for="automation-permission">Permission</label><select id="automation-permission" aria-describedby="automation-permission-hint"><option value="plan">Plan (read only)</option><option value="manual">Manual (ask for every tool call)</option><option value="basic">Basic (ask before changes)</option><option value="bypass">Bypass all permissions</option></select></div>
-              </div>
-              <p id="automation-permission-hint" class="status-text automation-permission-hint"></p>
-              <input id="automation-edit-id" type="hidden" value="" />
-              <div class="button-row"><button id="automation-submit" class="button primary" type="submit">Consent &amp; create schedule</button><button id="automation-cancel-edit" class="button secondary" type="button" hidden>Cancel edit</button></div>
-            </form>
-            <section aria-labelledby="schedules-title"><div class="catalog-heading"><h2 id="schedules-title">Your schedules</h2><span class="small-label">Local to this workspace</span></div><div id="automation-list"></div></section>
-          </div>
-        </section>
-
-        <section id="view-more" class="view" aria-labelledby="more-title">
-          <div class="page">
-            <header class="page-header"><div><h1 id="more-title" class="page-title">Settings</h1></div></header>
-            <!-- The page's groups, one link each (src/settings-ui.js). -->
-            <nav id="settings-nav" class="settings-nav" aria-label="Settings sections"></nav>
-            <section class="settings-card" aria-labelledby="appearance-title">
-              <h2 id="appearance-title">Appearance</h2>
-              <div class="preference-row"><div class="form-group"><label for="theme-select">Theme</label></div><select id="theme-select"><option value="light">Light</option><option value="dark">Dark</option><option value="system" selected>System</option></select></div>
-              <!-- The companion character beside a running reply and in the task rows (src/mascot.js). -->
+            <div class="settings-section" data-settings="permissions" hidden>
+            <section class="settings-card">
+              <!-- One control cut in parts, or this dropdown where the page is narrow (src/conversation-settings-ui.js). -->
               <div class="preference-row">
                 <div class="form-group preference-text">
-                  <label id="companion-label" for="companion-toggle">Show the companion</label>
-                  <p id="companion-desc" class="status-text">A small character shows what the assistant is doing. It goes still with Reduce Motion.</p>
+                  <label id="permission-select-label" for="permission-select">Ask for permission</label>
+                  <p id="permission-note" class="status-text">Asks before it changes a file or runs a command.</p>
                 </div>
-                <button id="companion-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="companion-label" aria-describedby="companion-desc"><span class="switch-thumb"></span></button>
+                <select id="permission-select" aria-labelledby="permission-select-label" aria-describedby="permission-note"><option value="basic" selected>Before changes</option><option value="manual">Before every step</option><option value="bypass">Never</option></select>
               </div>
+              <!-- What a new chat starts in (src/conversation-settings-ui.js). -->
+              <div id="permission-settings"></div>
             </section>
-            <!-- What joins every chat's instructions (src/personalize-ui.js, src/personal.mjs). -->
-            <section class="settings-card personal-card" aria-labelledby="personal-title">
-              <h2 id="personal-title">About you</h2>
-              <p class="status-text">ScaleMax keeps this in mind in every chat.</p>
-              <div class="form-group">
-                <label for="about-you">What should it know about you?</label>
-                <textarea id="about-you" rows="3" placeholder="I run a small bakery. I am not a programmer." aria-describedby="about-you-left"></textarea>
-                <p id="about-you-left" class="status-text" aria-live="polite"></p>
-              </div>
-              <div class="form-group">
-                <label for="reply-style">How should it reply?</label>
-                <textarea id="reply-style" rows="3" placeholder="Short answers, in simple words." aria-describedby="reply-style-left"></textarea>
-                <p id="reply-style-left" class="status-text" aria-live="polite"></p>
-              </div>
-              <span id="personal-saved" class="status-text personal-saved" role="status"></span>
-            </section>
-            <section class="settings-card" aria-labelledby="projects-title">
-              <h2 id="projects-title">Projects</h2>
+            </div>
+            <div class="settings-section" data-settings="long-chats" hidden>
+            <section class="settings-card">
               <div class="preference-row">
                 <div class="form-group preference-text">
-                  <label id="project-notes-label" for="project-notes-toggle">Project notes</label>
-                  <p id="project-notes-desc" class="status-text">On the first message in a folder, create .scalemax/SCALEMAX.md with what ScaleMax finds there. ScaleMax reads it, and any AGENTS.md, CLAUDE.md or Kiro steering files, in every chat in that folder. A task in a separate worktree reads the project's notes and adds none to its branch.</p>
-                </div>
-                <button id="project-notes-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="project-notes-label" aria-describedby="project-notes-desc"><span class="switch-thumb"></span></button>
-              </div>
-            </section>
-            <section class="settings-card" aria-labelledby="conversation-title">
-              <h2 id="conversation-title">Conversation</h2>
-              <div class="preference-row">
-                <div class="form-group preference-text">
-                  <label id="auto-compact-label" for="auto-compact-toggle">Automatically compact long conversations</label>
-                  <p id="auto-compact-desc" class="status-text">When the selected model publishes a context limit, ScaleMax summarizes older turns before they crowd out the current work. Type <code>/compact</code> or use Compact in chat at any time; original messages stay visible here.</p>
+                  <label id="auto-compact-label" for="auto-compact-toggle">Summarise older messages</label>
+                  <p id="auto-compact-desc" class="status-text">You still see every message. The model reads a summary of the old ones.</p>
                 </div>
                 <button id="auto-compact-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="auto-compact-label" aria-describedby="auto-compact-desc"><span class="switch-thumb"></span></button>
               </div>
+              <!-- When (src/conversation-settings-ui.js). -->
+              <div id="conversation-settings"></div>
             </section>
+            </div>
+            <div class="settings-section" data-settings="voice" hidden>
             <!-- Voice (src/voice-ui.js): the voice that reads answers aloud, its speed, sending what you say at once, the speaker's start, the push-to-talk keys. -->
-            <section id="voice-card" class="settings-card voice-card" aria-labelledby="voice-title">
-              <h2 id="voice-title">Voice</h2>
-              <p id="voice-settings-note" class="status-text" role="status" aria-live="polite">Voice needs your ScaleMax key. Add it in Assistant to talk to ScaleMax and hear its answers.</p>
+            <section id="voice-card" class="settings-card voice-card">
+              <p id="voice-settings-note" class="status-text settings-note" role="status" aria-live="polite">Voice needs your ScaleMax key.</p>
               <div class="preference-row">
                 <div class="form-group preference-text">
                   <label id="voice-select-label" for="voice-select">Voice</label>
-                  <p id="voice-select-desc" class="status-text">The voice that reads answers aloud.</p>
+                  <p id="voice-select-desc" class="status-text">Reads answers aloud.</p>
                 </div>
                 <div class="voice-pick">
                   <select id="voice-select" aria-labelledby="voice-select-label" aria-describedby="voice-select-desc"><option value="">Default voice</option></select>
@@ -853,21 +687,20 @@
               <div class="preference-row">
                 <div class="form-group preference-text">
                   <label id="voice-speed-label" for="voice-speed">Speed</label>
-                  <p id="voice-speed-desc" class="status-text">How quickly answers are read.</p>
                 </div>
-                <select id="voice-speed" aria-labelledby="voice-speed-label" aria-describedby="voice-speed-desc"><option value="1">Normal (1×)</option></select>
+                <select id="voice-speed" aria-labelledby="voice-speed-label"><option value="1">Normal (1×)</option></select>
               </div>
               <div class="preference-row">
                 <div class="form-group preference-text">
                   <label id="voice-autosend-label" for="voice-autosend-toggle">Send what I say at once</label>
-                  <p id="voice-autosend-desc" class="status-text">Off: your words wait in the message box so you can check them first. Voice mode always sends them.</p>
+                  <p id="voice-autosend-desc" class="status-text">Off, your words wait in the message box. Voice mode always sends them.</p>
                 </div>
                 <button id="voice-autosend-toggle" class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="voice-autosend-label" aria-describedby="voice-autosend-desc"><span class="switch-thumb"></span></button>
               </div>
               <div class="preference-row">
                 <div class="form-group preference-text">
                   <label id="voice-readaloud-label" for="voice-readaloud-toggle">Read answers aloud from the start</label>
-                  <p id="voice-readaloud-desc" class="status-text">The speaker in the message box starts on. Code is left out, and a long answer stops after about 1,500 characters: the rest is on screen.</p>
+                  <p id="voice-readaloud-desc" class="status-text">Without the code, and up to about 1,500 characters.</p>
                 </div>
                 <button id="voice-readaloud-toggle" class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="voice-readaloud-label" aria-describedby="voice-readaloud-desc"><span class="switch-thumb"></span></button>
               </div>
@@ -879,196 +712,248 @@
                 <select id="voice-shortcut" aria-labelledby="voice-shortcut-label" aria-describedby="voice-shortcut-hint"><option value="default">Suggested</option></select>
               </div>
             </section>
-            <!-- How long a reply may work, and what happens while it works away from the window (src/long-tasks-ui.js; main reads the settings). -->
-            <section class="settings-card" aria-labelledby="long-tasks-title">
-              <h2 id="long-tasks-title">Long tasks</h2>
-              <div class="preference-row">
-                <div class="form-group preference-text">
-                  <label id="long-task-hours-label" for="long-task-hours">Longest a reply may work</label>
-                  <p id="long-task-hours-desc" class="status-text">A reply also stops after 400 tool rounds. At either limit it says where it stopped, and Continue lets it carry on.</p>
-                </div>
-                <select id="long-task-hours" class="long-task-hours" aria-labelledby="long-task-hours-label" aria-describedby="long-task-hours-desc"></select>
-              </div>
-              <div class="preference-row">
-                <div class="form-group preference-text">
-                  <label id="replies-background-label" for="replies-background-toggle">Keep replies working when the window is closed</label>
-                  <p id="replies-background-desc" class="status-text">Closing the window lets running replies finish and saves them in their tasks; open ScaleMax again to follow them. On Windows and Linux, ScaleMax asks first and stays running without a window until they are done. Reloading the window still stops them.</p>
-                </div>
-                <button id="replies-background-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="replies-background-label" aria-describedby="replies-background-desc"><span class="switch-thumb"></span></button>
-              </div>
-              <div class="preference-row">
-                <div class="form-group preference-text">
-                  <label id="reply-notifications-label" for="reply-notifications-toggle">Notify me about long replies</label>
-                  <p id="reply-notifications-desc" class="status-text">A system notification when a reply that ran over a minute finishes, fails or needs your approval while ScaleMax is closed or in the background.</p>
-                </div>
-                <button id="reply-notifications-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="reply-notifications-label" aria-describedby="reply-notifications-desc"><span class="switch-thumb"></span></button>
-              </div>
-              <div class="preference-row">
-                <div class="form-group preference-text">
-                  <label id="prevent-sleep-label" for="prevent-sleep-toggle">Keep the computer awake while replies work</label>
-                  <p id="prevent-sleep-desc" class="status-text">The system does not put ScaleMax to sleep while a reply or a scheduled task runs. The screen can still turn off.</p>
-                </div>
-                <button id="prevent-sleep-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="prevent-sleep-label" aria-describedby="prevent-sleep-desc"><span class="switch-thumb"></span></button>
-              </div>
-            </section>
-            <!-- When automations fire (src/scheduler.js renderBackgroundToggle; main reads the setting before each check). -->
-            <section class="settings-card" aria-labelledby="automations-pref-title">
-              <h2 id="automations-pref-title">Scheduled tasks</h2>
-              <div class="preference-row">
-                <div class="form-group preference-text">
-                  <label id="automations-background-label" for="automations-background-toggle">Run scheduled tasks when the window is closed</label>
-                  <p id="automations-background-desc" class="status-text">ScaleMax keeps running in the Dock after you close its window and runs your schedules on time. Off: a schedule that comes due while no window is open waits, and runs once when you open ScaleMax again.</p>
-                </div>
-                <button id="automations-background-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="automations-background-label" aria-describedby="automations-background-desc"><span class="switch-thumb"></span></button>
-              </div>
-            </section>
+            </div>
+            <div class="settings-section" data-settings="commands" hidden>
             <!-- How the model's commands run (src/jobs-ui.js renderCommandSettings; main reads the settings before each command). -->
-            <section class="settings-card" aria-labelledby="commands-title">
-              <h2 id="commands-title">Commands</h2>
+            <section class="settings-card">
+              <p id="sandbox-unavailable" class="status-text settings-note" hidden>This computer has no sandbox (it needs macOS, or Linux with bubblewrap), so every command asks first.</p>
               <div class="preference-row">
                 <div class="form-group preference-text">
                   <label id="sandbox-label" for="sandbox-toggle">Run the model's commands in a sandbox</label>
-                  <p id="sandbox-desc" class="status-text">They can change files only in the task's folder, temporary folders and package caches, cannot change .git/hooks or .git/config, and cannot read credential folders such as ~/.ssh. A command that must do more asks you first, every time. Commands you run in the Workspace terminal are not sandboxed. Off: the model's commands can read and change everything your user can, ScaleMax's own data included, and in Bypass they run without asking.</p>
+                  <p id="sandbox-desc" class="status-text">They change files in the chat's folder and cannot read your keys.</p>
                 </div>
                 <button id="sandbox-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="sandbox-label" aria-describedby="sandbox-desc"><span class="switch-thumb"></span></button>
               </div>
               <div class="preference-row">
                 <div class="form-group preference-text">
                   <label id="sandbox-network-label" for="sandbox-network-toggle">Network in the sandbox</label>
-                  <p id="sandbox-network-desc" class="status-text">Off: sandboxed commands reach only this computer, so installs and downloads fail while dev servers and their tests still work.</p>
+                  <p id="sandbox-network-desc" class="status-text">Off, installs and downloads fail. Servers on this computer still work.</p>
                 </div>
                 <button id="sandbox-network-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="sandbox-network-label" aria-describedby="sandbox-network-desc"><span class="switch-thumb"></span></button>
               </div>
-              <p id="sandbox-unavailable" class="status-text" hidden>The sandbox needs macOS, or Linux with bubblewrap. Here the model's commands run without one, so ScaleMax asks before every command, whatever the permission mode.</p>
+              <details class="settings-details">
+                <summary>What the sandbox does and does not stop</summary>
+                <p class="status-text">Commands can change files only in the chat's folder, temporary folders and package caches. They cannot change .git/hooks or .git/config, and cannot read credential folders such as ~/.ssh. A command that must do more asks you first, every time. Commands you run yourself in Terminal are not in it.</p>
+                <p class="status-text">Switched off, the model's commands can read and change everything your user can, ScaleMax's own data included. With the permission Never they then run without asking.</p>
+              </details>
             </section>
-            <!-- Cowork's virtual machine (src/vm-ui.js; main keeps the setting and the machine, lib/vm). -->
+            <!-- The virtual machine (src/vm-ui.js; main keeps the setting and the machine, lib/vm). -->
             <section id="vm-card" class="settings-card" aria-labelledby="vm-pref-title" hidden>
-              <h2 id="vm-pref-title">Cowork</h2>
+              <h2 id="vm-pref-title">Virtual machine</h2>
               <div class="preference-row">
                 <div class="form-group preference-text">
                   <label id="vm-enabled-label" for="vm-enabled-toggle">Run commands in a virtual machine</label>
-                  <p id="vm-enabled-desc" class="status-text">Cowork's commands run as a user without admin rights, and each sees only its own task's folder, not other tasks' folders or the rest of this computer. If that folder holds private data (your keys and other credential folders, other tools' sign-ins, browser profiles, shell histories or ScaleMax's own data, as when it is your home folder), those places are hidden from the command, or, where the machine cannot be sure to hide them (on a disk that ignores upper and lower case, as macOS and Windows disks usually do), the task runs its commands on this computer instead. Git folders and files and hook settings stay read-only there. A task that is a Git worktree runs its commands on this computer instead (in the sandbox where there is one). "Network in the sandbox" applies there too (on Windows, except for the machine's VM sockets to Windows). ScaleMax Code keeps using the sandbox.</p>
+                  <p id="vm-enabled-desc" class="status-text">They see only their chat's folder, not the rest of this computer.</p>
                 </div>
                 <button id="vm-enabled-toggle" class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="vm-enabled-label" aria-describedby="vm-enabled-desc" disabled><span class="switch-thumb"></span></button>
               </div>
-              <p id="vm-state" class="status-text" role="status" aria-live="polite">Checking this computer…</p>
-              <progress id="vm-progress" class="updates-progress" max="1" value="0" aria-label="Virtual machine download" hidden></progress>
-              <div class="button-row">
-                <button id="vm-setup-btn" class="button secondary" type="button" disabled>Set up</button>
-                <button id="vm-cancel-btn" class="button secondary" type="button" hidden>Cancel</button>
-                <button id="vm-stop-btn" class="button secondary" type="button" disabled>Stop</button>
-                <button id="vm-remove-btn" class="button secondary" type="button" disabled>Remove</button>
-              </div>
-            </section>
-            <!-- The ScaleMax Browser (src/browser-ui.js; main keeps the setting and the pages, lib/browser.cjs). -->
-            <section id="browser-card" class="settings-card" aria-labelledby="browser-pref-title">
-              <h2 id="browser-pref-title">Browser</h2>
-              <div class="preference-row">
-                <div class="form-group preference-text">
-                  <label id="browser-enabled-label" for="browser-enabled-toggle">Let the assistant use the browser</label>
-                  <p id="browser-enabled-desc" class="status-text">The assistant can open public web pages, and your own dev servers on localhost, in the ScaleMax Browser: a window of its own that you can watch and use. Clicking and typing there ask first in Basic permission. It never types passwords or card details (you type those in the window), and a download asks before it is saved in the task's folder.</p>
+              <div class="settings-line">
+                <p id="vm-state" class="status-text" role="status" aria-live="polite">Checking this computer…</p>
+                <div class="button-row">
+                  <button id="vm-setup-btn" class="button secondary" type="button" disabled>Set up…</button>
+                  <button id="vm-cancel-btn" class="button secondary" type="button" hidden>Cancel</button>
+                  <button id="vm-stop-btn" class="button secondary" type="button" hidden>Stop</button>
+                  <button id="vm-remove-btn" class="button secondary" type="button" hidden>Remove…</button>
                 </div>
-                <button id="browser-enabled-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="browser-enabled-label" aria-describedby="browser-enabled-desc" disabled><span class="switch-thumb"></span></button>
               </div>
-              <p id="browser-clear-desc" class="status-text">Clearing signs you out of every site in the ScaleMax Browser and removes its cookies, site data and cache. ScaleMax's own data is not touched.</p>
-              <div class="button-row"><button id="browser-clear-btn" class="button secondary" type="button" aria-describedby="browser-clear-desc" disabled>Clear browser data</button></div>
-              <p id="browser-status" class="status-text" role="status" aria-live="polite"></p>
+              <progress id="vm-progress" class="updates-progress" max="1" value="0" aria-label="Virtual machine download" hidden></progress>
+              <details class="settings-details">
+                <summary>What the machine can and cannot do</summary>
+                <ul id="vm-more-text" class="status-text settings-points"></ul>
+              </details>
             </section>
             <!-- Hooks of the folder on screen and the user's own (src/hooks-ui.js; main runs them, lib/hooks.cjs). -->
-            <section id="hooks-card" class="settings-card" aria-labelledby="hooks-title">
-              <h2 id="hooks-title">Hooks</h2>
-              <p class="status-text">Commands you set up in .scalemax/settings.json to run before or after the assistant's tool calls (PreToolUse, PostToolUse, PostToolUseFailure), before a task's first message (SessionStart) and every message (UserPromptSubmit), when a subagent or a reply finishes (SubagentStop, Stop), when ScaleMax needs you (Notification) and before a conversation is compacted (PreCompact). They run on this computer, outside the sandbox. A project's own hooks run only after you allow them, and a changed set is asked about again.</p>
-              <div id="hooks-panel" class="hooks-panel"></div>
-              <div class="button-row"><button id="hooks-refresh" class="button secondary" type="button">Refresh</button></div>
+            <section id="hooks-card" class="settings-card" aria-label="Hooks">
+              <div id="hooks-panel" class="addons-stack"></div>
+              <details class="settings-details">
+                <summary>What hooks are</summary>
+                <p class="status-text">Commands of yours in .scalemax/settings.json that run by themselves: before or after a tool (PreToolUse, PostToolUse, PostToolUseFailure), before a chat's first message (SessionStart) and every message (UserPromptSubmit), when a subagent or a reply finishes (SubagentStop, Stop), when ScaleMax needs you (Notification) and before a chat is summarised (PreCompact).</p>
+                <p class="status-text">They run on this computer, outside the sandbox. A folder's own hooks run only after you allow them, and a changed set asks again.</p>
+              </details>
             </section>
-            <!-- Skills of the folder on screen, the user's, built in and of plugins (src/skills-ui.js; lib/skills.cjs). -->
-            <section id="skills-prefs-card" class="settings-card" aria-labelledby="skills-prefs-title">
-              <h2 id="skills-prefs-title">Skills</h2>
-              <p class="status-text">Folders with a SKILL.md in .scalemax/skills or .claude/skills of the project or of your home folder, built into ScaleMax, or from a plugin. The assistant sees each one's name and description and loads a skill when the work fits it; type /skill-name to use one yourself. A skill's text is treated like a project's AGENTS.md, and its scripts run like any other command.</p>
-              <div id="skills-prefs-panel" class="hooks-panel"></div>
-              <div class="button-row"><button id="skills-prefs-refresh" class="button secondary" type="button">Refresh</button></div>
-            </section>
-            <!-- Installed plugins and marketplaces (src/plugins-ui.js; lib/plugins.cjs). -->
-            <section id="plugins-card" class="settings-card" aria-labelledby="plugins-title">
-              <h2 id="plugins-title">Plugins</h2>
-              <p class="status-text">A plugin bundles commands, skills, hooks and MCP servers. Its commands and skills work once it is installed; its hooks run only after you allow them, and its MCP servers are added only after you confirm their commands. An update that changes either asks again.</p>
-              <div class="button-row"><button id="plugins-add-folder" class="button secondary" type="button">Install from a folder…</button></div>
-              <form id="plugins-git-form" class="form-group plugins-form" novalidate>
-                <label for="plugins-git-url">Install from a Git repository (https)</label>
-                <div class="plugins-form-row"><input id="plugins-git-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/plugin" /><button id="plugins-git-install" class="button secondary" type="submit">Install</button></div>
-              </form>
-              <div id="plugins-panel" class="hooks-panel" aria-live="polite"></div>
-              <h3 class="hooks-scope-title">Marketplaces</h3>
-              <form id="plugins-market-form" class="form-group plugins-form" novalidate>
-                <label for="plugins-market-url">Add a marketplace: the address of a marketplace.json, or of a Git repository with one</label>
-                <div class="plugins-form-row"><input id="plugins-market-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/marketplace.json" /><button id="plugins-market-add" class="button secondary" type="submit">Add</button></div>
-              </form>
-              <div id="plugins-market" class="hooks-panel"></div>
-              <div class="button-row"><button id="plugins-refresh" class="button secondary" type="button">Refresh</button></div>
-            </section>
-            <!-- Filled from src/shortcuts.mjs (src/app.js renderShortcutList). -->
-            <section id="shortcuts-card" class="settings-card" aria-labelledby="shortcuts-title">
-              <h2 id="shortcuts-title">Keyboard shortcuts</h2>
-              <dl id="shortcuts-list" class="shortcuts-list"></dl>
-            </section>
-            <section class="settings-card" aria-labelledby="data-title">
-              <h2 id="data-title">Your data stays yours</h2>
-              <p class="body-copy">There is no cloud sign-in. Task history and settings are stored as plain local data on this device, not as encrypted records. Keep exports somewhere you trust.</p>
-              <p class="body-copy">API keys are protected separately in an encrypted secret store when available, or kept only for the current session. Messages and explicitly attached files are sent to the provider you configure.</p>
-              <div class="button-row"><button id="export-data-btn" class="button secondary" type="button">Export local data</button></div>
-              <div class="preference-row">
-                <div class="form-group preference-text">
-                  <label id="count-label" for="count-toggle">Count this copy</label>
-                  <p id="count-desc" class="status-text">Helps ScaleMax know how many people use the app. Once a day it sends a random number, the version, and this computer's system and chip. Never your name, keys, messages or files.</p>
-                </div>
-                <button id="count-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="count-label" aria-describedby="count-desc"><span class="switch-thumb"></span></button>
-              </div>
-            </section>
-            <!-- Bug reports (src/report-ui.js, lib/bug-report.cjs): to the developer through relay/. Shown once main says reports are on. -->
-            <section id="report-card" class="settings-card report-card" aria-labelledby="report-title" hidden>
-              <h2 id="report-title">Report a bug</h2>
-              <p id="report-desc" class="status-text">Something not working? Tell the developer.</p>
-              <div class="button-row"><button id="report-open" class="button secondary" type="button">Report a bug…</button></div>
-            </section>
+            </div>
+            <div class="settings-section" data-settings="updates" hidden>
             <!-- Updates (src/updates-ui.js, lib/updates.cjs): newer releases from GitHub. -->
-            <section class="settings-card updates-card" aria-labelledby="updates-title">
-              <h2 id="updates-title">Updates</h2>
-              <p id="updates-status" class="status-text" role="status" aria-live="polite">Version information is supplied by the app.</p>
-              <progress id="updates-progress" class="updates-progress" max="1" value="0" aria-label="Download progress" hidden></progress>
-              <div class="button-row">
-                <button id="updates-install" class="button primary" type="button" hidden>Update now</button>
-                <button id="updates-check" class="button secondary" type="button">Check for updates</button>
-                <button id="updates-page" class="button secondary" type="button" hidden>Release notes</button>
+            <section class="settings-card updates-card">
+              <div class="settings-line">
+                <p id="updates-status" class="status-text" role="status" aria-live="polite">Version information is supplied by the app.</p>
+                <div class="button-row">
+                  <button id="updates-page" class="button secondary" type="button" hidden>Release notes</button>
+                  <button id="updates-check" class="button secondary" type="button">Check for updates</button>
+                  <button id="updates-install" class="button primary" type="button" hidden>Update now</button>
+                </div>
               </div>
+              <progress id="updates-progress" class="updates-progress" max="1" value="0" aria-label="Download progress" hidden></progress>
               <div class="preference-row">
                 <div class="form-group preference-text">
                   <label id="updates-auto-label" for="updates-auto-toggle">Check for updates automatically</label>
-                  <p id="updates-auto-desc" class="status-text">Asks GitHub at launch and every six hours. GitHub sees this computer's address and the version number, nothing else.</p>
+                  <p id="updates-auto-desc" class="status-text">Asks GitHub, which sees this computer's address and the version.</p>
                 </div>
                 <button id="updates-auto-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="updates-auto-label" aria-describedby="updates-auto-desc"><span class="switch-thumb"></span></button>
               </div>
             </section>
-            <section class="settings-card about-card" aria-labelledby="about-title">
-              <span class="brand-mark" aria-hidden="true"><svg focusable="false" viewBox="0 -1 22 22" fill="none"><path d="M11 .9 12.8 2v2.1L11 5.1 9.2 4.1V2L11 .9Z" fill="currentColor"/><path d="M11 5v1.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><rect x="1.6" y="9.6" width="2.5" height="5.4" rx="1.25" fill="currentColor"/><rect x="17.9" y="9.6" width="2.5" height="5.4" rx="1.25" fill="currentColor"/><path fill="currentColor" fill-rule="evenodd" d="M8.6 6.4h4.8a4.6 4.6 0 0 1 4.6 4.6v3.1a4.6 4.6 0 0 1-4.6 4.6H8.6A4.6 4.6 0 0 1 4 14.1V11a4.6 4.6 0 0 1 4.6-4.6Zm.5 2.6h3.8a3.1 3.1 0 0 1 0 6.2H9.1a3.1 3.1 0 0 1 0-6.2Z"/><rect x="8.2" y="10.4" width="1.9" height="3.2" rx=".95" fill="currentColor"/><rect x="11.9" y="10.4" width="1.9" height="3.2" rx=".95" fill="currentColor"/></svg></span>
-              <div><h2 id="about-title">ScaleMax</h2><p class="body-copy">A focused place for local work and provider-powered AI.</p><p id="about-version" class="status-text" role="status" aria-live="polite">Version information is supplied by the app.</p></div>
+            </div>
+            <div class="settings-section" data-settings="privacy" hidden>
+            <section class="settings-card">
+              <div class="preference-row">
+                <div class="preference-text">
+                  <span>Chats and settings</span>
+                  <p class="status-text">Kept on this computer as plain files, not encrypted.</p>
+                </div>
+                <button id="export-data-btn" class="button secondary" type="button">Export…</button>
+              </div>
+              <div class="preference-row">
+                <div class="preference-text">
+                  <span>Messages</span>
+                  <p class="status-text">They and the files you attach go to the provider you chose.</p>
+                </div>
+              </div>
+              <div class="preference-row">
+                <div class="preference-text">
+                  <span>Keys</span>
+                  <p class="status-text">Encrypted where the system can, else kept until ScaleMax closes.</p>
+                </div>
+              </div>
+              <div class="preference-row">
+                <div class="form-group preference-text">
+                  <label id="count-label" for="count-toggle">Count this copy</label>
+                  <p id="count-desc" class="status-text">Once a day a random number, the version and the system. Never your data.</p>
+                </div>
+                <button id="count-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="count-label" aria-describedby="count-desc"><span class="switch-thumb"></span></button>
+              </div>
             </section>
+            </div>
+            <div class="settings-section" data-settings="about" hidden>
+            <section class="settings-card about-card" aria-labelledby="about-title">
+              <span id="about-mark" class="about-mark" aria-hidden="true"></span>
+              <div><h2 id="about-title">ScaleMax Code</h2><p id="about-version" class="status-text" role="status" aria-live="polite">Version information is supplied by the app.</p></div>
+            </section>
+            <!-- Bug reports (src/report-ui.js, lib/bug-report.cjs): to the developer through relay/. Shown once main says reports are on. -->
+            <section id="report-card" class="settings-card report-card" aria-labelledby="report-title" hidden>
+              <h2 id="report-title">Help</h2>
+              <div class="preference-row">
+                <div class="preference-text">
+                  <span>Something does not work</span>
+                  <p id="report-desc" class="status-text">Sends what you write to the developer. No files, chats or keys.</p>
+                </div>
+                <button id="report-open" class="button secondary" type="button">Report a bug…</button>
+              </div>
+            </section>
+            </div>
           </div>
         </section>
-      </main>
-    </div>
+        </div>
+      </div>
 
-    <footer id="statusbar">
-      <span id="statusbar-provider" class="statusbar-item" role="status" aria-live="polite" aria-atomic="true">No model connected</span>
-      <span class="statusbar-spacer"></span>
-      <button id="statusbar-update" class="statusbar-item statusbar-update" type="button" hidden>Update available</button>
-      <span id="statusbar-mode" class="statusbar-item statusbar-mode">ScaleMax Cowork</span>
-      <span id="statusbar-model" class="statusbar-item" hidden></span>
-    </footer>
+      <div id="side-splitter" class="side-splitter" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" aria-controls="side-panel" tabindex="0" hidden></div>
+
+      <!-- The side panel (src/side-panel-ui.js): the open folder's files and editor, its Git changes,
+           commands in it, and what the chat used. .ws carries the editor's colours (workspace.css). -->
+      <aside id="side-panel" class="ws page-card side-panel" aria-label="Side panel" hidden>
+        <div class="word-tabs side-tabs">
+          <!-- Only where the panel lies over the chat (shell.css); beside it, the header's button closes it. -->
+          <button id="side-back" class="icon-button side-back" type="button" aria-label="Back to chat" title="Back to chat"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M13 8H3M7 4 3 8l4 4" /></svg></button>
+          <div class="side-tablist" role="tablist" aria-label="Side panel">
+            <button id="side-tab-files" class="word-tab" type="button" role="tab" data-side="files" aria-controls="side-files" aria-selected="true">Files</button>
+            <button id="side-tab-changes" class="word-tab" type="button" role="tab" data-side="changes" aria-controls="side-changes" aria-selected="false" tabindex="-1">Changes</button>
+            <button id="side-tab-terminal" class="word-tab" type="button" role="tab" data-side="terminal" aria-controls="side-terminal" aria-selected="false" tabindex="-1">Terminal</button>
+            <button id="side-tab-usage" class="word-tab" type="button" role="tab" data-side="usage" aria-controls="usage-tab" aria-selected="false" tabindex="-1">Usage</button>
+          </div>
+        </div>
+
+        <!-- One at a time in a narrow panel: the tree, or the file open from it. -->
+        <section id="side-files" class="side-view side-files" role="tabpanel" aria-labelledby="side-tab-files" data-side-view="files" data-files="tree">
+          <header class="ws-toolbar">
+            <h2 id="workspace-title" class="sr-only">Files</h2>
+            <div class="ws-crumb" aria-label="Current folder"><span id="workspace-path" class="ws-crumb-path">No folder selected</span></div>
+            <span id="workspace-status" class="ws-toolbar-status sr-only" role="status" aria-live="polite" aria-atomic="true">Open a local folder to begin.</span>
+          </header>
+          <div class="ws-body">
+            <aside class="ws-explorer" aria-label="Files of the folder">
+              <div class="ws-filter">
+                <label for="workspace-filter" class="sr-only">Filter files by name</label>
+                <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
+                <input id="workspace-filter" type="search" placeholder="Filter files by name" autocomplete="off" spellcheck="false" />
+              </div>
+              <div id="file-tree" class="ws-tree" role="tree" aria-label="Project files"></div>
+            </aside>
+            <div id="ws-splitter-explorer" class="ws-splitter ws-splitter-v" role="separator" aria-orientation="vertical" aria-label="Resize the explorer" aria-controls="file-tree" tabindex="0"></div>
+            <section class="ws-editor" aria-labelledby="editor-title">
+              <div id="editor-tabs" class="ws-tabs" role="tablist" aria-label="Open files"></div>
+              <div id="editor-tab" class="ws-editor-head">
+                <button id="files-back" class="icon-button" type="button" aria-label="All files" title="All files"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M10 4 6 8l4 4" /></svg></button>
+                <div class="ws-editor-file">
+                  <h2 id="editor-title">Editor</h2>
+                  <span id="editor-path" class="ws-editor-path">No file selected</span>
+                </div>
+                <button id="editor-save" class="button secondary compact" type="button" aria-describedby="editor-status" title="Save (⌘S)">Save</button>
+              </div>
+              <div id="editor-review" class="ws-review" role="group" aria-label="Changes from the reply" hidden></div>
+              <div class="ws-editor-body">
+                <div id="editor-view" class="ws-code">
+                  <textarea id="editor-input" class="ws-input" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="File contents" aria-describedby="editor-status"></textarea>
+                </div>
+                <div id="workspace-empty" class="ws-empty">
+                  <h3 id="workspace-empty-title">No folder is open</h3>
+                  <p id="workspace-empty-text">Open a folder to see its files here.</p>
+                  <button id="workspace-open-empty" class="button secondary" type="button">Open folder</button>
+                </div>
+              </div>
+            </section>
+          </div>
+          <footer class="ws-statusbar">
+            <span id="editor-status" class="ws-status-main" role="status" aria-live="polite">Choose a file before editing or saving.</span>
+            <span class="ws-status-spacer"></span>
+            <span id="editor-keys-hint" class="ws-status-item ws-keys-hint">Esc then Tab to leave the editor</span>
+            <span id="editor-location" class="ws-status-item">Ln 1, Col 1</span>
+            <span id="editor-language" class="ws-status-item">Plain text</span>
+          </footer>
+        </section>
+
+        <section id="side-changes" class="side-view side-changes" role="tabpanel" aria-labelledby="side-tab-changes" data-side-view="changes" hidden>
+          <!-- The files that changed, each with its lines under it (src/changes-panel-ui.js). -->
+          <div id="changes-list" class="changes-panel" role="list" aria-label="Changed files"></div>
+          <!-- Why the quiet fetch behind "Look for changes again" failed (src/gitflow-ui.js). -->
+          <span id="git-fetch-state" class="git-fetch-state" role="status" aria-live="polite"></span>
+          <footer id="changes-foot" class="panel-foot" hidden>
+            <span id="changes-count" class="panel-foot-words" role="status" aria-live="polite"></span>
+            <button id="changes-more" class="icon-button" type="button" aria-label="More" title="More" aria-haspopup="menu" hidden><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M3.3 8h.4M7.8 8h.4M12.3 8h.4" /></svg></button>
+            <button id="changes-undo-all" class="button" type="button" hidden>Undo all…</button>
+            <button id="git-commit" class="button secondary" type="button" aria-haspopup="dialog" aria-controls="commit-dialog">Commit…</button>
+          </footer>
+          <header class="ws-toolbar" hidden>
+            <!-- The branch and how far it is ahead of / behind its upstream (src/gitflow-ui.js). -->
+            <span id="workspace-branch" class="ws-toolbar-branch" hidden></span>
+            <button id="git-refresh" class="icon-button" type="button" aria-label="Refresh Git" title="Refresh Git"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5V5h-2.5" /></svg></button>
+          </header>
+          <!-- Out of sight: Git's state and actions (src/gitflow-ui.js), pressed from the "⋯" menu above. -->
+          <div class="ws-git-actions" role="group" aria-label="Git actions" hidden>
+            <button id="git-pull" class="button secondary compact" type="button">Pull</button>
+            <button id="git-switch" class="button secondary compact" type="button" aria-haspopup="dialog" aria-controls="branch-dialog">Switch branch…</button>
+            <button id="git-stash-restore" class="button secondary compact" type="button" hidden>Restore stashed changes</button>
+          </div>
+        </section>
+
+        <section id="side-terminal" class="side-view side-terminal" role="tabpanel" aria-labelledby="side-tab-terminal" data-side-view="terminal" hidden>
+          <pre id="terminal-output" class="ws-terminal-output" role="log" aria-label="Command output" aria-live="polite" aria-relevant="additions text" tabindex="0"></pre>
+          <form id="terminal-form" class="ws-terminal-form" novalidate>
+            <span class="ws-prompt" aria-hidden="true">$</span>
+            <label for="terminal-command" class="sr-only">Command</label>
+            <input id="terminal-command" type="text" placeholder="Run a non-interactive command in the project folder" autocomplete="off" autocapitalize="off" spellcheck="false" required />
+            <button id="terminal-run" class="button secondary compact" type="submit">Run</button>
+            <button id="terminal-cancel" class="button secondary compact" type="button">Cancel</button>
+          </form>
+        </section>
+
+        <!-- Tokens and price of the chat on screen (src/usage-tab.js). -->
+        <section id="usage-tab" class="side-view usage-tab" role="tabpanel" aria-labelledby="side-tab-usage" data-side-view="usage" hidden></section>
+      </aside>
+    </main>
   </div>
 
   <dialog id="search-dialog" aria-labelledby="search-title">
-    <div class="dialog-header"><div><h2 id="search-title">Search workspace</h2></div><button id="search-close" class="button secondary" type="button">Close</button></div>
-    <div class="dialog-search"><label for="search-input">Search tasks and resources</label><input id="search-input" type="search" placeholder="Search by name or keyword" autocomplete="off" spellcheck="false" autofocus role="combobox" aria-controls="search-results" aria-expanded="false" aria-autocomplete="list" /></div>
+    <div class="dialog-header"><div><h2 id="search-title">Search</h2></div><button id="search-close" class="icon-button dialog-close" type="button" aria-label="Close"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg></button></div>
+    <div class="dialog-search"><label for="search-input">Search chats and add-ons</label><input id="search-input" type="search" placeholder="Search by name or keyword" autocomplete="off" spellcheck="false" autofocus role="combobox" aria-controls="search-results" aria-expanded="false" aria-autocomplete="list" /></div>
     <div id="search-results" role="listbox" aria-label="Search results"></div>
     <p id="search-count" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   </dialog>
@@ -1076,13 +961,13 @@
   <dialog id="connector-dialog" aria-labelledby="connector-dialog-title">
     <div class="dialog-header">
       <div><h2 id="connector-dialog-title">Connect</h2></div>
-      <button id="connector-dialog-close" class="button secondary" type="button">Close</button>
+      <button id="connector-dialog-close" class="icon-button dialog-close" type="button" aria-label="Close"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg></button>
     </div>
     <div class="dialog-body">
       <p id="connector-dialog-description" class="body-copy"></p>
       <p id="connector-current" class="connector-current" role="status" aria-live="polite" hidden></p>
       <section id="connector-mcp-section" class="connector-section connector-recommended" aria-labelledby="connector-mcp-title" hidden>
-        <div class="connector-section-head"><h3 id="connector-mcp-title">One-click sign-in</h3><span class="badge">Recommended</span></div>
+        <div class="connector-section-head"><h3 id="connector-mcp-title">Sign in in your browser</h3></div>
         <p id="connector-mcp-copy" class="status-text"></p>
         <div class="button-row">
           <button id="connector-mcp-start" class="button primary" type="button">Sign in</button>
@@ -1091,19 +976,19 @@
         </div>
         <p id="connector-mcp-status" class="status-text" role="status" aria-live="polite" aria-atomic="true"></p>
         <div id="connector-mcp-link" class="connector-consent" hidden>
-          <p class="status-text">Browser didn't open? Copy this sign-in link into it.</p>
+          <p class="status-text">The browser did not open? Copy this link into it.</p>
           <div class="connector-consent-row"><code id="connector-mcp-url" class="path-text connector-consent-url"></code><button id="connector-mcp-url-copy" class="button secondary compact" type="button">Copy link</button></div>
         </div>
       </section>
       <details id="connector-advanced" class="connector-advanced" open>
       <summary id="connector-advanced-summary">Sign-in options</summary>
       <section id="connector-oauth-section" class="connector-section" aria-labelledby="connector-oauth-title" hidden>
-        <div class="connector-section-head"><h3 id="connector-oauth-title">Sign in with OAuth</h3><span id="connector-oauth-badge" class="badge"></span></div>
-        <p class="status-text">OAuth needs an app registration of your own with the provider. ScaleMax does not ship shared client IDs.</p>
+        <div class="connector-section-head"><h3 id="connector-oauth-title">Sign in with your own app</h3><span id="connector-oauth-badge" class="badge" hidden></span></div>
+        <p id="connector-oauth-intro" class="status-text">It needs an app registration of your own at the provider.</p>
         <ol class="connector-steps">
-          <li><span>Register an OAuth app:</span> <span id="connector-register-url" class="path-text"></span> <button id="connector-register-copy" class="button secondary compact" type="button">Copy link</button></li>
-          <li><span>Add this redirect URI:</span> <code id="connector-redirect-uri" class="path-text"></code> <button id="connector-redirect-copy" class="button secondary compact" type="button">Copy</button></li>
-          <li><span>Paste the app's credentials below, then sign in. Your browser opens the provider's consent page.</span></li>
+          <li><span id="connector-register-words">Register an OAuth app:</span> <span id="connector-register-url" class="path-text"></span> <button id="connector-register-copy" class="button secondary compact" type="button">Copy link</button></li>
+          <li id="connector-redirect-step"><span>Add this redirect URI:</span> <code id="connector-redirect-uri" class="path-text"></code> <button id="connector-redirect-copy" class="button secondary compact" type="button">Copy</button></li>
+          <li><span>Paste the app's credentials here, then sign in in your browser.</span></li>
         </ol>
         <p id="connector-redirect-note" class="notice"></p>
         <form id="connector-oauth-form" novalidate>
@@ -1130,8 +1015,8 @@
       </section>
       <p id="connector-oauth-unavailable" class="notice" hidden></p>
 
-      <section class="connector-section" aria-labelledby="connector-token-title">
-        <div class="connector-section-head"><h3 id="connector-token-title">Use an access token</h3></div>
+      <details id="connector-token-section" class="connector-section connector-advanced" open>
+        <summary id="connector-token-title">Use an access token</summary>
         <form id="connector-form">
           <div class="form-group">
             <label for="connector-token">Access token</label>
@@ -1139,12 +1024,11 @@
             <p id="connector-token-hint" class="status-text"></p>
           </div>
           <div class="button-row">
-            <button id="connector-save" class="button primary" type="submit">Connect</button>
-            <button id="connector-cancel" class="button secondary" type="button">Cancel</button>
+            <button id="connector-save" class="button secondary" type="submit">Save the token</button>
           </div>
           <p id="connector-status" class="status-text" role="status" aria-live="polite" aria-atomic="true"></p>
         </form>
-      </section>
+      </details>
       </details>
     </div>
   </dialog>
@@ -1152,7 +1036,6 @@
   <dialog id="hub-dialog" aria-labelledby="hub-dialog-title">
     <div class="dialog-header">
       <div><h2 id="hub-dialog-title">Add a token</h2></div>
-      <button id="hub-dialog-close" class="button secondary" type="button">Close</button>
     </div>
     <div class="dialog-body">
       <p id="hub-dialog-description" class="body-copy"></p>
@@ -1167,12 +1050,12 @@
           <input id="hub-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Paste the token" aria-describedby="hub-token-hint" />
           <p id="hub-token-hint" class="status-text"></p>
         </div>
-        <p class="status-text">The token goes to ScaleMax over an encrypted connection and is stored there, encrypted, for this key. It is not kept on this computer.</p>
-        <div class="button-row">
-          <button id="hub-token-save" class="button primary" type="submit">Connect</button>
+        <p class="status-text">ScaleMax keeps it encrypted for your key. It does not stay on this computer.</p>
+        <div class="button-row dialog-actions">
+          <p id="hub-token-status" class="status-text dialog-status" role="status" aria-live="polite" aria-atomic="true"></p>
           <button id="hub-token-cancel" class="button secondary" type="button">Cancel</button>
+          <button id="hub-token-save" class="button primary" type="submit">Connect</button>
         </div>
-        <p id="hub-token-status" class="status-text" role="status" aria-live="polite" aria-atomic="true"></p>
       </form>
       <form id="hub-custom-form" novalidate hidden>
         <div class="form-group">
@@ -1182,18 +1065,18 @@
         <div class="form-group">
           <label for="hub-custom-url">Address</label>
           <input id="hub-custom-url" type="url" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://example.com/mcp" aria-describedby="hub-custom-url-hint" />
-          <p id="hub-custom-url-hint" class="status-text">The address of a remote MCP server, starting with https://.</p>
+          <p id="hub-custom-url-hint" class="status-text">It starts with https://.</p>
         </div>
         <div class="form-group">
           <label for="hub-custom-token">Token <span class="small-label">optional</span></label>
-          <input id="hub-custom-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Leave empty if the server signs you in in the browser" />
+          <input id="hub-custom-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Only if the server asks for one" />
         </div>
-        <p class="status-text">ScaleMax connects to this server for you. Add only a server you trust: what its tools return is read by the assistant.</p>
-        <div class="button-row">
-          <button id="hub-custom-save" class="button primary" type="submit">Add</button>
+        <p class="status-text">Add only a server you trust: the model reads what its tools return.</p>
+        <div class="button-row dialog-actions">
+          <p id="hub-custom-status" class="status-text dialog-status" role="status" aria-live="polite" aria-atomic="true"></p>
           <button id="hub-custom-cancel" class="button secondary" type="button">Cancel</button>
+          <button id="hub-custom-save" class="button primary" type="submit">Add</button>
         </div>
-        <p id="hub-custom-status" class="status-text" role="status" aria-live="polite" aria-atomic="true"></p>
       </form>
     </div>
   </dialog>
@@ -1201,79 +1084,67 @@
   <dialog id="custom-dialog" aria-labelledby="custom-dialog-title">
     <div class="dialog-header">
       <div><h2 id="custom-dialog-title">New expert</h2></div>
-      <button id="custom-close" class="button secondary" type="button">Close</button>
     </div>
     <form id="custom-form" class="dialog-body" novalidate>
       <input id="custom-kind" type="hidden" value="expert" />
       <input id="custom-edit-id" type="hidden" value="" />
-      <div class="custom-form-top">
-        <div id="custom-avatar-preview" class="custom-avatar-preview" aria-hidden="true"></div>
-        <div class="custom-form-fields">
-          <div class="form-group"><label for="custom-name">Name</label><input id="custom-name" type="text" maxlength="64" autocomplete="off" required /></div>
-          <div class="form-row">
-            <div class="form-group" data-custom-field="expert"><label for="custom-role">Role</label><input id="custom-role" type="text" maxlength="64" autocomplete="off" placeholder="Engineering, Legal, Support…" /></div>
-            <div class="form-group"><label for="custom-category">Category</label><input id="custom-category" type="text" maxlength="64" autocomplete="off" placeholder="Custom" /></div>
-          </div>
-        </div>
+      <div class="form-group"><label for="custom-name">Name</label><input id="custom-name" type="text" maxlength="64" autocomplete="off" required /></div>
+      <div class="form-row">
+        <div class="form-group" data-custom-field="expert"><label for="custom-role">Role</label><input id="custom-role" type="text" maxlength="64" autocomplete="off" placeholder="Support" /></div>
+        <div class="form-group"><label for="custom-category">Category</label><input id="custom-category" type="text" maxlength="64" autocomplete="off" placeholder="Custom" /></div>
       </div>
-      <div class="form-group"><label for="custom-description">Short description</label><input id="custom-description" type="text" maxlength="500" autocomplete="off" placeholder="One line shown on the card" /></div>
+      <div class="form-group"><label for="custom-description">What it does</label><input id="custom-description" type="text" maxlength="500" autocomplete="off" placeholder="One line for the list" /></div>
       <div class="form-group">
-        <label for="custom-prompt" id="custom-prompt-label">Prompt applied to chat</label>
+        <label for="custom-prompt" id="custom-prompt-label">Instructions</label>
         <textarea id="custom-prompt" rows="7" maxlength="8000" required aria-describedby="custom-prompt-hint"></textarea>
         <p id="custom-prompt-hint" class="status-text"></p>
       </div>
-      <fieldset class="custom-avatar-fieldset" data-custom-field="expert">
-        <legend>Avatar</legend>
-        <div id="custom-colors" class="custom-colors" role="radiogroup" aria-label="Avatar colour"></div>
-        <div class="form-group"><label for="custom-accessory">Prop</label><select id="custom-accessory"></select></div>
-      </fieldset>
-      <div class="button-row">
-        <button id="custom-save" class="button primary" type="submit">Save</button>
-        <button id="custom-cancel" class="button secondary" type="button">Cancel</button>
+      <div class="button-row dialog-actions">
+          <p id="custom-status" class="status-text dialog-status" role="status" aria-live="polite" aria-atomic="true"></p>
         <button id="custom-delete" class="button danger" type="button" hidden>Delete</button>
+        <button id="custom-cancel" class="button secondary" type="button">Cancel</button>
+        <button id="custom-save" class="button primary" type="submit">Save</button>
       </div>
-      <p id="custom-status" class="status-text" role="status" aria-live="polite" aria-atomic="true"></p>
     </form>
   </dialog>
 
   <dialog id="mcp-dialog" aria-labelledby="mcp-dialog-title">
     <div class="dialog-header">
       <div><h2 id="mcp-dialog-title">Add MCP server</h2></div>
-      <button id="mcp-close" class="button secondary" type="button">Close</button>
     </div>
     <form id="mcp-form" class="dialog-body" novalidate>
       <input id="mcp-edit-id" type="hidden" value="" />
       <div class="form-row">
         <div class="form-group"><label for="mcp-name">Name</label><input id="mcp-name" type="text" maxlength="64" autocomplete="off" placeholder="Filesystem" required /></div>
-        <div class="form-group"><label for="mcp-transport">Transport</label><select id="mcp-transport"><option value="stdio" selected>Local command (stdio)</option><option value="http">Remote URL (Streamable HTTP)</option></select></div>
+        <div class="form-group"><label for="mcp-transport">Where it runs</label><select id="mcp-transport"><option value="stdio" selected>On this computer (stdio)</option><option value="http">At an address (HTTP)</option></select></div>
       </div>
       <div data-mcp-field="stdio">
-        <p class="notice warning-notice">A local server runs this command on this computer with your user permissions. Only add servers you trust.</p>
+        <p class="notice warning-notice">It runs this command on this computer with your rights, outside the sandbox. Add only servers you trust.</p>
         <div class="form-group"><label for="mcp-command">Command</label><input id="mcp-command" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="npx" /></div>
         <div class="form-group"><label for="mcp-args">Arguments <span class="small-label">one per line</span></label><textarea id="mcp-args" rows="3" spellcheck="false" autocapitalize="off" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;/Users/you/project"></textarea></div>
-        <div class="form-group"><label for="mcp-cwd">Working directory <span class="small-label">optional, absolute path</span></label><input id="mcp-cwd" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" /></div>
-        <div class="form-group"><label for="mcp-env">Environment variables <span class="small-label">KEY=value per line, stored encrypted</span></label><textarea id="mcp-env" rows="3" spellcheck="false" autocapitalize="off" aria-describedby="mcp-env-hint"></textarea><p id="mcp-env-hint" class="status-text"></p></div>
+        <div class="form-group"><label for="mcp-cwd">Folder <span class="small-label">optional, its full path</span></label><input id="mcp-cwd" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" /></div>
+        <div class="form-group"><label for="mcp-env">Environment variables <span class="small-label">KEY=value, one per line, kept encrypted</span></label><textarea id="mcp-env" rows="3" spellcheck="false" autocapitalize="off" aria-describedby="mcp-env-hint"></textarea><p id="mcp-env-hint" class="status-text"></p></div>
       </div>
       <div data-mcp-field="http" hidden>
-        <div class="form-group"><label for="mcp-url">Server URL</label><input id="mcp-url" type="url" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://example.com/mcp" /></div>
-        <div class="form-group"><label for="mcp-headers">Headers <span class="small-label">Name: value per line, stored encrypted</span></label><textarea id="mcp-headers" rows="3" spellcheck="false" autocapitalize="off" placeholder="Authorization: Bearer …" aria-describedby="mcp-headers-hint"></textarea><p id="mcp-headers-hint" class="status-text"></p></div>
+        <div class="form-group"><label for="mcp-url">Address</label><input id="mcp-url" type="url" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://example.com/mcp" /></div>
+        <div class="form-group"><label for="mcp-headers">Headers <span class="small-label">Name: value, one per line, kept encrypted</span></label><textarea id="mcp-headers" rows="3" spellcheck="false" autocapitalize="off" placeholder="Authorization: Bearer …" aria-describedby="mcp-headers-hint"></textarea><p id="mcp-headers-hint" class="status-text"></p></div>
       </div>
-      <label class="checkbox-label" for="mcp-enabled"><input id="mcp-enabled" type="checkbox" checked /><span>Offer this server's tools to the model in chat</span></label>
-      <label class="checkbox-label" for="mcp-trust"><input id="mcp-trust" type="checkbox" aria-describedby="mcp-trust-hint" /><span>Trust its read-only labels</span></label>
-      <p id="mcp-trust-hint" class="status-text">A server says itself which of its tools only read. Trusted, those run without asking in Basic and while planning; otherwise ScaleMax asks first. A tool that "only reads" can still fetch web pages or send what it is given somewhere, so trust only servers you know. Changing the command, folder or address turns this off again.</p>
-      <div class="button-row mcp-dialog-actions">
-        <button id="mcp-save" class="button primary" type="submit">Save and test</button>
-        <button id="mcp-cancel" class="button secondary" type="button">Cancel</button>
+      <label class="checkbox-label" for="mcp-enabled"><input id="mcp-enabled" type="checkbox" checked /><span>Chats may use it</span></label>
+      <label class="checkbox-label" for="mcp-trust"><input id="mcp-trust" type="checkbox" aria-describedby="mcp-trust-hint" /><span>Trust the tools it calls read-only</span></label>
+      <p id="mcp-trust-hint" class="status-text">Those tools then run without asking, also in Plan. One that "only reads" can still send what it is given somewhere, so trust only servers you know. Changing the command, folder or address turns this off again.</p>
+      <div class="button-row dialog-actions">
+          <p id="mcp-status" class="status-text dialog-status" role="status" aria-live="polite" aria-atomic="true"></p>
         <button id="mcp-remove" class="button danger" type="button" hidden>Remove server</button>
+        <button id="mcp-cancel" class="button secondary" type="button">Cancel</button>
+        <button id="mcp-save" class="button primary" type="submit">Save and test</button>
       </div>
-      <p id="mcp-status" class="status-text" role="status" aria-live="polite" aria-atomic="true"></p>
     </form>
   </dialog>
 
   <dialog id="detail-dialog" aria-labelledby="detail-title" aria-describedby="detail-description">
     <div class="dialog-header">
       <div><h2 id="detail-title">Details</h2></div>
-      <button id="detail-close" class="button secondary" type="button">Close</button>
+      <button id="detail-close" class="icon-button dialog-close" type="button" aria-label="Close"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg></button>
     </div>
     <div class="dialog-body">
       <p id="detail-description" class="body-copy"></p>
@@ -1282,21 +1153,21 @@
   </dialog>
   <dialog id="bypass-dialog" class="consent-dialog" aria-labelledby="bypass-title" aria-describedby="bypass-description">
     <div class="dialog-header">
-      <div><h2 id="bypass-title">Bypass all permissions?</h2></div>
+      <div><h2 id="bypass-title">Work without asking?</h2></div>
     </div>
     <div class="dialog-body">
       <div id="bypass-description">
-        <p class="body-copy">ScaleMax switches to autonomous mode. Every tool call the model makes runs immediately, without asking you first.</p>
+        <p id="bypass-lead" class="body-copy">It changes files and runs commands at once, without asking you first.</p>
         <ul class="consent-list">
           <li>Connected services can be changed: issues, pages, files, messages, deployments.</li>
           <li>Local MCP servers run their tools with your user account's permissions.</li>
           <li>Tool results can contain instructions from third parties, and the model may follow them.</li>
         </ul>
-        <p class="body-copy">You can switch back to Manual or Basic at any time.</p>
+        <p class="body-copy">You can make it ask again at any time.</p>
       </div>
       <div class="button-row consent-actions">
-        <button id="bypass-cancel" class="button secondary" type="button">Cancel</button>
-        <button id="bypass-confirm" class="button danger" type="button">Yes, bypass all permissions</button>
+        <button id="bypass-cancel" class="button secondary" type="button">Keep asking</button>
+        <button id="bypass-confirm" class="button danger" type="button">Never ask</button>
       </div>
     </div>
   </dialog>
@@ -1304,9 +1175,9 @@
   <!-- Asks before a tool call (src/composer-ui.js). The focus starts on the heading, never on a
        button, and Enter and Space do nothing for a moment after a prompt appears, so typing
        cannot answer it. The preview shows the call readably; the raw arguments stay one click away. -->
-  <dialog id="tool-approval-dialog" class="consent-dialog" aria-labelledby="approval-title" aria-describedby="approval-summary">
+  <dialog id="tool-approval-dialog" class="consent-dialog" aria-labelledby="approval-title" aria-describedby="approval-summary approval-details approval-preview">
     <div class="dialog-header">
-      <div><span id="approval-eyebrow" class="dialog-context">Tool call</span><h2 id="approval-title" tabindex="-1">Allow this tool call?</h2></div>
+      <div><span id="approval-eyebrow" class="dialog-context"></span><h2 id="approval-title" tabindex="-1">Allow this?</h2></div>
       <span id="approval-queue" class="badge" hidden></span>
     </div>
     <div id="approval-body" class="dialog-body">
@@ -1314,7 +1185,7 @@
       <p id="approval-details" class="approval-details" tabindex="0" aria-label="Recipients and subject, in full" hidden></p>
       <div id="approval-preview" class="approval-preview"></div>
       <details id="approval-raw" class="approval-raw">
-        <summary>Show raw arguments</summary>
+        <summary>Show the call as it was sent</summary>
         <pre id="approval-arguments" class="code-output approval-arguments"></pre>
       </details>
       <div class="button-row consent-actions">
@@ -1329,7 +1200,7 @@
   <dialog id="changes-dialog" aria-labelledby="changes-title" aria-describedby="changes-subtitle">
     <div class="dialog-header">
       <div><h2 id="changes-title">Changes of this reply</h2><p id="changes-subtitle" class="changes-subtitle"></p></div>
-      <button id="changes-close" class="changes-close" type="button" aria-label="Close the review">×</button>
+      <button id="changes-close" class="icon-button dialog-close" type="button" aria-label="Close the review"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg></button>
     </div>
     <div class="changes-dialog-body">
       <nav id="changes-files" class="changes-files" aria-label="Files this reply changed"></nav>
@@ -1354,7 +1225,7 @@
   <dialog id="specs-dialog" aria-labelledby="specs-title" aria-describedby="specs-subtitle">
     <div class="dialog-header">
       <div><h2 id="specs-title">Feature specs</h2><p id="specs-subtitle" class="specs-subtitle"></p></div>
-      <button id="specs-close" class="specs-close" type="button" aria-label="Close the specs">×</button>
+      <button id="specs-close" class="icon-button dialog-close" type="button" aria-label="Close the specs"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg></button>
     </div>
     <div class="specs-body">
       <nav class="specs-side" aria-label="Specs in this folder">
@@ -1381,7 +1252,7 @@
   <dialog id="jobs-dialog" aria-labelledby="jobs-title" aria-describedby="jobs-subtitle">
     <div class="dialog-header">
       <div><h2 id="jobs-title">Background commands</h2><p id="jobs-subtitle" class="jobs-subtitle">Servers, watchers and long builds the model left running. They stop when ScaleMax quits.</p></div>
-      <button id="jobs-close" class="jobs-close" type="button" aria-label="Close background commands">×</button>
+      <button id="jobs-close" class="icon-button dialog-close" type="button" aria-label="Close background commands"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg></button>
     </div>
     <div class="jobs-body">
       <nav id="jobs-list" class="jobs-list" aria-label="Background commands"></nav>
@@ -1407,12 +1278,12 @@
   <!-- A project's own hooks wait for the user's approval (src/hooks-ui.js; lib/hooks.cjs runs them). -->
   <dialog id="hooks-dialog" class="consent-dialog" aria-labelledby="hooks-dialog-title" aria-describedby="hooks-dialog-description">
     <div class="dialog-header">
-      <div><span id="hooks-dialog-folder" class="dialog-context">Hooks</span><h2 id="hooks-dialog-title">Allow this project's hooks?</h2></div>
+      <div><span id="hooks-dialog-folder" class="dialog-context">Hooks</span><h2 id="hooks-dialog-title">Allow this folder's hooks?</h2></div>
     </div>
     <div class="dialog-body">
-      <p id="hooks-dialog-description" class="body-copy">This folder's .scalemax/settings.json asks ScaleMax to run these commands on this computer, outside the sandbox, around the assistant's tool calls and replies. Allow them only if you trust this project. They are asked about again whenever they change.</p>
+      <p id="hooks-dialog-description" class="body-copy">They are commands that run by themselves on this computer, outside the sandbox, while a chat works here. Allow them only if you trust this folder. A change asks again.</p>
       <ul id="hooks-dialog-list" class="hooks-list"></ul>
-      <div class="button-row consent-actions">
+      <div class="button-row consent-actions dialog-actions">
         <button id="hooks-dialog-deny" class="button secondary" type="button">Not now</button>
         <button id="hooks-dialog-allow" class="button danger" type="button">Allow these hooks</button>
       </div>
@@ -1423,7 +1294,6 @@
   <dialog id="commit-dialog" aria-labelledby="commit-title" aria-describedby="commit-subtitle">
     <div class="dialog-header">
       <div><h2 id="commit-title">Commit changes</h2><p id="commit-subtitle" class="changes-subtitle"></p></div>
-      <button id="commit-close" class="changes-close" type="button" aria-label="Close the commit dialog">×</button>
     </div>
     <div class="commit-body">
       <section id="commit-form-section" class="commit-form" aria-label="Commit">
@@ -1438,18 +1308,18 @@
           <span id="commit-message-state" class="commit-hint" role="status"></span>
           <button id="commit-suggest" class="changes-action" type="button" title="Write the message again from the ticked files">Suggest</button>
         </div>
-        <textarea id="commit-message" class="commit-message" rows="3" spellcheck="true" placeholder="What these changes do, in one line (⌘↩ commits)"></textarea>
+        <textarea id="commit-message" class="commit-message" rows="3" spellcheck="true" placeholder="What you changed, in one line (⌘↩ commits)"></textarea>
         <div class="commit-where" role="radiogroup" aria-label="Where to commit">
           <label class="commit-check"><input id="commit-where-current" type="radio" name="commit-where" value="current" checked /> <span id="commit-where-current-label">Commit to the current branch</span></label>
           <label class="commit-check"><input id="commit-where-new" type="radio" name="commit-where" value="new" /> Create a new branch first</label>
           <input id="commit-branch" class="commit-branch" type="text" aria-label="New branch name" autocomplete="off" autocapitalize="off" spellcheck="false" />
         </div>
-        <label class="commit-check"><input id="commit-skip-hooks" type="checkbox" /> <span class="commit-check-text">Skip hooks (<code>--no-verify</code>)</span></label>
-        <p class="commit-hint commit-hooks-note">The repository's commit hooks run first (pre-commit, commit-msg), with your Git identity and settings, as in a terminal.</p>
+        <label class="commit-check"><input id="commit-skip-hooks" type="checkbox" /> <span class="commit-check-text">Skip the project's own checks</span></label>
+        <p class="commit-hint commit-hooks-note">If the project has checks for new commits, they run first.</p>
       </section>
       <section id="commit-after" class="commit-after" aria-label="Push and pull request" hidden>
         <p id="commit-result" class="commit-result"></p>
-        <p id="commit-remote-note" class="commit-hint" hidden>This repository has no remote, so there is nowhere to push.</p>
+        <p id="commit-remote-note" class="commit-hint" hidden>This project is only on this computer, so there is nowhere to push it.</p>
         <div class="button-row">
           <button id="commit-push" class="button secondary" type="button">Push</button>
           <button id="commit-pr-open" class="button secondary" type="button">Create pull request…</button>
@@ -1459,10 +1329,10 @@
           <input id="commit-pr-title" type="text" autocomplete="off" />
           <label for="commit-pr-body" class="commit-label">Description</label>
           <textarea id="commit-pr-body" rows="4"></textarea>
-          <label for="commit-pr-base" class="commit-label">Base branch <span class="commit-hint">(empty: the repository's default)</span></label>
+          <label for="commit-pr-base" class="commit-label">Merge into <span class="commit-hint">(empty: the project's main branch)</span></label>
           <input id="commit-pr-base" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" />
           <div class="button-row"><button id="commit-pr-create" class="button primary" type="button">Create pull request</button></div>
-          <p class="commit-hint">The branch is pushed first if the remote does not have it, then the GitHub CLI (gh) opens the pull request with your gh login.</p>
+          <p class="commit-hint">Your branch is pushed first if needed. This uses the GitHub sign-in of this computer (gh).</p>
         </div>
         <p id="commit-pr-link" class="commit-pr-link" hidden></p>
       </section>
@@ -1479,7 +1349,6 @@
   <dialog id="branch-dialog" class="consent-dialog" aria-labelledby="branch-title" aria-describedby="branch-subtitle">
     <div class="dialog-header">
       <div><h2 id="branch-title">Switch branch</h2><p id="branch-subtitle" class="changes-subtitle"></p></div>
-      <button id="branch-close" class="changes-close" type="button" aria-label="Close">×</button>
     </div>
     <div class="dialog-body">
       <div id="branch-list" class="branch-list" role="radiogroup" aria-label="Branches"></div>
@@ -1495,8 +1364,7 @@
   <!-- Rewind a conversation to before one of the user's messages (src/sessions-ui.js). -->
   <dialog id="rewind-dialog" class="consent-dialog" aria-labelledby="rewind-title" aria-describedby="rewind-text">
     <div class="dialog-header">
-      <div><h2 id="rewind-title">Rewind to this message?</h2></div>
-      <button id="rewind-close" class="changes-close" type="button" aria-label="Close">×</button>
+      <div><h2 id="rewind-title">Go back to this message?</h2></div>
     </div>
     <div class="dialog-body">
       <p id="rewind-text" class="body-copy"></p>
@@ -1506,8 +1374,8 @@
       <p id="rewind-status" class="commit-status" role="status" aria-live="polite"></p>
       <div class="button-row consent-actions">
         <button id="rewind-cancel" class="button secondary" type="button">Cancel</button>
-        <button id="rewind-undo" class="button secondary" type="button" hidden>Rewind and undo file changes</button>
-        <button id="rewind-confirm" class="button primary" type="button">Rewind conversation</button>
+        <button id="rewind-undo" class="button secondary" type="button" hidden>Go back and undo file changes</button>
+        <button id="rewind-confirm" class="button primary" type="button">Go back</button>
       </div>
     </div>
   </dialog>
@@ -1515,11 +1383,11 @@
   <!-- Find a task again by its title or its words (src/sessions-ui.js, ⌘⇧O). -->
   <dialog id="sessions-dialog" aria-labelledby="sessions-title">
     <div class="dialog-header">
-      <div><h2 id="sessions-title">Recent sessions</h2></div>
-      <button id="sessions-close" class="changes-close" type="button" aria-label="Close recent sessions">×</button>
+      <div><h2 id="sessions-title">Recent chats</h2></div>
+      <button id="sessions-close" class="icon-button dialog-close" type="button" aria-label="Close recent chats"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg></button>
     </div>
-    <div class="dialog-search"><label for="sessions-search">Search task titles and messages</label><input id="sessions-search" type="search" placeholder="Type to search" autocomplete="off" spellcheck="false" role="combobox" aria-controls="sessions-list" aria-expanded="true" aria-autocomplete="list" /></div>
-    <div id="sessions-list" class="sessions-list" role="listbox" aria-label="Recent sessions"></div>
+    <div class="dialog-search"><label for="sessions-search">Search chat titles and messages</label><input id="sessions-search" type="search" placeholder="Type to search" autocomplete="off" spellcheck="false" role="combobox" aria-controls="sessions-list" aria-expanded="true" aria-autocomplete="list" /></div>
+    <div id="sessions-list" class="sessions-list" role="listbox" aria-label="Recent chats"></div>
     <p class="sessions-keys"><kbd>↑</kbd> <kbd>↓</kbd> choose · <kbd>↩</kbd> open · <kbd>⌘⇧O</kbd> from anywhere</p>
   </dialog>
 
@@ -1549,12 +1417,12 @@
       <div><h2 id="report-dialog-title">Report a bug</h2></div>
     </div>
     <div class="dialog-body">
-      <p id="report-dialog-desc" class="body-copy">The developer gets your message, the app's version and your system. Nothing else.</p>
-      <label for="report-message" class="commit-label">What went wrong?</label>
+      <p id="report-dialog-desc" class="body-copy">Goes to the developer with the app's version and your system. No files, chats or keys. Up to 3 a day.</p>
+      <label for="report-message">What went wrong?</label>
       <textarea id="report-message" rows="6" maxlength="2000" placeholder="What you did, what you expected, what happened" spellcheck="true"></textarea>
       <p id="report-count" class="commit-hint report-count">0 / 2,000</p>
       <p id="report-error" class="report-error" role="alert" hidden></p>
-      <div class="button-row consent-actions">
+      <div class="button-row consent-actions dialog-actions">
         <button id="report-cancel" class="button secondary" type="button">Cancel</button>
         <button id="report-send" class="button primary" type="button" disabled>Send report</button>
       </div>

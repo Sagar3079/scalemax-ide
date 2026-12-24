@@ -30,21 +30,24 @@ CommonJS: `const { query } = require('@scalemax/ide-sdk');`
 |---|---|---|
 | `prompt` | required | A message, or an (async) iterable of messages for several turns |
 | `cwd` | `process.cwd()` | The project folder |
-| `product` | `'code'` | `'code'` (ScaleMax Code) or `'cowork'` (ScaleMax Cowork) |
 | `permission` | `'basic'` | `'plan'` (changes nothing), `'basic'` (asks before changes), `'bypass'` (asks nothing; needs `allowBypass: true`) |
 | `model` | the app's | A chat model of the active provider, by id or name |
-| `maxRounds` | the product's | Tool rounds per reply, 1 to 64 |
+| `maxRounds` | 400 | Tool rounds per reply, 1 to 64 |
 | `mcp` | `true` | `false` offers no tools of saved MCP servers |
 | `onApproval` | none | Answers calls that need approval (below) |
 | `signal` | none | An `AbortSignal`: aborting stops the reply and ends the run |
 | `appPath` | | The app to start (overrides `SCALEMAX_IDE_PATH`) |
 | `env` | | Extra environment variables for the app |
 
+`product` (`'code'` or `'cowork'`) is only for scripts from before ScaleMax Code was one agent. It is
+still accepted and said back in the first message. `'cowork'` also offers the clipboard and opening
+files in other apps.
+
 The iterator also has `stop()`. Leaving the `for await` loop early stops the run too.
 
 ## Approvals
 
-In Basic permission, a call that changes something (writing a file, running a command) needs
+With `'basic'`, a call that changes something (writing a file, running a command) needs
 approval, and some calls always do (a command outside the sandbox, sending data to a site the model
 chose). Give `onApproval` to answer them:
 
@@ -79,7 +82,7 @@ One JSON object per line on the app's stdout; the SDK parses them for you.
 
 | `type` | When | Fields |
 |---|---|---|
-| `system` | first | `session`, `cwd`, `product`, `mode` (`coding`/`working`), `permission`, `model`, `mcp`, `version` |
+| `system` | first | `session`, `cwd`, `product`, `mode` (both only for older scripts), `permission`, `model`, `mcp`, `version` |
 | `assistant_delta` | as the model writes | `turn`, `round`, `kind` (`text`/`reasoning`), `text`; `replace: true` when `text` replaces the round's text so far |
 | `step` | a tool call | `turn`, `phase` (`approval`, `started`, `output`, `done`, `todos`), `callId`, `title`, `server`, `tool`, `ok`, `outcome` |
 | `approval_request` | a call needs approval | `id`, `server`, `tool`, `readOnly`, `arguments`, `reason`, `host`, `subagent` |
@@ -98,7 +101,6 @@ The SDK runs `"ScaleMax IDE" --headless …`; you can too:
 |---|---|
 | `-p`, `--print <prompt>` | The first message (with `--input-format text` and no `-p`, read from stdin) |
 | `--cwd <folder>` | The project folder |
-| `--product code\|cowork` | |
 | `--permission plan\|basic\|bypass` | `bypass` also needs `--allow-bypass` |
 | `--model <id>` | |
 | `--max-rounds <n>` | |

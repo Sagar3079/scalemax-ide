@@ -1,776 +1,499 @@
 /*
- * Replies as they are written (src/reply-ui.js): the text streams in, every tool call is a step
- * with a state mark, and a command's output shows while it runs. Finished replies keep their
- * steps folded above the answer.
- *
- * Riso Zine Press: a step reads like a line in a printed programme, 13px, with a dotted 1px
- * leader to its time. Runs of steps hang off a 1px blue rule. Pink is agent activity only (the
- * spinner, the live caret, the thinking dots); yellow marks what waits for the user.
- *
- * The companion beside the status line (.reply-companion) and each subagent's teammate
- * (.reply-agent-mate) are drawn and sized by src/mascot.css; this file leaves them their room.
+ * Replies as they are written and as they stay (src/reply-ui.js): the text, one muted line for each
+ * stretch of thinking and tools, the to-do list, the files changed so far, and the working line.
+ * Then what goes with a message (pictures), and the menus for @ and / in the message box.
  */
 
-/* ---- The live reply: steps and text in order ---------------------------------------------- */
+/* --- The reply: its lines of work and its words, in order ---------------------------------------- */
 
 .live-items {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: 8px;
 }
-.live-items:empty {
+
+:is(.live-items, .live-text, .live-todos, .live-changes-box):empty {
   display: none;
 }
-.live-items > .live-text:not(:first-child) {
-  margin-top: 12px;
-}
-.live-items > .live-text:not(:last-child) {
-  margin-bottom: 12px;
-}
-/* A run of steps hangs off one blue rule. */
-.live-items > .reply-step {
-  padding-left: 16px;
-  border-left: 1px solid color-mix(in srgb, var(--riso-blue, #0078BF) 30%, transparent);
-}
 
-/* The live caret: a still pink block at the end of the text being written (the text moving is
-   motion enough). */
-.live-reply .live-items[aria-busy="true"] > .live-text:last-child > :is(p, h3, h4, h5, h6):last-child::after,
-.live-reply .live-items[aria-busy="true"] > .live-text:last-child > :is(ul, ol):last-child > li:last-child::after {
-  content: "";
-  display: inline-block;
-  width: 8px;
-  height: 16px;
-  margin-left: 4px;
-  vertical-align: -2px;
-  background: var(--riso-pink, #FF48B0);
-}
-/* ---- One step: a state mark, its title ("Read src/app.js"), a leader, its time ------------- */
-
-.reply-step {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--riso-ink-2, #4A4D55);
-}
-.reply-step-row {
+/* One line for what happened between two texts: an arrow, "Thought 6 s, read 3 files". */
+:is(.msg-steps-summary, .msg-steps-plain) {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: 28px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 26px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 20px;
 }
-.reply-step-title {
-  flex: 0 1 auto;
+
+.msg-steps-summary {
+  gap: 6px;
+  border-radius: var(--r-4);
+  list-style: none;
+}
+
+.msg-steps-summary::-webkit-details-marker,
+.reply-step-summary::-webkit-details-marker,
+.reply-agent-summary::-webkit-details-marker,
+.reply-todos-head::-webkit-details-marker {
+  display: none;
+}
+
+.msg-steps-summary:hover {
+  color: var(--text);
+}
+
+.msg-steps-line {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  color: var(--riso-ink-2, #4A4D55);
 }
-.reply-step-title code {
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 12px;
-  color: var(--riso-ink, #1A1B1F);
-}
-.reply-step-time {
+
+/* The arrow of everything that opens here: down while it is open. */
+.msg-steps-summary::before,
+:is(.reply-step-summary, .reply-agent-summary)::before,
+.reply-todos-head::after {
   flex: none;
-  order: 2;
-  margin-left: auto;
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 11px;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
-  color: var(--riso-ink-3, #6B6F78);
-}
-/* The dotted leader between the title and the time. */
-.reply-step-row:has(> .reply-step-time)::after {
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 4l4 4-4 4' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
   content: "";
-  flex: 1 1 16px;
-  order: 1;
-  min-width: 16px;
-  height: 0;
-  margin: 8px 4px 0;
-  border-bottom: 1px dotted color-mix(in srgb, var(--riso-ink, #1A1B1F) 32%, transparent);
 }
 
-/* The state mark: a 16px slot. */
-.reply-step-icon {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-}
-.reply-step-icon svg {
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-/* Working: the agent's ink spins. */
-.reply-step[data-state="running"] > .reply-step-row .reply-step-icon,
-.reply-step[data-state="running"] > summary .reply-step-icon,
-.reply-step[data-state="running"] > .reply-agent-group > summary .reply-step-icon {
-  width: 12px;
-  height: 12px;
-  margin: 2px;
-  border: 2px solid color-mix(in srgb, var(--riso-pink, #FF48B0) 22%, transparent);
-  border-top-color: var(--riso-pink, #FF48B0);
-  animation: reply-step-spin 0.8s linear infinite;
-}
-/* Waiting for you: a highlighter dot under an ink ring. */
-.reply-step[data-state="approval"] > .reply-step-row .reply-step-icon,
-.reply-step[data-state="approval"] > summary .reply-step-icon,
-.reply-step[data-state="approval"] > .reply-agent-group > summary .reply-step-icon {
-  width: 12px;
-  height: 12px;
-  margin: 2px;
-  background: var(--riso-yellow, #FFE800);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--riso-ink-black, #1A1B1F) 45%, transparent);
-  animation: reply-step-wait 1.4s ease-in-out infinite;
-}
-/* Each mark belongs to its own step only (child combinators), never to the steps nested in a
-   subagent's group. */
-.reply-step[data-state="ok"] > .reply-step-row .reply-step-icon,
-.reply-step[data-state="ok"] > summary .reply-step-icon,
-.reply-step[data-state="ok"] > .reply-agent-group > summary .reply-step-icon {
-  color: var(--riso-blue-text, #005E96);
-}
-.reply-step[data-state="error"] > .reply-step-row :is(.reply-step-icon, .reply-step-title),
-.reply-step[data-state="error"] > summary :is(.reply-step-icon, .reply-step-title),
-.reply-step[data-state="error"] > .reply-agent-group > summary :is(.reply-step-icon, .reply-step-title) {
-  color: var(--riso-red-text, #B42638);
-}
-.reply-step[data-state="stopped"] > .reply-step-row .reply-step-icon,
-.reply-step[data-state="stopped"] > summary .reply-step-icon,
-.reply-step[data-state="stopped"] > .reply-agent-group > summary .reply-step-icon {
-  color: var(--riso-ink-3, #6B6F78);
-}
-/* Not run on purpose (denied by you, refused in Plan, blocked by a hook): a quiet dash in the
-   ink's third shade, never the failure red. */
-.reply-step[data-state="declined"] > .reply-step-row .reply-step-icon,
-.reply-step[data-state="declined"] > summary .reply-step-icon,
-.reply-step[data-state="declined"] > .reply-agent-group > summary .reply-step-icon {
-  color: var(--riso-ink-3, #6B6F78);
-}
-.reply-step[data-state="stopped"] > .reply-step-row .reply-step-icon svg,
-.reply-step[data-state="stopped"] > summary .reply-step-icon svg,
-.reply-step[data-state="stopped"] > .reply-agent-group > summary .reply-step-icon svg {
-  fill: currentColor;
-  stroke: none;
-}
-@keyframes reply-step-spin {
-  to { transform: rotate(360deg); }
-}
-@keyframes reply-step-wait {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .reply-step .reply-step-icon {
-    animation: none !important;
-  }
+details[open] > .msg-steps-summary::before,
+details[open] > :is(.reply-step-summary, .reply-agent-summary)::before,
+.reply-todos[open] > .reply-todos-head::after {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
-/* A command's output: the end stays in view while it runs. */
-.reply-step-output {
-  margin: 4px 0 8px 24px;
-  max-height: 180px;
-  overflow: auto;
-  padding: 8px 12px;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: var(--sm-r-ctl);
-  background: var(--riso-paper-raised, #FAFAF8);
-  color: var(--riso-ink, #1A1B1F);
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 12px;
-  line-height: 18px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.reply-step-output:focus-visible {
-  outline: 2px solid var(--riso-blue, #0078BF);
-  outline-offset: 2px;
-}
-/* Why a step is not done: " — waiting for your approval", " — Denied by you". */
-.reply-step-why {
-  color: var(--riso-ink-3, #6B6F78);
-}
-.reply-step[data-state="approval"] .reply-step-why {
-  color: var(--riso-yellow-text, #7A5D00);
-}
-/* What a hook said when it blocked a call: told, not alarmed. */
-.reply-step-why-detail {
-  margin: 0 0 4px 24px;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--riso-ink-3, #6B6F78);
-  overflow-wrap: anywhere;
-}
-.reply-step-error {
-  margin: 0 0 4px 24px;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--riso-red-text, #B42638);
-  overflow-wrap: anywhere;
-}
-details.reply-step > summary {
-  list-style: none;
-  cursor: pointer;
-  max-width: 100%;
-  border-radius: var(--sm-r-sm);
-}
-details.reply-step > summary::-webkit-details-marker {
-  display: none;
-}
-details.reply-step > summary:focus-visible {
-  outline: 2px solid var(--riso-blue, #0078BF);
-  outline-offset: 2px;
-}
-/* A step with output to unfold: its title is underlined in dots. */
-details.reply-step:not(.reply-agent) > summary .reply-step-title {
-  text-decoration: underline dotted color-mix(in srgb, var(--riso-ink, #1A1B1F) 40%, transparent);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 4px;
-}
-details.reply-step > summary:hover .reply-step-title {
-  color: var(--riso-ink, #1A1B1F);
-}
-
-/* What the model said between tool calls. */
-.reply-note,
-.reply-note.md {
-  margin: 4px 0;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--riso-ink-2, #4A4D55);
-}
-.reply-note.md p {
-  margin: 0 0 4px;
-}
-.reply-note.md code {
-  font-size: 12px;
-}
-
-/* ---- A subagent (agent_task): its call is a group, with its state and its own steps under it.
-   Its title starts with the teammate (.reply-agent-mate, src/mascot.css), 8px before the row. */
-
-.reply-agent-group > summary,
-details.reply-agent > summary {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0 8px;
-  min-height: 28px;
-}
-.reply-agent-group > summary > .reply-step-row,
-details.reply-agent > summary > .reply-step-row {
-  flex: 1 1 auto;
-}
-.reply-agent-group > summary {
-  list-style: none;
-  cursor: pointer;
-  max-width: 100%;
-  border-radius: var(--sm-r-sm);
-}
-.reply-agent-group > summary::-webkit-details-marker {
-  display: none;
-}
-.reply-agent-group > summary:focus-visible {
-  outline: 2px solid var(--riso-blue, #0078BF);
-  outline-offset: 2px;
-}
-.reply-agent-group .reply-step-title,
-details.reply-agent > summary .reply-step-title {
-  color: var(--riso-ink, #1A1B1F);
-}
-.reply-agent-meta {
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 11px;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
-  color: var(--riso-ink-3, #6B6F78);
-}
-.reply-agent-items {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  margin: 0 0 4px 8px;
-  padding: 0 0 0 16px;
-  border-inline-start: 1px solid color-mix(in srgb, var(--riso-blue, #0078BF) 30%, transparent);
-}
-.reply-agent-empty {
-  min-height: 28px;
-  font-size: 12px;
-  line-height: 28px;
-  color: var(--riso-ink-3, #6B6F78);
-}
-
-/* ---- A finished reply's steps, folded above the answer ------------------------------------ */
-
-.msg-steps {
-  margin-bottom: 8px;
-}
-.msg-steps-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  max-width: 100%;
-  list-style: none;
-  cursor: pointer;
-  font-family: var(--sm-font-display, "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--riso-ink-2, #4A4D55);
-  font-variant-numeric: tabular-nums;
-  border-radius: var(--sm-r-sm);
-}
-.msg-steps-summary::-webkit-details-marker {
-  display: none;
-}
-.msg-steps-summary::after,
-.msg-reasoning > .msg-reasoning-label::after {
-  content: "";
-  flex: none;
-  width: 5px;
-  height: 5px;
-  margin: 0 4px 4px 0;
-  border: solid currentColor;
-  border-width: 0 1px 1px 0;
-  opacity: 0.7;
-  transform: rotate(45deg);
-  transition: transform var(--sm-dur-1, 120ms) var(--sm-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-}
-.msg-steps[open] > .msg-steps-summary::after,
-.msg-reasoning[open] > .msg-reasoning-label::after {
-  margin-bottom: 0;
-  transform: rotate(-135deg);
-}
-.msg-steps-summary:hover {
-  color: var(--riso-ink, #1A1B1F);
-}
-.msg-steps-summary:focus-visible {
-  outline: 2px solid var(--riso-blue, #0078BF);
-  outline-offset: 2px;
-}
-.msg-steps-failed {
-  color: var(--riso-red-text, #B42638);
-}
+/* Open: thoughts and steps under the words of the line. Rows out of sight are not laid out, so a
+   reply of hundreds of steps scrolls like a short one. */
 .msg-steps-list {
   display: flex;
   flex-direction: column;
-  gap: 0;
-  margin: 4px 0 0;
-  padding: 0 0 0 16px;
-  border-inline-start: 1px solid color-mix(in srgb, var(--riso-blue, #0078BF) 30%, transparent);
-}
-.msg-steps-list.reply-agent-items {
-  margin: 0 0 4px 8px;
+  padding: 2px 0 8px;
 }
 
-/* ---- The model's thinking: folded above the answer, quiet -------------------------------- */
+/* (The rows' own padding: what is not laid out while out of sight is cut at its edge, and the arrow
+   of a step stands left of its words.) */
+:is(.msg-steps-list, .reply-agent-items) > * {
+  padding-left: 18px;
+}
 
-.msg-reasoning {
-  margin-bottom: 8px;
-  font-size: 13px;
-  color: var(--riso-ink-2, #4A4D55);
+.msg-steps-list > .reply-step:not(.reply-agent, [open]) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 24px;
 }
-.msg-reasoning > .msg-reasoning-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  width: fit-content;
-  list-style: none;
-  cursor: pointer;
-  font-family: var(--sm-font-display, "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--riso-ink-2, #4A4D55);
-  border-radius: var(--sm-r-sm);
-}
-.msg-reasoning > .msg-reasoning-label::-webkit-details-marker {
-  display: none;
-}
-.msg-reasoning > .msg-reasoning-label:hover {
-  color: var(--riso-ink, #1A1B1F);
-}
-.msg-reasoning > .msg-reasoning-label:focus-visible {
-  outline: 2px solid var(--riso-blue, #0078BF);
-  outline-offset: 2px;
-}
-/* "Thought for 12s" when the thinking itself was not kept. */
-.msg-thought {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--riso-ink-3, #6B6F78);
-}
-.msg-reasoning-text {
-  max-height: 320px;
-  margin-top: 4px;
-  padding: 4px 0 4px 16px;
-  overflow-y: auto;
-  border-inline-start: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+
+/* --- One step: what it did, how long it took ------------------------------------------------------- */
+
+.reply-step {
+  min-width: 0;
+  color: var(--text-muted);
   font-size: 13px;
   line-height: 20px;
-  color: var(--riso-ink-2, #4A4D55);
+}
+
+.reply-step-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  min-height: 24px;
+}
+
+.reply-step-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reply-step-why {
+  flex: none;
+}
+
+.reply-step-why::before {
+  color: var(--text-muted);
+  white-space: pre;
+  content: ", ";
+}
+
+.reply-step-time {
+  flex: none;
+  margin-left: auto;
+  padding-left: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+:is(.reply-step[data-state="running"], .reply-step[data-state="approval"]) > .reply-step-row > .reply-step-title {
+  color: var(--text);
+}
+
+.reply-step[data-state="approval"] .reply-step-why {
+  color: var(--warn);
+}
+
+.reply-step[data-state="error"] > :is(.reply-step-row, .reply-step-summary) .reply-step-why {
+  color: var(--bad);
+}
+
+/* A step with something to read has its arrow left of the column of the others. */
+:is(.reply-step-summary, .reply-agent-summary) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: var(--r-4);
+  list-style: none;
+}
+
+:is(.reply-step-summary, .reply-agent-summary)::before {
+  position: absolute;
+  top: 6px;
+  left: -16px;
+}
+
+:is(.reply-step-summary, .reply-agent-summary):hover {
+  color: var(--text);
+}
+
+:is(.msg-steps-summary, .reply-step-summary, .reply-agent-summary, .reply-todos-head):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* A command's output: its end stays in view while it runs. */
+.reply-step-output {
+  max-height: 180px;
+  margin: 2px 0 8px;
+  padding: 8px 12px;
+  border-radius: var(--r-6);
+  background: var(--layer-1);
+  color: var(--text);
+  font-family: var(--font-code);
+  font-size: 12px;
+  line-height: 18px;
+  overflow: auto;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
-/* ---- The live status line: dots, what it is doing, elapsed time. It sits in the companion's
-   body (src/mascot.css lays out the 56px companion at its start). ---------------------------- */
+:is(.reply-step-error, .reply-step-why-detail) {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
 
-.live-status,
-.live-reply .pending-reply-row {
+.reply-step-error {
+  color: var(--bad);
+}
+
+/* What the model thought, in the open line. */
+.msg-reasoning-text {
+  max-height: 320px;
+  margin: 2px 0 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* What it said on the way: words like the answer's; in an open line quiet like the steps. */
+.reply-note.md {
+  font-size: 14px;
+  line-height: 23px;
+}
+
+:is(.msg-steps-list, .reply-agent-items) > .reply-note.md {
+  margin: 2px 0 6px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* A subagent: a step that opens to its own steps. */
+.reply-agent-meta {
+  flex: none;
+  padding-left: 16px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.reply-agent-items {
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 4px;
+}
+
+.reply-agent-empty {
+  min-height: 24px;
+  line-height: 24px;
+}
+
+/* --- The working line -------------------------------------------------------------------------------- */
+
+.live-status {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 20px;
-  margin: 0;
+  min-height: 32px;
+  color: var(--text-muted);
   font-size: 13px;
   line-height: 20px;
-  color: var(--riso-ink-2, #4A4D55);
 }
-.live-reply .pending-reply-time {
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 11px;
-  line-height: 16px;
+
+.pending-reply-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pending-reply-time {
+  flex: none;
+  margin-left: 8px;
   font-variant-numeric: tabular-nums;
-  color: var(--riso-ink-3, #6B6F78);
-}
-.live-reply .thinking-dots {
-  gap: 4px;
-}
-.live-reply .thinking-dot {
-  width: 6px;
-  height: 6px;
-  background: var(--riso-pink, #FF48B0);
 }
 
-/* ---- The sidebar: a task that is working spins in pink; one that finished unseen gets a
-   blue dot. ------------------------------------------------------------------------------ */
+/* --- The files changed so far, and the to-do list: rows ------------------------------------------- */
 
-.task-status {
-  flex-shrink: 0;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-}
-.task-status.is-running {
-  border: 2px solid color-mix(in srgb, var(--riso-pink, #FF48B0) 22%, transparent);
-  border-top-color: var(--riso-pink, #FF48B0);
-  animation: reply-step-spin 0.8s linear infinite;
-}
-.task-status.is-unread {
-  width: 8px;
-  height: 8px;
-  background: var(--riso-blue, #0078BF);
-}
-@media (prefers-reduced-motion: reduce) {
-  .task-status.is-running {
-    animation: none;
-    border-color: var(--riso-pink, #FF48B0);
-  }
+.live-changes {
+  margin: 4px 0 6px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 20px;
+  list-style: none;
 }
 
-/* ---- The model's to-do list (todo_write): live above the reply while it works, and under the
-   finished reply as it stood at the end. Flat sheet, rows on rules, marks as printed tags. -- */
+.live-change {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
+  align-items: center;
+  height: 36px;
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+
+.live-change-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.live-change-added, .live-change-removed) {
+  text-align: right;
+}
+
+.live-change-added {
+  color: var(--ok);
+}
+
+.live-change-removed {
+  color: var(--bad);
+}
 
 .reply-todos {
-  margin: 4px 0 8px;
-  padding: 8px 16px;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: var(--sm-r-card);
-  background: var(--riso-paper-raised, #FAFAF8);
-  white-space: normal;
+  margin: 4px 0 6px;
   font-size: 13px;
   line-height: 20px;
 }
+
 .reply-todos-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
   margin-bottom: 4px;
-  font-family: var(--sm-font-display, "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--riso-ink, #1A1B1F);
+  border-radius: var(--r-4);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: var(--w-medium);
+  line-height: 16px;
+  list-style: none;
 }
+
+.reply-todos-head:hover {
+  color: var(--text);
+}
+
 .reply-todos-list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
+
 .reply-todo {
   display: flex;
   align-items: baseline;
-  gap: 8px;
-  padding: 4px 0;
-  color: var(--riso-ink, #1A1B1F);
-}
-.reply-todo + .reply-todo {
-  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-}
-.reply-todo-mark {
-  flex-shrink: 0;
-  min-width: 48px;
-  padding: 2px 6px;
-  border: 1px solid color-mix(in srgb, var(--riso-ink-3, #6B6F78) 70%, transparent);
-  border-radius: var(--sm-r-xs);
-  font-family: var(--sm-font-display, "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 12px;
-  letter-spacing: 0.04em;
-  text-align: center;
-  text-transform: uppercase;
-  color: var(--riso-ink-3, #6B6F78);
-}
-.reply-todo.is-in-progress .reply-todo-mark {
-  border-color: var(--riso-pink, #FF48B0);
-  background: var(--riso-pink, #FF48B0);
-  color: var(--riso-ink-black, #1A1B1F);
-}
-.reply-todo.is-completed .reply-todo-mark {
-  border-color: var(--riso-blue, #0078BF);
-  color: var(--riso-blue-text, #005E96);
-}
-.reply-todo.is-in-progress .reply-todo-text {
-  font-weight: 600;
-}
-.reply-todo.is-completed .reply-todo-text {
-  color: var(--riso-ink-3, #6B6F78);
-  text-decoration: line-through;
-  text-decoration-thickness: 1px;
-}
-.live-todos:empty {
-  display: none;
+  gap: 16px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
 }
 
-/* ---- Pictures sent with a user message ---------------------------------------------------- */
-
-.msg-images {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
-}
-.msg-image {
-  max-width: 220px;
-  max-height: 160px;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: var(--sm-r-ctl);
-  object-fit: cover;
-}
-
-/* ---- Pictures waiting to go with the next message, and the @-file menu -------------------- */
-
-.image-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px 0;
-}
-.composer-image {
-  position: relative;
-}
-.composer-image-thumb {
-  display: block;
-  width: 48px;
-  height: 48px;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: var(--sm-r-ctl);
-  object-fit: cover;
-}
-.composer-image-remove {
-  position: absolute;
-  top: -8px;
-  right: -8px;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: 50%;
-  background: var(--riso-paper-raised, #FAFAF8);
-  color: var(--riso-ink-2, #4A4D55);
-  font-size: 13px;
-  line-height: 1;
-  cursor: pointer;
-}
-.composer-image-remove:hover {
-  color: var(--riso-ink, #1A1B1F);
-}
-.composer-image-remove:focus-visible {
-  color: var(--riso-ink, #1A1B1F);
-  outline: 2px solid var(--riso-blue, #0078BF);
-  outline-offset: 2px;
-}
-.composer-image-busy {
-  font-size: 12px;
-  color: var(--riso-ink-3, #6B6F78);
-}
-
-/* The popover for @-files (and the / menu, src/slash.css): paper-raised, 1px rule, the lifted
-   shadow; the highlighted row is a blue tint. */
-.mention-menu {
-  max-height: 240px;
-  margin: 0 12px;
-  padding: 4px;
-  overflow-y: auto;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: var(--sm-r-card);
-  background: var(--riso-paper-raised, #FAFAF8);
-  box-shadow: var(--sm-shadow-lift, 0 8px 24px color-mix(in srgb, #1A1B1F 14%, transparent), 0 1px 0 color-mix(in srgb, #1A1B1F 14%, transparent));
-}
-.mention-option {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-height: 28px;
-  padding: 4px 8px;
-  border-radius: var(--sm-r-sm);
-  cursor: pointer;
-  font-size: 13px;
-  line-height: 20px;
-}
-.mention-option:hover {
-  background: var(--riso-ink-tint, color-mix(in srgb, #1A1B1F 5%, transparent));
-}
-.mention-option.is-active {
-  background: var(--riso-blue-tint, color-mix(in srgb, #0078BF 11%, transparent));
-}
-.mention-name {
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 12px;
-  color: var(--riso-ink, #1A1B1F);
-}
-.mention-dir {
+.reply-todo-text {
+  flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 11px;
-  color: var(--riso-ink-3, #6B6F78);
-}
-.mention-empty {
-  padding: 4px 8px;
-  font-size: 12px;
-  color: var(--riso-ink-3, #6B6F78);
-}
-/* The @ menu prints in the top layer as a manual popover, placed by src/context-ui.js
-   placeMentionMenu (top or bottom, left, width and max-height in px), so it is never covered by
-   the empty task's starter chips and never runs off the window. The UA popover box (inset 0,
-   margin auto, Canvas colours) gives way to the sheet above. */
-.mention-menu[popover] {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  box-sizing: border-box;
-  overflow-y: auto;
-  color: inherit;
-}
-/* A running background command ("job:j1 · npm run dev"), with the jobs bar's pink dot. */
-.mention-option.is-job {
-  align-items: center;
-}
-.mention-job-dot {
-  flex-shrink: 0;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--riso-pink, #FF48B0);
+  overflow-wrap: anywhere;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .msg-steps-summary::after,
-  .msg-reasoning > .msg-reasoning-label::after {
-    transition: none;
-  }
+.reply-todo-mark {
+  flex: none;
+  color: var(--text-muted);
 }
 
-/* ---- A reply that failed: why, in the failure red, and Retry beside it -------------------- */
+.reply-todo.is-completed .reply-todo-text {
+  color: var(--text-muted);
+}
+
+.reply-todo.is-in-progress .reply-todo-mark {
+  color: var(--text);
+  font-weight: var(--w-medium);
+}
+
+/* --- A reply that failed: why, and Retry --------------------------------------------------------- */
 
 .msg-notice.is-failed {
-  color: var(--sm-app-text-danger, var(--riso-red-text, #B42638));
+  color: var(--bad);
 }
+
 .msg-failure {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
 }
+
 .msg-failure > .msg-notice {
   flex: 1 1 240px;
   min-width: 0;
 }
+
 .msg-retry-btn {
   flex: none;
 }
 
-/* ---- Without a model: the ways to connect one ------------------------------------------- */
+/* --- Pictures sent with a message, and those that wait to go with the next one ----------------------- */
 
-/* The empty task's second step sits under the folder step, set apart by a rule. */
-.folder-picker:not([hidden]) + .model-picker {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+.msg-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
-.model-picker .folder-picker-open svg {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+
+.msg-image {
+  max-width: 220px;
+  max-height: 160px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-6);
+  object-fit: cover;
 }
-/* The message box's prompt after Enter without a model: the user has to act, so yellow. */
-.connect-model-notice {
-  border-bottom-color: color-mix(in srgb, var(--riso-yellow-text, #7A5D00) 30%, transparent);
-  background: var(--riso-yellow-wash, color-mix(in srgb, #FFE800 32%, #FAFAF8));
-  color: var(--riso-ink, #1A1B1F);
+
+.image-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 13px 0;
 }
-/* "Connect a model" in the sidebar footer and "No model connected" in the status bar: plain
-   text that opens Assistant. */
-.assistant-link {
-  max-width: 100%;
+
+.composer-image {
+  position: relative;
+}
+
+.composer-image-thumb {
+  display: block;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-6);
+  object-fit: cover;
+}
+
+.composer-image-remove {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  width: 18px;
+  height: 18px;
   padding: 0;
-  border: 0;
-  background: none;
-  color: var(--riso-blue-text, #005E96);
-  font: inherit;
-  text-align: left;
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 2px;
+  border: 1px solid var(--line-3);
+  border-radius: 50%;
+  background: var(--bg-base);
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 15px;
+}
+
+:is(.composer-image-remove:hover, .composer-image-remove:focus-visible) {
+  color: var(--text);
+}
+
+.composer-image-busy {
+  color: var(--text-muted);
+}
+
+/* --- The menus of the message box: files after "@", commands after "/" ------------------------------ */
+
+.mention-menu {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* In the top layer, placed by src/context-ui.js placeMentionMenu and src/slash-ui.js placeSlashMenu. */
+.mention-menu[popover] {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+.mention-option {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: var(--r-4);
+  line-height: 20px;
+}
+
+.mention-option:hover {
+  background: var(--hover);
+}
+
+.mention-option.is-active {
+  background: var(--press);
+}
+
+.mention-name {
+  flex: none;
+  max-width: 60%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
 }
-.assistant-link:hover {
-  color: var(--riso-ink, #1A1B1F);
+
+.mention-dir {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.assistant-link:focus-visible {
-  outline: 2px solid var(--riso-blue, #0078BF);
-  outline-offset: 2px;
-  border-radius: 2px;
+
+.mention-empty {
+  padding: 4px 8px;
+  color: var(--text-muted);
 }
-/* The status bar states it quietly, in the bar's own ink: the sidebar's link sits just above it
-   and the button beside Send asks out loud. It still opens Assistant, and says so on hover. */
-.statusbar-link {
-  color: inherit;
-  text-decoration-color: transparent;
-  transition: text-decoration-color var(--sm-dur-1, 120ms) var(--sm-ease-out, ease-out);
-}
-.statusbar-link:hover,
-.statusbar-link:focus-visible {
-  text-decoration-color: currentColor;
+
+/* A background command in that list needs no sign: its name says "job:". */
+.mention-job-dot {
+  display: none;
 }

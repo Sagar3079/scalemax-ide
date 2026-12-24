@@ -174,7 +174,7 @@ test('a transcript as Markdown: who wrote what and when, what replies did, chang
     worktree: { path: '/data/worktrees/p', branch: 'scalemax/fix', base: 'main', mainRoot: '/p', mainName: 'p' },
   };
   source.messages[5].notice = 'Stopped before the reply was finished.';
-  source.messages[5].metrics = { usage: { inputTokens: 3500, outputTokens: 109 }, costStatus: 'priced', costMicroUsd: 720 };
+  source.messages[5].metrics = { usage: { inputTokens: 3500, outputTokens: 109 }, costStatus: 'priced', costMicroUsd: 720_000, officialNanoUsd: 5_000_000, officialStatus: 'priced' };
   const markdown = transcriptMarkdown(source, { now: Date.UTC(2026, 9, 16, 12, 0) });
   const lines = markdown.split('\n');
   assert.equal(lines[0], '# Fix the parser');
@@ -189,7 +189,7 @@ test('a transcript as Markdown: who wrote what and when, what replies did, chang
   assert.ok(lines.includes('*2 files changed · +2 · 1 kept*'));
   assert.ok(lines.includes('*3 files changed · +3 · 1 undone*'));
   assert.ok(lines.includes('*Stopped before the reply was finished.*'));
-  assert.ok(lines.includes('*3.5k in · 109 out · <$0.01*'));
+  assert.ok(lines.includes('*3.5k in · 109 out · <$0.01 at official price*'), 'the maker\'s price, never what the provider charged');
   assert.equal(/\n{3,}/.test(markdown), false);
   assert.ok(markdown.endsWith('\n'));
   assert.match(transcriptMarkdown({ title: '', messages: [] }), /^# Task\n/);
@@ -256,23 +256,23 @@ test('the Delete task prompt names the task and says what happens to its files',
   assert.deepEqual(deleteTaskQuestion(plain, { tasks: [plain] }), {
     title: 'Delete “Fix the parser”?',
     context: '',
-    message: 'Its conversation is removed. Files in project are not touched.',
+    message: 'The chat is removed. Files in project stay as they are.',
     note: '',
-    confirmLabel: 'Delete task',
+    confirmLabel: 'Delete chat',
     danger: true,
   });
   const running = deleteTaskQuestion(plain, { tasks: [plain], running: true });
   assert.equal(running.note, 'Its reply that is still running is stopped.');
   const own = { id: 't2', title: 'Add health', folder: { name: 'api (x)', path: worktree.path }, worktree, messages: [] };
   const question = deleteTaskQuestion(own, { tasks: [plain, own] });
-  assert.equal(question.message, 'Its conversation is removed. Files in api (feat/health) are not touched.');
-  assert.match(question.note, /separate worktree stays on disk with its branch/);
+  assert.equal(question.message, 'The chat is removed. Files in api (feat/health) stay as they are.');
+  assert.match(question.note, /separate copy stays on this computer, with its branch.*choose More, Remove copy/);
   assert.equal(question.message.includes('api-task-1'), false);
   // Another task works there too: the worktree is not left behind.
   assert.equal(deleteTaskQuestion(own, { tasks: [own, { ...own, id: 't3' }] }).note, '');
-  assert.equal(deleteTaskQuestion({ id: 't4', title: 'Empty', messages: [] }).message, 'Its conversation is removed. No files are touched.');
+  assert.equal(deleteTaskQuestion({ id: 't4', title: 'Empty', messages: [] }).message, 'The chat is removed. No files are touched.');
   assert.equal(deleteTaskQuestion({ ...own, worktree: { ...worktree, removed: true } }, { tasks: [] }).message,
-    'Its conversation is removed. No files are touched: its worktree was removed already, and the branch feat/health stays.');
+    'The chat is removed. No files are touched: its separate copy was removed already, and the branch feat/health stays.');
   assert.equal(deleteTaskQuestion({ id: 't5', title: 'Add a GET /health endpoint that returns …', messages: [] }).title, 'Delete “Add a GET /health endpoint that returns…”?');
   // Named by its whole title, not the sidebar's cut one.
   const text = 'Hi! Can you help me understand my project? I mean the router';

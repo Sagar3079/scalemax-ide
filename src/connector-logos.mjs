@@ -25,6 +25,9 @@ export const CONNECTOR_LOGO_IDS = new Set([
   'mongodb', 'firebase', 'aws', 'azure', 'google-cloud', 'shopify', 'salesforce',
 ]);
 
+// Dark marks on nothing: on the dark theme they get a light ground (hub.css .is-dark).
+export const DARK_LOGO_IDS = new Set(['gitmcp', 'launchdarkly', 'pine-labs', 'planetscale', 'razorpay', 'render']);
+
 /** The picture for a connector as an address the page can load, or '' when there is none. */
 export function connectorLogo(id) {
   return CONNECTOR_LOGO_IDS.has(id) ? `connector-logos/${id}.png` : '';

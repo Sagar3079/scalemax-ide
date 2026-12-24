@@ -9,8 +9,7 @@
  * to main as typed (main reviews the folder's changes read-only).
  * DOM is built with createElement and textContent only (no HTML).
  */
-import { taskMetrics, taskMetricsLabel, MODE_IDS, modeInfo, isModeWord, normalizeMode } from './domain.mjs';
-import { setPermission, setMode } from './composer-ui.js';
+import { chatInPlan, setPlan } from './composer-ui.js';
 import { openReportDialog, reportAvailable } from './report-ui.js';
 import { RECIPES, recipeFor } from './recipes.js';
 
@@ -23,15 +22,15 @@ const $ = (selector) => document.querySelector(selector);
  */
 export const BUILTIN_COMMANDS = Object.freeze([
   { name: 'bug', description: 'Report a bug to the developer', argumentHint: '[what went wrong]', run: true },
-  { name: 'clear', description: 'Start a fresh task in the same folder', argumentHint: '', run: true },
-  { name: 'compact', description: 'Summarize older turns to make room in the context', argumentHint: '', run: true },
-  { name: 'cost', description: 'Show the tokens and cost of this task so far', argumentHint: '', run: true },
+  { name: 'clear', description: 'Start a new chat in the same folder', argumentHint: '', run: true },
+  { name: 'compact', description: 'Summarise older messages to make room', argumentHint: '', run: true },
+  { name: 'cost', description: 'Show the usage of this chat', argumentHint: '', run: true },
   { name: 'help', description: 'List the commands', argumentHint: '', run: true },
-  { name: 'init', description: 'Read the project and write its notes (.scalemax/SCALEMAX.md)', argumentHint: '', run: true },
-  { name: 'mode', description: 'Switch between ScaleMax Code and ScaleMax Cowork', argumentHint: 'code | cowork', run: false },
+  { name: 'init', description: 'Read the project and write notes about it (.scalemax/SCALEMAX.md)', argumentHint: '', run: true },
+  { name: 'mode', description: 'Choose Build or Plan for this chat', argumentHint: 'build | plan', run: false },
   { name: 'model', description: 'Choose the model', argumentHint: '', run: true },
-  { name: 'plan', description: 'Switch to Plan: read-only until you run the plan', argumentHint: '', run: true },
-  { name: 'review', description: 'Review the uncommitted changes in this folder, read-only', argumentHint: '[what to focus on]', run: true },
+  { name: 'plan', description: 'Switch this chat to Plan, or back to Build', argumentHint: '', run: true },
+  { name: 'review', description: 'Look over the changes in this folder that are not committed', argumentHint: '[what to focus on]', run: true },
 ].map((command) => Object.freeze({ ...command, source: 'built-in' })));
 const BUILTIN_NAMES = new Set(BUILTIN_COMMANDS.map((command) => command.name));
 // Commands handled elsewhere: their text goes through the normal send path as typed.
@@ -105,17 +104,6 @@ function withRecipes(commands) {
   return [...commands, ...RECIPES.filter((recipe) => !commands.some((command) => command.name.toLowerCase() === recipe.name))];
 }
 
-const count = (value) => (Number.isFinite(value) ? Math.round(value).toLocaleString('en-US') : '0');
-/** "/cost": what this task used so far, from its stored replies (src/domain.mjs taskMetrics). */
-export function costSummary(task) {
-  const totals = taskMetrics(task);
-  const label = taskMetricsLabel(task);
-  if (!totals.replies || !label) return 'No usage recorded for this task yet.';
-  const sides = totals.knownInput || totals.knownOutput ? ` (${count(totals.inputTokens)} in · ${count(totals.outputTokens)} out)` : '';
-  const replies = `${totals.replies} ${totals.replies === 1 ? 'reply' : 'replies'}`;
-  return `This task so far: ${label}${sides} over ${replies}.`;
-}
-
 // The folder of the task on screen, or the open folder its first message takes.
 function folderOf(app) {
   return app?.currentTask?.()?.folder?.path || app?.workspace?.root || '';
@@ -176,37 +164,30 @@ export async function runSlashCommand(app, text) {
       const folder = app.currentTask?.()?.folder || app.rootFolder?.() || null;
       handled();
       const task = app.newTask?.(folder ? { folder } : {});
-      if (task) app.showToast?.(folder ? `New task in ${folder.name}` : 'New task');
+      if (task) app.showToast?.(folder ? `New chat in ${folder.name}` : 'New chat');
       return { handled: true };
     }
     case 'plan':
       handled();
-      await setPermission(app, 'plan');
+      // Typed again in Plan, it is the way back.
+      await setPlan(app, !chatInPlan(app));
       return { handled: true };
     case 'model':
       handled();
       openPopover('#model-menu', '#model-button');
       return { handled: true };
     case 'mode': {
-      // "/mode code" and "/mode cowork", or the old "/mode coding" and "/mode working".
       const wanted = parsed.args.trim().toLowerCase();
       handled();
-      if (isModeWord(wanted)) {
-        const mode = normalizeMode(wanted);
-        // Refused for a task that already has messages: the menu offers "New task in …" instead.
-        if (await setMode(app, mode) !== mode) openPopover('#mode-menu', '#mode-chip');
-      } else {
-        openPopover('#mode-menu', '#mode-chip');
-        app.showToast?.(`Type ${[...MODE_IDS].reverse().map((id) => `/mode ${modeInfo(id).short.toLowerCase()}`).join(' or ')} (${[...MODE_IDS].reverse().map((id) => modeInfo(id).label).join(' or ')})`);
-      }
+      if (wanted === 'plan' || wanted === 'build') await setPlan(app, wanted === 'plan');
+      // The names of the two products there were ("/mode code"): there is one now, nothing to switch.
+      else if (!['code', 'coding', 'cowork', 'working'].includes(wanted)) openPopover('#agent-menu', '#permission-button');
       return { handled: true };
     }
     case 'cost':
       handled();
-      // A small summary above the message box that stays until it is closed (src/app.js
-      // renderCostPanel); never sent to the model or saved as a turn.
-      if (typeof app.showCostPanel === 'function') app.showCostPanel();
-      else app.showToast?.(costSummary(app.currentTask?.()));
+      // Usage, beside the chat (src/chat-header-ui.js); never sent to the model or saved as a turn.
+      app.showCostPanel?.();
       return { handled: true };
     case 'help':
       // The menu lists every command with what it does.

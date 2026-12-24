@@ -1,6 +1,6 @@
 /**
  * ScaleMax IDE: manage MCP servers (presets, add by URL, add, edit, test, enable for chat, remove),
- * and show what an expanded server offers: its tools, resources and prompts (a prompt can be
+ * and show what an open row offers: its tools, resources and prompts (a prompt can be
  * filled in and put into the message box).
  */
 import { MCP_PRESETS, PRESET_GROUPS, presetCommand, presetServer } from './mcp-presets.js';
@@ -25,7 +25,7 @@ const extrasLoading = new Set();
 const promptValues = new Map();
 const promptKey = (serverId, prompt, argument) => `${serverId}\u0000${prompt}\u0000${argument}`;
 // A server just added: its card is scrolled into view and marked for a moment ({ id, until }).
-// It is listed under some 30 preset tiles, so it would otherwise be added out of sight.
+// The list can be out of sight, above the known servers one was added from.
 let revealed = null;
 const REVEAL_MS = 3000;
 // Shared with the connector cards (src/catalog-ui.js), which show one-click sign-ins.
@@ -77,16 +77,9 @@ function commandLine(server) {
 function statusText(server) {
   if (server.signInPending) return 'Waiting for the sign-in in your browser…';
   if (busy.has(server.id)) return 'Connecting…';
-  if (server.lastStatus === 'ok') return `${server.toolCount} tool${server.toolCount === 1 ? '' : 's'}${server.connected ? ' · connected' : ''}`;
+  if (server.lastStatus === 'ok') return `${server.toolCount} tool${server.toolCount === 1 ? '' : 's'}`;
   if (server.lastStatus === 'error') return server.lastError || 'Connection failed';
   return 'Not tested yet';
-}
-
-function dotClass(server) {
-  if (busy.has(server.id)) return 'pending';
-  if (server.lastStatus === 'ok') return 'ok';
-  if (server.lastStatus === 'error') return 'fail';
-  return '';
 }
 
 function renderToolList(server) {
@@ -105,7 +98,7 @@ function renderToolList(server) {
     const item = element('li', 'mcp-tool');
     const head = element('div', 'mcp-tool-head');
     head.append(element('code', 'mcp-tool-name', tool.name));
-    if (tool.readOnly) head.append(element('span', 'badge', 'read-only'));
+    if (tool.readOnly) head.append(element('span', 'badge', 'only reads'));
     item.append(head);
     if (tool.description) item.append(element('p', 'mcp-tool-desc', tool.description));
     list.append(item);
@@ -167,13 +160,13 @@ function renderExtras(server) {
     list.setAttribute('aria-label', `${server.name} resources`);
     list.append(...extras.resources.map((entry) => renderResourceItem(entry, entry.uri, false)),
       ...extras.templates.map((entry) => renderResourceItem(entry, entry.uriTemplate, true)));
-    nodes.push(element('h4', 'mcp-extras-title', 'Resources'), list);
+    nodes.push(element('h4', 'group-head', 'Resources'), list);
   }
   if (extras.prompts.length) {
     const list = element('ul', 'mcp-tools mcp-prompts');
     list.setAttribute('aria-label', `${server.name} prompts`);
     list.append(...extras.prompts.map((prompt) => renderPromptItem(server, prompt)));
-    nodes.push(element('h4', 'mcp-extras-title', 'Prompts'), list);
+    nodes.push(element('h4', 'group-head', 'Prompts'), list);
   }
   if (!nodes.length) nodes.push(element('p', 'mcp-tool-empty mcp-extras-note', 'This server offers no resources or prompts.'));
   return nodes;
@@ -272,16 +265,50 @@ async function insertPrompt(app, server, button) {
   if (!draft.text) { app.showToast(`${server.name}: this prompt has no text`); return; }
   const seeded = seedComposer(app, draft.text);
   if (!seeded) return;
-  const where = seeded.moved ? ' of a new task (a scheduled task\'s task only holds its runs)' : '';
+  const where = seeded.moved ? ' of a new chat (a schedule\'s chat only holds its runs)' : '';
   const quoted = draft.quoted ? ', with its other lines quoted as context' : '';
   app.showToast(`${title} is in the message box${where}${quoted}. Read it, then send it.`);
+}
+
+function actionButton(server, action, label) {
+  const button = element('button', `button ${action === 'remove' ? 'danger' : 'secondary'}`, label);
+  button.dataset.mcpAction = action;
+  button.disabled = busy.has(server.id) && action !== 'cancelsignin';
+  return button;
+}
+
+function fact(name, value, code = false) {
+  const row = element('div', 'detail-fact');
+  row.append(element('span', 'detail-fact-name', name), element(code ? 'code' : 'span', 'detail-fact-value', value));
+  return row;
+}
+
+/** Under an open row: what the server runs or where it is, what it may do, and what it offers. */
+function serverDetails(server) {
+  const box = element('div', 'mcp-details');
+  const facts = element('div', 'detail-facts');
+  facts.append(fact(server.transport === 'http' ? 'Address' : 'Command', commandLine(server), true));
+  if (server.serverInfo?.name) facts.append(fact('Server', `${server.serverInfo.name} ${server.serverInfo.version || ''}`.trim()));
+  if (server.auth) facts.append(fact('Signed in at', `${server.auth.issuer}${server.auth.storage === 'session' ? ' (until ScaleMax closes)' : ''}`));
+  const keys = [...(server.envKeys || []), ...(server.headerKeys || [])];
+  if (keys.length) facts.append(fact('Secrets', `${keys.join(', ')}${server.secretStorage === 'session' ? ' (until ScaleMax closes)' : ''}`));
+  // Whether its "only reads" labels count (lib/mcp.cjs trustReadOnly).
+  if (server.trustReadOnly) facts.append(fact('Trusted', 'Tools it calls read-only run without asking'));
+  const actions = element('div', 'button-row');
+  actions.append(actionButton(server, 'test', 'Test'));
+  if (!server.signInPending && server.transport === 'http' && server.url?.startsWith('https://')) {
+    actions.append(actionButton(server, 'signin', server.auth ? 'Sign in again' : 'Sign in'));
+  }
+  actions.append(actionButton(server, 'edit', 'Edit…'), actionButton(server, 'remove', 'Remove…'));
+  box.append(facts, actions, element('h4', 'group-head', 'Tools'), renderToolList(server), ...renderExtras(server));
+  return box;
 }
 
 function renderServers() {
   const host = byId('mcp-list');
   if (!host) return;
   if (!servers.length) {
-    host.replaceChildren(element('p', 'empty-state', 'No MCP servers yet. Add a local command (stdio) or a remote Streamable HTTP endpoint.'));
+    host.replaceChildren(element('p', 'empty-state', 'No servers yet.'));
     return;
   }
   // The list is drawn again while a server connects and lists its extras: the focus stays where
@@ -291,52 +318,32 @@ function renderServers() {
   const focusedAction = focusedCard && active.dataset?.mcpAction ? active.dataset.mcpAction : null;
   const marked = revealed && revealed.until > Date.now() ? revealed.id : null;
   host.replaceChildren(...servers.map((server) => {
+    const open = expanded.has(server.id);
     const card = element('div', `mcp-server${server.id === marked ? ' is-new' : ''}`);
     card.dataset.mcpId = server.id;
     // Focusable from code only (revealServer), named for screen readers.
     card.tabIndex = -1;
     card.setAttribute('role', 'group');
     card.setAttribute('aria-label', server.name);
-    const head = element('div', 'mcp-server-head');
-    const title = element('div', 'mcp-server-title');
-    title.append(element('strong', 'mcp-server-name', server.name),
-      element('span', 'badge', server.transport === 'http' ? 'HTTP' : 'stdio'));
-    if (server.serverInfo?.name) title.append(element('span', 'mcp-server-info', `${server.serverInfo.name} ${server.serverInfo.version || ''}`.trim()));
-    const toggle = element('button', 'mcp-toggle', server.enabled ? 'In chat' : 'Off');
+    const row = element('div', 'addon-row');
+    const name = element('button', 'addon-name', server.name);
+    name.dataset.mcpAction = 'tools';
+    name.setAttribute('aria-expanded', String(open));
+    const line = element('span', 'addon-line mcp-status-text', statusText(server));
+    if (server.lastStatus === 'error' && !busy.has(server.id) && !server.signInPending) line.dataset.tone = 'warn';
+    const end = element('span', 'addon-end');
+    if (server.signInPending) end.append(actionButton(server, 'cancelsignin', 'Cancel'));
+    const toggle = element('button', 'switch');
     toggle.dataset.mcpAction = 'toggle';
-    toggle.setAttribute('aria-pressed', String(server.enabled));
-    toggle.setAttribute('aria-label', `${server.enabled ? 'Stop offering' : 'Offer'} ${server.name} tools in chat`);
-    head.append(title, toggle);
-    const command = element('code', 'mcp-server-command', commandLine(server));
-    command.title = commandLine(server);
-    const status = element('div', 'mcp-server-status');
-    status.append(element('span', `status-dot ${dotClass(server)}`), element('span', 'mcp-status-text', statusText(server)));
-    if (server.envKeys?.length || server.headerKeys?.length) {
-      const keys = [...(server.envKeys || []), ...(server.headerKeys || [])];
-      status.append(element('span', 'mcp-secret-keys', `Secrets: ${keys.join(', ')}${server.secretStorage === 'session' ? ' (this session only)' : ''}`));
-    }
-    if (server.auth) {
-      status.append(element('span', 'mcp-secret-keys',
-        `Signed in via ${server.auth.issuer}${server.auth.storage === 'session' ? ' (this session only)' : ''}`));
-    }
-    // Whether its "only reads" labels count (lib/mcp.cjs trustReadOnly).
-    status.append(element('span', 'mcp-secret-keys', server.trustReadOnly ? 'Read-only labels trusted' : 'Read-only labels not trusted'));
-    const actions = element('div', 'mcp-server-actions');
-    const buttons = [['test', 'Test'], ['tools', expanded.has(server.id) ? 'Hide tools' : 'Tools']];
-    if (server.signInPending) buttons.push(['cancelsignin', 'Cancel sign-in']);
-    else if (server.transport === 'http' && server.url?.startsWith('https://')) {
-      buttons.push(['signin', server.auth ? 'Sign in again' : 'Sign in']);
-    }
-    buttons.push(['edit', 'Edit'], ['remove', 'Remove']);
-    for (const [action, label] of buttons) {
-      const button = element('button', `button ${action === 'remove' ? 'danger' : 'secondary'} compact`, label);
-      button.dataset.mcpAction = action;
-      button.disabled = busy.has(server.id) && action !== 'tools' && action !== 'cancelsignin';
-      if (action === 'tools') button.setAttribute('aria-expanded', String(expanded.has(server.id)));
-      actions.append(button);
-    }
-    card.append(head, command, status, actions);
-    if (expanded.has(server.id)) card.append(renderToolList(server), ...renderExtras(server));
+    toggle.setAttribute('role', 'switch');
+    toggle.setAttribute('aria-checked', String(server.enabled));
+    toggle.setAttribute('aria-label', `Chats may use ${server.name}`);
+    toggle.title = `Chats may use ${server.name}`;
+    toggle.append(element('span', 'switch-thumb'));
+    end.append(toggle);
+    row.append(name, line, end);
+    card.append(row);
+    if (open) card.append(serverDetails(server));
     return card;
   }));
   if (focusedCard) {
@@ -348,8 +355,8 @@ function renderServers() {
 }
 
 /**
- * Scrolls a server's card into view, focuses it and marks it for a moment: a server added from
- * the dialog or by URL is listed below the preset tiles, out of sight. Returns false when the
+ * Scrolls a server's row into view, focuses it and marks it for a moment: one added from the
+ * dialog or by its address can be listed out of sight. Returns false when the
  * card is not listed.
  */
 export function revealServer(id) {
@@ -358,7 +365,7 @@ export function revealServer(id) {
   const card = [...document.querySelectorAll('#mcp-list .mcp-server')].find((node) => node.dataset.mcpId === id);
   if (!card) return false;
   const still = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  // Its head at the top, under the "Your servers" heading (scroll-margin in styles.css): a card
+  // Its head at the top, under the "Your servers" heading (scroll-margin in addons.css): a card
   // with its tools listed is taller than the window.
   card.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' });
   card.focus({ preventScroll: true });
@@ -389,49 +396,59 @@ async function refreshServers(app) {
 
 // ---- Presets and add-by-URL ------------------------------------------------------------
 
+// The services one signs in to stand in Apps; here only what is not there.
+const shownPresets = (group) => MCP_PRESETS.filter((item) => item.group === group && !(item.via === 'directory' || item.via === 'cli'));
+
 function renderPresets() {
   const host = byId('mcp-presets');
   if (!host) return;
-  host.replaceChildren(...PRESET_GROUPS.map(([group, title, hint]) => {
-    const section = element('section', 'mcp-preset-group');
+  const active = host.contains(document.activeElement) ? document.activeElement.closest('[data-preset-id]')?.dataset.presetId : '';
+  host.replaceChildren(...PRESET_GROUPS.map(([group]) => {
+    const [title, hint] = PRESET_WORDS[group];
+    const section = element('section', 'addon-group');
     section.setAttribute('aria-label', title);
-    const head = element('div', 'mcp-preset-group-head');
-    head.append(element('h3', 'mcp-subtitle', title), element('span', 'status-text', hint));
-    const grid = element('div', 'mcp-preset-grid');
-    for (const preset of MCP_PRESETS.filter((item) => item.group === group)) {
+    const head = element('div', 'addon-head');
+    head.append(element('h3', 'group-head', title));
+    if (hint) head.append(element('span', 'addon-head-note', hint));
+    const rows = element('div', 'addon-rows');
+    for (const preset of shownPresets(group)) {
       const added = presetServer(preset, servers);
       const pending = presetBusy.get(preset.id);
-      // A tile counts as added once its server is saved and nothing is still in progress.
-      const tile = element('div', `mcp-preset${added && !pending ? ' is-added' : ''}`);
-      tile.dataset.presetId = preset.id;
-      const text = element('div', 'mcp-preset-text');
-      text.append(element('strong', 'mcp-preset-name', preset.name), element('span', 'mcp-preset-desc', preset.description));
-      const action = element('div', 'mcp-preset-action');
+      const row = element('div', 'addon-row');
+      row.dataset.presetId = preset.id;
+      const line = element('span', 'addon-line', pending || preset.description.replace(/\.$/, ''));
+      const end = element('span', 'addon-end');
       if (pending) {
-        action.append(element('span', 'mcp-preset-status', pending));
-        if (preset.via === 'directory' || preset.via === 'cli' || preset.via === 'url') {
-          const cancel = element('button', 'button secondary compact', 'Cancel');
+        if (preset.via === 'url') {
+          const cancel = element('button', 'button secondary', 'Cancel');
           cancel.dataset.presetCancel = preset.id;
-          action.append(cancel);
+          cancel.setAttribute('aria-label', `Cancel: ${preset.name}`);
+          end.append(cancel);
         }
       } else if (added) {
-        const state = added.lastStatus === 'ok' ? `Added · ${added.toolCount} tool${added.toolCount === 1 ? '' : 's'}`
-          : (added.lastStatus === 'error' ? 'Added · connection failed' : 'Added');
-        action.append(element('span', `mcp-preset-status${added.lastStatus === 'error' ? ' is-error' : ''}`, state));
+        const failed = added.lastStatus === 'error';
+        const state = element('span', 'addon-state', failed ? 'Not working' : 'Added');
+        if (failed) state.dataset.tone = 'warn';
+        end.append(state);
       } else {
-        const label = group === 'signin' ? 'Sign in' : 'Add';
-        const button = element('button', `button ${group === 'signin' ? 'primary' : 'secondary'} compact`, label);
+        const button = element('button', 'button secondary', 'Add');
         button.dataset.presetAdd = preset.id;
-        button.setAttribute('aria-label', `${label}: ${preset.name}`);
-        action.append(button);
+        button.setAttribute('aria-label', `Add: ${preset.name}`);
+        end.append(button);
       }
-      tile.append(text, action);
-      grid.append(tile);
+      row.append(element('span', 'addon-name', preset.name), line, end);
+      rows.append(row);
     }
-    section.append(head, grid);
+    section.append(head, rows);
     return section;
   }));
+  if (active) [...host.querySelectorAll('[data-preset-id]')].find((row) => row.dataset.presetId === active)?.querySelector('button')?.focus();
 }
+const PRESET_WORDS = Object.freeze({
+  signin: ['With an account', ''],
+  public: ['Public, without an account', ''],
+  local: ['Run on this computer', 'ScaleMax asks before it runs a command'],
+});
 
 function setPresetBusy(id, text) {
   if (text) presetBusy.set(id, text);
@@ -440,7 +457,7 @@ function setPresetBusy(id, text) {
 }
 
 function toolsToast(app, name, tools) {
-  app.showToast(`${name}: ${tools} tool${tools === 1 ? '' : 's'} available in chat`);
+  app.showToast(`${name} is ready: ${tools} tool${tools === 1 ? '' : 's'}`);
 }
 
 // A remote server by URL: save, connect, and sign in when the server asks for it.
@@ -449,14 +466,14 @@ async function addRemote(app, { name, url, presetId = null }) {
   const saved = await api.save({ name, transport: 'http', url, enabled: true });
   if (!saved?.ok) { app.showToast(saved?.error?.message || 'The server could not be added'); return false; }
   await refreshServers(app);
-  // Added by URL: shown in "Your servers", below the preset tiles (a preset's tile says it itself).
+  // Added by its address: shown in the list above (the row of a known server says it itself).
   if (!presetId) revealServer(saved.data.id);
   const tested = await testServer(app, saved.data.id, { quiet: true });
   if (tested?.ok) {
     toolsToast(app, saved.data.name, tested.data.tools.length);
   } else if (tested?.error?.code === 'MCP_AUTH_REQUIRED' && api.signIn) {
     if (presetId) setPresetBusy(presetId, 'Waiting for browser…');
-    app.showToast(`${saved.data.name} needs sign-in. Approve access in your browser…`);
+    app.showToast(`Finish signing in to ${saved.data.name} in your browser`);
     await signInServer(app, saved.data.id);
   } else {
     app.showToast(`${saved.data.name}: added, but connecting failed: ${tested?.error?.message || 'unknown error'}`);
@@ -469,42 +486,6 @@ async function addPreset(app, preset) {
   const api = bridge();
   if (!api?.save) { app.showToast('MCP servers require the desktop app'); return; }
   try {
-    if (preset.via === 'directory') {
-      setPresetBusy(preset.id, 'Waiting for browser…');
-      const result = await api.signIn({ connectorId: preset.connectorId });
-      await refreshServers(app);
-      announceChange();
-      if (!result?.ok) {
-        if (result?.error?.code !== 'CANCELLED') app.showToast(`${preset.name}: ${result?.error?.message || 'sign-in failed'}`);
-      } else if (result.data.lastStatus === 'ok') toolsToast(app, preset.name, result.data.toolCount);
-      else app.showToast(`${preset.name}: signed in, but connecting failed: ${result.data.lastError || 'unknown error'}`);
-      return;
-    }
-    if (preset.via === 'cli') {
-      const connectors = window.scalemaxAPI?.connectors;
-      if (!connectors?.cliConnect) { app.showToast('GitHub sign-in needs the desktop app'); return; }
-      setPresetBusy(preset.id, 'Connecting…');
-      const started = await connectors.cliConnect({ id: 'github' });
-      if (!started?.ok) {
-        if (started?.error?.code !== 'CANCELLED') app.showToast(`GitHub: ${started?.error?.message || 'sign-in failed'}`);
-        return;
-      }
-      let done = started;
-      if (started.data.status === 'code') {
-        setPresetBusy(preset.id, `Enter code ${started.data.code} on GitHub`);
-        app.showToast(`Enter code ${started.data.code} on the GitHub page in your browser${started.data.copied ? ' (copied)' : ''}`);
-        done = await connectors.cliWait({ id: 'github' });
-        if (!done?.ok) {
-          if (done?.error?.code !== 'CANCELLED') app.showToast(`GitHub: ${done?.error?.message || 'sign-in failed'}`);
-          return;
-        }
-      }
-      await refreshServers(app);
-      announceChange();
-      if (done.data.mcpError) app.showToast(`GitHub connected. Chat tools are unavailable: ${done.data.mcpError}`);
-      else toolsToast(app, 'GitHub', done.data.toolCount || 0);
-      return;
-    }
     if (preset.url) {
       setPresetBusy(preset.id, 'Connecting…');
       await addRemote(app, { name: preset.name, url: preset.url, presetId: preset.id });
@@ -538,8 +519,7 @@ async function addPreset(app, preset) {
     if (tested?.ok) toolsToast(app, preset.name, tested.data.tools.length);
     else {
       const message = tested?.error?.message || 'unknown error';
-      const hint = /Command not found: (npx|uvx)/.test(message)
-        ? ` Install ${/uvx/.test(message) ? 'uv (brew install uv)' : 'Node.js (brew install node)'} and choose Test.` : '';
+      const hint = missingCommandHint(message, window.scalemaxAPI?.getPlatform?.() || '');
       app.showToast(`${preset.name}: added, but it did not start: ${message}${hint}`);
     }
     announceChange();
@@ -548,9 +528,15 @@ async function addPreset(app, preset) {
   }
 }
 
-function cancelPreset(preset) {
-  if (preset.via === 'cli') void window.scalemaxAPI?.connectors?.cliCancel?.({ id: 'github' });
-  else void bridge()?.cancelSignIn?.();
+/** How to get the program a known server starts with, when this computer does not have it; '' for any other failure. */
+export function missingCommandHint(message, platform = '') {
+  const [, command] = /Command not found: (npx|uvx)/.exec(String(message)) || [];
+  if (!command) return '';
+  const how = {
+    npx: { darwin: ' (brew install node)', win32: ' (winget install OpenJS.NodeJS.LTS)' },
+    uvx: { darwin: ' (brew install uv)', win32: ' (winget install astral-sh.uv)' },
+  }[command][platform] || '';
+  return ` Install ${command === 'uvx' ? 'uv' : 'Node.js'}${how} and choose Test.`;
 }
 
 /** The name shown for a server added by URL: its host without "mcp."/"www." ("Notion"). */
@@ -569,8 +555,8 @@ async function addByUrl(app, event) {
   const input = byId('mcp-quick-url-input');
   const button = byId('mcp-quick-url-add');
   const url = input?.value.trim() || '';
-  if (!url) { app.showToast('Paste the server URL first'); input?.focus(); return; }
-  if (!/^https?:\/\//i.test(url)) { app.showToast('The URL must start with https://'); return; }
+  if (!url) { app.showToast('Paste the address first'); input?.focus(); return; }
+  if (!/^https?:\/\//i.test(url)) { app.showToast('The address must start with https://'); return; }
   const known = servers.find((server) => server.transport === 'http' && server.url?.replace(/\/+$/, '') === url.replace(/\/+$/, ''));
   if (known) { app.showToast(`${known.name} is already added`); return; }
   if (button) button.disabled = true;
@@ -586,7 +572,7 @@ function handlePresetClick(app, event) {
   const cancel = event.target.closest('[data-preset-cancel]');
   const preset = MCP_PRESETS.find((item) => item.id === (add?.dataset.presetAdd || cancel?.dataset.presetCancel));
   if (!preset) return;
-  if (cancel) cancelPreset(preset);
+  if (cancel) void bridge()?.cancelSignIn?.();
   else if (!presetBusy.has(preset.id)) void addPreset(app, preset);
 }
 
@@ -639,7 +625,7 @@ async function signInServer(app, id) {
   } else if (result.data.lastStatus === 'ok') {
     app.showToast(`${name}: signed in · ${result.data.toolCount} tool${result.data.toolCount === 1 ? '' : 's'} available`);
   } else {
-    app.showToast(`${name}: signed in, but connecting failed: ${result.data.lastError || 'unknown error'}`);
+    app.showToast(`${name}: signed in, but connecting failed: ${result.data.lastError || 'no reason given'}`);
   }
   return result;
 }
@@ -677,6 +663,9 @@ function openDialog(server = null) {
   if (title) title.textContent = server ? `Edit ${server.name}` : 'Add MCP server';
   const remove = byId('mcp-remove');
   if (remove) remove.hidden = !server;
+  // The example is a path as this computer writes it.
+  const args = byId('mcp-args');
+  if (args) args.placeholder = `-y\n@modelcontextprotocol/server-filesystem\n${window.scalemaxAPI?.getPlatform?.() === 'win32' ? 'C:\\Users\\you\\project' : '/Users/you/project'}`;
   setStatus('');
   syncTransportFields();
   if (!dialog.open) dialog.showModal();
@@ -753,14 +742,14 @@ async function saveServer(app, event) {
       expanded.add(saved.data.id);
       void loadExtras(saved.data.id);
       byId('mcp-dialog')?.close();
-      // Below the preset tiles: the new (or edited) server is brought into view.
+      // The new (or edited) server is brought into view.
       revealServer(saved.data.id);
       app.showToast(`${saved.data.name}: ${count} tool${count === 1 ? '' : 's'} available`);
     } else if (tested?.error?.code === 'MCP_AUTH_REQUIRED' && input.transport === 'http' && bridge()?.signIn) {
       // The server wants a sign-in: continue straight into the browser consent page.
       byId('mcp-dialog')?.close();
       revealServer(saved.data.id);
-      app.showToast(`${saved.data.name} needs sign-in. Approve access in your browser…`);
+      app.showToast(`Finish signing in to ${saved.data.name} in your browser`);
       await signInServer(app, saved.data.id);
     } else {
       setStatus(`Saved, but the connection failed: ${tested?.error?.message || 'unknown error'}`);
@@ -790,11 +779,12 @@ async function removeServer(app, server) {
   return true;
 }
 
-async function toggleServer(app, server) {
+/** Lets chats use a server, or not. Resolves to what main answered, or null without the desktop app. */
+export function setServerEnabled(server, enabled) {
   const api = bridge();
-  if (!api?.save) return;
+  if (!api?.save) return Promise.resolve(null);
   // save() needs the full record; env/header values are omitted so they are kept.
-  const input = { id: server.id, name: server.name, transport: server.transport, enabled: !server.enabled };
+  const input = { id: server.id, name: server.name, transport: server.transport, enabled };
   if (server.transport === 'stdio') {
     input.command = server.command;
     input.args = server.args || [];
@@ -802,10 +792,14 @@ async function toggleServer(app, server) {
   } else {
     input.url = server.url;
   }
-  const result = await api.save(input);
-  if (!result?.ok) { app.showToast(result?.error?.message || 'Could not update the server'); return; }
+  return api.save(input);
+}
+
+async function toggleServer(app, server) {
+  const result = await setServerEnabled(server, !server.enabled);
+  if (!result?.ok) { app.showToast(result?.error?.message || 'The server could not be switched'); return; }
   await refreshServers(app);
-  app.showToast(`${server.name}: ${input.enabled ? 'tools offered in chat' : 'not used in chat'}`);
+  announceChange();
 }
 
 async function handleListClick(app, event) {
@@ -845,7 +839,6 @@ export function bindMcpUi(app) {
   byId('mcp-transport')?.addEventListener('change', syncTransportFields);
   byId('mcp-form')?.addEventListener('submit', (event) => void saveServer(app, event));
   const close = () => { if (dialog?.open) dialog.close(); };
-  byId('mcp-close')?.addEventListener('click', close);
   byId('mcp-cancel')?.addEventListener('click', close);
   byId('mcp-remove')?.addEventListener('click', async () => {
     const server = servers.find((item) => item.id === byId('mcp-edit-id')?.value);

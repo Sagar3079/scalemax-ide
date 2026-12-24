@@ -1,7 +1,6 @@
 /*
  * Files (src/files-ui.js, src/file-menu.js): the cards under a reply, the
- * file menu and the name sheet, and the Workspace tab's previews (src/workspace-preview.js).
- * Calm rows, one soft colour per kind of file, the theme's own tokens in light and dark.
+ * file menu and the name sheet, and the side panel's previews (src/workspace-preview.js).
  */
 
 /* ---- Cards under a reply --------------------------------------------------------------------- */
@@ -9,11 +8,11 @@
 .file-cards {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
   width: 100%;
   margin-top: 12px;
   font-size: 13px;
-  line-height: 18px;
+  line-height: 20px;
   white-space: normal;
 }
 
@@ -22,69 +21,46 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 28px;
-  padding-inline-start: 2px;
+  margin-bottom: -8px;
 }
 
 .file-cards-count {
-  font-family: var(--sm-font-display);
-  font-weight: 600;
-  color: var(--riso-ink-2);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: var(--w-medium);
+}
+
+.file-cards-head > .file-act {
+  margin-right: -8px;
 }
 
 .file-cards-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .file-cards-more {
-  align-self: flex-start;
-  padding: 4px 10px;
+  align-self: stretch;
+  height: 36px;
+  padding: 0;
   border: 0;
-  border-radius: var(--sm-r-ctl);
+  border-top: 1px solid var(--line);
   background: none;
-  color: var(--riso-ink-2);
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
+  color: var(--text-muted);
+  text-align: left;
 }
 
 .file-cards-more:hover {
-  background: var(--riso-ink-tint);
-  color: var(--riso-ink);
+  color: var(--text);
 }
 
-/* One colour per kind. */
-.file-card,
-.file-picture,
-.ws-file-card {
-  --file-ink: var(--riso-ink-3);
-}
-
-:is(.file-card, .ws-file-card)[data-kind="document"] { --file-ink: var(--riso-pink); }
-:is(.file-card, .ws-file-card)[data-kind="pdf"] { --file-ink: var(--riso-red); }
-:is(.file-card, .ws-file-card):is([data-kind="sheet"], [data-kind="calendar"]) { --file-ink: var(--riso-green); }
-:is(.file-card, .ws-file-card)[data-kind="slides"] { --file-ink: color-mix(in srgb, var(--riso-yellow) 55%, var(--riso-red)); }
-:is(.file-card, .ws-file-card):is([data-kind="image"], [data-kind="video"]),
-.file-picture { --file-ink: var(--riso-blue); }
-:is(.file-card, .ws-file-card):is([data-kind="audio"], [data-kind="page"]) { --file-ink: var(--sm-cowork); }
-:is(.file-card, .ws-file-card):is([data-kind="archive"], [data-kind="book"]) { --file-ink: var(--riso-yellow); }
-
+/* A row a file: its name, what it is, then what can be done with it. */
 .file-card {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 56px;
-  padding: 8px 8px 8px 10px;
-  border: 1px solid var(--riso-rule);
-  border-radius: var(--sm-r-card);
-  background: var(--riso-paper-raised);
-  transition: border-color var(--sm-dur-1) var(--sm-ease-out);
-}
-
-.file-card:hover {
-  border-color: var(--riso-rule-strong);
+  min-height: 44px;
+  border-top: 1px solid var(--line);
 }
 
 .file-card[hidden],
@@ -93,170 +69,112 @@
   display: none;
 }
 
-.file-tile {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--file-ink) 14%, transparent);
-  color: var(--file-ink);
-}
-
-.file-tile[hidden] {
+.file-card .file-tile,
+.file-picture .file-tile {
   display: none;
 }
 
-.file-tile svg,
-.file-act svg,
-.file-menu-option svg {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.file-tile svg {
-  width: 20px;
-  height: 20px;
-}
-
 .file-words {
-  display: flex;
   flex: 1;
-  flex-direction: column;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   min-width: 0;
-  padding: 2px 0;
+  padding: 0;
   border: 0;
-  border-radius: var(--sm-r-sm);
   background: none;
-  color: inherit;
-  font: inherit;
   text-align: start;
-  cursor: pointer;
 }
 
 .file-words:disabled {
-  cursor: default;
+  color: inherit;
 }
 
-.file-cards .file-name,
-.file-cards .file-meta {
+.file-cards :is(.file-name, .file-meta) {
   display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.file-cards .file-name {
-  font-weight: 550;
-  color: var(--riso-ink);
+.file-cards .file-meta {
+  flex: 0 100 auto;
+  color: var(--text-muted);
 }
 
 .file-words:hover:not(:disabled) .file-name {
   text-decoration: underline;
   text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-}
-
-.file-cards .file-meta {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--riso-ink-3);
+  text-underline-offset: 2px;
 }
 
 .file-acts {
-  display: flex;
   flex: none;
+  display: flex;
   align-items: center;
-  gap: 4px;
+  margin-right: -8px;
 }
 
 .file-act {
-  display: inline-flex;
   flex: none;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 8px;
   border: 0;
-  border-radius: var(--sm-r-ctl);
+  border-radius: var(--r-6);
   background: none;
-  color: var(--riso-ink-2);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 500;
+  color: var(--text-muted);
   white-space: nowrap;
-  cursor: pointer;
-  transition: background-color var(--sm-dur-1) var(--sm-ease-out), color var(--sm-dur-1) var(--sm-ease-out);
+}
+
+/* The words say it; an icon stands where there are none. */
+.file-act:not(.is-icon) svg {
+  display: none;
 }
 
 .file-act svg {
   width: 16px;
   height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .file-act.is-icon {
-  width: 32px;
+  width: 28px;
   padding: 0;
 }
 
 .file-act:hover:not(:disabled),
 .file-act[aria-expanded="true"] {
-  background: var(--riso-ink-tint-strong);
-  color: var(--riso-ink);
+  background: var(--hover);
+  color: var(--text);
 }
 
 .file-act.is-main {
-  background: var(--riso-blue-tint);
-  color: var(--riso-blue-text);
+  color: var(--text);
+  font-weight: var(--w-medium);
 }
 
-.file-act.is-main:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--riso-blue) 20%, transparent);
-  color: var(--riso-blue-text);
-}
-
-[data-theme="dark"] .file-act.is-main:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--riso-blue) 34%, transparent);
-}
-
-.file-act.is-done,
-.file-act.is-done:hover:not(:disabled) {
-  background: var(--riso-green-wash);
-  color: var(--riso-green-text);
+.file-act.is-done {
+  color: var(--ok);
 }
 
 .file-act:disabled {
-  opacity: 0.55;
-  cursor: default;
+  color: var(--text-faint);
 }
 
 :is(.file-act, .file-words, .file-picture-open, .file-cards-more):focus-visible {
-  outline: 2px solid var(--riso-blue);
-  outline-offset: 2px;
-}
-
-.file-card.is-missing,
-.file-picture.is-missing {
-  border-style: dashed;
-  background: none;
-}
-
-.is-missing .file-tile {
-  filter: grayscale(1);
-  opacity: 0.6;
+  outline-offset: -2px;
 }
 
 .is-missing .file-name {
-  color: var(--riso-ink-3);
+  color: var(--text-muted);
   text-decoration: line-through;
 }
 
@@ -277,14 +195,8 @@
   min-width: 0;
   margin: 0;
   overflow: hidden;
-  border: 1px solid var(--riso-rule);
-  border-radius: var(--sm-r-card);
-  background: var(--riso-paper-raised);
-  transition: border-color var(--sm-dur-1) var(--sm-ease-out);
-}
-
-.file-picture:hover {
-  border-color: var(--riso-rule-strong);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-8);
 }
 
 .file-picture-open {
@@ -294,7 +206,7 @@
   height: 140px;
   padding: 0;
   border: 0;
-  background: var(--riso-ink-tint);
+  background: var(--layer-1);
   cursor: zoom-in;
 }
 
@@ -304,10 +216,6 @@
 
 .file-picture-open:disabled {
   cursor: default;
-}
-
-.file-picture-open:focus-visible {
-  outline-offset: -2px;
 }
 
 .file-picture-open img {
@@ -324,25 +232,17 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 48px;
-  padding: 4px 6px 4px 12px;
+  min-height: 36px;
+  padding: 4px 4px 4px 12px;
+}
+
+.file-picture-caption .file-act {
+  margin: 0;
 }
 
 .file-picture-words {
   flex: 1;
   min-width: 0;
-}
-
-/* A narrow page: the icons speak for themselves. */
-@container main (max-width: 560px) {
-  .file-card .file-act:not(.is-main):not(.is-icon) span {
-    display: none;
-  }
-
-  .file-card .file-act:not(.is-main):not(.is-icon) {
-    width: 32px;
-    padding: 0;
-  }
 }
 
 /* ---- The file menu --------------------------------------------------------------------------- */
@@ -360,36 +260,22 @@
 .file-menu .file-menu-option {
   flex-direction: row;
   align-items: center;
-  gap: 10px;
-  padding: 7px 10px;
-  cursor: pointer;
 }
 
+/* A menu is words. */
 .file-menu-option svg {
-  width: 16px;
-  height: 16px;
-  color: var(--riso-ink-3);
+  display: none;
 }
 
 .file-menu-option:focus {
   outline: none;
-  background: var(--riso-ink-tint-strong);
-}
-
-.file-menu-option.is-danger,
-.file-menu-option.is-danger svg {
-  color: var(--riso-red-text);
-}
-
-.file-menu-option:disabled {
-  opacity: 0.5;
-  cursor: default;
+  background: var(--press);
 }
 
 .file-menu-line {
   height: 1px;
-  margin: 5px 10px;
-  background: var(--riso-rule);
+  margin: 4px -4px;
+  background: var(--line);
 }
 
 /* ---- The name sheet -------------------------------------------------------------------------- */
@@ -403,62 +289,42 @@
   margin: 6px 2px 10px;
   font-size: 12px;
   line-height: 20px;
-  color: var(--riso-red-text);
+  color: var(--bad);
 }
 
-/* ---- The Workspace tab: the tree's buttons and drops ------------------------------------------ */
+/* ---- The side panel's Files: the tree's buttons and drops ---------------------------------------- */
 
-.ws-pane-actions,
 .ws-editor-actions {
-  display: flex;
   flex: none;
+  display: flex;
   align-items: center;
   gap: 4px;
-}
-
-.ws-editor-actions {
-  gap: 6px;
-  margin-inline-start: auto;
-}
-
-.ws-editor-file {
-  flex: 1;
-}
-
-.ws-editor-head .ws-editor-file h2 {
-  flex-shrink: 1;
-  min-width: 48px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Only on the row it is for, so a long name has the room. */
 .tree-row .tree-more {
   display: none;
   flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 20px;
+  place-items: center;
+  width: 24px;
+  height: 24px;
   margin-inline-end: -6px;
   padding: 0;
   border: 0;
-  border-radius: var(--sm-r-sm);
+  border-radius: var(--r-4);
   background: none;
-  color: var(--riso-ink-2);
-  cursor: pointer;
+  color: var(--text-muted);
 }
 
-.tree-row:is(:hover, :focus, :focus-within) .tree-more,
+.tree-row:is(:hover, :focus-visible, :has(> .tree-more:focus-visible)) .tree-more,
 .tree-row .tree-more[aria-expanded="true"] {
-  display: inline-flex;
+  display: grid;
 }
 
 .tree-more:hover,
 .tree-more[aria-expanded="true"] {
-  background: var(--riso-ink-tint-strong);
-  color: var(--riso-ink);
+  background: var(--press);
+  color: var(--text);
 }
 
 .tree-more svg {
@@ -470,30 +336,29 @@
 }
 
 /* The three dots, dark enough to see. */
-:is(.tree-more, .file-act, .ws-icon-button) svg[data-icon="more"] {
-  stroke-width: 3;
+:is(.tree-more, .file-act, .icon-button) svg[data-icon="more"] {
+  stroke-width: 2.6;
 }
 
 /* Files dragged over the tree: where they will go. */
 .ws-tree.is-drop {
-  box-shadow: inset 0 0 0 2px var(--riso-blue);
-  background: var(--riso-blue-tint);
+  box-shadow: inset 0 0 0 1px var(--text-muted);
+  background: var(--hover);
 }
 
 .tree-row.is-drop {
-  box-shadow: inset 0 0 0 2px var(--riso-blue);
-  background-color: var(--riso-blue-tint);
+  box-shadow: inset 0 0 0 1px var(--text-muted);
+  background: var(--press);
 }
 
-/* ---- The Workspace tab: a file shown as itself ------------------------------------------------ */
+/* ---- The side panel's Files: a file shown as itself ------------------------------------------------ */
 
 .ws-preview {
   position: absolute;
   inset: 0;
   z-index: 2;
   overflow: auto;
-  background: var(--riso-paper-raised);
-  color: var(--riso-ink);
+  background: var(--bg-base);
 }
 
 .ws-preview[hidden] {
@@ -507,7 +372,7 @@
 .ws-preview-page {
   max-width: 760px;
   margin: 0 auto;
-  padding: 28px 32px 56px;
+  padding: 20px 16px 44px;
   font-size: 14px;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -533,10 +398,6 @@
   background:
     repeating-conic-gradient(color-mix(in srgb, var(--riso-ink) 7%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px;
   object-fit: contain;
-}
-
-.ws-preview.is-drawing .ws-preview-image {
-  min-width: min(240px, 60%);
 }
 
 .ws-preview-open {
@@ -626,7 +487,7 @@ audio.ws-preview-media {
   min-width: 28px;
   background: color-mix(in srgb, var(--riso-ink) 3%, var(--riso-paper-raised));
   color: var(--riso-ink-3);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   text-align: end;
 }
@@ -639,63 +500,35 @@ audio.ws-preview-media {
   background: var(--riso-ink-tint);
 }
 
+/* A file that nothing here can show: its name, what it is and why, on the edge of the rows. */
 .ws-file-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 100%;
-  padding: 24px;
-  box-sizing: border-box;
-  text-align: center;
+  padding: 16px;
 }
 
 .ws-file-card .file-tile {
-  width: 56px;
-  height: 56px;
-  margin-bottom: 10px;
-  border-radius: 16px;
+  display: none;
 }
 
-.ws-file-card .file-tile svg {
-  width: 28px;
-  height: 28px;
-}
-
+/* The line above the file says its name already. */
 .ws-file-card h3 {
-  max-width: min(440px, 100%);
-  font-family: var(--sm-font-display);
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 24px;
-  overflow-wrap: anywhere;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .ws-file-card p {
-  max-width: 380px;
-  margin: 0;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--riso-ink-2);
+  color: var(--text-muted);
 }
 
-.ws-file-card .ws-file-meta {
-  color: var(--riso-ink-3);
+.ws-file-card .ws-file-why {
+  margin-top: 8px;
 }
 
 .ws-file-acts {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
   gap: 8px;
   margin-top: 16px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .file-card,
-  .file-picture,
-  .file-act {
-    transition: none;
-  }
 }

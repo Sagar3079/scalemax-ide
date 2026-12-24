@@ -95,7 +95,7 @@ for (const permission of ['plan', 'manual', 'basic', 'bypass']) {
       // Every question is answered yes: the guard holds below the permission.
       approve: async () => 'once',
     });
-    const result = await loop.send({ requestId: `r-${permission}`, messages: [{ role: 'user', content: 'look around' }], systemPrompt: tools.describe() }, { permission });
+    const result = await loop.send({ requestId: `r-${permission}`, messages: [{ role: 'user', content: 'look around' }] }, { permission });
     assert.equal(result.text, 'Done.');
     assert.equal(fs.readFileSync(statePath, 'utf8'), STATE);
     const toolText = provider.calls.flatMap((call) => call.messages).filter((message) => message.role === 'tool').map((message) => String(message.content)).join('\n');

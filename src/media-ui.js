@@ -11,7 +11,7 @@
  */
 import { currentMediaModel, mediaModels, renderModelButton } from './composer-ui.js';
 import { element, mediaBridge, mediaButton, mediaUrl } from './media-actions.js';
-import { failureText, nearestShape, normalizeMediaJob, promptProblem, qualityLabel, sizeLabel, sizeParts, sourceKind } from './media-job.mjs';
+import { failureText, nearestShape, normalizeMediaJob, qualityLabel, sizeLabel, sizeParts, sourceKind } from './media-job.mjs';
 import { pictureButton, setViewerActions } from './media-view.js';
 import { setWaitProgress, waitCard } from './media-wait.js';
 import { tickReply } from './reply-ui.js';
@@ -29,10 +29,10 @@ const IMAGE_MODES = [
   ['edit', 'Change a picture'],
 ];
 const PLACEHOLDERS = {
-  image: { generate: 'Describe the picture to make…', edit: 'Say what to change in the picture…' },
+  image: { generate: 'Describe the picture', edit: 'Say what to change in the picture' },
   video: {
-    generate: 'Describe the video: scene, motion, camera, style…', animate: 'Say what should move in the picture…',
-    edit: 'Say what to change in the video…', extend: 'Say what happens next in the video…',
+    generate: 'Describe the video: what is in it, what moves, the style', animate: 'Say what should move in the picture',
+    edit: 'Say what to change in the video', extend: 'Say what happens next in the video',
   },
 };
 // requestId -> the job of a generation in progress (media-job.mjs).
@@ -44,8 +44,18 @@ export function mediaMode(app) {
   return mode === 'image' || mode === 'video' ? mode : null;
 }
 
+// What is started from belongs to its chat: another chat begins with a new picture, and finds its
+// own choice again. `app.mediaState` is the one of the chat on screen.
 function state(app) {
-  if (!app.mediaState) app.mediaState = { image: { mode: 'generate', source: null }, video: { mode: 'generate', source: null } };
+  const chat = app.currentTaskId || '';
+  app.mediaState ??= { image: { mode: 'generate', source: null }, video: { mode: 'generate', source: null } };
+  app.mediaChat ??= chat;
+  if (app.mediaChat !== chat) {
+    app.mediaKept ??= new Map();
+    app.mediaKept.set(app.mediaChat, app.mediaState);
+    app.mediaState = app.mediaKept.get(chat) || { image: { mode: 'generate', source: null }, video: { mode: 'generate', source: null } };
+    app.mediaChat = chat;
+  }
   return app.mediaState;
 }
 
@@ -57,6 +67,24 @@ function optionsFor(app, kind, model) {
 
 const modelSetting = (kind) => (kind === 'image' ? 'imageModel' : 'videoModel');
 const optionSetting = (kind) => (kind === 'image' ? 'imageOptions' : 'videoOptions');
+
+// ---- What a model takes ------------------------------------------------------------
+
+// The longest description a model takes when its entry does not say (lib/provider.cjs `media.maxPrompt`).
+const PROMPT_LIMIT = 4000;
+
+/** The longest description a model takes, in characters. */
+export function promptLimit(model) {
+  const named = model?.media?.maxPrompt;
+  return Number.isSafeInteger(named) && named > 0 ? named : PROMPT_LIMIT;
+}
+
+/** Why a description cannot be sent, or ''. */
+export function tooLong(model, text) {
+  const limit = promptLimit(model);
+  const length = String(text ?? '').trim().length;
+  return length > limit ? `Too long for this model: ${length.toLocaleString('en-US')} of ${limit.toLocaleString('en-US')} characters.` : '';
+}
 
 // ---- Options -----------------------------------------------------------------------
 
@@ -84,7 +112,7 @@ export function effectiveOptions(model, saved = {}) {
 }
 
 function money(value) {
-  return `$${value < 0.1 ? value.toFixed(3) : value.toFixed(2)}`;
+  return `$${value < 0.01 ? value.toFixed(3) : value.toFixed(2)}`;
 }
 
 /** The list-price estimate for these options, or '' when the provider publishes none. */
@@ -103,15 +131,15 @@ export function costEstimate(model, options) {
   return `≈ ${money(Math.ceil(rate * (options.duration || media.defaultDuration) * 100) / 100)}`;
 }
 
-/** A one-line summary of a generation for the chat ("Image · ScaleMax Image 2 · 1024 × 1024 · Low"). */
+/** A one-line summary of a generation for the chat ("Picture · ScaleMax Image 2 · 1024 × 1024 · Low"). */
 export function requestSummary(kind, model, mode, options) {
-  const parts = [kind === 'image' ? 'Image' : 'Video', model?.displayName || model?.id || ''];
+  const parts = [kind === 'image' ? 'Picture' : 'Video', model?.displayName || model?.id || ''];
   const labels = kind === 'image' ? IMAGE_MODES : VIDEO_MODES;
   if (mode !== 'generate') parts.push(labels.find(([value]) => value === mode)?.[1] || mode);
   if (kind === 'image') {
     if (options.size) parts.push(sizeParts(options.size)?.join(options.size.includes(':') ? ':' : ' × ') || sizeLabel(options.size));
     if (options.quality) parts.push(qualityLabel(options.quality));
-    if (options.n > 1) parts.push(`${options.n} images`);
+    if (options.n > 1) parts.push(`${options.n} pictures`);
   } else {
     if (options.aspectRatio) parts.push(options.aspectRatio);
     if (options.resolution) parts.push(qualityLabel(options.resolution));
@@ -122,9 +150,10 @@ export function requestSummary(kind, model, mode, options) {
 
 // ---- The options above the message box ---------------------------------------------------------
 
-function field(label, control) {
+function field(label, control, note = '') {
   const wrap = element('label', 'media-field');
   wrap.append(element('span', 'media-field-label', label), control);
+  if (note) wrap.append(element('span', 'media-field-label', note));
   return wrap;
 }
 
@@ -157,7 +186,7 @@ function modeProblem(model, kind, mode) {
 function modeSwitch(app, kind, model) {
   const group = element('div', 'segmented media-modes');
   group.setAttribute('role', 'radiogroup');
-  group.setAttribute('aria-label', kind === 'image' ? 'Image mode' : 'Video mode');
+  group.setAttribute('aria-label', kind === 'image' ? 'What to do with a picture' : 'What to do with a video');
   const current = state(app)[kind].mode;
   for (const [value, label] of kind === 'image' ? IMAGE_MODES : VIDEO_MODES) {
     const reason = modeProblem(model, kind, value);
@@ -189,7 +218,7 @@ function sourceChip(app, kind) {
   const source = media.source?.kind === needs ? media.source : null;
   if (!source) {
     if (needs === 'video') {
-      wrap.append(element('span', 'media-source-label muted', 'Press Edit under a video in this chat'));
+      wrap.append(element('span', 'media-source-label muted', 'Press Edit under a video in this chat first'));
       return wrap;
     }
     const choose = mediaButton('picture', kind === 'image' ? 'Choose the picture' : 'Choose the first picture', () => void pickSource(app), { className: 'media-source-choose' });
@@ -226,7 +255,20 @@ function showCost(app, kind, model, options) {
   if (!note) return;
   const cost = costEstimate(model, options);
   note.hidden = !cost;
-  note.textContent = cost ? `${cost} list price` : '';
+  note.textContent = cost;
+}
+
+// How much of a long description fits, from the moment it matters; over the end it is said in red.
+function showLength(app) {
+  const note = $('#media-bar .media-length');
+  if (!note) return;
+  const kind = mediaMode(app);
+  const model = kind ? currentMediaModel(app, kind) : null;
+  const length = ($('#chat-input')?.value || '').trim().length;
+  const limit = promptLimit(model);
+  note.hidden = !model || length < limit * 0.8;
+  note.textContent = note.hidden ? '' : `${length.toLocaleString('en-US')} of ${limit.toLocaleString('en-US')} characters`;
+  note.classList.toggle('is-over', length > limit);
 }
 
 // Only the price depends on an option: the bar is not drawn again, so the control keeps the focus.
@@ -246,15 +288,14 @@ export function renderMediaBar(app) {
   const kind = mediaMode(app);
   const input = $('#chat-input');
   const label = $('#send-label');
-  if (label) label.textContent = kind ? `Generate ${kind}` : 'Send';
-  // The button's name says what it does in full; the visible label stays short so the composer's
-  // controls fit on one line.
-  $('#send-btn')?.setAttribute('aria-label', kind ? `Generate ${kind}` : 'Send message');
+  const making = kind === 'image' ? 'Make the picture' : 'Make the video';
+  if (label) label.textContent = kind ? making : 'Send';
+  $('#send-btn')?.setAttribute('aria-label', kind ? making : 'Send message');
   const model = kind ? currentMediaModel(app, kind) : null;
   const mode = kind ? state(app)[kind] : null;
   // A mode the newly chosen model cannot do falls back to plain generation.
   if (model && modeProblem(model, kind, mode.mode)) mode.mode = kind === 'video' && !model.media.textToVideo && model.media.imageToVideo ? 'animate' : 'generate';
-  if (input) input.placeholder = kind ? PLACEHOLDERS[kind][mode.mode] : 'Describe an idea, ask a question, or plan your next step…';
+  if (input) input.placeholder = kind ? PLACEHOLDERS[kind][mode.mode] : app.chatPlaceholder?.() || 'Describe a task or ask a question';
   if (!bar) return;
   if (!kind) {
     bar.hidden = true;
@@ -264,8 +305,8 @@ export function renderMediaBar(app) {
   bar.hidden = false;
   if (!model) {
     const available = mediaModels(app.providerCatalog, kind).length;
-    bar.replaceChildren(element('span', 'status-text', available
-      ? `Choose a ${kind} model in the model menu.` : `This provider offers no ${kind} models.`));
+    const what = kind === 'image' ? 'pictures' : 'videos';
+    bar.replaceChildren(element('span', 'status-text', available ? `Choose a model that makes ${what}.` : `No model of this provider makes ${what}.`));
     return;
   }
   const media = model.media;
@@ -277,11 +318,10 @@ export function renderMediaBar(app) {
   if (kind === 'image') {
     if (media.sizes.length) nodes.push(field('Size', select(media.sizes, options.size, (value) => save({ size: value }), 'Size', sizeLabel)));
     if (media.qualities.length) nodes.push(field('Quality', select(media.qualities, options.quality, (value) => save({ quality: value }), 'Quality', qualityLabel)));
-    const counts = Array.from({ length: media.maxImages }, (_, index) => String(index + 1));
-    const count = select(counts, String(options.n), (value) => save({ n: Number(value) }), 'Number of images');
-    count.disabled = media.maxImages <= 1;
-    if (count.disabled) count.title = 'This model makes one image per request.';
-    nodes.push(field('Images', count));
+    if (media.maxImages > 1) {
+      const counts = Array.from({ length: media.maxImages }, (_, index) => String(index + 1));
+      nodes.push(field('How many', select(counts, String(options.n), (value) => save({ n: Number(value) }), 'How many pictures')));
+    }
   } else if (mode.mode !== 'edit') {
     if (mode.mode !== 'extend') {
       if (media.aspectRatios.length) nodes.push(field('Shape', select(media.aspectRatios, options.aspectRatio, (value) => save({ aspectRatio: value }), 'Shape', sizeLabel)));
@@ -294,7 +334,7 @@ export function renderMediaBar(app) {
     duration.max = String(media.durationMax);
     duration.step = '1';
     duration.value = String(options.duration);
-    duration.setAttribute('aria-label', `Duration in seconds, ${media.durationMin} to ${media.durationMax}`);
+    duration.setAttribute('aria-label', `Length in seconds, ${media.durationMin} to ${media.durationMax}`);
     duration.addEventListener('change', () => {
       const value = Math.round(Number(duration.value));
       if (!duration.value || !Number.isFinite(value)) {
@@ -305,16 +345,15 @@ export function renderMediaBar(app) {
       if (duration.value !== String(allowed)) duration.value = String(allowed);
       save({ duration: allowed });
     });
-    nodes.push(field('Seconds', duration));
+    nodes.push(field('Seconds', duration, `${media.durationMin} to ${media.durationMax}`));
   }
   const note = element('span', 'media-cost');
-  note.title = kind === 'video'
-    ? 'The provider reserves the full price when the job starts; discounts, if any, are applied by the provider.'
-    : 'Price range of this model per the provider (depends on quality).';
-  nodes.push(note);
+  note.title = kind === 'video' ? 'What this video costs at most. It is taken when you press Send.' : 'What this costs, by quality';
+  nodes.push(element('span', 'media-length'), note);
   const focused = bar.contains(document.activeElement);
   bar.replaceChildren(...nodes);
   showCost(app, kind, model, options);
+  showLength(app);
   // The button pressed was drawn again: the keyboard stays where it was.
   if (focused) bar.querySelector(`[data-media-mode="${mode.mode}"]`)?.focus({ preventScroll: true });
 }
@@ -399,12 +438,13 @@ export async function runMediaJob(app, taskId, job, { resume = '' } = {}) {
   }
   const items = result.data.items || [];
   const count = items.length;
-  app.appendMessage('assistant', `${kind === 'image' ? `${count} image${count === 1 ? '' : 's'}` : 'Video'} · ${kept.modelName || model}`, taskId, { media: items, mediaJob: kept });
+  app.appendMessage('assistant', `${kind === 'image' ? `${count} picture${count === 1 ? '' : 's'}` : 'Video'} · ${kept.modelName || model}`, taskId, { media: items, mediaJob: kept });
   // One change after another: the next one starts from this result.
-  const made = state(app)[kind];
-  if (mode === 'edit' && kind === 'image' && count === 1 && made.source?.id === sourceId && taskId === app.currentTaskId) {
+  const shown = taskId === app.currentTaskId;
+  const made = (shown ? state(app) : app.mediaKept?.get(taskId))?.[kind];
+  if (mode === 'edit' && kind === 'image' && count === 1 && made?.source && made.source.id === sourceId) {
     made.source = { id: items[0].id, kind: 'image', label: 'The picture just made' };
-    if (mediaMode(app) === kind) renderMediaBar(app);
+    if (shown && mediaMode(app) === kind) renderMediaBar(app);
   }
   return true;
 }
@@ -415,12 +455,12 @@ export async function runMediaJob(app, taskId, job, { resume = '' } = {}) {
  */
 export async function generateFromComposer(app, text, taskId) {
   const kind = mediaMode(app);
-  if (!mediaBridge()?.generate) { app.showToast('Generation needs the desktop app'); return false; }
-  const problem = promptProblem(kind, text);
-  if (problem) { app.showToast(problem); return false; }
+  if (!mediaBridge()?.generate) { app.showToast('Pictures and videos need the desktop app'); return false; }
   const media = state(app)[kind];
   const model = currentMediaModel(app, kind);
-  if (!model) { app.showToast(`Choose a ${kind} model in the model menu first`); return false; }
+  if (!model) { app.showToast(`Choose a model for the ${kind === 'image' ? 'picture' : 'video'} first`); return false; }
+  const problem = tooLong(model, text);
+  if (problem) { app.showToast(problem); return false; }
   const needs = sourceKind(kind, media.mode);
   if (needs && media.source?.kind !== needs) {
     app.showToast(needs === 'video' ? 'Press Edit under a video in this chat first' : 'Choose a picture first');
@@ -440,10 +480,10 @@ async function startJob(app, taskId, job, model) {
 // The model of a job, when the task can start one now; otherwise says why and returns null.
 function readyFor(app, task, job) {
   if (!task || !job) return null;
-  if (!mediaBridge()?.generate) { app.showToast('Generation needs the desktop app'); return null; }
+  if (!mediaBridge()?.generate) { app.showToast('Pictures and videos need the desktop app'); return null; }
   if (app.replies.has(task.id)) { app.showToast('Wait until this one is finished'); return null; }
   const model = mediaModels(app.providerCatalog, job.kind).find((entry) => entry.id === job.model);
-  if (!model) app.showToast(`${job.modelName || 'That model'} is not here any more. Choose another ${job.kind} model.`);
+  if (!model) app.showToast(`${job.modelName || 'That model'} is not here any more. Choose another one.`);
   return model || null;
 }
 
@@ -553,5 +593,6 @@ export function bindMediaUi(app) {
     setWaitProgress(reply.view?.bubble?.querySelector('.media-wait'), reply.progress);
   });
   window.addEventListener('scalemax:composer-mode', () => renderMediaBar(app));
+  $('#chat-input')?.addEventListener('input', () => showLength(app));
   renderMediaBar(app);
 }

@@ -189,7 +189,7 @@ test('the check finds a name it is given, in any case and over two words', () =>
 
 test('no document of this public repository names who supplies ScaleMax Voice', () => {
   const root = new URL('../', import.meta.url);
-  const docs = ['README.md', 'HANDOFF.md', 'PRODUCT.md', 'PROJECT_SUMMARY.md', 'DESIGN.md', 'relay/README.md', 'sdk/README.md'];
+  const docs = ['README.md', 'HANDOFF.md', 'PRODUCT.md', 'DESIGN.md', 'relay/README.md', 'sdk/README.md'];
   for (const name of fs.readdirSync(new URL('docs/', root), { recursive: true })) if (String(name).endsWith('.md')) docs.push(`docs/${name}`);
   for (const doc of docs) {
     const lines = fs.readFileSync(new URL(doc, root), 'utf8').split('\n');

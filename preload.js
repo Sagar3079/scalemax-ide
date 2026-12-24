@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     state: () => ipcRenderer.invoke('window:state'),
     /** @param {{count: number}} input replies not yet seen */
     badge: (input) => ipcRenderer.invoke('window:badge', input),
+    /** Windows: the app's menu, at a point of the page ({ x, y }: under the strip's menu button). */
+    menu: (input) => ipcRenderer.invoke('window:menu', input),
     onEvent: (callback) => {
       if (typeof callback !== 'function') return () => {};
       const listener = (_event, event) => callback(event);
@@ -89,13 +91,24 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     discover: (input) => ipcRenderer.invoke('provider:discover', input),
 
     /**
-     * @param {{requestId: string, messages: Array<{role: string, content: string}>, systemPrompt?: string, temperature?: number}} input
+     * `plan`: the chat is in Plan (only ever stricter than the settings). `addOns`: what this chat
+     * switched off, on and uses already (src/task-fields.mjs requestAddOns). A user message goes with
+     * the `preamble` main answered for it; the answer has the newest one's, to be kept with it.
+     * @param {{requestId: string, messages: Array<{role: string, content: string, preamble?: string}>, systemPrompt?: string, temperature?: number, plan?: boolean, addOns?: {off: string[], on: string[], loaded: Array<{id: string, tools?: string[]}>}}} input
      * @returns {Promise<{ok: boolean, data?: object, error?: object}>}
      */
     send: (input) => ipcRenderer.invoke('provider:send', input),
 
     /** @param {string} requestId @returns {Promise<{ok: boolean, data?: boolean}>} */
     cancel: (requestId) => ipcRenderer.invoke('provider:cancel', requestId),
+
+    /**
+     * Makes a reply that works stricter at once (Plan, or a stricter "Ask for permission"); it never
+     * gets looser than it began. `accepted`: it is at least that strict now.
+     * @param {{requestId: string, permission: 'plan'|'manual'|'basic'}} input
+     * @returns {Promise<{ok: boolean, data?: {accepted: boolean, permission: string}, error?: object}>}
+     */
+    restrict: (input) => ipcRenderer.invoke('provider:restrict', input),
 
     /**
      * Summarizes bounded historical user/assistant turns in a separate no-tools provider call.
@@ -126,7 +139,10 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
      * What a reply in progress is doing: the model is thinking, a tool runs, or a tool call waits
      * for approval. Events carry the requestId of the send they belong to. A subagent (agent_task,
      * lib/subagents.cjs) reports as { phase: 'subagent', callId, status, description, kind } and
-     * { phase: 'subagent', callId, event }, nested under the step of its call.
+     * { phase: 'subagent', callId, event }, nested under the step of its call. While it writes (at
+     * most every 250 ms) and at the end of each request: { phase: 'meter', tps, writing, context,
+     * contextEstimated, limit, window, official, officialEstimated, officialPartial }
+     * (lib/live-meter.cjs). { phase: 'add-ons', items } lists every add-on the reply uses.
      * @param {(progress: {requestId: string, phase: 'thinking'|'tool'|'approval'|'subagent', serverId?: string, toolName?: string}) => void} callback
      * @returns {() => void} unsubscribe
      */
@@ -381,6 +397,23 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
      * @returns {Promise<{ok: boolean, data?: {hosted: boolean, toolCounts: {[id: string]: number}}, error?: object}>}
      */
     status: () => ipcRenderer.invoke('google:status')
+  },
+
+  /**
+   * What a chat can switch on when it needs it (lib/add-ons.cjs): documents, the browser, mail,
+   * connected apps, MCP servers.
+   */
+  addOns: {
+    /**
+     * `there`: it can be used at all (connected, a folder is open); `on`: for every chat; `always`:
+     * switched on from a chat's first message; `tokens`: about how much a request grows with it.
+     * @returns {Promise<{ok: boolean, data?: Array<{id: string, name: string, kind: 'tool'|'app'|'mcp', there: boolean, on: boolean, always: boolean, tools: number, tokens: number|null}>, error?: object}>}
+     */
+    list: () => ipcRenderer.invoke('addons:list'),
+    /** For every chat, from the next message on. @param {{id: string, on?: boolean, always?: boolean}} input */
+    set: (input) => ipcRenderer.invoke('addons:set', input),
+    /** @param {() => void} callback @returns {() => void} */
+    onChanged: (callback) => listen('addons:changed', callback)
   },
 
   mcp: {
@@ -895,7 +928,7 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
   },
 
   /**
-   * Cowork's virtual machine (lib/vm/service.cjs), Preferences > Cowork. State: { enabled, state,
+   * The virtual machine (lib/vm/service.cjs), Settings > Commands. State: { enabled, state,
    * ready, error, progress, folders, downloadBytes, available, driver }. Folder paths, commands and
    * the machine's files never cross the bridge.
    */
@@ -910,7 +943,7 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     remove: () => ipcRenderer.invoke('vm:remove'),
     /** @param {(state: object) => void} callback @returns {() => void} */
     onChanged: (callback) => listen('vm:changed', callback),
-    /** The first Cowork command with the switch on and no machine. @param {(state: object) => void} callback */
+    /** The first command with the switch on and no machine. @param {(state: object) => void} callback */
     onNeeded: (callback) => listen('vm:needed', callback)
   },
 

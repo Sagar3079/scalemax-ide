@@ -14,7 +14,6 @@
   flex-direction: column;
 }
 .page-viewer-head {
-  --file-ink: var(--riso-pink);
   display: flex;
   flex: none;
   align-items: center;
@@ -23,10 +22,6 @@
   padding: 10px 14px 10px 16px;
   border-bottom: 1px solid var(--riso-rule);
 }
-.page-viewer-head[data-kind="pdf"] { --file-ink: var(--riso-red); }
-.page-viewer-head[data-kind="sheet"] { --file-ink: var(--riso-green); }
-.page-viewer-head[data-kind="slides"] { --file-ink: color-mix(in srgb, var(--riso-yellow) 55%, var(--riso-red)); }
-.page-viewer-head[data-kind="page"] { --file-ink: var(--sm-cowork); }
 .page-viewer-words {
   flex: 1;
   min-width: 0;
@@ -63,12 +58,12 @@
   height: 32px;
   padding: 0 11px;
   border: 0;
-  border-radius: var(--sm-r-ctl, 8px);
+  border-radius: var(--sm-r-ctl);
   background: none;
   color: var(--riso-ink-2);
   font: inherit;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: var(--w-medium);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -97,11 +92,6 @@
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 1.7;
-}
-.page-viewer .changes-close {
-  flex: none;
-  width: 32px;
-  height: 32px;
 }
 .page-frame-widths .segmented-option {
   display: grid;

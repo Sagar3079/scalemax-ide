@@ -233,10 +233,10 @@ test('text output: prints the answer, exits 0, keeps its record under headless/ 
   const saved = JSON.parse(fs.readFileSync(path.join(h.userData, 'headless', 'sessions', 'headlesstest.json'), 'utf8'));
   assert.deepEqual(saved.messages, [{ role: 'user', content: 'Say hello' }, { role: 'assistant', content: 'Hello there' }]);
   assert.equal(saved.turns[0].status, 'success');
-  // The window's instructions for the mode, the coding working agreement, no notes file created.
+  // How the agent works, then the user's own instructions as the window stored them (here by an
+  // earlier version, which had two texts); no notes file created.
   const request = h.services.provider.calls.complete[0].request;
-  assert.match(request.messages[0].content, /^C prompt/);
-  assert.match(request.messages[0].content, /You are ScaleMax Code/);
+  assert.match(request.messages[0].content, /^You are ScaleMax Code[\s\S]*\n\nC prompt/);
   assert.equal(request.temperature, 0.3);
   assert.equal(fs.existsSync(path.join(h.project, '.scalemax')), false);
 });
@@ -276,7 +276,9 @@ test('stream-json: init, streamed text and the result, one per line', async (t) 
   assert.equal(result.type, 'result');
   assert.equal(result.plan, true);
   assert.equal(result.turn, 1);
-  assert.match(h.services.provider.calls.complete[0].request.messages[0].content, /You are ScaleMax Cowork[\s\S]*Plan permission/);
+  assert.match(h.services.provider.calls.complete[0].request.messages[0].content, /^You are ScaleMax Code/);
+  assert.doesNotMatch(h.services.provider.calls.complete[0].request.messages[0].content, /Plan/, 'the system text is the same in Plan');
+  assert.match(h.services.provider.calls.complete[0].request.messages[1].content, /^<scalemax>[\s\S]*\nPlan: nothing may change in this reply[\s\S]*<\/scalemax>\n\nhi$/);
 });
 
 test('no responder: a call that needs approval is denied as unattended and nothing is written', async (t) => {
@@ -346,7 +348,29 @@ test('stream-json input: later turns carry the conversation, and the run ends wh
   assert.equal(messages.filter((message) => message.type === 'result').length, 2);
   assert.ok(messages.some((message) => message.type === 'error' && message.code === 'INVALID_MESSAGE'));
   const second = h.services.provider.calls.complete[1].request.messages.filter((message) => message.role !== 'system');
-  assert.deepEqual(second.map((message) => [message.role, message.content.split('\n')[0]]), [['user', 'one'], ['assistant', 'First answer'], ['user', 'two']]);
+  assert.deepEqual(second.map((message) => [message.role, message.content.split('</scalemax>\n\n').at(-1)]), [['user', 'one'], ['assistant', 'First answer'], ['user', 'two']]);
+  // The second request starts with the first one, byte for byte: nothing new to say, no block.
+  const first = h.services.provider.calls.complete[0].request.messages;
+  assert.deepEqual(h.services.provider.calls.complete[1].request.messages.slice(0, first.length), first);
+  assert.match(first.at(-1).content, /^<scalemax>\nDate: /);
+  assert.equal(second.at(-1).content, 'two');
+});
+
+test('stream-json input: an add-on switched on in one turn is still on in the next, with the same tools', async (t) => {
+  const stdin = new PassThrough();
+  const h = setup(t, {
+    replies: [toolReply([toolCall('c1', 'use_addon', { id: 'documents' })]), textReply('First answer'), textReply('Second answer')],
+    args: ['--output-format', 'stream-json', '--input-format', 'stream-json'],
+    stdin,
+  });
+  const running = h.run();
+  for (const text of ['one', 'two']) stdin.write(`${JSON.stringify({ type: 'user', text })}\n`);
+  stdin.end();
+  assert.equal(await running, 0);
+  const [first, second, third] = h.services.provider.calls.complete.map((call) => call.request.tools);
+  assert.ok(second.length > first.length);
+  assert.deepEqual(second.slice(0, first.length), first, 'only added at the end');
+  assert.deepEqual(third, second);
 });
 
 test('a stop message stops the reply in progress: a stopped result and exit 1', async (t) => {
@@ -388,7 +412,7 @@ test('text input with no prompt reads stdin', async (t) => {
   stdin.end('the prompt from a pipe');
   assert.equal(await h.run(), 0);
   assert.equal(h.out.join(''), 'From stdin\n');
-  assert.equal(h.services.provider.calls.complete[0].request.messages.at(-1).content.split('\n')[0], 'the prompt from a pipe');
+  assert.equal(h.services.provider.calls.complete[0].request.messages.at(-1).content.split('</scalemax>\n\n')[1], 'the prompt from a pipe');
 });
 
 test('fails with exit 1 and a reason: no provider, an unknown model, a missing folder, no prompt, a provider error', async (t) => {

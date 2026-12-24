@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { sizeText, vmStatus, stateText, controls, needed, descriptionText } from '../src/vm-ui.js';
+import { sizeText, vmStatus, stateText, controls, needed, descriptionPoints } from '../src/vm-ui.js';
+
+// The points as one text, as the page reads.
+const descriptionText = (driver) => descriptionPoints(driver).join(' ');
 
 test('download sizes read as MB or GB', () => {
   assert.equal(sizeText(641 * 1024 * 1024), '641 MB');
@@ -42,7 +45,7 @@ test('controls follow the state', () => {
   assert.equal(controls({ ...base, ready: true, state: 'running' }, true).stop, false, 'busy');
 });
 
-test('Preferences > Cowork has the switch, the status line and the buttons, labelled', () => {
+test('Settings > Commands has the switch, the status line and the buttons, labelled', () => {
   const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
   for (const id of ['vm-card', 'vm-enabled-toggle', 'vm-state', 'vm-progress', 'vm-setup-btn', 'vm-cancel-btn', 'vm-stop-btn', 'vm-remove-btn']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /Run commands in a virtual machine/);
@@ -51,7 +54,7 @@ test('Preferences > Cowork has the switch, the status line and the buttons, labe
   assert.doesNotMatch(source, /innerHTML|\.style\./);
 });
 
-test('item 8: the first Cowork command asks once, and the set-up does not ask again', async () => {
+test('item 8: the first command asks once, and the set-up does not ask again', async () => {
   let setups = 0;
   globalThis.window = { scalemaxAPI: { vm: { setup: async () => { setups += 1; return { ok: true, data: { state: 'running', ready: true } }; }, status: async () => ({ ok: false }) } } };
   try {
@@ -68,7 +71,7 @@ test('item 8: the first Cowork command asks once, and the set-up does not ask ag
   }
 });
 
-test('round 3 / 3: the Preferences description is per platform, and true there', () => {
+test('round 3 / 3: the Settings description is per platform, and true there', () => {
   const lima = descriptionText('lima');
   const wsl = descriptionText('wsl');
   const unknown = descriptionText('');
@@ -88,17 +91,19 @@ test('round 3 / 3: the Preferences description is per platform, and true there',
   assert.equal(vmStatus({ driver: 'wsl' }).driver, 'wsl');
   assert.equal(vmStatus({ driver: 'evil' }).driver, '');
   const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
-  const paragraph = /<p id="vm-enabled-desc"[^>]*>([^<]*)<\/p>/.exec(html)[1];
-  assert.equal(paragraph.replace(/&quot;/g, '"'), unknown, 'the page starts with the text true on every platform');
+  // The row has one line; the whole of it, filled in for this computer, stands behind it.
+  assert.match(html, /<summary>What the machine can and cannot do<\/summary>\s*<ul id="vm-more-text"/);
+  for (const text of [lima, wsl, unknown]) assert.doesNotMatch(text, /Cowork|\btask/);
+  for (const driver of ['', 'lima', 'wsl']) for (const point of descriptionPoints(driver)) assert.ok(point.length <= 340, `${driver}: one thing a point`);
 });
 
-test('F4 C2: Preferences says what happens to private data in a task folder, on every platform', () => {
+test('F4 C2: Settings says what happens to private data in a task folder, on every platform', () => {
   for (const driver of ['', 'lima', 'wsl']) {
     const text = descriptionText(driver);
     assert.doesNotMatch(text, /not your home folder, your keys/, `${driver}: no longer claimed outright`);
     assert.match(text, /private data/, driver);
     assert.match(text, /ScaleMax's own data/, driver);
   }
-  assert.match(descriptionText('lima'), /those places are hidden from the command, or, where the machine cannot be sure to hide them/);
+  assert.match(descriptionText('lima'), /those places are hidden from the command\. Where the machine cannot be sure to hide them [^.]*, the chat runs its commands on this computer instead\./);
   assert.match(descriptionText('wsl'), /asks before each command instead/);
 });

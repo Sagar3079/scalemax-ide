@@ -1,4 +1,4 @@
-// The Browser button and Preferences > Browser (src/browser-ui.js): what they show from main's state.
+// The Browser button and Add-ons > Tools (src/browser-ui.js): what they show from main's state.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -23,7 +23,7 @@ test('the page has the button, the switch and the clear button, and loads the mo
   const html = fs.readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
   for (const id of ['browser-btn', 'browser-btn-count', 'browser-enabled-toggle', 'browser-clear-btn', 'browser-status']) assert.match(html, new RegExp(`id="${id}"`));
   assert.match(html, /<script type="module" src="browser-ui\.js"><\/script>/);
-  assert.match(html, /Let the assistant use the browser/);
+  assert.match(html, /<button id="browser-enabled-toggle" class="switch"[^>]* aria-label="Chats may use Browser"/);
   const source = fs.readFileSync(new URL('../src/browser-ui.js', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /innerHTML|\.style\./);
 });

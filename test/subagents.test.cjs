@@ -129,6 +129,10 @@ test('agent_task is offered with its brief, and checks what the model asks for',
   assert.equal(definition.function.name, 'agent_task');
   assert.deepEqual(definition.function.parameters.required, ['description', 'prompt', 'kind']);
   assert.deepEqual(definition.function.parameters.properties.kind.enum, ['explore', 'general']);
+  // It goes along with every request, so it is short; what the model has to know stays in it.
+  const text = JSON.stringify(definition);
+  assert.ok(text.length <= 850, `${text.length} characters`);
+  for (const rule of [/only reads/, /your tools/, /side by side/, /sees only your brief/, /quick steps yourself/, /The user sees it/, /exactly what to report/]) assert.match(text, rule);
   const target = subagents.resolve('agent_task');
   assert.equal(target.serverId, 'Agents');
   assert.equal(target.readOnly, true, 'it changes nothing itself, so it runs side by side and in Plan');
@@ -503,6 +507,39 @@ test('a subagent\'s tokens and cost count in the reply\'s totals, on its own mod
   const unknown = build(() => 'm-missing');
   await unknown.loop.send({ ...INPUT }, { permission: 'bypass' });
   assert.ok(unknown.provider.calls.options.every((options) => options.snapshot.model === 'm1'));
+});
+
+test('an answer of a subagent that broke off or was stopped is in the reply\'s price, as an estimate', async () => {
+  const known = (provider) => { provider.snapshot = () => ({ kind: 'custom', baseUrl: 'https://models.example/v1', model: 'gpt-6.1-terra', models: [{ id: 'gpt-6.1-terra' }] }); return provider; };
+  const written = (options) => options.onDelta({ type: 'text', text: 'word '.repeat(2_000) });
+  const price = async (first) => {
+    const provider = known(fakeProvider({ parent: [toolReply([agentCall('a1', 'Look', 'Look.')]), textReply('done')], agents: { 'Look.': [first] } }));
+    const result = await setup({ provider }).loop.send({ ...INPUT }, { permission: 'bypass', onProgress: () => {} });
+    return { metrics: createMetrics(result), agent: result.steps.find((step) => step.agent)?.agent };
+  };
+  const whole = await price(() => textReply('found', { usage: USAGE, officialNanoUsd: 5 }));
+  const again = await price((request, options) => { written(options); options.onDelta({ type: 'retry', reason: 'CUT_OFF', reset: true }); return textReply('found', { usage: USAGE, officialNanoUsd: 5 }); });
+  const failed = await price((request, options) => { written(options); throw Object.assign(new Error('The connection was lost'), { code: 'CUT_OFF' }); });
+  assert.equal(whole.metrics.officialEstimated, undefined);
+  // 2,500 tokens of output at the least, whatever the input was.
+  for (const { metrics } of [again, failed]) {
+    assert.equal(metrics.officialEstimated, true);
+    assert.ok(metrics.officialNanoUsd > (whole.metrics.officialNanoUsd || 0) + 2_500 * 1000, String(metrics.officialNanoUsd));
+  }
+  assert.equal(again.agent.metrics.officialStatus, 'partial');
+  assert.equal(again.agent.metrics.unreportedCalls, 1);
+  assert.equal(failed.agent.status, 'failed');
+  // Stop: the reply's figures are taken at once, so what the subagent was writing must be in them.
+  let reached;
+  const started = new Promise((resolve) => { reached = resolve; });
+  const provider = known(fakeProvider({ parent: [toolReply([agentCall('a1', 'Slow', 'Slow.')], { usage: USAGE, officialNanoUsd: 5 })], agents: { 'Slow.': [(request, options) => { written(options); reached(); return hang(); }] } }));
+  const { loop } = setup({ provider });
+  const reply = loop.send({ ...INPUT }, { permission: 'bypass', onProgress: () => {} });
+  await started;
+  loop.cancel(PARENT);
+  const error = await reply.then(() => null, (failure) => failure);
+  assert.equal(error.usageSnapshot.officialEstimated, true);
+  assert.ok(error.usageSnapshot.officialNanoUsd > 2_500 * 1000);
 });
 
 test('a subagent reports nested under its step, gathered, without its thinking', async () => {

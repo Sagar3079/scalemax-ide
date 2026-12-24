@@ -73,6 +73,24 @@ test('the page follows a reply until the reader scrolls up, and again when they 
   assert.equal(holdsPlace(thread), false, 'back at the end, to within a few dots');
 });
 
+test('the page that moved because its box or its text changed is not a reader who scrolled up', () => {
+  scroll(1900);
+  // The waiting message goes: the box is higher, the end is further up. Then the next reply begins.
+  Object.assign(thread, { clientHeight: 540, scrollHeight: 2500 });
+  scroll(1860);
+  assert.equal(holdsPlace(thread), false);
+  // The panel closes: longer lines, a shorter text.
+  scroll(1960);
+  Object.assign(thread, { scrollHeight: 2450 });
+  scroll(1880);
+  assert.equal(holdsPlace(thread), false);
+  // After that, up is up.
+  scroll(1850);
+  assert.equal(holdsPlace(thread), true);
+  Object.assign(thread, { clientHeight: 500, scrollHeight: 2400 });
+  scroll(1900);
+});
+
 test('nothing moves the page under selected words', () => {
   scroll(1900);
   selection = { isCollapsed: false, anchorNode: { inside: thread } };
@@ -149,17 +167,35 @@ test('a reply that failed says why, with the button that helps', () => {
   const [note, button] = failed('The reply ended early: HTTP 402: insufficient credits');
   assert.match(note.className, /msg-notice is-failed/);
   assert.match(note.title, /402/);
-  assert.equal(button.textContent, 'Top up');
+  assert.equal(button.textContent, 'Add credit');
   button.fire('click');
   failed('The reply ended early: Unauthorized. Check your API key.')[1].fire('click');
   assert.deepEqual(pressed, ['topup', 'assistant']);
+  // A key that expired is renewed on the page where credit is added; a plan without the model needs another model.
+  const [, renew] = failed('Your ScaleMax key expired on 24 Dec 2026. Renew it, then press Retry.');
+  assert.equal(renew.textContent, 'Renew');
+  renew.fire('click');
+  assert.deepEqual(pressed, ['topup', 'assistant', 'topup']);
+  assert.equal(failed('Your plan does not include this model. Pick another one.').length, 1);
   assert.equal(failed('The reply ended early: fetch failed').length, 1);
   // Another provider's bill is not paid with a ScaleMax top up.
   app.provider = { kind: 'openai' };
   assert.equal(failed('The reply ended early: HTTP 402: insufficient credits').length, 1);
   // Any other note is as it was written.
+  // Under an older reply it is over: the words stay, the button goes.
+  assert.equal(renderNotice(app, { role: 'assistant', interrupted: 'failed', notice: 'The reply ended early: HTTP 402: insufficient credits' }, { last: false }).length, 1);
   const stopped = renderNotice(app, { role: 'assistant', interrupted: 'stopped', notice: 'Stopped.' });
   assert.deepEqual([stopped.length, stopped[0].textContent, stopped[0].className], [1, 'Stopped.', 'msg-notice']);
+});
+
+test('a screen reader hears whose message it is', () => {
+  const said = (role) => {
+    const heard = {};
+    markBubble({ setAttribute: (name, value) => { heard[name] = value; } }, { role });
+    return heard;
+  };
+  assert.deepEqual(said('user'), { role: 'article', 'aria-label': 'You' });
+  assert.deepEqual(said('assistant'), { role: 'article', 'aria-label': 'ScaleMax Code' });
 });
 
 test('the pages a reply read are links that open outside', () => {

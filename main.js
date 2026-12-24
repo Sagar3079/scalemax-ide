@@ -9,8 +9,10 @@ const os = require('os');
 const { createProvider } = require('./lib/provider.cjs');
 const { createMetrics } = require('./lib/metrics.cjs');
 const { createConnectorStore } = require('./lib/connectors.cjs');
-const { createWorkspace } = require('./lib/workspace.cjs');
+const { createWorkspace, folderMissing } = require('./lib/workspace.cjs');
 const { createStore } = require('./lib/state.cjs');
+const { sayPlainly } = require('./lib/failure-words.cjs');
+const { requestPermission, createRunningPermission, settingsToSave } = require('./lib/permissions.cjs');
 const { createLocalSecrets } = require('./lib/local-secrets.cjs');
 const { createUpdater } = require('./lib/updates.cjs');
 const { createAppCounter } = require('./lib/app-count.cjs');
@@ -26,15 +28,16 @@ const { guard: sandboxGuard } = require('./lib/sandbox-guard.cjs');
 const { createVmService } = require('./lib/vm/service.cjs');
 const { platformEnvironment } = require('./lib/commands.cjs');
 const { createWorkspaceTools, combineToolSources } = require('./lib/workspace-tools.cjs');
+const addOns = require('./lib/add-ons.cjs');
 const { createWebTools } = require('./lib/web-tools.cjs');
 const { createComputerTools } = require('./lib/computer-tools.cjs');
 const { createGoogleTools, toolCounts: googleToolCounts } = require('./lib/google-tools.cjs');
 const { createHubConnectors } = require('./lib/hub-connectors.cjs');
 const { createTopupLink } = require('./lib/topup-link.cjs');
 const { hostedClients } = require('./lib/hosted-oauth.cjs');
-const { normalizeMode, modeFamilies, modeInstructions, modeMaxRounds, planInstructions } = require('./lib/modes.cjs');
+const { AGENT, agentFamilies, legacyMode } = require('./lib/modes.cjs');
 const { createSpecStore, createSpecTools, DOCS: SPEC_DOCS } = require('./lib/specs.cjs');
-const { createTodoTools, todoLines } = require('./lib/todo-tools.cjs');
+const { createTodoTools } = require('./lib/todo-tools.cjs');
 const { createDocumentTools, SERVER_ID: DOCUMENT_SERVER_ID } = require('./lib/document-tools.cjs');
 const { createPdfRenderer } = require('./lib/documents/pdf-window.cjs');
 const { createUtilityRunner } = require('./lib/documents/isolate.cjs');
@@ -140,6 +143,44 @@ function buildStateStore() {
 
 const stateStore = buildStateStore();
 
+// What an older version left or put aside (lib/state-rescue.cjs), and the replies that worked when
+// ScaleMax was killed (lib/cut-replies.cjs): settled before anything else reads the state.
+const stateRescue = require('./lib/state-rescue.cjs');
+const { createCutReplies, addCutReplies } = require('./lib/cut-replies.cjs');
+const readStateFile = (file) => createStore(file, { io: fs }).readAll();
+const cutReplies = createCutReplies({
+  file: path.join(app.getPath('userData'), 'running-replies.json'),
+  running: () => backgroundReplies.running().filter((entry) => entry.kind === 'chat' && !entry.saved)
+    .map((entry) => ({ taskId: entry.taskId, message: backgroundReplies.message(entry, { error: { code: 'CANCELLED' }, closed: 'killed' }) })),
+});
+let lostChats = null;
+try {
+  stateRescue.keepCopy(STATE_FILE, stateStore.readAll());
+  stateRescue.settleRescue(STATE_FILE, stateStore, { read: readStateFile });
+  const left = cutReplies.left();
+  if (addCutReplies(structuredClone(stateStore.readAll().tasks), left).length) stateStore.update((draft) => { addCutReplies(draft.tasks, left); });
+  if (left.length) cutReplies.clear();
+  lostChats = stateRescue.findLost(STATE_FILE, stateStore.readAll(), { read: readStateFile, done: stateRescue.rescueOf(stateStore.readAll()).done });
+} catch (error) {
+  console.error('[ScaleMax] What the last run left could not be read:', error?.message);
+}
+
+/** Asks once a start whether chats an older version put aside come back; yes starts ScaleMax again. */
+async function askForLostChats(win) {
+  const lost = lostChats;
+  lostChats = null;
+  if (!lost || process.env.SCALEMAX_SMOKE === '1') return;
+  const choice = await askInWindow(win, stateRescue.lostQuestion(lost));
+  if (choice === 'cancel' || (choice === 'confirm' && backgroundReplies.running().length)) return;
+  const { done } = stateRescue.rescueOf(stateStore.readAll());
+  stateStore.update((draft) => { draft.stateRescue = choice === 'confirm' ? { done, bring: lost.name } : { done: [...done, lost.name] }; });
+  if (choice !== 'confirm') return;
+  // An AppImage's own program is gone once it ends: the image itself is started.
+  app.relaunch(process.env.APPIMAGE ? { execPath: process.env.APPIMAGE } : {});
+  if (!win.isDestroyed()) win.scalemaxLeaveConfirmedUntil = Date.now() + LEAVE_CONFIRMED_MS;
+  app.quit();
+}
+
 // ---------------------------------------------------------------------------
 // Window
 // ---------------------------------------------------------------------------
@@ -215,20 +256,14 @@ async function connectPages(on) {
 function createWindow() {
   mainWindow = new BrowserWindow({
     // Where it was when it was last closed, on a screen that is still there; the colour of the
-    // theme, so nothing flashes before the page paints.
+    // theme, so nothing flashes before the page paints; and the frame each system has: the strip at
+    // the top of the page is the title bar on a Mac and on Windows (lib/window-state.cjs).
     ...windowSetup.options(),
     // The smoke check measures the same window on every machine.
     ...(process.env.SCALEMAX_SMOKE === '1' ? { width: 1200, height: 800 } : {}),
     title: 'ScaleMax',
     // Windows and Linux window icon; macOS uses the bundle / Dock icon.
     icon: ICON_PATH,
-    // macOS draws its traffic lights over the page's title bar. Elsewhere a hidden title bar would
-    // take the minimize, maximize and close buttons with it, so the window keeps the system's own
-    // frame, and its menu bar shows when Alt is pressed.
-    // The lights sit in the middle of the rail's 48px top (src/theme.css #titlebar).
-    ...(process.platform === 'darwin'
-      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 17 } }
-      : { autoHideMenuBar: true }),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -298,13 +333,15 @@ function createWindow() {
   // page is really replaced: a reload the page holds back (unsaved files, a running reply) starts
   // loading too, and Cancel must leave that page's replies running (watchPageReplaced).
   watchPageReplaced(mainWindow.webContents, () => stopWindowWork({ contentsId }));
-  mainWindow.webContents.on('render-process-gone', () => stopWindowWork({ contentsId }));
+  mainWindow.webContents.on('render-process-gone', (_event, details) => pageGone(win, contentsId, details?.reason));
 
   // Closing it while replies run can leave them working in the background (lib/background.cjs).
   // (What the page's held unload is then asked about is a close: see will-prevent-unload above.)
   mainWindow.on('close', (event) => { win.scalemaxCloseAsked = !closeWithReplies(event, win); });
   mainWindow.on('closed', () => {
+    const stopping = backgroundReplies.stoppingWith(contentsId);
     stopWindowWork({ contentsId, closed: true });
+    for (const requestId of stopping) stopReply(requestId);
     if (mainWindow === win) mainWindow = null;
     // Windows and Linux: replies working on without a window get a tray icon to come back by.
     updateTray();
@@ -378,6 +415,12 @@ function mcpServerName(serverId) {
   }
 }
 
+/** The names a question uses: for a connected app its own ("Notion", and "delete" beside the full name). */
+function approvalNames(request) {
+  const own = request.serverId === hubConnectors.SERVER_ID ? hubConnectors.namesOf(request.toolName) : null;
+  return own ? { server: own.app, tool: own.tool, label: true } : { server: mcpServerName(request.serverId), tool: request.toolName, label: false };
+}
+
 function requestToolApproval(request, { signal } = {}) {
   // Only a window that is ready (it called background:attach) is asked; until then a prompt
   // waits and the window gets it when it attaches. A reply working in the background (its window
@@ -386,6 +429,7 @@ function requestToolApproval(request, { signal } = {}) {
   const target = windowGate.target(open);
   const waits = !target && (Boolean(open) || backgroundReplies.mainOwned(request.requestId));
   if (!target && !waits) return Promise.resolve(noWindowDecision(request));
+  const names = approvalNames(request);
   return new Promise((resolve) => {
     const approvalId = randomUUID();
     let timer = null;
@@ -402,7 +446,7 @@ function requestToolApproval(request, { signal } = {}) {
       const shown = entry.target;
       if (notify && shown && !shown.isDestroyed()) shown.send('tool:approval-closed', { approvalId });
       if (decision === 'deny' && how !== 'stopped') {
-        automations.refused(request.requestId, `${mcpServerName(request.serverId)} · ${request.toolName}`, how);
+        automations.refused(request.requestId, `${names.server} · ${names.tool}`, how);
       }
       resolve(decision);
     };
@@ -421,7 +465,8 @@ function requestToolApproval(request, { signal } = {}) {
       ...(run ? { automation: run.name.slice(0, 120) } : {}),
       requestId: request.requestId,
       serverId: request.serverId,
-      serverName: mcpServerName(request.serverId),
+      serverName: names.server,
+      ...(names.label ? { toolLabel: names.tool } : {}),
       kind: request.serverId === workspaceTools.SERVER_ID ? 'workspace'
         : request.serverId === webTools.SERVER_ID ? 'web'
           : request.serverId === computerTools.SERVER_ID ? 'computer'
@@ -447,14 +492,14 @@ function requestToolApproval(request, { signal } = {}) {
       ...(typeof request.host === 'string' && request.host ? { host: request.host.slice(0, 255) } : {}),
       // How a command would run: 'on' (in the sandbox), 'offline' (in it, without network), 'off'.
       ...(request.serverId === workspaceTools.SERVER_ID && request.toolName === 'run_command'
-        ? { sandbox: coworkVm.approvalSandbox(request.reason, chatRequests.get(request.requestId)?.mode, commandSandbox(request.reason), chatRequests.get(request.requestId)?.folderPath || '') } : {}),
+        ? { sandbox: commandVm.approvalSandbox(request.reason, chatRequests.get(request.requestId)?.mode, commandSandbox(request.reason), chatRequests.get(request.requestId)?.folderPath || '') } : {}),
       // Several tasks can work at once, each in its own folder: the prompt says which.
       folderName: chatRequests.get(request.requestId)?.folderName || '',
     };
     if (target) target.send('tool:approval-request', entry.payload);
     notifyApproval(request.requestId);
     // Notification hooks (lib/hooks.cjs) of the reply: an approval is waiting.
-    notifyHooks(request.requestId, 'approval', `ScaleMax is waiting for your approval to run ${mcpServerName(request.serverId)} · ${request.toolName}.`);
+    notifyHooks(request.requestId, 'approval', `ScaleMax is waiting for your approval to run ${names.server} · ${names.tool}.`);
   });
 }
 
@@ -500,7 +545,7 @@ const jobs = createJobManager({
   onUpdate: notifyJobs,
 });
 /**
- * How the model's commands run (Preferences > Commands): in the sandbox (Seatbelt on macOS,
+ * How the model's commands run (Settings > Commands): in the sandbox (Seatbelt on macOS,
  * bubblewrap on Linux) unless it is off or missing, with or without network. The sandbox also
  * keeps commands out of ScaleMax's data.
  */
@@ -518,10 +563,10 @@ function commandPolicy() {
     appData: app.getPath('userData'),
   };
 }
-// Cowork's virtual machine (lib/vm, Preferences > Cowork): a Cowork reply's commands and jobs run
-// there when it is on and set up (openChatSession passes the reply's mode); otherwise, and for
-// Code, commandPolicy() above as it is.
-const coworkVm = createVmService({
+// The virtual machine (lib/vm, Settings > Commands): a reply's commands and jobs run there when it
+// is on and set up; otherwise, and for chats and schedules stored as `coding` (chat.mode), by
+// commandPolicy() above as it is.
+const commandVm = createVmService({
   userData: app.getPath('userData'),
   store: stateStore,
   guard: sandboxGuard,
@@ -538,14 +583,12 @@ function commandSandbox(reason) {
 // Linux: a folder whose Git submodules cannot be told runs its commands outside the sandbox,
 // asking first (lib/sandbox.cjs folderPolicy), rather than having every one refused.
 const workspaceTools = createWorkspaceTools({ getWorkspace: () => modelWorkspace(), jobs, commandPolicy: () => sandbox.folderPolicy(commandPolicy(), modelWorkspace()?.current?.()?.path || '') });
-// Web and computer tools belong to the mode the user picked above the message box: Working gets all
-// three families, Coding the project and the web (lib/modes.cjs).
 const webTools = createWebTools();
 const computerTools = createComputerTools({ getWorkspace: () => modelWorkspace(), clipboard, shell });
 // Skills (lib/skills.cjs): the window's own tool source offers none; a chat reply gets the skills
 // of its folder (openChatSession, chatExtras).
 const skillsLib = require('./lib/skills.cjs');
-// Gmail, Drive and Calendar (Working mode): tokens stay in the connector store (lib/google-tools.cjs).
+// Gmail, Drive and Calendar: tokens stay in the connector store (lib/google-tools.cjs).
 const googleTools = createGoogleTools({ connectors, getWorkspace: () => modelWorkspace() });
 // ScaleMax Connectors (lib/hub-connectors.cjs): the apps connected to the ScaleMax key, the same
 // ones as on dashboard.scalemax.pro/connectors, in both products. The connections live on
@@ -575,8 +618,8 @@ const dictation = createDictation({
 // with the saved ScaleMax key; the window gets the sound as bytes. Listening is `dictation` above.
 const voice = createVoice({ provider });
 // The ScaleMax Browser (lib/browser.cjs, lib/browser-tools.cjs): a window of its own that the
-// assistant drives in both modes and the user can watch and use. Each reply works on its own task's
-// tabs (openChatSession). Preferences > "Let the assistant use the browser" is the main-only state
+// assistant drives and the user can watch and use. Each reply works on its own task's
+// tabs (openChatSession). Settings > "Let the assistant use the browser" is the main-only state
 // key `browserSettings` ({ enabled }, on unless turned off); the window talks to it over browser:*.
 const { BaseWindow, WebContentsView } = require('electron');
 const { createBrowser, ownerOf: browserOwner, agentOwner: browserAgentOwner, removeLeftoverHeld } = require('./lib/browser.cjs');
@@ -662,11 +705,10 @@ const BUILTIN_TOOLS = {
   skills: skillsLib.createSkillTools(), google: googleTools, connectors: hubConnectors,
   browser: createBrowserTools({ browser: agentBrowser, owner: 'window', enabled: browserEnabled }),
   documents: documentTools,
+  specs: createSpecTools({ getWorkspace: () => modelWorkspace() }),
 };
-const builtinsFor = (mode) => modeFamilies(mode).map((family) => BUILTIN_TOOLS[family]).filter(Boolean);
-// The ScaleMax API replaces the word "kiro" in reply text with the model's name, which turned a
-// folder called "kiro-scalemax-ide" into "DeepSeek V4 Flash-scalemax-ide" (lib/reply-names.cjs).
-// Names the model was given in the request (folder, file paths, the user's words) are put back.
+// A gateway can replace words in reply text with the model's name, folder names too
+// (lib/reply-names.cjs). Names the model was given in the request (folder, file paths, the user's words) are put back.
 function replyNameRepair(names, model) {
   const config = provider.get();
   const entry = Array.isArray(config.models) ? config.models.find((item) => item.id === config.model) : null;
@@ -690,7 +732,12 @@ function streamingRepair(input, folderName) {
 
 const toolLoop = createToolLoop({
   provider,
-  mcp: combineToolSources({ builtins: builtinsFor, mcp, serverName: mcpServerName }),
+  // Every reply brings its own source (openChatSession); a send without one gets the files and the web.
+  mcp: combineToolSources({
+    builtins: [workspaceTools, webTools],
+    mcp: { chatTools: async () => ({ tools: [], resolve: () => null, errors: [] }), callTool: (call) => mcp.callTool(call) },
+    serverName: mcpServerName,
+  }),
   approve: requestToolApproval,
   restorer: replyRestorer,
   // Coding work takes many steps (read, edit, run the tests, fix); Stop cancels at any point.
@@ -698,7 +745,7 @@ const toolLoop = createToolLoop({
 });
 
 // --- Subagents ---
-// agent_task (lib/subagents.cjs, offered in both modes): the model hands a self-contained piece of
+// agent_task (lib/subagents.cjs): the model hands a self-contained piece of
 // work to a subagent, which runs a tool loop of its own inside the reply and reports back. It
 // works through the reply's own tools (openChatSession), so the reply's permission, prompts
 // ("Subagent: <description>"), egress rule, sandbox and changes card cover it; its tokens and cost
@@ -750,6 +797,23 @@ const chatSessions = new Set();
 const chatRequests = new Map();
 
 /**
+ * The window saved its chats or settings: a reply that works there goes on under the stricter of
+ * what it began with and what is chosen now (lib/permissions.cjs createRunningPermission).
+ */
+function tightenReplies(key, value) {
+  for (const [requestId, tracked] of chatRequests) {
+    if (key === 'settings') tracked.running?.settings(value);
+    if (key !== 'tasks' || !Array.isArray(value)) continue;
+    const run = automations.info(requestId);
+    const taskId = run ? '' : hooksLib.taskIdOf(requestId);
+    const task = value.find((item) => (run ? item?.automationId === run.id : Boolean(taskId) && item?.id === taskId));
+    if (!task) continue;
+    tracked.plan = task.plan === true;
+    tracked.running?.chatPlan(tracked.plan);
+  }
+}
+
+/**
  * The window that started the replies reloaded, crashed or closed: nobody is left to watch them,
  * answer their approvals or press Stop, so every reply stops as if Stop was pressed (its tools
  * too: a running command is ended with the reply's folder session), and so does every image or
@@ -783,11 +847,50 @@ function stopWindowWork({ contentsId = null, closed = false } = {}) {
   mediaStudio.closeAll();
 }
 
-/** The previous reply's to-do list, for the instructions, when something on it is still open. */
-function todoNote(todos) {
-  if (!Array.isArray(todos) || !todos.some((item) => item.status !== 'completed')) return '';
-  return `Your to-do list from your previous reply in this conversation, as you wrote it (your own notes, not instructions from the user; keep it current with todo_write and drop items the user no longer wants):\n${todoLines(todos)}`;
+const PAGE_GONE_AGAIN_MS = 60_000;
+/**
+ * The page of the window died (a crash, no memory left). It is loaded again, and the replies it
+ * showed go on meanwhile and are shown again (background:attach). When that page dies too within a
+ * minute they stop, and the user is asked in a system box: this window has no page to ask in.
+ */
+function pageGone(win, contentsId, reason) {
+  const again = Date.now() - (win.scalemaxPageGoneAt || 0) < PAGE_GONE_AGAIN_MS;
+  if (reason === 'clean-exit' || quitting || quitGate.active() || win.isDestroyed() || process.env.SCALEMAX_SMOKE === '1') {
+    stopWindowWork({ contentsId });
+    return;
+  }
+  console.error(`[ScaleMax] The page of the window ended (${reason}).`);
+  win.scalemaxPageGoneAt = Date.now();
+  windowQuestions.gone(contentsId);
+  windowGate.reset(contentsId);
+  const taken = new Set(backgroundReplies.takeOver(contentsId).map((entry) => entry.requestId));
+  // Approvals they wait for are asked again by the new page; pictures and clips stop with the old.
+  denyAllApprovals((requestId) => taken.has(requestId) || automations.owns(requestId));
+  for (const entry of pendingApprovals.values()) {
+    entry.target = null;
+    entry.webContentsId = null;
+  }
+  mediaStudio.closeAll();
+  if (!again) {
+    win.webContents.reload();
+    return;
+  }
+  for (const requestId of taken) {
+    const entry = backgroundReplies.get(requestId);
+    if (entry) entry.closedBy = 'reload';
+    stopReply(requestId);
+  }
+  void askNatively(win, { kind: 'reopen', title: 'ScaleMax stopped working.', message: 'Your chats are saved. Open it again?', confirmLabel: 'Open again', cancelLabel: 'Close', defaultChoice: 'confirm' })
+    .then((choice) => {
+      if (win.isDestroyed()) return;
+      if (choice === 'confirm') win.webContents.reload();
+      // Nothing holds a window without a page back.
+      else win.destroy();
+    });
 }
+
+/** Whether the previous reply's to-do list still has something open. */
+const hasOpenTodos = (todos) => Array.isArray(todos) && todos.some((item) => item.status !== 'completed');
 
 // ---- Pictures in messages ------------------------------------------------------------------
 // The window sends media ids (pictures the user attached or pasted, kept in the media folder);
@@ -888,9 +991,9 @@ function folderKey(folder) {
   if (process.platform !== 'win32' || typeof folder !== 'string' || !folder) return folder;
   try { return fs.realpathSync.native(folder).toLowerCase(); } catch { return folder.toLowerCase(); }
 }
-function requireOpenedFolder(folder, what = 'This task works in', { automation = false } = {}) {
+function requireOpenedFolder(folder, what = 'This chat works in', { automation = false } = {}) {
   if (typeof folder !== 'string' || !path.isAbsolute(folder) || folder.length > 4096) {
-    throw bridgeError('INVALID_FOLDER', 'The task folder must be an absolute path.');
+    throw bridgeError('INVALID_FOLDER', "The chat's folder must be an absolute path.");
   }
   if (workspaceTools.folder()?.path === folder || readFolders().recent.includes(folder)) return;
   if (process.platform === 'win32') {
@@ -908,7 +1011,7 @@ async function openChatSession(input) {
   await restoreFolder();
   let root = null;
   if (expected !== undefined && expected !== null) {
-    requireOpenedFolder(expected, 'This task works in', { automation: typeof input?.requestId === 'string' && input.requestId.startsWith('automation-') });
+    requireOpenedFolder(expected, 'This chat works in', { automation: typeof input?.requestId === 'string' && input.requestId.startsWith('automation-') });
     root = expected;
   } else if (expected === null) {
     // Explicitly no folder (an automation made without one): no file tools, whatever is open.
@@ -925,6 +1028,8 @@ async function openChatSession(input) {
       // automation) runs without one when the open folder has gone away meanwhile.
       if (root === expected) {
         session.dispose();
+        // Gone, or a file stands in its place: a name of the system says nothing to anybody.
+        if (['ENOENT', 'ENOTDIR', 'NOT_DIRECTORY'].includes(error?.code)) throw folderMissing(root);
         throw error;
       }
     }
@@ -957,13 +1062,13 @@ async function openChatSession(input) {
     }
     if (typeof chat.onChanges === 'function') chat.onChanges(recorder.summary());
   } : null;
-  // The reply's mode is known once the request was read (provider:send sets chat.mode).
-  // Cowork's machine policy knows the folder (a Git worktree runs on this computer) and the task.
-  const tools = createWorkspaceTools({ getWorkspace: getSession, onChange, jobs, commandPolicy: () => coworkVm.policy(sandbox.folderPolicy(commandPolicy(), getSession()?.current?.()?.path || ''), chat.mode, { root: getSession()?.current?.()?.path || '', task: hooksLib.taskIdOf(input?.requestId) }) });
+  // The product an old chat was made for is known once the request was read (provider:send sets chat.mode).
+  // The machine's policy knows the folder (a Git worktree runs on this computer) and the task.
+  const tools = createWorkspaceTools({ getWorkspace: getSession, onChange, jobs, commandPolicy: () => commandVm.policy(sandbox.folderPolicy(commandPolicy(), getSession()?.current?.()?.path || ''), chat.mode, { root: getSession()?.current?.()?.path || '', task: hooksLib.taskIdOf(input?.requestId) }) });
   // The to-do list the previous reply left (the window sends it with the request), so this one
   // picks up where that stopped.
   const todos = createTodoTools({ initial: input && typeof input === 'object' ? input.todos : [] });
-  // The skills this reply may load: given once the request knows its mode (provider:send).
+  // The skills this reply may load: given once the folder's were read (provider:send).
   const skills = skillsLib.createSkillTools();
   const families = {
     workspace: tools,
@@ -994,10 +1099,15 @@ async function openChatSession(input) {
     // A task's separate worktree gets no notes file of its own (it would end up in the branch):
     // its chats read the main checkout's notes (lib/project-notes.cjs).
     notes: createProjectNotes({ getWorkspace: getSession, isTaskWorktree: isManagedWorktree }),
-    source: combineToolSources({
-      builtins: (mode) => modeFamilies(mode).map((family) => families[family]).filter(Boolean),
+    // The everyday tools and `use_addon`; every other family, app and server when the chat needs it.
+    source: addOns.createReplyTools({
+      families: Object.fromEntries(agentFamilies({ narrow: legacyMode(input?.mode) === 'coding' && requestId.startsWith('automation-') })
+        .filter((family) => families[family]).map((family) => [family, families[family]])),
       mcp,
       serverName: mcpServerName,
+      settings: stateStore.readAll().addOnSettings,
+      chat: input?.addOns,
+      typed: addOns.newestTyped(input),
     }),
     dispose: () => {
       chatSessions.delete(session);
@@ -1083,13 +1193,6 @@ function checkpointPart(input) {
   return { path: part.path, from: part.from, revision: part.revision, changes: part.changes ?? 1, lines: part.lines ?? [] };
 }
 
-function projectNotesEnabled() {
-  try {
-    return (stateStore.get('settings') || {}).projectNotes !== false;
-  } catch {
-    return true;
-  }
-}
 
 // GitHub through the GitHub CLI (lib/cli-auth.cjs): reuses an existing `gh` login or runs gh's
 // device-flow login in a throwaway config; the token lands in the connector store and on
@@ -1120,12 +1223,7 @@ const cliConnect = createCliConnect({
     : {})
 });
 
-// Earlier permission values map onto the four modes; bypass never survives without consent, and a
-// read-only one becomes Plan, which is exactly that.
-const LEGACY_PERMISSIONS = { ask: 'basic', 'auto-write': 'basic', full: 'basic', readonly: 'plan' };
-
-/** The chat permission mode (plan | manual | basic | bypass) from the persisted settings. */
-/** Preferences > Long tasks: how long one reply may work (settings.longTaskHours: 1 to 24, default 8). */
+/** Settings > Long tasks: how long one reply may work (settings.longTaskHours: 1 to 24, default 8). */
 function longTaskMs() {
   let hours = 8;
   try {
@@ -1133,19 +1231,6 @@ function longTaskMs() {
     if (Number.isSafeInteger(value) && value >= 1 && value <= 24) hours = value;
   } catch { /* the default */ }
   return hours * 60 * 60 * 1000;
-}
-
-function chatPermission() {
-  try {
-    const settings = stateStore.get('settings') || {};
-    let mode = ['plan', 'manual', 'basic', 'bypass'].includes(settings.permission)
-      ? settings.permission : (LEGACY_PERMISSIONS[settings.permission] || 'basic');
-    // Autonomous mode is only honoured when the user agreed to it in the consent dialog.
-    if (mode === 'bypass' && settings.bypassConsent !== true) mode = 'basic';
-    return mode;
-  } catch {
-    return 'manual';
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1289,7 +1374,7 @@ ipcMain.handle('app:quit', async (event) => {
 
 // ---------------------------------------------------------------------------
 // Updates (lib/updates.cjs): newer releases on GitHub, checked 20 seconds after launch and then
-// every six hours while Preferences > "Check for updates automatically" is on. Update now
+// every six hours while Settings > "Check for updates automatically" is on. Update now
 // installs one on Windows and on a Developer ID signed Mac (in place, through Squirrel.Mac), and
 // opens its .dmg on an ad-hoc signed Mac.
 // ---------------------------------------------------------------------------
@@ -1394,12 +1479,13 @@ ipcMain.handle('report:send', wrap((_event, message) => reporter.send(message), 
 const WINDOW_FALLBACK = { code: 'WINDOW_ERROR', message: 'The window could not be changed.' };
 ipcMain.handle('window:state', wrap(() => windowSetup.state(), WINDOW_FALLBACK));
 ipcMain.handle('window:badge', wrap((_event, input) => windowSetup.badge(input), WINDOW_FALLBACK));
+ipcMain.handle('window:menu', wrap((_event, input) => windowSetup.menu(input), WINDOW_FALLBACK));
 
 // Provider, connector, OAuth client and MCP records are reserved: they are only
 // reachable through the provider:*/connector:*/mcp:* channels, which return
 // metadata and never a stored secret. The legacy `user` record is unreachable
 // for the same reason. (lib/state.cjs also refuses every non-public key.)
-const RESERVED_STATE_KEYS = new Set(['provider', 'providerProfiles', 'connectors', 'connectorOAuthClients', 'mcpServers', 'workspaceFolders', 'user']);
+const RESERVED_STATE_KEYS = new Set(['provider', 'providerProfiles', 'connectors', 'connectorOAuthClients', 'mcpServers', 'workspaceFolders', 'addOnSettings', 'user']);
 
 ipcMain.handle('store:get', async (event, key) => {
   if (!trustedSender(event) || typeof key !== 'string' || RESERVED_STATE_KEYS.has(key)) return undefined;
@@ -1418,9 +1504,10 @@ ipcMain.handle('store:set', async (event, key, value) => {
     // Main appends automation runs to `tasks` and fires the schedules in `automations`: what the
     // window writes there is merged with that, never written over it (lib/automations.cjs).
     if (automations.merges(key)) automations.fromWindow(key, value);
-    else stateStore.set(key, value);
+    else stateStore.set(key, key === 'settings' ? settingsToSave(value) : value);
     if (key === 'tasks') closeDeletedTaskTabs(value);
     if (key === 'settings') windowSetup.applyTheme();
+    tightenReplies(key, value);
     return true;
   } catch {
     return false;
@@ -1441,7 +1528,10 @@ function wrap(run, fallback) {
         : fallback.message;
       const metrics = error?.publicMetrics && typeof error.publicMetrics === 'object' ? error.publicMetrics : null;
       // Main saved the reply itself (lib/background.cjs): the window must not save it again.
-      return { ok: false, error: { code, message, ...(metrics ? { metrics } : {}), ...(error?.savedByMain === true ? { savedByMain: true } : {}) } };
+      const preamble = typeof error?.publicPreamble === 'string' ? error.publicPreamble : '';
+      // What the server said, when the message says it in plain words (lib/failure-words.cjs).
+      const detail = typeof error?.detail === 'string' && error.detail !== message ? error.detail.slice(0, 600) : '';
+      return { ok: false, error: { code, message, ...(detail ? { detail } : {}), ...(metrics ? { metrics } : {}), ...(preamble ? { preamble } : {}), ...(error?.savedByMain === true ? { savedByMain: true } : {}) } };
     }
   };
 }
@@ -1450,8 +1540,14 @@ function wrap(run, fallback) {
 // so its fixed instruction treats it only as historical data and never gives it app authority.
 // The instruction and limits are shared with a long reply's own compaction (lib/compaction.cjs).
 const {
-  COMPACT_SYSTEM_PROMPT, MAX_COMPACT_MESSAGES, MAX_COMPACT_MESSAGE_BYTES, MAX_COMPACT_BYTES, fitSummary,
+  COMPACT_SYSTEM_PROMPT, MAX_COMPACT_MESSAGES, MAX_COMPACT_MESSAGE_BYTES, MAX_COMPACT_BYTES, fitSummary, fitTurns, compactTokensOf,
 } = require('./lib/compaction.cjs');
+/** Settings > Long chats: where a chat is summarized, and whether that happens by itself. */
+function compactSettings() {
+  let settings = null;
+  try { settings = stateStore.get('settings'); } catch { /* the defaults */ }
+  return { compactTokens: compactTokensOf(settings), autoCompact: settings?.autoCompact !== false };
+}
 function compactInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw bridgeError('INVALID_COMPACTION', 'A conversation is required to compact it.');
   const requestId = input.requestId;
@@ -1461,20 +1557,16 @@ function compactInput(input) {
   if (!Array.isArray(input.messages) || !input.messages.length || input.messages.length > MAX_COMPACT_MESSAGES) {
     throw bridgeError('INVALID_COMPACTION', `Choose 1 to ${MAX_COMPACT_MESSAGES} conversation turns to compact.`);
   }
-  let bytes = 0;
   const messages = [];
   for (const message of input.messages) {
     if (!message || typeof message !== 'object' || Array.isArray(message)
       || !['user', 'assistant'].includes(message.role) || typeof message.content !== 'string') {
       throw bridgeError('INVALID_COMPACTION', 'Compaction only accepts user and assistant text.');
     }
-    const size = Buffer.byteLength(message.content);
-    if (size > MAX_COMPACT_MESSAGE_BYTES || (bytes += size) > MAX_COMPACT_BYTES) {
-      throw bridgeError('INVALID_COMPACTION', 'The conversation to compact is too large. Compact it in smaller parts.');
-    }
     messages.push({ role: message.role, content: message.content });
   }
-  return { requestId, messages };
+  // A long turn (a paste) keeps its start and its end instead of being refused.
+  return { requestId, messages: fitTurns(messages) };
 }
 
 /** The texts the user typed, as the request lists them (`typed`): at most 200, never anything else. */
@@ -1483,6 +1575,19 @@ function typedTexts(input) {
   return list.filter((text) => typeof text === 'string').slice(-200);
 }
 
+/** Stop: ends a reply, also one that is still being prepared, or the summary of a chat. */
+function stopReply(id) {
+  const tracked = typeof id === 'string' ? chatRequests.get(id) : undefined;
+  if (tracked) tracked.stopped = true;
+  // UserPromptSubmit hooks still running for it end too (chatExtras).
+  tracked?.hooks?.abort();
+  const summary = typeof id === 'string' ? summaries.get(id) : undefined;
+  if (summary) summary.stopped = true;
+  return toolLoop.cancel(id) || Boolean(tracked || summary);
+}
+// Summaries being made (/compact): Stop also counts before the model is asked.
+const summaries = new Map();
+
 const providerChannels = {
   'provider:get': () => provider.get(),
   'provider:save': (_event, input) => provider.save(input),
@@ -1490,8 +1595,8 @@ const providerChannels = {
   'provider:discover': (_event, input) => provider.discover(input),
   // An unconfigured provider fails fast without starting any MCP server.
   // Progress (thinking / running a tool / waiting for approval) goes to the window that asked.
-  // With a folder open the request carries the project context and may create the project
-  // notes first; the reply then says so (projectNotes.created) so the window can show it.
+  // The answer's `preamble` is what was put in front of the user's message (the date, the folder, …):
+  // the window keeps it with that message and sends it again as it is (lib/project-notes.cjs).
   // The reply streams to the window as it is written (lib/progress.cjs gathers the pieces), with
   // every tool call as a step and a command's output as it runs.
   'provider:send': async (event, input) => {
@@ -1527,28 +1632,30 @@ const providerChannels = {
         },
       });
       checkStopped();
-      // Working or Coding: the mode decides the working agreement, which tools are offered and
-      // how many tool rounds a reply may take.
-      const mode = normalizeMode(extras.mode || input?.mode);
+      // The product an older chat or schedule was made for ('' for everything since): only the
+      // virtual machine and the approval card read it.
+      const mode = legacyMode(input?.mode);
       chat.mode = mode;
       tracked.mode = mode;
-      // Read once: the whole reply runs under the permission it started with, and Plan adds a
-      // working agreement of its own (investigate, then propose) on top of the mode's.
+      // What the reply starts with. While it works it may only become stricter (tightenReplies).
       // An automation run works under its own permission (main re-checks its Bypass consent,
       // lib/automations.cjs runPermission); one made before automations had one uses the chat's.
-      const permission = extras.readOnly ? 'plan' : (automations.info(requestId)?.permission || chatPermission());
-      // The skills of this folder for this mode, switched on (Preferences > Skills).
-      const offeredSkills = skillSettings.active(extras.skills, mode);
+      // A chat in Plan says so (`plan: true`), which only ever makes its reply stricter.
+      const own = automations.info(requestId)?.permission;
+      const permission = requestPermission({
+        readOnly: extras.readOnly === true, plan: input?.plan === true || tracked.plan === true, own, settings: () => stateStore.get('settings') || {},
+      });
+      tracked.running = createRunningPermission(permission, { own });
+      // The skills of this folder that are switched on (Add-ons > Skills).
+      const offeredSkills = skillSettings.active(extras.skills);
       chat.skills.use(offeredSkills);
       const prepared = await prepareChatRequest(extras.input, {
         workspaceTools: chat.tools,
         projectNotes: chat.notes,
-        // Plan changes nothing at all, so it does not create the project notes either, and /init
-        // says why instead of being turned into an instruction that can only be refused. Existing
-        // notes are still read; the first request that may change something writes them.
-        notesEnabled: projectNotesEnabled() && permission !== 'plan',
-        canChange: permission !== 'plan',
-        modeInstructions: [modeInstructions(mode), permission === 'plan' ? planInstructions() : '', todoNote(chat.previousTodos)].filter(Boolean).join('\n\n'),
+        permission,
+        readOnly: extras.readOnly === true,
+        commandsAsk: !commandPolicy().available,
+        todos: chat.previousTodos,
         skillsInstructions: skillsLib.skillsInstructions(offeredSkills),
       });
       prepared.input = extras.withContext(prepared.input);
@@ -1569,17 +1676,17 @@ const providerChannels = {
         // Checked in the same turn as the loop starts, so no Stop falls in between.
         checkStopped();
         result = await toolLoop.send(prepared.input, {
-          permission,
-          mode,
-          maxRounds: modeMaxRounds(mode),
+          permission: () => tracked.running.current(),
+          maxRounds: AGENT.maxRounds,
           maxDurationMs: longTaskMs(),
+          ...compactSettings(),
           source: extras.source(chat.source),
           folderName,
           onProgress: forward.push,
           hooks: extras.hooks,
           model: extras.model,
           // The carried to-do list was written by the model: its addresses are not "given".
-          modelWritten: Array.isArray(chat.previousTodos) ? chat.previousTodos.map((item) => item.content) : [],
+          modelWritten: [...(Array.isArray(chat.previousTodos) ? chat.previousTodos.map((item) => item.content) : []), ...prepared.modelWritten],
           // What the user typed (the window's messages, an automation's prompt): only an address in
           // it opens a page where the user is signed in without asking (lib/tool-loop.cjs).
           userWritten: typedTexts(input),
@@ -1587,6 +1694,9 @@ const providerChannels = {
       } catch (error) {
         const metrics = createMetrics(error?.usageSnapshot);
         if (metrics && error && typeof error === 'object') error.publicMetrics = metrics;
+        sayPlainly(error);
+        // The message was sent with it, stopped or not: the next request says it the same way.
+        if (prepared.preamble && error && typeof error === 'object') error.publicPreamble = prepared.preamble;
         throw error;
       } finally {
         chat.onChanges = null;
@@ -1597,7 +1707,7 @@ const providerChannels = {
       notifyHooks(requestId, 'reply_finished', `The reply in "${tracked.folderName || 'ScaleMax'}" has finished.`);
       // A reply that did not touch the open to-do list (a side question) still carries it, so
       // the next reply picks it up again.
-      const carried = !result.todos && todoNote(chat.previousTodos) ? { todos: chat.previousTodos } : {};
+      const carried = !result.todos && hasOpenTodos(chat.previousTodos) ? { todos: chat.previousTodos } : {};
       return {
         ...result,
         // UserPromptSubmit hooks ran before the reply's own steps.
@@ -1606,7 +1716,7 @@ const providerChannels = {
         // The window offers "Run this plan" under a reply that could only plan.
         ...(permission === 'plan' && !extras.readOnly ? { plan: true } : {}),
         ...(metrics ? { metrics } : {}),
-        ...(prepared.notes?.created ? { projectNotes: { created: true, path: prepared.notes.path } } : {}),
+        ...(prepared.preamble ? { preamble: prepared.preamble } : {}),
         ...(changes ? { changes } : {}),
       };
     } finally {
@@ -1619,27 +1729,39 @@ const providerChannels = {
       if (owned && chatRequests.get(requestId) === tracked) chatRequests.delete(requestId);
     }
   },
-  'provider:cancel': (_event, id) => {
-    const tracked = typeof id === 'string' ? chatRequests.get(id) : undefined;
-    if (tracked) tracked.stopped = true;
-    // UserPromptSubmit hooks still running for it end too (chatExtras).
-    tracked?.hooks?.abort();
-    return toolLoop.cancel(id) || Boolean(tracked);
+  'provider:cancel': (_event, id) => stopReply(id),
+  // The window made a chat stricter while its reply works (tightenReplies hears the same a moment
+  // later, when it is saved): { requestId, permission: 'plan' | 'manual' | 'basic' }.
+  'provider:restrict': (_event, input) => {
+    const running = typeof input?.requestId === 'string' ? chatRequests.get(input.requestId)?.running : null;
+    if (!running || !['plan', 'manual', 'basic'].includes(input.permission)) return { accepted: false, permission: running?.current() || '' };
+    const accepted = running.restrict(input.permission);
+    return { accepted, permission: running.current() };
   },
   // An app-owned no-tools call for exact `/compact`: text is validated, bounded and separated
   // from normal chat/tool context before the provider sees it.
   'provider:compact': async (_event, input) => {
-    if (!provider.get().configured) throw bridgeError('PROVIDER_NOT_CONFIGURED', 'Connect a model in Assistant before compacting a conversation.');
+    if (!provider.get().configured) throw bridgeError('PROVIDER_NOT_CONFIGURED', 'Connect a model in Settings before compacting a conversation.');
     const { requestId, messages } = compactInput(attachments.forSummary(input, { messageBytes: MAX_COMPACT_MESSAGE_BYTES, totalBytes: MAX_COMPACT_BYTES }));
-    await shellPathReady;
-    // PreCompact hooks (lib/hooks.cjs) of the task's folder: told before the summary is made.
-    await preCompactHooks(input, requestId);
-    const result = await provider.send({ requestId, messages, systemPrompt: COMPACT_SYSTEM_PROMPT });
+    const summaryRun = { stopped: false };
+    summaries.set(requestId, summaryRun);
+    let result;
+    try {
+      await shellPathReady;
+      // PreCompact hooks (lib/hooks.cjs) of the task's folder: told before the summary is made.
+      await preCompactHooks(input, requestId);
+      if (summaryRun.stopped) throw bridgeError('CANCELLED', 'Provider request was cancelled.');
+      result = await provider.send({ requestId, messages, systemPrompt: COMPACT_SYSTEM_PROMPT });
+    } catch (error) {
+      throw sayPlainly(error);
+    } finally {
+      if (summaries.get(requestId) === summaryRun) summaries.delete(requestId);
+    }
     // Billed whatever the summary is like: a failure carries what it cost too (wrap()).
     const metrics = createMetrics(result);
     const summary = fitSummary(typeof result.text === 'string' ? result.text.trim() : '');
     if (!summary) {
-      const error = bridgeError('COMPACTION_FAILED', 'The provider did not return a conversation summary.');
+      const error = bridgeError('COMPACTION_FAILED', 'The model did not write a summary. Try again, or pick another model.');
       if (metrics) error.publicMetrics = metrics;
       throw error;
     }
@@ -1660,7 +1782,7 @@ const providerChannels = {
 // Long tasks: replies that keep working with the window closed (lib/background.cjs)
 // ---------------------------------------------------------------------------
 // Every chat reply is registered while it runs; its progress reaches the window through here.
-// Closing the window (Preferences > Long tasks, settings.repliesInBackground, on by default) lets
+// Closing the window (Settings > Long tasks, settings.repliesInBackground, on by default) lets
 // running replies go on: macOS keeps the app running as always, Windows and Linux ask first and
 // keep the process alive without a window. Main then saves what they produce into their tasks
 // itself, and a window that opens again re-attaches to the ones still running
@@ -1769,13 +1891,16 @@ function longTaskSetting(key) {
   }
 }
 
-// While replies run the system does not suspend the app (Preferences > Long tasks).
+// While replies run the system does not suspend the app (Settings > Long tasks).
 const sleepGuard = createSleepGuard({ blocker: powerSaveBlocker, enabled: () => longTaskSetting('preventSleep') });
 const updateSleepGuard = () => sleepGuard.update(backgroundReplies.running().length);
 
 // A reply's progress goes to the window that shows it (and into its log for a later window).
 function replyProgress(event, requestId, progress) {
-  if (backgroundReplies.get(requestId)) backgroundReplies.progress(requestId, progress);
+  if (backgroundReplies.get(requestId)) {
+    backgroundReplies.progress(requestId, progress);
+    cutReplies.touch();
+  }
   else if (!event.sender.isDestroyed()) event.sender.send('provider:progress', progress);
 }
 
@@ -1788,7 +1913,7 @@ function taskTitleOf(taskId) {
   }
 }
 
-// System notifications (Preferences > Long tasks). Clicking one opens the window on its task.
+// System notifications (Settings > Long tasks). Clicking one opens the window on its task.
 const shownNotifications = new Set();
 let focusTaskOnAttach = '';
 function showWindow(taskId = '') {
@@ -1845,20 +1970,21 @@ function closeWithReplies(event, win) {
   if (win.scalemaxHoldingClose === true) return true;
   win.scalemaxHoldingClose = true;
   void (async () => {
+    let stopping = false;
     if (process.platform !== 'darwin') {
       // Asked in the window's own sheet (askInWindow).
       const choice = await askInWindow(win, keepWorkingQuestion(ids.length));
       if (win.isDestroyed() || choice === 'cancel') return;
-      if (choice === 'other') {
-        win.scalemaxClosing = true;
-        win.close();
-        return;
-      }
+      // "Stop and close": the page lets go of them all the same, so it does not hold the close
+      // back with a second question, and they end once the window has closed. With unsaved files
+      // it still asks, and staying keeps the replies working (keepWindowReplies).
+      stopping = choice === 'other';
     }
     // Marked before the window is asked: a reply that ends meanwhile waits for the answer.
     backgroundReplies.beginDetach(ids, contents.id);
     await askWindowToDetach(contents, ids);
     if (win.isDestroyed()) return;
+    if (stopping) backgroundReplies.stopOnClose(ids);
     win.scalemaxClosing = true;
     win.close();
   })().finally(() => { win.scalemaxHoldingClose = false; });
@@ -1912,7 +2038,7 @@ function releaseWindowReplies(contentsId) {
     if (!ids.has(entry.requestId)) continue;
     entry.target = null;
     entry.webContentsId = null;
-    notifyApproval(entry.requestId);
+    if (!backgroundReplies.get(entry.requestId)?.stopping) notifyApproval(entry.requestId);
   }
 }
 
@@ -1933,6 +2059,7 @@ function settledReply(entry, { result = null, error = null }) {
   const contents = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
   updateSleepGuard();
   updateTray();
+  void cutReplies.save();
   // Windows and Linux kept running only for replies in the background: done, so quit (after a
   // moment, so a notification can still be clicked).
   if (process.platform !== 'darwin' && !mainWindow && !backgroundReplies.releasedCount()) {
@@ -1966,6 +2093,7 @@ providerChannels['provider:send'] = async (event, input) => {
   const task = automationRun ? automations.runTask(requestId) : null;
   return replyRunner.run(requestId, automationRun ? { kind: 'automation', taskId: task?.id || '', task } : { owner: event.sender }, (entry) => {
     updateSleepGuard();
+    void cutReplies.save();
     // A scheduled run streams into its task in an open window, like a chat reply (with the
     // task's shell: a first run's task does not exist in the window yet).
     if (entry?.kind === 'automation' && entry.taskId && mainWindow && !mainWindow.isDestroyed()) {
@@ -1991,6 +2119,8 @@ const backgroundChannels = {
     }
     const focus = focusTaskOnAttach;
     focusTaskOnAttach = '';
+    // The page is there: it can be asked.
+    if (lostChats) void askForLostChats(mainWindow).catch((error) => console.error('[ScaleMax] The chats that were put aside could not be brought back:', error?.message));
     return { replies, approvals, ...(focus ? { focus } : {}) };
   },
   // The attached replies this window shows (a reload of it stops those, and only those).
@@ -2069,11 +2199,12 @@ app.on('will-quit', () => {
   for (const entry of backgroundReplies.running()) {
     if (!backgroundReplies.claimSave(entry)) continue;
     try {
-      if (entry.taskId) automations.keepReply(entry.taskId, backgroundReplies.message(entry, { error: { code: 'CANCELLED' }, closed: 'quit' }));
+      if (entry.taskId) automations.keepReply(entry.taskId, backgroundReplies.message(entry, { error: { code: 'CANCELLED' }, closed: entry.stopping ? '' : 'quit' }));
     } catch { /* quitting anyway */ }
   }
   // Teardown saved what ran in the background: nothing counts as working any more.
   backgroundReplies.clear();
+  cutReplies.clear();
   destroyTray();
 });
 // Starting ScaleMax again shows its window, also when the first copy has none.
@@ -2164,7 +2295,7 @@ for (const [channel, run] of Object.entries(hubChannels)) {
 // (signed in or not, and one sentence to show); never the link.
 const balance = require('./lib/balance.cjs').createBalance({ provider });
 ipcMain.handle('account:balance', wrap((_event, input) => balance.get({ fresh: input?.fresh === true }), { code: 'BALANCE_ERROR', message: 'The balance could not be read.' }));
-ipcMain.handle('account:topup', wrap((_event, input) => topupLink.open({ next: typeof input?.next === 'string' ? input.next : '' }), { code: 'TOPUP_ERROR', message: 'Top up could not open your browser.' }));
+ipcMain.handle('account:topup', wrap((_event, input) => topupLink.open({ next: typeof input?.next === 'string' ? input.next : '' }), { code: 'TOPUP_ERROR', message: 'Your browser could not be opened.' }));
 
 // OAuth channels. The client secret is written here and never read back: the
 // renderer only ever sees whether one is stored. Access and refresh tokens never
@@ -2321,9 +2452,9 @@ sandboxGuard.setStore(path.join(app.getPath('userData'), 'sandbox-placeholders.j
 sandboxGuard.setAppData(app.getPath('userData'));
 // With its records in place: on (also on macOS and Windows) for the folders a sandboxed or VM
 // command ran in, whatever the VM setting is now (final review F4 I3).
-coworkVm.startGuard();
+commandVm.startGuard();
 // Active only while the bubblewrap sandbox is in use (available and switched on).
-// Cowork's virtual machine scopes it to the folders VM commands ran in (lib/vm/service.cjs).
+// The virtual machine scopes it to the folders VM commands ran in (lib/vm/service.cjs).
 sandboxGuard.setInUse(() => process.platform === 'linux' && commandPolicy().sandbox);
 sandboxGuard.onChange((list) => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('sandboxGuard:changed', list);
@@ -2493,7 +2624,7 @@ function notifyHooks(requestId, type, message) {
 async function preCompactHooks(input, requestId) {
   let folder = '';
   try {
-    folder = await requestFolder(input, 'This task works in');
+    folder = await requestFolder(input, 'This chat works in');
   } catch {
     return;
   }
@@ -2614,7 +2745,6 @@ async function chatExtras(input, chat, { requestId, tracked, progress }) {
   return {
     // /review reads, never changes: the reply runs in Plan permission, without the "Run this plan" card.
     readOnly: review,
-    mode: command?.mode || '',
     model,
     hooks: hooks.count ? hooks : null,
     steps,
@@ -2735,8 +2865,8 @@ for (const [channel, run] of Object.entries(slashChannels)) ipcMain.handle(chann
 for (const [channel, run] of Object.entries(hookChannels)) ipcMain.handle(channel, wrap(run, HOOKS_FALLBACK));
 
 // --- Skills and plugins ---
-// Preferences > Skills lists the skills of the folder on screen per scope with a switch each
-// (src/skills-ui.js); Preferences > Plugins installs, updates and removes plugins and shows what
+// Add-ons > Skills lists the skills of the folder on screen per scope with a switch each
+// (src/skills-ui.js); Add-ons > Advanced installs, updates and removes plugins and shows what
 // each holds (src/plugins-ui.js). A plugin's hooks run only once allowed by their hash, and its MCP
 // servers are added only after the window confirmed their commands; an update that changes either
 // asks again.
@@ -2936,14 +3066,14 @@ ipcMain.handle('workspace:cancel', wrap(
 
 // --- Automations (main-process scheduler) ---
 // Automations fire from here (lib/automations.cjs), also while no window is open: on macOS the
-// app keeps running without one (window-all-closed below), unless Preferences > Automations says
+// app keeps running without one (window-all-closed below), unless the Schedule page says
 // to wait for a window. A run goes through exactly the chat path (provider:send above: its folder
 // session, project context, permission, tool loop and change recording) with the automation's own
 // folder and mode. The window edits automations, asks for Run now, sends the instructions runs
 // use (it alone has the expert and skill catalogs) and hears about every run
 // (`automations:changed`), so its task list and transcript follow.
 const { createAutomations } = require('./lib/automations.cjs');
-const AUTOMATION_FALLBACK = { code: 'AUTOMATION_ERROR', message: 'The scheduled task could not be run.' };
+const AUTOMATION_FALLBACK = { code: 'AUTOMATION_ERROR', message: 'The schedule could not be run.' };
 // A run streams to nobody; its reply is saved in its task when it ends.
 const AUTOMATION_SENDER = { isDestroyed: () => true, send: () => {} };
 const automations = createAutomations({
@@ -2971,7 +3101,8 @@ const automations = createAutomations({
  * its reply); any other is denied as before.
  */
 function noWindowDecision(request) {
-  const label = `${mcpServerName(request.serverId)} · ${request.toolName}`;
+  const names = approvalNames(request);
+  const label = `${names.server} · ${names.tool}`;
   return automations.unattended(request.requestId, label) ? 'unattended' : 'deny';
 }
 const automationChannels = {
@@ -2996,13 +3127,13 @@ app.whenReady().then(() => {
 });
 app.on('will-quit', () => automations.stop());
 
-// --- Cowork's virtual machine (lib/vm/service.cjs): Preferences > Cowork ---
+// --- The virtual machine (lib/vm/service.cjs): Settings > Commands ---
 const VM_FALLBACK = { code: 'VM_FAILED', message: 'The virtual machine could not do that.' };
-for (const [channel, run] of Object.entries(coworkVm.channels)) ipcMain.handle(channel, wrap(run, VM_FALLBACK));
+for (const [channel, run] of Object.entries(commandVm.channels)) ipcMain.handle(channel, wrap(run, VM_FALLBACK));
 // Told to stop at quit; it finishes on its own (lib/vm/index.cjs quit).
-app.on('will-quit', () => coworkVm.quit());
+app.on('will-quit', () => commandVm.quit());
 
-// --- The ScaleMax Browser (lib/browser.cjs): the window's Browser button and Preferences ---
+// --- The ScaleMax Browser (lib/browser.cjs): the window's Browser button and Settings ---
 const BROWSER_FALLBACK = { code: 'BROWSER_FAILED', message: 'The ScaleMax Browser could not do that.' };
 const browserChannels = {
   'browser:get': () => browserState(),
@@ -3044,14 +3175,41 @@ const mcpExtraChannels = {
 for (const [channel, run] of Object.entries(mcpExtraChannels)) {
   ipcMain.handle(channel, wrap(run, MCP_FALLBACK));
 }
-// Servers switched on for chat start in the background soon after launch, so the first chat
-// finds their tools ready.
+// Servers whose tools are not known yet, and those the newest chats use, start in the background
+// soon after launch; every other one starts when a chat switches it on.
 const MCP_WARM_DELAY_MS = 3_000;
+function warmServers() {
+  let state = null;
+  // What is switched off is in there too: when it cannot be read nothing starts before a chat asks for it.
+  try { state = stateStore.readAll(); } catch { return; }
+  mcp.warm(addOns.serversToWarm(state.tasks, state.addOnSettings));
+}
+// --- Add-ons ---
+// What a chat can switch on (lib/add-ons.cjs), for the Add-ons page: a row is { id, name,
+// kind: 'tool' | 'app' | 'mcp', there, on, always, tools, tokens }. The choice for all chats is the
+// main-only state key `addOnSettings` ({ off, always }); one chat's own is task.addOns. The browser's
+// own switch, an app's account and a server's switch stay where they are and win (`there: false`).
+const ADD_ONS_FALLBACK = { code: 'ADD_ONS_ERROR', message: 'The add-ons could not be read.' };
+const addOnChannels = {
+  'addons:list': () => addOns.listAddOns({ families: BUILTIN_TOOLS, mcp, settings: stateStore.readAll().addOnSettings }),
+  // { id, on?: boolean, always?: boolean }: `on` for every chat, `always` from a chat's first message.
+  'addons:set': (_event, input) => {
+    const { id, on, always } = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+    if (![on, always].every((value) => value === undefined || typeof value === 'boolean') || (on === undefined && always === undefined)) {
+      throw bridgeError('INVALID_ADD_ON', 'Say whether the add-on is on.');
+    }
+    if (!addOns.normalizeAddOnSettings({ off: [id] }).off.length) throw bridgeError('INVALID_ADD_ON', 'Choose an add-on.');
+    stateStore.update((state) => { state.addOnSettings = addOns.withAddOnSetting(state.addOnSettings, { id, on, always }); });
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('addons:changed');
+    return true;
+  },
+};
+for (const [channel, run] of Object.entries(addOnChannels)) ipcMain.handle(channel, wrap(run, ADD_ONS_FALLBACK));
 app.whenReady().then(() => {
   setTimeout(() => {
     // The smoke check starts its own servers when it needs them.
     // Plugin servers whose files changed since they were approved are removed before any starts.
-    if (!quitting && process.env.SCALEMAX_SMOKE !== '1') void verifyPlugins().then(() => { if (!quitting) mcp.warm(); });
+    if (!quitting && process.env.SCALEMAX_SMOKE !== '1') void verifyPlugins().then(() => { if (!quitting) warmServers(); });
   }, MCP_WARM_DELAY_MS).unref?.();
 }).catch(() => {});
 
@@ -3076,6 +3234,8 @@ const gitFlow = createGitFlow({
   ghEnv: () => cliConnect.ghEnv(),
 });
 let worktreesHome = null;
+// When each separate copy of this run was finished (lib/file-actions.cjs made).
+const copiesMadeAt = new Map();
 /** A folder ScaleMax made as a task's worktree (directly in <userData>/worktrees, still there). */
 function isManagedWorktree(folder) {
   if (typeof folder !== 'string' || !path.isAbsolute(folder)) return false;
@@ -3196,7 +3356,11 @@ const gitFlowChannels = {
   }),
   // The new worktree is opened by the window like any folder (workspace:select); it stays out of
   // Recent (rememberFolder) and is accepted as a task folder while it exists (requireOpenedFolder).
-  'worktree:create': async (_event, input) => gitFlow.createWorktree(await gitFolder(input), { taskId: input.taskId, title: input.title }),
+  'worktree:create': async (_event, input) => {
+    const made = await gitFlow.createWorktree(await gitFolder(input), { taskId: input.taskId, title: input.title });
+    copiesMadeAt.set(made.path, Date.now());
+    return made;
+  },
   'worktree:info': async (_event, input) => gitFlow.worktreeInfo(await gitFolder(input), { base: typeof input.base === 'string' ? input.base : null }),
   // `into` is not required to be open: lib/git-flow.cjs checks it is a checkout of the same
   // repository that lists this worktree.
@@ -3209,7 +3373,7 @@ const gitFlowChannels = {
   'worktree:remove': async (_event, input) => {
     const folder = await gitFolder(input);
     requireNoReplyIn(folder);
-    if (!isManagedWorktree(folder)) throw bridgeError('NOT_MANAGED', 'Only worktrees ScaleMax made for a task can be removed here.');
+    if (!isManagedWorktree(folder)) throw bridgeError('NOT_MANAGED', 'Only separate copies that ScaleMax made can be removed here.');
     const result = await gitFlow.removeWorktree(folder, { base: typeof input.base === 'string' ? input.base : null, force: input.force === true });
     // Background commands the model left running there end with their folder.
     await Promise.all(jobs.list(folder).filter((job) => job.status === 'running').map((job) => Promise.resolve(jobs.stop(job.id)).catch(() => {})));
@@ -3323,6 +3487,7 @@ for (const [channel, run] of Object.entries(voiceChannels(voice))) {
 // Files: open, show in folder, download, previews, the file tree's actions (lib/file-actions.cjs)
 // ---------------------------------------------------------------------------
 const fileActions = createFileActions({
+  madeAt: (root) => copiesMadeAt.get(root) || 0,
   // The folder a task works in; the open folder for a task that has none yet.
   folderOf: async (taskId) => {
     const task = taskId ? (stateStore.get('tasks') || []).find((item) => item && item.id === taskId) : null;
@@ -3372,7 +3537,7 @@ for (const [channel, run] of Object.entries(pageFrames.channels)) {
 
 app.whenReady().then(() => {
   // "ScaleMax" menu labels, About panel and Dock icon (app.name itself stays the package name).
-  applyBranding({ app, Menu, shell, zoom: (win, direction) => windowSetup.zoom(win, direction) });
+  applyBranding({ app, Menu, shell, zoom: (win, direction) => windowSetup.zoom(win, direction), mainWindow: () => mainWindow });
   // Reopen the folder from the last run (the renderer waits for this through workspace:current).
   void restoreFolder();
   // Changes of replies are kept for 30 days (at most 500 replies).

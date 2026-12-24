@@ -421,7 +421,7 @@ test('the Linux sandbox: with abstract desktop sockets the network is always uns
   assert.deepEqual(inside.options.slice(inside.options.indexOf('--unshare-user')), ['--unshare-user', '--uid', '4242', '--gid', '4343', '--cap-drop', 'ALL']);
   // Network off stays off.
   assert.equal(sandbox.linuxWrap(['true'], { ...options, network: false, desktop: true, pasta: '/usr/bin/pasta' }).network, 'off');
-  // The policy and Preferences hear why.
+  // The policy and Settings hear why.
   const ok = () => ({ available: true, pasta: null });
   const without = sandbox.status({ platform: 'linux', probe: ok, desktop: true });
   assert.equal(without.available, true);

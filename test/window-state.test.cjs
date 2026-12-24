@@ -8,7 +8,7 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const {
   createWindowKeeper, attachZoom, placeWindow, minimumSize, normalizeWindowState, normalizeZoom, nextZoom, zoomKey,
-  windowBackground, themeSource, lightsAt,
+  windowBackground, windowFrame, overlayFor, themeSource, lightsAt,
 } = require('../lib/window-state.cjs');
 const { badgeCount, dotPixels, createWindowSetup } = require('../lib/window-setup.cjs');
 
@@ -83,19 +83,36 @@ test('the zoom keys: + = − 0, the number pad too, with ⌘ on a Mac and Ctrl e
   assert.equal(zoomKey({ ...key('=', { meta: true }), type: 'keyUp' }, 'darwin'), '');
 });
 
-test('the dark theme starts dark, and the lights stay in the middle of the bar at any zoom', () => {
-  assert.equal(windowBackground('dark', false), '#131315');
-  assert.equal(windowBackground('system', true), '#131315');
-  assert.equal(windowBackground('system', false), '#F6F6F8');
-  assert.equal(windowBackground('light', true), '#F6F6F8');
-  assert.equal(windowBackground(undefined, true), '#F6F6F8');
+test('the dark theme starts dark, and the lights stay in the middle of the strip at any zoom', () => {
+  assert.equal(windowBackground('dark', false), '#0b0c10');
+  assert.equal(windowBackground('system', true), '#0b0c10');
+  assert.equal(windowBackground('system', false), '#f4f4f6');
+  assert.equal(windowBackground('light', true), '#f4f4f6');
+  assert.equal(windowBackground(undefined, true), '#f4f4f6');
   assert.deepEqual(['light', 'dark', 'system', 'nonsense', undefined].map(themeSource), ['light', 'dark', 'system', 'light', 'light']);
-  assert.deepEqual(lightsAt(1), { x: 18, y: 17 });
-  assert.deepEqual(lightsAt(1.5), { x: 18, y: 29 });
-  assert.deepEqual(lightsAt(0.8), { x: 18, y: 12 });
-  // The page's own colours (src/theme.css) are the ones behind it.
-  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'theme.css'), 'utf8');
-  for (const colour of ['#F6F6F8', '#131315']) assert.match(css, new RegExp(`--riso-rail: ${colour}`, 'i'));
+  assert.deepEqual(lightsAt(1), { x: 14, y: 11 });
+  assert.deepEqual(lightsAt(1.5), { x: 14, y: 20 });
+  assert.deepEqual(lightsAt(0.8), { x: 14, y: 7 });
+  // The page's own colours (src/tokens.css) are the ones behind it, and so are the strip's heights.
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'tokens.css'), 'utf8');
+  const [light, dark] = [css.slice(css.indexOf(':root {'), css.indexOf('[data-theme="dark"]')), css.slice(css.indexOf('[data-theme="dark"]'))];
+  assert.match(light, /--bg-deep: #f4f4f6;/);
+  assert.match(dark, /--bg-deep: #0b0c10;/);
+  assert.match(light, /--strip-h: 36px;/);
+  assert.match(light, /\[data-platform="win"\] \{\n  --strip-h: 40px;/);
+  // The window's buttons on Windows have the muted words' colour.
+  assert.match(light, new RegExp(`--text-muted: ${overlayFor('light', true, 1).symbolColor};`));
+  assert.match(dark, new RegExp(`--text-muted: ${overlayFor('dark', false, 1).symbolColor};`));
+});
+
+test('the frame: one bar with the page\'s strip on a Mac and on Windows, the system\'s own on Linux', () => {
+  assert.deepEqual(windowFrame('darwin', { theme: 'light', zoom: 1.5 }), { titleBarStyle: 'hiddenInset', trafficLightPosition: lightsAt(1.5) });
+  const windows = windowFrame('win32', { theme: 'system', systemDark: true, zoom: 1 });
+  assert.equal(windows.titleBarStyle, 'hidden');
+  assert.deepEqual(windows.titleBarOverlay, { color: '#0b0c10', symbolColor: '#9fa2ae', height: 40 });
+  assert.equal(windows.autoHideMenuBar, true);
+  assert.deepEqual(windowFrame('linux', { theme: 'dark', zoom: 1 }), { autoHideMenuBar: true });
+  assert.equal(overlayFor('light', true, 1.25).height, 50, 'as high as the strip at that zoom');
 });
 
 class FakeWindow extends EventEmitter {
@@ -120,6 +137,7 @@ class FakeWindow extends EventEmitter {
   flashFrame(on) { this.calls.push(`flash ${on}`); }
   setOverlayIcon(icon, text) { this.calls.push(`overlay ${icon ? 'dot' : 'none'} ${text}`.trim()); }
   setBackgroundColor(colour) { this.calls.push(`colour ${colour}`); }
+  setTitleBarOverlay(look) { this.calls.push(`overlay ${look.color} ${look.symbolColor} ${look.height}`); }
   setWindowButtonPosition(place) { this.calls.push(`lights ${place.x},${place.y}`); }
 }
 
@@ -183,7 +201,7 @@ test('zoom: the keys change it once, the menu too, and it is there again after a
   assert.equal(prevented, 1, 'the menu\'s accelerator does not zoom a second time');
   assert.deepEqual(told.slice(1), [[1, true], [1.1, true]]);
   assert.equal(window.webContents.factor, 1.1);
-  assert.equal(window.calls.at(-1), 'lights 18,19');
+  assert.equal(window.calls.at(-1), 'lights 14,13');
   // A fast wheel is one step.
   window.webContents.emit('zoom-changed', {}, 'in');
   window.webContents.emit('zoom-changed', {}, 'in');
@@ -213,7 +231,30 @@ test('the badge: the Dock on a Mac, a dot and a blink on Windows; nonsense count
   window.calls = [];
   setup('darwin', 'dark').applyTheme();
   assert.equal(electron.nativeTheme.themeSource, 'dark');
-  assert.deepEqual(window.calls, ['colour #131315']);
+  assert.deepEqual(window.calls, ['colour #0b0c10']);
+  // Windows: the colours behind the window's buttons follow too.
+  window.calls = [];
+  setup('win32', 'dark').applyTheme();
+  assert.deepEqual(window.calls, ['colour #0b0c10', 'overlay #0b0c10 #9fa2ae 40']);
+});
+
+test('Windows: the strip\'s menu button opens the app\'s menu under itself, also on a zoomed page', () => {
+  const { dir } = tempFile();
+  const shown = [];
+  const window = new FakeWindow();
+  const electron = {
+    app: { getPath: () => dir }, nativeTheme: {}, screen: {},
+    Menu: { getApplicationMenu: () => ({ popup: (options) => shown.push(options) }) },
+  };
+  fs.writeFileSync(path.join(dir, 'window.json'), JSON.stringify({ zoom: 1.5 }));
+  const setup = createWindowSetup({ electron, mainWindow: () => window, theme: () => 'light', media: () => ({}), platform: 'win32' });
+  assert.deepEqual(setup.menu({ x: 8, y: 34 }), { shown: true });
+  assert.deepEqual(shown, [{ window, x: 12, y: 51 }]);
+  setup.menu({ x: 'a', y: -4 });
+  assert.deepEqual([shown[1].x, shown[1].y], [0, 0]);
+  electron.Menu.getApplicationMenu = () => null;
+  assert.deepEqual(setup.menu({ x: 1, y: 1 }), { shown: false });
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('a picture is saved from the media folder by its id, and only if it is there', async () => {

@@ -2,7 +2,7 @@
   "name": "@scalemax/ide-sdk",
   "version": "0.1.0",
   "private": true,
-  "description": "Drive ScaleMax IDE (ScaleMax Code and ScaleMax Cowork) from a program, without its window.",
+  "description": "Drive ScaleMax Code, the agent of ScaleMax IDE, from a program, without its window.",
   "license": "MIT",
   "type": "module",
   "main": "./index.cjs",

@@ -192,7 +192,7 @@ const midnight = (time) => new Date(time).setHours(0, 0, 0, 0);
 export const sameDay = (one, two) => midnight(one) === midnight(two);
 
 /** "Today", "Yesterday", "Monday", "Monday, 1 December" (with its year when it is not this one). */
-export function dayLabel(time, now = Date.now(), locale = undefined) {
+export function dayLabel(time, now = Date.now(), locale = 'en-GB') {
   const days = Math.round((midnight(now) - midnight(time)) / 86_400_000);
   if (days === 0) return 'Today';
   if (days === 1) return 'Yesterday';
@@ -205,7 +205,7 @@ export function dayLabel(time, now = Date.now(), locale = undefined) {
 let fullTimes = null;
 /** When a message was written, in full. */
 export function fullTime(time) {
-  fullTimes ||= new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'short' });
+  fullTimes ||= new Intl.DateTimeFormat('en-GB', { dateStyle: 'full', timeStyle: 'short' });
   return fullTimes.format(time);
 }
 
@@ -238,25 +238,43 @@ export function sourcesOf(steps) {
 
 // What went wrong, as someone would say it: [what the app was told, what it says, what helps].
 const ERRORS = [
-  [/insufficient(?! permission)|balance is too low|low balance|out of credit|not enough credit|payment required|\b402\b|quota (?:exceeded|exhausted)|exhausted/i, 'Your balance is too low for that message. Top up to keep going.', 'topup'],
-  [/unauthori[sz]ed|check your api key|invalid (?:api )?key|\b401\b|no api key|key (?:was )?(?:revoked|suspended|expired)/i, 'Your key was not accepted. Check it in Assistant.', 'assistant'],
+  [/insufficient(?! permission)|not enough balance|balance is too low|low balance|out of credit|credits? (?:have |has )?run out|not enough credit|payment required|\b402\b|quota (?:exceeded|exhausted)|exhausted/i, 'Your balance is too low for this message.', 'topup'],
+  [/unauthori[sz]ed|key was not accepted|check your api key|invalid (?:api )?key|\b401\b|no api key|key (?:was )?(?:revoked|suspended|expired)/i, 'Your key was not accepted. Check it in Settings.', 'assistant'],
   [/rate.?limit|too many requests|\b429\b/i, 'Too many messages at once. Wait a moment, then press Retry.', ''],
-  [/context (?:length|window)|too many tokens|prompt is too long|too large to send/i, 'This chat has grown too long for the model. Start a new task, or type /compact.', ''],
-  [/couldn't reach|could not reach|enotfound|econnrefused|econnreset|network|fetch failed|socket|getaddrinfo|offline|eai_again/i, 'No connection just now. Check your internet, then press Retry.', ''],
+  [/safety|content[ _]?(?:policy|filter)|flagged|because of what it (?:says|would show)/i, 'The model refused this message. Say it in another way.', ''],
+  [/model.{0,60}(?:not found|does not exist|not available)|no such model|\b404\b/i, 'This model is not available. Pick another one.', ''],
+  [/did not contain (?:assistant text|any)|empty (?:answer|response|reply)/i, 'The model sent an empty answer. Press Retry, or pick another model.', ''],
+  [/context (?:length|window)|too many tokens|prompt is too long|too large to send/i, 'This chat has grown too long for the model. Start a new chat, or type /compact.', ''],
+  [/couldn't reach|could not (?:reach|be reached)|enotfound|econnrefused|econnreset|network|fetch failed|socket|getaddrinfo|offline|eai_again/i, 'No connection just now. Check your internet, then press Retry.', ''],
   [/timed? ?out|timeout|took too long|stopped sending/i, 'The answer took too long. Press Retry.', ''],
   [/overloaded|temporarily|unavailable|bad gateway|internal server error|\bHTTP 5\d\d|\b50[0234]\b/i, 'The model is busy right now. Press Retry, or pick another model.', ''],
+  // What is left of a server's own words: numbers, names of fields, "provider".
+  [/refused the request|\bHTTP (?:status )?\(?4\d\d|unsuccessful HTTP status|input should be/i, 'The model did not accept this message. Press Retry, or pick another model.', ''],
+  [/^provider (?:response|sent|request|redirects|stream|rate)|unreadable stream/i, 'Something went wrong with this answer. Press Retry, or pick another model.', ''],
 ];
 const EARLY = /^The reply ended early:\s*/;
+// What lib/failure-words.cjs says about a key or its plan: plain already, with the button that helps.
+const KEY_WORDS = [
+  [/^Your ScaleMax key expired/, 'renew'],
+  [/^Your unlimited plan for this model ended/, 'renew'],
+  [/^Your unlimited plan is for chat only/, 'assistant'],
+  [/^Your plan does not include this model/, ''],
+  [/^Your bonus for this model is used up/, ''],
+  [/^This ScaleMax key is /, 'assistant'],
+  [/^This key has reached its spending limit/, 'assistant'],
+];
 /**
- * Why a reply failed, in plain words: { text, action: 'topup' | 'assistant' | '', detail } where
+ * Why a reply failed, in plain words: { text, action: 'topup' | 'renew' | 'assistant' | '', detail } where
  * `detail` is what the app was told, when that says something else. Words that are plain already
- * stay as they are.
+ * stay as they are; `began: false` leaves out "The reply ended early:" where nothing was written.
  */
-export function friendlyFailure(notice) {
-  const raw = oneLine(String(notice || ''));
-  const reason = raw.replace(EARLY, '');
+export function friendlyFailure(notice, { began = true } = {}) {
+  const said = oneLine(String(notice || ''));
+  const reason = said.replace(EARLY, '');
+  const raw = began ? said : reason;
   // The app's own notes on pictures and hooks say what to do already.
   if (/pictures are left out|hook/i.test(reason)) return { text: raw, action: '', detail: '' };
+  for (const [pattern, action] of KEY_WORDS) if (pattern.test(reason)) return { text: raw, action, detail: '' };
   for (const [pattern, text, action] of ERRORS) if (pattern.test(reason)) return { text, action, detail: reason };
   const odd = !reason || reason.length > 180 || /[{}<>]|\bat \w+ \(|Error:|\bstack\b|undefined|null\b/.test(reason);
   return odd ? { text: 'Something went wrong with this answer. Press Retry.', action: '', detail: reason } : { text: raw, action: '', detail: '' };

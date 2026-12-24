@@ -348,7 +348,7 @@
         return { ok: true, data: { running: [], background: true } };
       },
       runNow: async function () {
-        return failure('UNAVAILABLE', 'Scheduled tasks run in the desktop app.');
+        return failure('UNAVAILABLE', 'Schedules run in the desktop app.');
       },
       setContext: async function () {
         return { ok: true, data: { saved: false } };
@@ -356,6 +356,23 @@
       onChanged: function () {
         return function () {};
       }
+    },
+
+    // Add-ons (lib/add-ons.cjs): the desktop app finds out what is there; the preview lists the ones
+    // that come with it, so the page can be looked at, and keeps no choice.
+    addOns: {
+      list: async function () {
+        return {
+          ok: true,
+          data: [
+            { id: 'documents', name: 'Documents', kind: 'tool', there: true, on: true, always: false, tools: 5, tokens: 1400 },
+            { id: 'browser', name: 'Browser', kind: 'tool', there: false, on: true, always: false, tools: 12, tokens: null },
+            { id: 'computer', name: 'Computer', kind: 'tool', there: false, on: true, always: false, tools: 4, tokens: null }
+          ]
+        };
+      },
+      set: async function () { return failure('UNAVAILABLE', 'Add-ons require the desktop app.'); },
+      onChanged: function () { return function () {}; }
     },
 
     // MCP servers need the desktop app; the MCP view checks for each method it uses, so only the

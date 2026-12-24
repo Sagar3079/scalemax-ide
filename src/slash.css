@@ -1,73 +1,49 @@
 /*
  * Slash commands and hooks: the command menu in the message box (src/slash-ui.js, on the
- * .mention-menu popover of src/reply.css: paper-raised, 1px rule, the highlighted row a blue
- * tint), the dialog that asks about a project's hooks and Preferences > Hooks (src/hooks-ui.js).
+ * .mention-menu of src/reply.css), the dialog that asks about a project's hooks and the rows of the
+ * hooks, skills and plugins pages (src/hooks-ui.js, src/skills-ui.js, src/plugins-ui.js).
  */
 .slash-menu {
   max-height: 280px;
 }
-/* The menu prints in the top layer as a manual popover, placed by src/slash-ui.js
-   placeSlashMenu (top or bottom, left, width and max-height in px), so it is never covered by
-   the empty task's starter chips and never runs off the window. The UA popover box (inset 0,
-   margin auto, Canvas colours) gives way to the .mention-menu sheet. */
-.slash-menu[popover] {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  box-sizing: border-box;
-  overflow-y: auto;
-  color: inherit;
-}
+
 .slash-option {
   display: grid;
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 12px;
+  /* (One column of names, however long what goes after them is.) */
+  grid-template-columns: min(196px, 38%) minmax(0, 1fr) auto;
 }
+
 .slash-head {
   display: inline-flex;
-  align-items: baseline;
   gap: 8px;
   min-width: 0;
   white-space: nowrap;
 }
-.slash-name {
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--riso-ink, #1A1B1F);
+
+:is(.slash-hint, .slash-desc, .slash-source) {
+  color: var(--text-muted);
 }
-.mention-option.is-active .slash-name {
-  color: var(--riso-blue-text, #005E96);
-}
+
 .slash-hint {
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 11px;
-  color: var(--riso-ink-3, #6B6F78);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+
 .slash-desc {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  color: var(--riso-ink-2, #4A4D55);
 }
-/* Where a command comes from: a small printed chip, outlined in ink-3; a project's own
-   commands are outlined in blue. */
+
+/* Where a command comes from; the app's own need no word. */
 .slash-source {
-  align-self: center;
-  padding: 0 4px;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: var(--sm-r-xs);
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--riso-ink-3, #6B6F78);
-  white-space: nowrap;
+  font-size: 12px;
 }
-.slash-source.is-project {
-  border-color: color-mix(in srgb, var(--riso-blue, #0078BF) 45%, transparent);
-  color: var(--riso-blue-text, #005E96);
+
+.slash-source.is-built-in {
+  display: none;
 }
 
 /* The dialog that asks about a project's hooks: the same sheet as the tool approval prompt. */
@@ -75,29 +51,27 @@
   max-height: 84vh;
   margin: 14vh auto auto;
   padding: 0;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border: 1px solid var(--riso-rule);
   border-radius: var(--sm-r-card);
-  background: var(--riso-paper-raised, #FAFAF8);
-  color: var(--riso-ink, #1A1B1F);
-  box-shadow: var(--sm-shadow-lift, 0 8px 24px color-mix(in srgb, #1A1B1F 14%, transparent), 0 1px 0 color-mix(in srgb, #1A1B1F 14%, transparent));
+  background: var(--riso-paper-raised);
+  color: var(--riso-ink);
+  box-shadow: var(--sm-shadow-lift);
 }
 #hooks-dialog::backdrop {
-  background: var(--riso-backdrop, color-mix(in srgb, #F3F4F1 55%, transparent));
-  backdrop-filter: blur(2px) saturate(0.8);
+  background: var(--riso-backdrop);
 }
 #hooks-dialog:focus-visible {
   outline: none;
 }
 
 /* Hooks as rows on rules, not boxes. */
-.hooks-list,
-.hooks-rows {
+.hooks-list {
   display: flex;
   flex-direction: column;
   gap: 0;
   margin: 12px 0 0;
   padding: 0;
-  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border-top: 1px solid var(--riso-rule);
   list-style: none;
 }
 .hooks-list {
@@ -110,94 +84,42 @@
   align-items: baseline;
   gap: 4px 12px;
   padding: 8px 0;
-  border-bottom: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border-bottom: 1px solid var(--riso-rule);
 }
 .hooks-item-head {
   font-size: 12px;
   font-weight: 600;
-  color: var(--riso-ink-2, #4A4D55);
+  color: var(--riso-ink-2);
 }
 .hooks-item-command {
   flex-basis: 100%;
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-family: var(--sm-font-mono);
   font-size: 12px;
   line-height: 18px;
-  color: var(--riso-ink, #1A1B1F);
+  color: var(--riso-ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .hooks-item-limit {
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: var(--riso-ink-3, #6B6F78);
+  color: var(--riso-ink-3);
 }
 
-/* Preferences > Hooks. */
+/* Settings > Commands, Hooks. */
 .hooks-panel {
   display: flex;
   flex-direction: column;
   gap: 16px;
   margin: 12px 0;
 }
-.hooks-scope-title {
-  margin: 0 0 4px;
-  font-family: var(--sm-font-display, "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--riso-ink, #1A1B1F);
-}
-.hooks-scope-status {
-  margin: 0 0 8px;
-}
-.hooks-approve {
-  margin-bottom: 8px;
-}
-.hooks-error {
-  color: var(--riso-red-text, #B42638);
-}
-.hooks-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-}
-.hooks-row-text {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.hooks-row-text .hooks-item-command {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
-/* Preferences > Skills and Plugins (src/skills-ui.js, src/plugins-ui.js): the same rows on rules. */
-.skills-description {
-  margin: 0;
-}
-.plugins-form {
-  margin: 12px 0 0;
-}
-.plugins-form-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.plugins-form-row input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
+/* Add-ons > Advanced, Plugins (src/plugins-ui.js). */
 .plugins-plugin .button-row {
   flex-wrap: wrap;
   margin-top: 8px;
 }
-.plugins-block {
-  margin-top: 8px;
-}
+
 #plugins-card[aria-busy="true"] button {
   pointer-events: none;
   opacity: 0.6;

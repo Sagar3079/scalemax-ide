@@ -1,29 +1,24 @@
-/* The sidebar's task rows: the "…" button, the menu it opens and the name field
-   (src/task-menu-ui.js); words a search found. Linked after theme.css, whose rows it adds to. */
-
-.task-row {
-  position: relative;
-  display: flex;
-}
+/* The rows of Home's list: the "…" button, the menu it opens and the name field
+   (src/task-menu-ui.js); words a search found. The rows themselves are in shell.css. */
 
 /* On the row's right end, over the time, which steps aside. */
 .task-more {
   position: absolute;
-  top: 3px;
-  right: 4px;
+  top: 4px;
+  right: -4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-6);
   background: none;
-  color: var(--riso-ink-2);
+  color: var(--text-muted);
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--sm-dur-1) var(--sm-ease-out), background-color var(--sm-dur-1) var(--sm-ease-out);
+  transition: opacity 120ms ease-out;
 }
 
 .task-more-icon {
@@ -31,12 +26,13 @@
   height: 16px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 2.6;
+  stroke-width: 1.75;
   stroke-linecap: round;
 }
 
+/* (On the row itself → goes to it; the time or the state stays in sight there.) */
 .task-row:hover > .task-more,
-.task-row:focus-within:has(:focus-visible) > .task-more,
+.task-more:focus-visible,
 .task-row.has-menu > .task-more {
   opacity: 1;
   pointer-events: auto;
@@ -44,40 +40,25 @@
 
 .task-more:hover,
 .task-row.has-menu > .task-more {
-  background: var(--riso-ink-tint-strong);
-  color: var(--riso-ink);
+  background: var(--press);
+  color: var(--text);
 }
 
 .task-more:focus-visible {
-  outline: 2px solid var(--riso-blue);
   outline-offset: -2px;
-}
-
-/* The time leaves its place to the button; the name does not move. */
-.task-row:has(> .task-more):is(:hover, .has-menu, :has(:focus-visible)) > .task-item:not(.has-state) > .task-time {
-  visibility: hidden;
-}
-
-.task-row:has(> .task-more):is(:hover, .has-menu, :has(:focus-visible)) > .task-item.has-state {
-  padding-inline-end: 32px;
-}
-
-.task-row.has-menu > .task-item {
-  background: var(--riso-ink-tint);
 }
 
 /* --- Its name, being typed ------------------------------------------------------------------ */
 
 .task-row > .task-rename {
-  width: 100%;
-  height: 30px;
-  min-height: 30px;
-  margin: 0;
-  padding: 0 8px 0 31px;
-  border: 1px solid var(--riso-blue);
-  border-radius: var(--sm-r-ctl);
-  background: var(--riso-paper-raised);
-  box-shadow: 0 0 0 3px var(--riso-blue-tint);
+  width: calc(100% + 20px);
+  height: 35px;
+  min-height: 35px;
+  margin: 0 -10px;
+  padding: 0 9px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-6);
+  background: var(--bg-base);
   color: var(--riso-ink);
   font-family: var(--sm-font-ui);
   font-size: 13px;
@@ -85,63 +66,16 @@
   outline: 0;
 }
 
-/* --- The list's own groups -------------------------------------------------------------------- */
-
-.task-group-archived {
-  margin-top: 6px;
-}
-
-.task-group-archived .task-group-toggle,
-.task-group-archived .task-item:not(.active) {
-  color: var(--riso-ink-3);
-}
-
-.task-group-all {
-  height: 28px;
-  padding: 0 8px 0 32px;
-  border: 0;
-  border-radius: var(--sm-r-ctl);
-  background: none;
-  color: var(--riso-ink-3);
-  font-size: 12px;
-  text-align: left;
-}
-
-.task-group-all:hover {
-  background: var(--riso-ink-tint);
-  color: var(--riso-ink);
-}
-
-.task-group-all:focus-visible {
-  outline: 2px solid var(--riso-blue);
-  outline-offset: -2px;
-}
-
 /* --- The menu ----------------------------------------------------------------------------------- */
 
 .task-menu {
-  width: 212px;
+  width: 200px;
 }
 
 .task-menu-item {
   flex-direction: row;
   align-items: center;
-  gap: 10px;
-  height: 34px;
-  padding: 0 10px;
-  font-size: 13px;
-}
-
-.task-menu-icon {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  color: var(--riso-ink-3);
+  gap: 12px;
 }
 
 .task-menu-label {
@@ -149,48 +83,91 @@
 }
 
 .task-menu-keys {
-  font-size: 11px;
-  color: var(--riso-ink-3);
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
-.task-menu-item:focus-visible,
-.task-menu-item:focus {
-  background: var(--riso-ink-tint);
+.task-menu-item:is(:focus, :focus-visible) {
+  background: var(--press);
   outline: 0;
-}
-
-.task-menu-item.is-danger,
-.task-menu-item.is-danger .task-menu-icon {
-  color: var(--riso-red-text);
-}
-
-.task-menu-item.is-danger:is(:hover, :focus) {
-  background: var(--riso-red-wash);
 }
 
 .task-menu-line {
   height: 1px;
-  margin: 5px 8px;
-  background: var(--riso-rule);
+  margin: 4px -4px;
+  background: var(--line);
 }
 
 /* --- Words a search found ------------------------------------------------------------------------ */
 
 .search-hit {
-  border-radius: 3px;
+  border-radius: 2px;
   background: var(--riso-highlight);
-  color: var(--riso-ink);
+  color: inherit;
 }
 
-.sessions-item-tag {
-  margin-inline-start: 6px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--riso-ink-tint-strong);
-  color: var(--riso-ink-2);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 18px;
+/* --- Recent chats (src/sessions-ui.js): a chat in two lines, its name and time, its folder and what
+   was said ------------------------------------------------------------------------------------------ */
+
+#sessions-dialog .dialog-search > label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.sessions-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 8px;
+  flex: none;
+  padding: 6px 10px;
+  border-radius: var(--r-6);
+  color: var(--text-muted);
+  line-height: 20px;
+}
+
+.sessions-item:hover {
+  background: var(--hover);
+}
+
+/* The one ↑ ↓ are on; the search field keeps the focus. */
+.sessions-item.is-active {
+  background: var(--press);
+}
+
+.sessions-item-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.sessions-item-title {
+  flex: 1;
+  color: var(--text);
+}
+
+:is(.sessions-item-title, .sessions-item-snippet) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sessions-item.is-current .sessions-item-title::after {
+  content: " · open";
+  color: var(--text-muted);
+}
+
+:is(.sessions-item-meta, .sessions-item-time) {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sessions-item-tag::before {
+  content: " · ";
 }
 
 @media (prefers-reduced-motion: reduce) {

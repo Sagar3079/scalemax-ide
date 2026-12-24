@@ -1,4 +1,4 @@
-/* Toasts and the zoom note (src/toast-ui.js, src/window-ui.js). Linked after theme.css. */
+/* Toasts and the zoom note (src/toast-ui.js, src/window-ui.js). */
 
 #toast,
 .toast-line {
@@ -60,18 +60,11 @@
 .toast-line {
   padding: 8px 16px;
   border: 1px solid transparent;
-  border-radius: var(--sm-r-ctl);
-  background: var(--riso-ink);
-  color: var(--riso-paper);
-  box-shadow: var(--sm-shadow-lift);
-  opacity: 0.82;
-  animation: sm-rise var(--sm-dur-2) var(--sm-ease-out);
-}
-
-[data-theme="dark"] .toast-line {
-  border-color: var(--riso-rule-strong);
-  background: color-mix(in srgb, var(--riso-ink) 8%, var(--riso-paper-raised));
-  color: var(--riso-ink);
+  border-color: var(--line-2);
+  border-radius: var(--r-8);
+  background: var(--menu);
+  color: var(--text-muted);
+  box-shadow: var(--shadow-float);
 }
 
 /* --- The zoom, said for a moment --------------------------------------------------------------- */
@@ -82,29 +75,17 @@
   width: max-content;
   margin: 0 auto;
   padding: 8px 18px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--riso-ink);
-  color: var(--riso-paper);
-  box-shadow: var(--sm-shadow-lift);
-  font-size: 14px;
-  font-weight: 600;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-8);
+  background: var(--menu);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+  font-weight: var(--w-medium);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 
-[data-theme="dark"] .zoom-note {
-  background: color-mix(in srgb, var(--riso-ink) 12%, var(--riso-paper-raised));
-  color: var(--riso-ink);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .toast-line {
-    animation: none;
-  }
-}
-
-/* --- What is left on the key, beside Top up ------------------------------------------------------ */
+/* --- What is left on the key, over Top up ------------------------------------------------------ */
 
 .user-balance {
   font-variant-numeric: tabular-nums;
@@ -118,66 +99,20 @@
   color: var(--riso-red-text);
 }
 
-.topup-btn:is([data-tone="low"], [data-tone="empty"]) {
-  border-color: transparent;
-  background: var(--riso-blue);
-  color: #FFFFFF;
-}
-
-.topup-btn:is([data-tone="low"], [data-tone="empty"]):hover {
-  background: color-mix(in srgb, var(--riso-blue) 88%, black);
-  color: #FFFFFF;
-}
-
 .msg-help-btn {
   flex: none;
-}
-
-/* --- A very short window, or a zoomed one ---------------------------------------------------------- */
-
-/* The rail's places stand two by two, so the tasks keep their room. */
-@media (max-height: 640px) {
-  #sidebar:not(.collapsed) {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    grid-template-rows: repeat(4, auto) minmax(72px, 1fr) repeat(3, auto);
-    column-gap: 2px;
-  }
-
-  #sidebar > :is(#product-switch, #tasks-section, #sidebar-bottom) {
-    grid-column: 1 / -1;
-    min-width: 0;
-  }
-
-  #sidebar :is(.new-task-btn, .titlebar-search) {
-    width: 100%;
-    min-width: 0;
-  }
-
-  #sidebar .rail-keys {
-    display: none;
-  }
-
-  #sidebar-nav .sidebar-item[data-view="workspace"] {
-    margin-top: 8px;
-  }
+  align-self: flex-start;
 }
 
 /* --- The app's own words are not text to select ----------------------------------------------------- */
 
-#sidebar,
 #titlebar,
+.places,
 .view-toolbar,
 .composer-menu {
   user-select: none;
 }
 
-#sidebar :is(input, textarea),
 .composer-menu :is(input, textarea) {
   user-select: text;
-}
-
-/* Help > Keyboard Shortcuts scrolls here: its heading stands above the card. */
-#shortcuts-card {
-  scroll-margin-top: 96px;
 }

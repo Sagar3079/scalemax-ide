@@ -533,5 +533,5 @@ test('F4 I3: switched on at start-up (macOS, Windows), the guard keeps a VM comm
   await after.check(plain);
   // main.js switches it on once the records are in place.
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
-  assert.match(main, /sandboxGuard\.setAppData\(app\.getPath\('userData'\)\);\n(\/\/[^\n]*\n)*coworkVm\.startGuard\(\);/);
+  assert.match(main, /sandboxGuard\.setAppData\(app\.getPath\('userData'\)\);\n(\/\/[^\n]*\n)*commandVm\.startGuard\(\);/);
 });

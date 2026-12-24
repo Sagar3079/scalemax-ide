@@ -351,7 +351,7 @@ test('fetch() requires a connected service', async () => {
   const { connectors, calls } = makeConnectors();
   await assert.rejects(
     () => connectors.fetch({ id: 'github', action: 'repo', params: { owner: 'octocat', repo: 'hello-world' } }),
-    (error) => error.code === 'CONNECTOR_ERROR' && error.message === 'Connect this service first in Experts & resources.',
+    (error) => error.code === 'CONNECTOR_ERROR' && error.message === 'Connect this service first in Add-ons.',
   );
   assert.equal(calls.length, 0);
 });

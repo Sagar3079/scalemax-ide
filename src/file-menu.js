@@ -177,9 +177,11 @@ export function openMenu({ anchor = null, point = null, items, label, returnFocu
     anchor: box, panel: size, viewport: { width: window.innerWidth, height: window.innerHeight },
     gap: point ? 2 : 6, align: point ? 'start' : 'end',
   });
+  // No room for all of it on either side, but in the window: over its button, rather than cut off.
+  const whole = size.height > place.maxHeight && size.height + 16 <= window.innerHeight;
   menu.style.left = `${place.left}px`;
-  menu.style.top = `${place.top}px`;
-  menu.style.maxHeight = `${place.maxHeight}px`;
+  menu.style.top = `${whole ? window.innerHeight - 8 - size.height : place.top}px`;
+  menu.style.maxHeight = `${whole ? size.height : place.maxHeight}px`;
   anchor?.setAttribute('aria-expanded', 'true');
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('scroll', scrolled, true);

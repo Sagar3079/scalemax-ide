@@ -94,7 +94,7 @@ test('the message main saves: a finished reply as the window would keep it, an i
     result: {
       text: 'All green.', toolCalls: [{ server: 'Workspace', tool: 'run_command', ok: true, preview: 'x' }], steps: [{ type: 'tool', title: 'Ran npm test', ok: true }],
       metrics: { costStatus: 'priced', costNanoUsd: 5 }, limit: { reason: 'rounds', rounds: 400 }, todos: [{ content: 'a', status: 'completed' }], thinkingMs: 5,
-      projectNotes: { created: true, path: '.scalemax/SCALEMAX.md' },
+      picturesLeftOut: 2,
     },
   });
   assert.equal(done.run, 'chat-t-1');
@@ -102,7 +102,7 @@ test('the message main saves: a finished reply as the window would keep it, an i
   assert.equal(done.text, 'All green.');
   assert.deepEqual(done.tools, [{ server: 'Workspace', tool: 'run_command', ok: true }]);
   assert.deepEqual(done.limit, { reason: 'rounds', rounds: 400 });
-  assert.match(done.notice, /Created \.scalemax\/SCALEMAX\.md/);
+  assert.match(done.notice, /^2 pictures from this conversation were not sent again/);
   assert.equal(done.interrupted, undefined);
 
   registry.progress('chat-t-1', { phase: 'delta', kind: 'text', text: 'First I read the tests.' });
@@ -568,5 +568,80 @@ test('main.js stops a window\'s work when its page is replaced, never when a loa
   const main = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'main.js'), 'utf8');
   assert.equal(main.includes("'did-start-loading'"), false, 'did-start-loading also fires for a reload that is held back');
   assert.match(main, /watchPageReplaced\(mainWindow\.webContents, \(\) => stopWindowWork\(\{ contentsId \}\)\)/);
-  assert.match(main, /'render-process-gone', \(\) => stopWindowWork\(\{ contentsId \}\)/, 'a crash still stops it');
+  // A page that died comes back by itself, and its replies go on (test/journey does it for real).
+  assert.match(main, /'render-process-gone', \(_event, details\) => pageGone\(win, contentsId, details\?\.reason\)/);
+});
+
+test('the page of a window dies: its replies go on, main\'s, and the page after it gets them', () => {
+  const registry = createBackgroundReplies();
+  const window = contents(1);
+  registry.begin('chat-a-1', { owner: window });
+  registry.begin('chat-b-2', { owner: window });
+  registry.begin('automation-x-3', { kind: 'automation' });
+  registry.begin('chat-c-4', { owner: contents(2) });
+  registry.progress('chat-a-1', { phase: 'delta', kind: 'text', text: 'Half' });
+  assert.deepEqual(registry.takeOver(1).map((entry) => entry.requestId), ['chat-a-1', 'chat-b-2']);
+  assert.equal(registry.stopsWith('chat-a-1', 1), false, 'the reload that follows does not stop them');
+  assert.equal(registry.mainOwned('chat-c-4'), false);
+  assert.deepEqual(registry.attach(window).filter((reply) => reply.kind === 'chat').map((reply) => reply.requestId), ['chat-a-1', 'chat-b-2']);
+  registry.shown(['chat-a-1'], 1);
+  // It dies again: shown there or not, they are taken once more.
+  assert.deepEqual(registry.takeOver(1).map((entry) => entry.requestId), ['chat-a-1', 'chat-b-2']);
+  assert.equal(registry.claimSave(registry.get('chat-a-1')), true, 'main saves them');
+});
+
+test('"Stop and close": the replies end with the window, and nothing waits for them', () => {
+  const registry = createBackgroundReplies();
+  const window = contents(1);
+  registry.begin('chat-a-1', { owner: window });
+  registry.begin('chat-b-2', { owner: window });
+  registry.beginDetach(['chat-a-1', 'chat-b-2'], 1);
+  registry.finishDetach(['chat-a-1', 'chat-b-2'], 1);
+  registry.stopOnClose(['chat-a-1', 'chat-b-2']);
+  assert.deepEqual(registry.stoppingWith(1), ['chat-a-1', 'chat-b-2']);
+  // Unsaved files, and the user stays: they go on.
+  assert.deepEqual(registry.handBack(1), ['chat-a-1', 'chat-b-2']);
+  assert.deepEqual(registry.stoppingWith(1), []);
+  registry.stopOnClose(['chat-a-1']);
+  registry.release(1);
+  assert.equal(registry.releasedCount(), 1, 'only the other one keeps ScaleMax running');
+  assert.equal(registry.message(registry.get('chat-a-1'), { error: { code: 'CANCELLED' } }).notice, 'Stopped before an answer was written.');
+});
+
+test('an answer the provider\'s filter cut says so when main saves it', () => {
+  const registry = createBackgroundReplies();
+  const entry = registry.begin('chat-a-1', {});
+  assert.equal(registry.message(entry, { result: { text: 'Half', cutBy: 'filter' } }).notice, 'The model\'s provider stopped this answer here.');
+  assert.equal(registry.message(entry, { result: { text: 'Whole' } }).notice, undefined);
+});
+
+test('of the live figures only the newest is kept, outside the log, and a later window gets it last', () => {
+  const registry = createBackgroundReplies();
+  const first = contents(1);
+  const id = 'chat-m-1';
+  registry.begin(id, { owner: first });
+  registry.progress(id, { phase: 'tool', callId: 's1', title: 'Ran npm test', serverId: 'Workspace', toolName: 'run_command' });
+  for (let index = 0; index < 25_000; index += 1) registry.progress(id, { phase: 'meter', tps: index, writing: true, context: index, limit: 400_000 });
+  assert.equal(first.sent.length, 25_001, 'the window saw every one');
+  // They never crowd out what the reply produced: output still arrives, neighbouring text still joins.
+  registry.progress(id, { phase: 'tool-output', callId: 's1', text: 'all ' });
+  registry.progress(id, { phase: 'meter', tps: 50, writing: false, context: 5, limit: 400_000 });
+  registry.progress(id, { phase: 'tool-output', callId: 's1', text: 'green' });
+  registry.progress(id, { phase: 'delta', kind: 'text', text: 'Do' });
+  registry.progress(id, { phase: 'meter', tps: 61.5, writing: true, context: 84_210, limit: 400_000 });
+  registry.progress(id, { phase: 'delta', kind: 'text', text: 'ne' });
+  const { log } = registry.get(id);
+  assert.deepEqual(log.map((event) => [event.phase, event.text]), [['tool', undefined], ['tool-output', 'all green'], ['delta', 'Done']]);
+  registry.detach([id], 1);
+  first.destroy();
+  registry.release(1);
+  const [reply] = registry.attach(contents(2));
+  assert.deepEqual(reply.events.map((event) => event.phase), ['tool', 'tool-output', 'delta', 'meter']);
+  const { tps, context, limit } = reply.events.at(-1);
+  assert.deepEqual({ tps, context, limit }, { tps: 61.5, context: 84_210, limit: 400_000 });
+  // A reply that has none yet hands over none.
+  registry.begin('chat-n-2', { owner: contents(3) });
+  registry.detach(['chat-n-2'], 3);
+  registry.release(3);
+  assert.deepEqual(registry.attach(contents(4)).find((item) => item.requestId === 'chat-n-2').events, []);
 });

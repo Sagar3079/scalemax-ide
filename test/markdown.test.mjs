@@ -392,8 +392,7 @@ test('copy writes exactly the code and says so', async () => {
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (text) => { written.push(text); } } } });
   try {
     const head = render('```\nline 1\nline 2\n```').children[0].children[0];
-    assert.equal(head.children[1].textContent, '2 lines');
-    const copy = head.children[2].children[2];
+    const copy = head.children[1].children[2];
     copy.listeners.click[0]();
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.deepEqual(written, ['line 1\nline 2']);

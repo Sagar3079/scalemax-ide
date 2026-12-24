@@ -1,6 +1,6 @@
 ---
 name: xlsx
-description: Build a clean Excel workbook (.xlsx) with document_write_xlsx, change cells in one with document_update_xlsx, or read one with document_read. Use for tables of data, budgets, trackers, models and exports.
+description: "Make an Excel workbook (.xlsx), change cells in one, or read one: tables, budgets, trackers."
 ---
 # Excel workbooks (.xlsx)
 

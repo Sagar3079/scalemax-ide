@@ -1,0 +1,1020 @@
+/* What every page and feature is made of: the reset, buttons, fields, switches, menus, dialogs and
+ * notices. Linked after tokens.css, before the pages; a feature's own file comes later and wins. */
+
+/* --- Reset and accessibility ---------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  background: var(--bg-deep);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: var(--w-regular);
+  line-height: 20px;
+  /* The letter forms of scalemax.pro. */
+  font-feature-settings: "cv01", "cv05", "ss03";
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+p,
+pre,
+dl {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  font-size: 13px;
+  font-weight: var(--w-medium);
+  line-height: 20px;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  font-feature-settings: inherit;
+  color: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--text-faint);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+a:hover {
+  text-decoration-color: currentColor;
+}
+
+code,
+kbd,
+pre {
+  font-family: var(--font-code);
+  font-size: 12px;
+}
+
+kbd {
+  padding: 0 4px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-4);
+}
+
+mark {
+  border-radius: 2px;
+  background: var(--riso-highlight);
+  color: inherit;
+}
+
+::selection {
+  background: var(--select-bg);
+  color: var(--select-text);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  min-width: 32px;
+  min-height: 32px;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  background-color: var(--layer-4);
+}
+
+::-webkit-scrollbar-thumb:is(:hover, :active) {
+  background-color: var(--text-faint);
+}
+
+[hidden],
+.hidden {
+  display: none !important;
+}
+
+.sr-only {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip-link {
+  position: absolute;
+  top: 8px;
+  left: -9999px;
+  z-index: 10000;
+  padding: 6px 12px;
+  border: 1px solid var(--line-3);
+  border-radius: var(--r-6);
+  background: var(--bg-base);
+}
+
+.skip-link:focus {
+  left: 8px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.focus-target:focus,
+#main-content:focus {
+  outline: none;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.pixel-art {
+  display: block;
+  image-rendering: pixelated;
+  shape-rendering: crispEdges;
+}
+
+/* A pixel character's dark outline is lighter on the dark theme (never on its own light face). */
+[data-theme="dark"] :is(.product-mark, .mascot-body) path[fill="#1B1830" i] {
+  fill: #6A6399;
+}
+
+@keyframes sm-fade {
+  from { opacity: 0; }
+}
+
+/* Named by the feature files; nothing rises any more, it only appears. */
+@keyframes sm-rise {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* --- Buttons ------------------------------------------------------------------------------------ */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--text);
+  font-weight: var(--w-medium);
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.button:active:not(:disabled) {
+  background: var(--press);
+}
+
+.button.secondary,
+.button.danger {
+  border-color: var(--line-3);
+}
+
+/* The one filled button of a page. */
+.button.primary {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.button.primary:is(:hover, :active):not(:disabled) {
+  background: var(--accent-fill-hover);
+}
+
+.button.danger {
+  color: var(--bad);
+}
+
+.button:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.button.primary:disabled {
+  background: var(--press);
+  color: var(--text-faint);
+}
+
+.button.compact {
+  padding: 0 9px;
+}
+
+.button[aria-busy="true"] {
+  cursor: progress;
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.icon-button {
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--text-muted);
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.icon-button:is(:active, .is-on, [aria-expanded="true"], [aria-pressed="true"]) {
+  background: var(--press);
+  color: var(--text);
+}
+
+.icon-button:disabled {
+  color: var(--layer-4);
+}
+
+/* One drawn set of icons: 16px, 1.25px stroke. */
+:is(.icon-button, .button, .place, .composer-chip, .search-field, .composer-menu-option) svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The icons drawn on a 24px grid keep the same line on the glass. */
+:is(.icon-button, .button) svg[viewBox="0 0 24 24"] {
+  stroke-width: 1.9;
+}
+
+/* --- Fields --------------------------------------------------------------------------------------- */
+
+:is(input:is([type="text"], [type="url"], [type="password"], [type="search"], [type="number"], [type="time"], [type="date"]), select, textarea, .sm-select, .picker-button) {
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--line-field);
+  border-radius: var(--r-6);
+  background: var(--bg-base);
+  color: var(--text);
+  line-height: 20px;
+  caret-color: var(--accent);
+}
+
+/* A choice from a list is not typed: it keeps the line of a button. */
+body :is(select, .sm-select, .picker-button) {
+  border-color: var(--line-3);
+}
+
+textarea {
+  display: block;
+  padding: 7px 10px;
+  resize: vertical;
+}
+
+:is(input, select, textarea)::placeholder {
+  color: var(--text-faint);
+  opacity: 1;
+}
+
+:is(input, select, textarea):focus {
+  outline: none;
+}
+
+:is(input, select, textarea, .picker-button):focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+:is(input[type="checkbox"], input[type="radio"], input[type="range"]) {
+  accent-color: var(--accent-fill);
+}
+
+:is(input[type="checkbox"], input[type="radio"], input[type="range"]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+input[type="search"]::-webkit-search-cancel-button {
+  display: none;
+}
+
+/* A field with a lens in it. */
+.search-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.search-field > svg {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+
+.search-field > input {
+  padding-left: 32px;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 16px;
+}
+
+.form-group label {
+  font-weight: var(--w-regular);
+}
+
+.form-row {
+  display: flex;
+  gap: 16px;
+}
+
+.form-row .form-group {
+  flex: 1;
+}
+
+.range-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.range-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.range-row output {
+  flex: none;
+  min-width: 28px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: var(--switch-off);
+}
+
+.switch[aria-checked="true"] {
+  background: var(--accent-fill);
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.switch[aria-checked="true"] .switch-thumb {
+  left: 14px;
+}
+
+.switch:disabled {
+  opacity: 0.5;
+}
+
+/* A choice among few: one line button cut in parts, the chosen one grey. */
+.segmented {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid var(--line-3);
+  border-radius: var(--r-6);
+  overflow: hidden;
+}
+
+.segmented-option {
+  height: 26px;
+  padding: 0 13px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.segmented-option + .segmented-option {
+  border-left: 1px solid var(--line-2);
+}
+
+.segmented-option:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.segmented-option:is([aria-checked="true"], [aria-selected="true"], [aria-pressed="true"]) {
+  background: var(--press);
+  color: var(--text);
+  font-weight: var(--w-medium);
+}
+
+.segmented-option:disabled {
+  opacity: 0.5;
+}
+
+.segmented-option:focus-visible {
+  outline-offset: -2px;
+}
+
+/* A list box of our own in a form (Settings > Models and keys). */
+.picker {
+  position: relative;
+}
+
+.picker-button {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  text-align: left;
+}
+
+.picker-button:disabled {
+  color: var(--text-faint);
+}
+
+:is(.picker-button-name, .picker-button-id) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.picker-button-id, .picker-option-id, .picker-option-note) {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.picker-list {
+  position: fixed;
+  inset: auto;
+  max-height: 240px;
+  margin: 0;
+  overflow-y: auto;
+}
+
+.picker-option {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  text-align: left;
+}
+
+.picker-option:hover {
+  background: var(--hover);
+}
+
+.picker-option[aria-selected="true"] {
+  background: var(--press);
+}
+
+.picker-option:focus-visible {
+  outline-offset: -2px;
+}
+
+/* --- Words ----------------------------------------------------------------------------------------- */
+
+.status-text,
+.body-copy,
+.small-label {
+  color: var(--text-muted);
+}
+
+.body-copy {
+  margin-bottom: 8px;
+}
+
+.path-text,
+.dialog-context {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* The head of a group of rows, the same everywhere: 28px above it, 8px to the first line. */
+.group-head {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: var(--w-medium);
+  line-height: 16px;
+}
+
+.badge,
+.sm-state-tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sm-state-tag {
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.sm-state-tag:is([data-state="waiting"], .is-waiting) {
+  color: var(--warn);
+}
+
+.sm-state-tag:is([data-state="failed"], .is-failed) {
+  color: var(--bad);
+}
+
+.status-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.status-dot.pending {
+  background: var(--riso-yellow);
+}
+
+.status-dot.ok {
+  background: var(--ok);
+}
+
+.status-dot.fail {
+  background: var(--bad);
+}
+
+.test-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#provider-test-dot:not(.ok, .fail, .pending) {
+  display: none;
+}
+
+.notice {
+  color: var(--text-muted);
+}
+
+.warning-notice,
+.danger-notice {
+  padding: 8px 12px;
+  border-radius: var(--r-6);
+  background: var(--warn-ground);
+  color: var(--text);
+}
+
+.warning-notice strong {
+  font-weight: var(--w-medium);
+}
+
+.danger-notice {
+  background: var(--del-line);
+  color: var(--bad);
+}
+
+.empty-state {
+  padding: 12px 0;
+  color: var(--text-muted);
+}
+
+/* --- Code and changed lines --------------------------------------------------------------------- */
+
+.code-output {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--r-6);
+  background: var(--layer-1);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 20px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.code-output:empty {
+  display: none;
+}
+
+.diff-line {
+  display: block;
+}
+
+.diff-line.is-add {
+  background: var(--add-line);
+}
+
+.diff-line.is-del {
+  background: var(--del-line);
+}
+
+.diff-line.is-meta {
+  color: var(--text-muted);
+}
+
+/* --- Menus: what floats has a hairline and the one shadow --------------------------------------- */
+
+:is(.composer-menu, .mention-menu, .picker-list, .sm-select-list, .sm-panel, dialog) {
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-8);
+  background: var(--menu);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+}
+
+:is(.composer-menu, .mention-menu, .picker-list, .sm-select-list, .sm-panel) {
+  padding: 4px;
+}
+
+.composer-menu {
+  position: fixed;
+  inset: auto;
+  width: 240px;
+  max-height: min(520px, 80vh);
+  margin: 0;
+  overflow-y: auto;
+}
+
+.composer-menu-title {
+  padding: 4px 8px 2px;
+  color: var(--text-faint);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.composer-menu-option {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  text-align: left;
+}
+
+.composer-menu-option:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.composer-menu-option:is([aria-checked="true"], [aria-pressed="true"]) {
+  background: var(--press);
+}
+
+.composer-menu-option:is([aria-checked="true"], [aria-pressed="true"]) .composer-menu-option-name {
+  font-weight: var(--w-medium);
+}
+
+.composer-menu-option:focus-visible {
+  outline-offset: -2px;
+}
+
+.composer-menu-option:disabled {
+  color: var(--text-faint);
+}
+
+.composer-menu-option-desc,
+.composer-menu-note {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.composer-menu-note {
+  padding: 4px 8px;
+}
+
+.composer-menu-option.is-danger,
+.composer-menu-option[data-permission="bypass"] .composer-menu-option-name {
+  color: var(--bad);
+}
+
+.menu-line {
+  height: 1px;
+  margin: 4px -4px;
+  background: var(--line);
+}
+
+/* A line with nothing after it separates nothing (src/attachments-ui.js sees to the others). */
+.menu-line:not(:has(~ :not(.menu-line, [hidden]))) {
+  display: none;
+}
+
+/* --- Dialogs ----------------------------------------------------------------------------------------- */
+
+dialog {
+  padding: 0;
+  border-radius: var(--r-10);
+  -webkit-app-region: no-drag;
+}
+
+/* A menu may reach into the strip, which moves the window. (With one open, a press on the strip closes it.) */
+[popover] {
+  -webkit-app-region: no-drag;
+}
+
+dialog:focus-visible {
+  outline: none;
+}
+
+dialog::backdrop {
+  background: var(--scrim);
+}
+
+/* Windows draws its buttons on a ground of its own (lib/window-setup.cjs), which would stand out of
+   a dimmed strip: the strip stays as it is. */
+:root[data-platform="win"] dialog::backdrop {
+  inset: var(--strip-h) 0 0;
+}
+
+.dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px 8px;
+}
+
+.dialog-header > div:first-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dialog-header h2 {
+  font-size: 16px;
+  font-weight: var(--w-bold);
+  line-height: 24px;
+}
+
+.dialog-context {
+  order: 1;
+}
+
+.dialog-context:empty {
+  display: none;
+}
+
+.dialog-body {
+  max-height: 60vh;
+  padding: 4px 20px 20px;
+  overflow-y: auto;
+}
+
+:is(#detail-dialog, #connector-dialog) {
+  width: min(640px, 92vw);
+  max-height: 80vh;
+  margin: 8vh auto auto;
+}
+
+:is(#custom-dialog, #mcp-dialog) {
+  width: min(620px, 92vw);
+  max-height: 84vh;
+  margin: 6vh auto auto;
+}
+
+:is(#custom-dialog, #mcp-dialog, #connector-dialog) .dialog-body {
+  max-height: 72vh;
+}
+
+.consent-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: 84vh;
+  margin: 14vh auto auto;
+}
+
+.consent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 12px;
+  padding-inline-start: 20px;
+  color: var(--text-muted);
+}
+
+.consent-actions {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.consent-actions .button.danger {
+  border-color: transparent;
+  background: var(--riso-danger-fill);
+  color: #ffffff;
+}
+
+[data-theme="dark"] .consent-actions .button.danger {
+  background: #b42318;
+}
+
+.report-dialog textarea {
+  min-height: 132px;
+  margin-top: 8px;
+}
+
+.report-count {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.report-error {
+  margin: 8px 0 0;
+  color: var(--bad);
+}
+
+.detail-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 8px;
+}
+
+.detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.detail-value {
+  color: var(--text-muted);
+}
+
+/* Search: a field, then the results. */
+#search-dialog {
+  width: min(560px, 90vw);
+  margin: 12vh auto auto;
+  overflow: hidden;
+}
+
+#search-dialog :is(.dialog-header h2, .dialog-search label) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+#search-dialog .dialog-header {
+  position: absolute;
+  inset: 8px 8px auto auto;
+  padding: 0;
+}
+
+#search-dialog #search-input {
+  height: 44px;
+  padding: 0 80px 0 16px;
+  border: 0;
+  background: none;
+  font-size: 14px;
+}
+
+#search-results {
+  max-height: min(380px, 52vh);
+  padding: 4px;
+  border-top: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+#search-results:empty {
+  display: none;
+}
+
+.search-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  border-radius: var(--r-4);
+  cursor: default;
+}
+
+.search-result.is-active {
+  background: var(--press);
+}
+
+.search-result-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.search-result-desc {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- Toasts (window.css has their buttons and the ones under them) --------------------------- */
+
+#toast {
+  position: fixed;
+  top: var(--toast-top, 52px);
+  left: var(--toast-x, 50%);
+  z-index: 1000;
+  max-width: min(480px, calc(100vw - 32px));
+  padding: 7px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-8);
+  background: var(--menu);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+#toast.show {
+  opacity: 1;
+}

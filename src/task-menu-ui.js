@@ -1,29 +1,19 @@
 /**
- * The sidebar's task list: the "…" menu (also the right-click one) of a task, renaming it in
+ * The list of chats on Home: the "…" menu (also the right-click one) of a chat, renaming it in
  * place, pinning, archiving with Undo, deleting, copying, and the keys that move through the list.
- * src/app.js draws the rows (renderTasks); what a task remembers is in src/task-list.mjs.
+ * src/home-ui.js draws the rows; what a task remembers is in src/task-list.mjs.
  * DOM by createElement only.
  */
 import { askConfirm } from './confirm-dialog.js';
 import { placePanel } from './controls.mjs';
 import { isUserDraft } from './domain.mjs';
 import { deleteTaskQuestion, forkedTask, fullTaskTitle, transcriptMarkdown } from './sessions.mjs';
+import { showSaved } from './file-bridge.js';
+import { makeTabs, moveTab, openTab } from './tabs.mjs';
 import { MAX_TASK_NAME, cleanTaskName, isArchived, isPinned, matchPieces, neighbourTask, taskAfter, windowTitle } from './task-list.mjs';
 
 const $ = (selector) => document.querySelector(selector);
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const ICONS = {
-  more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
-  pin: ['M9 4h6l-1 6 3.500 3v2h-11v-2L10 10 9 4Z', 'M12 15v5.500'],
-  unpin: ['M9 4h6l-1 6 3.500 3v2h-11v-2L10 10 9 4Z', 'M12 15v5.500', 'M4 4l16 16'],
-  rename: ['M4 20h4L19 9a2.800 2.800 0 0 0-4-4L4 16v4Z', 'M13.500 6.500l4 4'],
-  copy: ['M9 9h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z', 'M4 15V5a2 2 0 0 1 2-2h9'],
-  save: ['M12 4v11m-4-4 4 4 4-4', 'M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3'],
-  fork: ['M7 4v9a3 3 0 0 0 3 3h7', 'm14 12.500 3.500 3.500-3.500 3.500', 'M7 13v7'],
-  archive: ['M4 5h16v4H4V5Z', 'M5.500 9v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9', 'M10 13h4'],
-  unarchive: ['M4 5h16v4H4V5Z', 'M5.500 9v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9', 'M12 17v-5m-2.500 2.500L12 12l2.500 2.500'],
-  trash: ['M4 7h16', 'M10 11v6M14 11v6', 'M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12', 'M9 7V4h6v3'],
-};
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -33,17 +23,15 @@ function element(tag, className, text) {
   return node;
 }
 
-function svg(name, className) {
+function dots() {
   const node = document.createElementNS(SVG_NS, 'svg');
-  node.setAttribute('class', className);
-  node.setAttribute('viewBox', '0 0 24 24');
+  node.setAttribute('class', 'task-more-icon');
+  node.setAttribute('viewBox', '0 0 16 16');
   node.setAttribute('aria-hidden', 'true');
   node.setAttribute('focusable', 'false');
-  for (const d of ICONS[name]) {
-    const path = document.createElementNS(SVG_NS, 'path');
-    path.setAttribute('d', d);
-    node.append(path);
-  }
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', 'M3.3 8h.4M7.8 8h.4M12.3 8h.4');
+  node.append(path);
   return node;
 }
 
@@ -74,7 +62,7 @@ export function taskRowShell(app, task, row) {
   more.setAttribute('aria-label', `More for ${task.title}`);
   more.setAttribute('aria-haspopup', 'menu');
   more.title = 'More';
-  more.append(svg('more', 'task-more-icon'));
+  more.append(dots());
   shell.append(more);
   return shell;
 }
@@ -111,7 +99,7 @@ function listedIds() {
     .map((row) => row.dataset.taskId);
 }
 
-/** The task to show in place of `id`, which is leaving: one of its own folder, if that has another. */
+/** The chat to show in place of `id`, which is leaving and had no other tab beside it: its neighbour in the list. */
 function nextAfter(id) {
   const row = document.querySelector(`#tasks-list ${rowSelector(id)}`);
   const near = [...(row?.closest('.task-group:not(.task-group-archived)')?.querySelectorAll('.task-item[data-task-id]') || [])].map((node) => node.dataset.taskId);
@@ -121,7 +109,7 @@ function nextAfter(id) {
 /** The next (1) or previous (-1) task of the list. */
 export function stepTask(app, step) {
   const id = neighbourTask(listedIds(), app.currentTaskId, step);
-  if (id) app.selectTask(id);
+  if (id) app.openTask(id);
 }
 
 /** Adds `text` to `node` with every place `query` is in it marked (Search, Recent sessions). */
@@ -132,16 +120,20 @@ export function appendMatches(node, text, query) {
 
 // ---- What the menu does ------------------------------------------------------------------------
 
-// `task` leaves the list while it is on screen: the one under it takes its place, else a new one.
+// The chats are on screen, not one of the pages: putting a chat away on Home stays on Home.
+const chatShows = () => $('#view-chat')?.classList.contains('active') !== false;
+
+// The chat in front leaves: the one under it takes its place, else a new one.
 function showAnother(app, after) {
+  const show = chatShows();
   const next = taskOf(app, after);
   if (next && !isArchived(next)) {
-    app.selectTask(next.id);
+    app.selectTask(next.id, { show });
     return;
   }
   const other = app.tasks.find((task) => !isArchived(task) && task.messages.length && task.folder);
-  if (other) app.selectTask(other.id);
-  else app.startTaskIn(app.rootFolder());
+  if (other) app.selectTask(other.id, { show });
+  else app.startTaskIn(app.rootFolder(), { show });
 }
 
 function saveTasks(app) {
@@ -158,7 +150,8 @@ export function pinTask(app, task) {
 /** Puts a task away: out of the list, kept under Archived, until it is brought back or used again. */
 export function archiveTask(app, task) {
   const current = app.currentTaskId === task.id;
-  const after = current ? nextAfter(task.id) : '';
+  const after = current ? app.tabAfter?.(task.id) || nextAfter(task.id) : '';
+  const place = app.tabs?.open.indexOf(task.id) ?? -1;
   task.archived = Date.now();
   app.unreadTasks.delete(task.id);
   saveTasks(app);
@@ -170,8 +163,10 @@ export function archiveTask(app, task) {
         const back = taskOf(app, task.id);
         if (!back) return;
         delete back.archived;
+        // Its tab, too, where it was; the chat in front now stays there.
+        if (place >= 0) app.setTabs(makeTabs({ ...moveTab(openTab(app.tabs, back.id), back.id, place), active: app.tabs.active }));
         saveTasks(app);
-        if (current) app.selectTask(back.id);
+        if (current) app.selectTask(back.id, { show: chatShows() });
       },
     },
   });
@@ -180,26 +175,26 @@ export function archiveTask(app, task) {
 export function unarchiveTask(app, task) {
   delete task.archived;
   saveTasks(app);
-  app.showToast('Back in your tasks');
+  app.showToast('Back in the list');
 }
 
 /** Asks, then deletes a task (the toolbar's button and the menu). */
 export async function deleteTask(app, task) {
   // Names the task and says what happens to its folder (src/sessions.mjs deleteTaskQuestion).
-  const sure = await askConfirm(deleteTaskQuestion(task, { tasks: app.tasks, running: Boolean(app.replies?.has(task.id)) }));
+  const sure = await askConfirm({ ...deleteTaskQuestion(task, { tasks: app.tasks, running: Boolean(app.replies?.has(task.id)) }), confirmLabel: 'Delete chat' });
   // Gone meanwhile (deleted elsewhere): nothing left to do.
   if (!sure || !app.tasks.includes(task)) return;
   const current = app.currentTaskId === task.id;
-  const after = current ? nextAfter(task.id) : '';
+  const after = current ? app.tabAfter?.(task.id) || nextAfter(task.id) : '';
   // A reply still working in the task stops with it, and its recorded changes are forgotten.
   app.discardReply?.(task.id);
   app.forgetTaskChanges?.(task);
   app.unreadTasks?.delete?.(task.id);
   app.tasks = app.tasks.filter((item) => item.id !== task.id);
-  if (!app.tasks.length) app.tasks.push(app.makeTask('New Task'));
+  if (!app.tasks.length) app.tasks.push(app.makeTask('New chat'));
   saveTasks(app);
   if (current) showAnother(app, after);
-  app.showToast('Task deleted');
+  app.showToast('Chat deleted');
 }
 
 export async function copyChat(app, task) {
@@ -211,7 +206,8 @@ export async function copyChat(app, task) {
   app.showToast(copied ? 'Chat copied. Paste it anywhere to share it.' : 'The chat could not be copied. Try Save as file instead.');
 }
 
-async function saveChat(app, task) {
+/** Asks where to keep a chat as a file (Markdown), and says where it went. */
+export async function saveChat(app, task) {
   const api = window.scalemaxAPI?.sessions;
   if (!api?.exportTranscript) {
     app.showToast('Saving files needs the desktop app');
@@ -224,7 +220,7 @@ async function saveChat(app, task) {
     result = { ok: false, error: { message: error?.message } };
   }
   if (!result?.ok) app.showToast(result?.error?.message || 'The chat could not be saved. Try another folder.');
-  else if (result.data?.saved) app.showToast(`Saved ${result.data.name}`);
+  else if (result.data?.saved) showSaved(app, result.data);
 }
 
 /** The whole conversation again as a new task, to go another way with it. */
@@ -241,6 +237,18 @@ function forkChat(app, task) {
 
 // ---- Rename ------------------------------------------------------------------------------------
 
+/** Gives a chat the name the user typed; an empty one changes nothing. True when it has a new name. */
+export function renameTask(app, task, value) {
+  const name = cleanTaskName(value);
+  if (!name || name === task.title) return false;
+  task.title = name;
+  task.named = true;
+  saveTasks(app);
+  // The name stands over the conversation, too.
+  if (task.id === app.currentTaskId) app.renderChatCrumb?.();
+  return true;
+}
+
 /** A field in place of the task's name: Enter or leaving it saves, Escape puts the old name back. */
 export function startRename(app, id) {
   const task = taskOf(app, id);
@@ -251,7 +259,7 @@ export function startRename(app, id) {
   input.value = task.title;
   input.autocomplete = 'off';
   input.spellcheck = false;
-  input.setAttribute('aria-label', 'Name of this task');
+  input.setAttribute('aria-label', 'Name of this chat');
   input.addEventListener('keydown', (event) => {
     event.stopPropagation();
     if (event.key === 'Enter' && !event.isComposing) {
@@ -279,34 +287,28 @@ function endRename(app, { save = false, focus = false } = {}) {
   rename.id = '';
   rename.input = null;
   const task = taskOf(app, id);
-  const name = cleanTaskName(input.value);
-  if (save && task && name && name !== task.title) {
-    task.title = name;
-    task.named = true;
-    void app.persist('tasks');
-  }
-  app.renderTasks();
+  if (!save || !task || !renameTask(app, task, input.value)) app.renderTasks();
   if (focus) $(`#tasks-list ${rowSelector(id)}`)?.focus();
 }
 
 // ---- The menu ----------------------------------------------------------------------------------
 
-/** The menu of a task, in groups: [[{ id, icon, label, keys?, danger? }]]. */
+/** The menu of a task, in groups: [[{ id, label, keys?, danger? }]]. */
 export function taskMenu(task) {
   const archived = isArchived(task);
   return [
     [
-      ...(archived ? [] : [{ id: 'pin', icon: isPinned(task) ? 'unpin' : 'pin', label: isPinned(task) ? 'Unpin' : 'Pin to top' }]),
-      { id: 'rename', icon: 'rename', label: 'Rename', keys: 'F2' },
+      ...(archived ? [] : [{ id: 'pin', label: isPinned(task) ? 'Unpin' : 'Pin to top' }]),
+      { id: 'rename', label: 'Rename', keys: 'F2' },
     ],
     [
-      { id: 'copy', icon: 'copy', label: 'Copy chat' },
-      { id: 'save', icon: 'save', label: 'Save as file…' },
-      { id: 'fork', icon: 'fork', label: 'Make a copy' },
+      { id: 'copy', label: 'Copy chat' },
+      { id: 'save', label: 'Save as file…' },
+      { id: 'fork', label: 'Make a copy' },
     ],
     [
-      archived ? { id: 'unarchive', icon: 'unarchive', label: 'Unarchive' } : { id: 'archive', icon: 'archive', label: 'Archive' },
-      { id: 'delete', icon: 'trash', label: 'Delete…', danger: true },
+      archived ? { id: 'unarchive', label: 'Unarchive' } : { id: 'archive', label: 'Archive' },
+      { id: 'delete', label: 'Delete…', danger: true },
     ],
   ];
 }
@@ -403,7 +405,7 @@ export function openTaskMenu(app, taskId, anchor, opener = null) {
       item.dataset.item = entry.id;
       item.tabIndex = -1;
       item.setAttribute('role', 'menuitem');
-      item.append(svg(entry.icon, 'task-menu-icon'), element('span', 'task-menu-label', entry.label));
+      item.append(element('span', 'task-menu-label', entry.label));
       if (entry.keys) {
         const keys = element('span', 'task-menu-keys', entry.keys);
         keys.setAttribute('aria-hidden', 'true');
@@ -417,10 +419,15 @@ export function openTaskMenu(app, taskId, anchor, opener = null) {
   node.showPopover();
   const { left, top, maxHeight } = placePanel({
     anchor, panel: { width: node.offsetWidth, height: node.offsetHeight }, viewport: { width: window.innerWidth, height: window.innerHeight }, gap: 4,
+    // Under its button the menu ends where the button ends.
+    align: opener?.classList.contains('task-more') ? 'end' : 'start',
   });
+  // No room for all of it on either side, but in the window: over its button, rather than cut off.
+  const height = node.offsetHeight;
+  const whole = height > maxHeight && height + 16 <= window.innerHeight;
   node.style.setProperty('left', `${left}px`);
-  node.style.setProperty('top', `${top}px`);
-  node.style.setProperty('max-height', `${maxHeight}px`);
+  node.style.setProperty('top', `${whole ? window.innerHeight - 8 - height : top}px`);
+  node.style.setProperty('max-height', `${whole ? height : maxHeight}px`);
   const row = document.querySelector(`#tasks-list ${rowSelector(taskId)}`)?.closest('.task-row');
   row?.classList.add('has-menu');
   row?.querySelector('.task-more')?.setAttribute('aria-expanded', 'true');
@@ -467,18 +474,18 @@ function listKeys(app, list, event) {
 
 /** "Show 12 more": the whole group, with the keyboard on the first row it did not show. */
 function showAllRows(app, list, group) {
-  const path = group.dataset.folderPath;
+  const { group: id } = group.dataset;
   const seen = new Set([...group.querySelectorAll('.task-item')].map((row) => row.dataset.taskId));
-  app.wholeFolders.add(path);
+  app.wholeFolders.add(id);
   app.renderTasks();
-  const whole = [...list.querySelectorAll('.task-group')].find((node) => node.dataset.folderPath === path);
+  const whole = [...list.querySelectorAll('.task-group')].find((node) => node.dataset.group === id);
   [...(whole?.querySelectorAll('.task-item') || [])].find((row) => !seen.has(row.dataset.taskId))?.focus();
 }
 
 export function bindTaskList(app) {
   const list = $('#tasks-list');
   if (!list) return;
-  // Before src/app.js's own click handler: the second click of a double click names the task, and
+  // Before src/home-ui.js's own click handler: the second click of a double click names the task, and
   // the "…" button opens its menu.
   list.addEventListener('click', (event) => {
     const more = event.target.closest('.task-more');

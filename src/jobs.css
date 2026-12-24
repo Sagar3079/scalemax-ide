@@ -1,51 +1,30 @@
 /*
- * Background commands (src/jobs-ui.js): the bar in the message box while one runs, and the
- * dialog with every command, its output, a line to type into it and Stop.
- * Riso Zine Press: a running command carries the agent's pink dot (it is work the agent left
- * running); finished ones go to ink-3, failed ones to red. Rows sit on rules, the selected one
- * on a blue tint.
+ * Background commands (src/jobs-ui.js): the line in the message box while one runs (its frame is in
+ * chat.css), and the dialog with every command, its output, a line to type into it and Stop.
  */
-.jobs-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 4px 8px 4px 16px;
-  border-bottom: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  background: transparent;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--riso-ink-2, #4A4D55);
+.jobs-bar-dot {
+  display: none;
 }
-.jobs-bar-dot,
+
 .jobs-dot {
-  flex-shrink: 0;
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--riso-pink, #FF48B0);
+  background: var(--text-muted);
 }
+
 .jobs-bar-text {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+
 .jobs-bar-show {
   flex-shrink: 0;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .jobs-bar-dot,
-  .jobs-dot.is-running {
-    animation: jobs-pulse 1.6s ease-in-out infinite;
-  }
-}
-@keyframes jobs-pulse {
-  50% { opacity: 0.35; }
 }
 
 #jobs-dialog {
@@ -53,55 +32,35 @@
   height: min(720px, 84vh);
   margin: 8vh auto auto;
   padding: 0;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border: 1px solid var(--riso-rule);
   border-radius: var(--sm-r-card);
-  background: var(--riso-paper-raised, #FAFAF8);
-  color: var(--riso-ink, #1A1B1F);
-  box-shadow: var(--sm-shadow-lift, 0 8px 24px color-mix(in srgb, #1A1B1F 14%, transparent), 0 1px 0 color-mix(in srgb, #1A1B1F 14%, transparent));
+  background: var(--riso-paper-raised);
+  color: var(--riso-ink);
+  box-shadow: var(--sm-shadow-lift);
 }
 #jobs-dialog[open] {
   display: flex;
   flex-direction: column;
 }
 #jobs-dialog::backdrop {
-  background: var(--riso-backdrop, color-mix(in srgb, #F3F4F1 55%, transparent));
-  backdrop-filter: blur(2px) saturate(0.8);
+  background: var(--riso-backdrop);
 }
 .jobs-subtitle {
   margin: 4px 0 0;
   font-size: 13px;
-  color: var(--riso-ink-2, #4A4D55);
-}
-.jobs-close {
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: var(--sm-r-ctl);
-  background: none;
-  color: var(--riso-ink-2, #4A4D55);
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-}
-.jobs-close:hover {
-  background: var(--riso-ink-tint, color-mix(in srgb, #1A1B1F 5%, transparent));
-  color: var(--riso-ink, #1A1B1F);
-}
-.jobs-close:focus-visible {
-  outline: 2px solid var(--riso-blue, #0078BF);
-  outline-offset: 2px;
+  color: var(--riso-ink-2);
 }
 .jobs-item:focus-visible,
 .jobs-output:focus-visible {
-  outline: 2px solid var(--riso-blue, #0078BF);
+  outline: 2px solid var(--riso-blue);
   outline-offset: -2px;
 }
 .jobs-body {
   flex: 1;
   min-height: 0;
   display: flex;
-  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-bottom: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border-top: 1px solid var(--riso-rule);
+  border-bottom: 1px solid var(--riso-rule);
 }
 .jobs-list {
   flex: 0 0 272px;
@@ -110,13 +69,13 @@
   gap: 0;
   padding: 8px;
   overflow-y: auto;
-  border-right: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  background: var(--riso-paper, #F3F4F1);
+  border-right: 1px solid var(--riso-rule);
+  background: var(--riso-paper);
 }
 .jobs-empty {
   margin: 8px;
   font-size: 13px;
-  color: var(--riso-ink-3, #6B6F78);
+  color: var(--riso-ink-3);
 }
 .jobs-item {
   display: flex;
@@ -127,27 +86,27 @@
   border: 0;
   border-radius: var(--sm-r-ctl);
   background: none;
-  color: var(--riso-ink-2, #4A4D55);
+  color: var(--riso-ink-2);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 .jobs-item:hover {
-  background: var(--riso-ink-tint, color-mix(in srgb, #1A1B1F 5%, transparent));
+  background: var(--riso-ink-tint);
 }
 .jobs-item.is-selected {
-  background: var(--riso-blue-tint, color-mix(in srgb, #0078BF 11%, transparent));
-  color: var(--riso-ink, #1A1B1F);
+  background: var(--riso-blue-tint);
+  color: var(--riso-ink);
 }
 .jobs-item .jobs-dot {
   margin-top: 6px;
 }
 .jobs-dot.is-exited,
 .jobs-dot.is-stopped {
-  background: var(--riso-ink-3, #6B6F78);
+  background: var(--riso-ink-3);
 }
 .jobs-dot.is-failed {
-  background: var(--riso-red, #F15060);
+  background: var(--riso-red);
 }
 .jobs-item-body {
   flex: 1;
@@ -160,7 +119,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-family: var(--sm-font-mono);
   font-size: 12px;
   line-height: 18px;
 }
@@ -171,10 +130,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
-  color: var(--riso-ink-3, #6B6F78);
+  color: var(--riso-ink-3);
 }
 .jobs-view {
   flex: 1;
@@ -187,14 +146,14 @@
   align-items: baseline;
   gap: 12px;
   padding: 8px 16px;
-  border-bottom: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border-bottom: 1px solid var(--riso-rule);
 }
 .jobs-command {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-family: var(--sm-font-mono);
   font-size: 12px;
   font-weight: 600;
 }
@@ -203,7 +162,7 @@
   margin-left: auto;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: var(--riso-ink-3, #6B6F78);
+  color: var(--riso-ink-3);
 }
 .jobs-output {
   flex: 1;
@@ -212,8 +171,8 @@
   padding: 12px 16px;
   overflow: auto;
   background: transparent;
-  color: var(--riso-ink, #1A1B1F);
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  color: var(--riso-ink);
+  font-family: var(--sm-font-mono);
   font-size: 12px;
   line-height: 18px;
   white-space: pre-wrap;
@@ -221,21 +180,21 @@
   tab-size: 8;
 }
 .jobs-output-empty {
-  font-family: var(--sm-font-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif);
+  font-family: var(--sm-font-ui);
   font-size: 13px;
-  color: var(--riso-ink-3, #6B6F78);
+  color: var(--riso-ink-3);
   white-space: normal;
 }
 .jobs-input-row {
   display: flex;
   gap: 8px;
   padding: 8px 16px;
-  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border-top: 1px solid var(--riso-rule);
 }
 .jobs-input-row input {
   flex: 1;
   min-width: 0;
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-family: var(--sm-font-mono);
   font-size: 12px;
 }
 .jobs-actions {
@@ -250,18 +209,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
-  color: var(--riso-ink-3, #6B6F78);
+  color: var(--riso-ink-3);
 }
 .jobs-spacer {
   flex: 1;
 }
 
-/* The prompt for a command outside the sandbox stands out: a red rule around it, no stripe. */
+/* What a command outside the sandbox can reach is said in the colour of a warning. */
 #tool-approval-dialog.is-unsandboxed #approval-summary {
-  padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, var(--riso-red, #F15060) 55%, transparent);
-  border-radius: var(--sm-r-ctl);
-  background: color-mix(in srgb, var(--riso-red, #F15060) 6%, var(--riso-paper-raised, #FAFAF8));
+  color: var(--warn);
 }
 
 /* Linux: what a sandboxed command may have made (src/sandbox-guard-ui.js). The user has to act,
@@ -270,12 +226,9 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 8px 8px 8px 16px;
-  border-bottom: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  background: var(--riso-ink-tint, transparent);
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--sm-app-text-warning, var(--riso-ink-2, #4A4D55));
+  padding: 6px 6px 6px 13px;
+  border-bottom: 1px solid var(--riso-rule);
+  color: var(--warn);
 }
 .guard-notice[hidden] {
   display: none;

@@ -40,7 +40,7 @@ function fakeProvider(replies) {
   };
 }
 
-async function run(t, { replies, args = [], state = null, services = {}, prepare = () => {} }) {
+async function run(t, { replies, prompt = 'go', args = [], state = null, services = {}, prepare = () => {} }) {
   const userData = tempDir(t, 'data');
   const project = tempDir(t, 'project');
   const home = tempDir(t, 'home');
@@ -50,7 +50,7 @@ async function run(t, { replies, args = [], state = null, services = {}, prepare
   if (state) fs.writeFileSync(stateFile, JSON.stringify(typeof state === 'function' ? await state({ project, home, builtin }) : state));
   const provider = fakeProvider(replies);
   const out = [];
-  const options = parseHeadlessArgs(['--headless', '-p', 'go', '--cwd', project, '--output-format', 'json', ...args]);
+  const options = parseHeadlessArgs(['--headless', '-p', prompt, '--cwd', project, '--output-format', 'json', ...args]);
   const code = await runHeadless({
     options,
     services: { provider, mcp: null, store: createReadOnlyStore(stateFile), userData, homeDir: home, sessionId: 'familiestest', builtinSkillsDir: builtin, ...services },
@@ -62,7 +62,7 @@ async function run(t, { replies, args = [], state = null, services = {}, prepare
 }
 
 for (const [product, mode] of [['code', 'coding'], ['cowork', 'working']]) {
-  test(`${mode}: skills (built in, user, project) and documents are offered; browser and Google are not`, async (t) => {
+  test(`${mode}: skills (built in, user, project) and reading documents are offered, more on demand; browser and Google never`, async (t) => {
     const h = await run(t, {
       args: ['--product', product],
       prepare: ({ project, home, builtin }) => {
@@ -75,7 +75,12 @@ for (const [product, mode] of [['code', 'coding'], ['cowork', 'working']]) {
     assert.equal(h.code, 0);
     const names = h.toolNames();
     assert.ok(names.includes('skill') && names.includes('skill_read'));
-    assert.ok(names.includes('document_read') && names.includes('document_write_docx'));
+    assert.ok(names.includes('document_read') && names.includes('use_addon'));
+    assert.ok(!names.includes('document_write_docx') && !names.includes('computer_open'), 'not before they are needed');
+    // One thing depends on the product an older script asks for.
+    const addOns = JSON.stringify(h.provider.calls[0].tools.find((tool) => tool.function.name === 'use_addon'));
+    assert.match(addOns, /documents:/);
+    assert.equal(/computer:/.test(addOns), product === 'cowork', 'the clipboard and other apps');
     assert.ok(!names.some((name) => /^browser_|^google_|^gmail_|^drive_|^calendar_/.test(name)));
     const prompt = h.provider.calls[0].messages.find((message) => message.role === 'system')?.content || h.provider.calls[0].systemPrompt || '';
     const promptText = typeof prompt === 'string' ? prompt : JSON.stringify(prompt);
@@ -100,10 +105,11 @@ test('a skill switched off in the window is not offered', async (t) => {
   assert.match(h.toolResults()[0], /There is no skill "off" here\. Available: kept\./);
 });
 
-test('documents are written through the guarded session and reported as changes; PDFs say they need the window', async (t) => {
+test('documents are written through the guarded session and reported as changes; without a page to print on no PDF tool is offered', async (t) => {
   const h = await run(t, {
     args: ['--permission', 'bypass', '--allow-bypass'],
     replies: [
+      toolReply([toolCall('c0', 'use_addon', { id: 'documents' })]),
       toolReply([
         toolCall('c1', 'document_write_docx', { path: 'out.docx', blocks: [{ type: 'paragraph', text: 'Hello' }] }),
         toolCall('c2', 'document_write_pdf', { path: 'out.pdf', blocks: [{ type: 'paragraph', text: 'Hello' }] }),
@@ -114,13 +120,16 @@ test('documents are written through the guarded session and reported as changes;
   assert.equal(h.code, 0);
   assert.equal(fs.readFileSync(path.join(h.project, 'out.docx')).subarray(0, 2).toString('latin1'), 'PK');
   assert.equal(fs.existsSync(path.join(h.project, 'out.pdf')), false);
-  assert.match(h.toolResults()[1], /not available without the app's window/);
+  assert.ok(!h.toolNames(0).includes('document_write_docx') && h.toolNames(1).includes('document_write_docx'));
+  assert.ok(!h.toolNames(1).includes('document_write_pdf'));
   assert.deepEqual(h.result.changedFiles.map((file) => file.path), ['out.docx']);
 });
 
 test('a renderer given to the run offers and makes PDFs; files are parsed by the runner given', async (t) => {
   const parsed = [];
   const h = await run(t, {
+    // Named by the user: offered from the first request on.
+    prompt: 'Make out.pdf from in.docx',
     args: ['--permission', 'bypass', '--allow-bypass'],
     services: {
       renderPdf: async () => Buffer.from('%PDF-1.7\n%%EOF\n'),
@@ -151,4 +160,30 @@ test('without a runner given, a document is parsed in a worker thread', async (t
   });
   assert.equal(h.code, 0);
   assert.match(h.toolResults()[0], /Parsed in a worker/);
+});
+
+test('Plan refuses every change in a headless run too', async (t) => {
+  const h = await run(t, {
+    args: ['--permission', 'plan'],
+    replies: [
+      toolReply([toolCall('c0', 'use_addon', { id: 'documents' })]),
+      toolReply([
+        toolCall('c1', 'workspace_write', { path: 'a.txt', content: 'x' }), toolCall('c2', 'workspace_run', { command: 'touch b.txt' }),
+        toolCall('c3', 'document_write_docx', { path: 'c.docx', blocks: [{ type: 'paragraph', text: 'x' }] }),
+      ]),
+      textReply('A plan.'),
+    ],
+  });
+  assert.equal(h.code, 0);
+  assert.equal(h.result.plan, true);
+  assert.deepEqual(fs.readdirSync(h.project), []);
+  assert.deepEqual(h.result.changedFiles, []);
+});
+
+test('the official price stands beside the app\'s own cost only when it is known for all tokens', async (t) => {
+  const reply = (official) => ({ ...textReply('done'), usage: { prompt_tokens: 1000, completion_tokens: 100, total_tokens: 1100 }, officialNanoUsd: official });
+  const priced = await run(t, { replies: [reply(5_000_000)] });
+  assert.equal(priced.result.cost.officialUsd, 0.005);
+  const unknown = await run(t, { replies: [reply(null)] });
+  assert.equal(Object.hasOwn(unknown.result.cost || {}, 'officialUsd'), false);
 });

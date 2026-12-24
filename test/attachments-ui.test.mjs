@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  normalizeMessageFiles, historyMessages, taskHistoryMessages, automaticCompactionPlan, attachmentBudget, estimateTokens, normalizeTasks,
+  normalizeMessageFiles, historyMessages, taskHistoryMessages, automaticCompactionPlan, attachmentBudget, estimateTokens,
 } from '../src/domain.mjs';
+import { readTasks } from '../src/task-fields.mjs';
 import { rewindPlan, forkedTask, transcriptMarkdown } from '../src/sessions.mjs';
 
 globalThis.window = globalThis;
 globalThis.document = { querySelector: () => null, querySelectorAll: () => [], addEventListener() {} };
 const { addFiles, bindAttachments, fileKind, fileSize, fileLine, pasteKind, pastedName, LONG_PASTE } = await import('../src/attachments-ui.js');
-const { draftOf, draftsJson, readDrafts, moveDraft, sentDraft } = await import('../src/drafts.js');
+const { draftOf, draftsJson, readDrafts, sentDraft } = await import('../src/drafts.js');
 
 const FILE = { id: 'a-0123456789abcdef', name: 'report.pdf', bytes: 2048, read: 9000, facts: '3 pages' };
 
@@ -18,9 +19,9 @@ test('the files of a message are kept as ids, names and sizes only', () => {
   ]);
   assert.equal(normalizeMessageFiles(Array.from({ length: 20 }, (_, index) => ({ ...FILE, id: `a-${String(index).padStart(16, '0')}` }))).length, 10);
   assert.deepEqual(normalizeMessageFiles('x'), []);
-  const [task] = normalizeTasks([{ id: 't', title: 'T', messages: [{ role: 'user', text: 'x', time: 1, files: [FILE] }, { role: 'assistant', text: 'y', time: 2, files: [FILE] }] }]);
+  const [task] = readTasks([{ id: 't', title: 'T', messages: [{ role: 'user', text: 'x', time: 1, files: [FILE] }, { role: 'assistant', text: 'y', time: 2, files: [FILE] }] }]);
   assert.deepEqual(task.messages[0].files, [FILE]);
-  assert.equal(task.messages[1].files, undefined);
+  assert.deepEqual(task.messages[1].files, [], 'a reply keeps only files its commands made');
 });
 
 test('a folder is one file of a message, and says it is a folder', () => {
@@ -103,15 +104,7 @@ test('each task keeps its own draft, across restarts', () => {
   assert.equal(back.get('t1').text, 'half a thought');
   assert.deepEqual(back.get('t1').files.map((entry) => [entry.status, entry.file.id]), [['ready', FILE.id]]);
   assert.equal(readDrafts('not json', new Set(['t1'])).size, 0);
-  // "New task in Code" takes the words along, but never over another draft.
-  const app = { currentTaskId: 'b' };
-  draftOf('a').text = 'Build it';
-  moveDraft(app, 'a', 'b');
-  assert.equal(draftOf('b').text, 'Build it');
-  assert.equal(draftOf('a').text, '');
-  draftOf('a').text = 'Other';
-  moveDraft(app, 'a', 'b');
-  assert.equal(draftOf('b').text, 'Build it');
+  draftOf('b').text = 'Build it';
   // Sent from a task that is no longer on screen: gone from its draft all the same.
   sentDraft({ currentTaskId: 'a' }, 'b', 'Build it');
   assert.equal(draftOf('b').text, '');

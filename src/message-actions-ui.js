@@ -1,7 +1,9 @@
 /**
- * What can be done with a message of the conversation, as small icon buttons under it:
- *   - your message: Copy, Edit (send it again in other words), Rewind, Fork;
- *   - a reply: Copy, Copy for WhatsApp, Read aloud, Try again (with another model too), Fork.
+ * What can be done with a message of the conversation, as small icon buttons beside or under it:
+ *   - your message: Copy, Edit (send it again in other words), and under "More" going back to it and
+ *     a new chat from it;
+ *   - a reply: Copy, Read aloud, Try again, and under "More" trying again with another model, Copy for
+ *     WhatsApp, a new chat from it and its figures.
  * Editing and trying again never lose anything: what was there stays as a version, reached with the
  * arrows under the message (src/versions.mjs). When replies changed files, the app asks what to do
  * about those first. The pure halves are src/versions.mjs, src/sessions.mjs and src/reply-text.mjs.
@@ -9,12 +11,13 @@
 import { askChoice, askConfirm } from './confirm-dialog.js';
 import { placePanel } from './controls.mjs';
 import { chatModelOptions } from './composer-ui.js';
-import { normalizeChanges } from './domain.mjs';
+import { normalizeChanges, retryableReply } from './domain.mjs';
 import { reviewProjectHooks } from './hooks-ui.js';
 import { runSlashCommand } from './slash-ui.js';
 import { changedReplies, rewindReport, undoOrder, unsharedChangeIds } from './sessions.mjs';
 import { forkFrom, openRewind, taskBusy } from './sessions-ui.js';
 import { isMediaMessage } from './media-job.mjs';
+import { modelTitle } from './meter-ui.js';
 import { titleFromMessage } from './task-list.mjs';
 import { canKeepVersion, showVersion, startVersion, undoVersion, versionsAt } from './versions.mjs';
 import { bindFind } from './find-ui.js';
@@ -31,16 +34,12 @@ const ICONS = {
   copy: 'M6 5.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1zM3.3 10.4a1 1 0 0 1-.8-1V3.5a1 1 0 0 1 1-1h5.9a1 1 0 0 1 1 .8',
   done: 'M3 8.6l3.2 3.2L13 4.8',
   edit: 'M3 13l.6-2.8 7.1-7.1a1.2 1.2 0 0 1 1.7 0l.5.5a1.2 1.2 0 0 1 0 1.7l-7.1 7.1L3 13zM9.6 4.2l2.2 2.2',
-  rewind: 'M6 3.2 2.8 6.4 6 9.6M3 6.4h6.4a3.6 3.6 0 0 1 0 7.2H6.2',
-  fork: 'M4.5 2a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM4.5 11a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM11.5 2a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM4.5 5v6M11.5 5v.7a2.6 2.6 0 0 1-2.6 2.6H7.1A2.6 2.6 0 0 0 4.5 10.9',
-  whatsapp: 'M8 2.2a5.8 5.8 0 0 0-5 8.7l-.8 2.9 3-.8A5.8 5.8 0 1 0 8 2.2zM6 5.5c-.4 1 .2 2.3 1.2 3.3s2.3 1.6 3.3 1.2l.2-1.1-1.3-.7-.7.6c-.7-.3-1.2-.8-1.5-1.5l.6-.7L7.1 5.3z',
   read: 'M2.8 6.2h2L8 3.4v9.2L4.8 9.8h-2zM10.4 6a2.8 2.8 0 0 1 0 4M12.2 4.2a5.4 5.4 0 0 1 0 7.6',
   stop: 'M5 4.5h6a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-.5.5H5a.5.5 0 0 1-.5-.5V5a.5.5 0 0 1 .5-.5z',
   again: 'M13 8a5 5 0 1 1-1.5-3.6L13 5.8M13 2.8v3h-3',
-  pick: 'M4.8 6.4 8 9.6l3.2-3.2',
   left: 'M9.6 4 5.6 8l4 4',
   right: 'M6.4 4l4 4-4 4',
-  info: 'M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2zM8 7.4v3.4M8 5.2h.01',
+  more: 'M3.3 8h.4M7.8 8h.4M12.3 8h.4',
 };
 
 function element(tag, className, text) {
@@ -118,12 +117,12 @@ export function renderUserActions(app, task, index) {
   const words = ownWords(message);
   if (words !== null) row.append(actionButton('copy', 'Copy', (button) => copyFrom(app, button, 'copy', 'Copy', () => copyRich(words))));
   if (words !== null && !asksForMedia(task, index)) row.append(actionButton('edit', 'Edit', () => startEdit(app, task.id, message)));
-  const back = actionButton('rewind', 'Rewind to here', (button) => openRewind(app, task.id, task.messages.indexOf(message), button));
-  back.dataset.sessionAction = 'rewind';
-  const fork = actionButton('fork', 'Fork into a new task from here', () => forkFrom(app, task.id, task.messages.indexOf(message)));
-  fork.dataset.sessionAction = 'fork';
+  row.append(moreButton([
+    { label: 'Go back to here…', session: 'rewind', run: (button) => openRewind(app, task.id, task.messages.indexOf(message), button) },
+    { label: 'New chat from here', session: 'fork', run: () => forkFrom(app, task.id, task.messages.indexOf(message)) },
+  ]));
   const pager = renderVersions(app, task, index);
-  row.append(back, fork, ...(pager ? [pager] : []));
+  if (pager) row.append(pager);
   return row;
 }
 
@@ -139,42 +138,41 @@ export function renderReplyActions(app, task, index) {
   // A picture or a video has its own buttons (src/media-chat.js).
   const media = isMediaMessage(message);
   if (message.text && !media) {
-    row.append(
-      actionButton('copy', 'Copy', (button) => copyFrom(app, button, 'copy', 'Copy', () => copyRich(message.text, richHtml(message.text)))),
-      actionButton('whatsapp', 'Copy for WhatsApp', (button) => copyFrom(app, button, 'whatsapp', 'Copy for WhatsApp', () => copyRich(whatsappText(message.text)))),
-    );
+    row.append(actionButton('copy', 'Copy', (button) => copyFrom(app, button, 'copy', 'Copy', () => copyRich(message.text, richHtml(message.text)))));
     const read = actionButton('read', 'Read aloud', () => toggleReading(app, task.id, message));
     read.dataset.readAloud = '';
     readers.set(read, message);
     showReading(read);
     row.append(read);
   }
-  if (asked >= 0 && !media) {
-    const again = actionButton('again', 'Try again', (button) => tryAgain(app, task.id, message, { opener: button }));
-    const others = actionButton('pick', 'Try again with another model', (button) => openModels(app, task.id, message, button));
-    others.classList.add('msg-icon-narrow');
-    others.setAttribute('aria-haspopup', 'menu');
-    const pair = element('span', 'msg-icon-pair');
-    pair.append(again, ...(chatModelOptions(app).length > 1 ? [others] : []));
-    row.append(pair);
-  }
-  row.append(actionButton('fork', 'Fork into a new task from here', () => forkFrom(app, task.id, task.messages.indexOf(message))));
-  if (message.metrics || message.elapsedMs) {
-    const details = actionButton('info', detailsShown() ? 'Hide details' : 'Show details', (button) => {
-      showDetails(!detailsShown());
-      button.focus();
-    });
-    details.dataset.replyDetails = '';
-    row.append(details);
-  }
+  // (Under a reply that failed last, "Retry" says it in a word: src/app.js renderRetryButton.)
+  const canAsk = asked >= 0 && !media;
+  if (canAsk && retryableReply(task)?.index !== index) row.append(actionButton('again', 'Try again', (button) => tryAgain(app, task.id, message, { opener: button })));
+  row.append(moreButton([
+    ...(canAsk && chatModelOptions(app).length > 1 ? [{ label: 'Try again with another model…', run: (button) => openModels(app, task.id, message, button) }] : []),
+    ...(message.text && !media ? [{ label: 'Copy for WhatsApp', run: (button) => copyFrom(app, button, 'more', 'More', () => copyRich(whatsappText(message.text))) }] : []),
+    { label: 'New chat from here', session: 'fork', run: () => forkFrom(app, task.id, task.messages.indexOf(message)) },
+    ...(message.metrics || message.elapsedMs ? [{ label: () => (detailsShown() ? 'Hide figures' : 'Show figures'), run: () => showDetails(!detailsShown()) }] : []),
+  ]));
   return row;
+}
+
+// "More": a small menu of what is needed now and then. items: [{ label, session?, run(button) }].
+function moreButton(items) {
+  const button = actionButton('more', 'More', () => {
+    toggleList(button, 'More', items.map((item) => ({
+      label: typeof item.label === 'function' ? item.label() : item.label, session: item.session, run: () => item.run(button),
+    })));
+  });
+  button.setAttribute('aria-haspopup', 'menu');
+  button.setAttribute('aria-expanded', 'false');
+  return button;
 }
 
 /** The model that wrote a reply, as people know it; '' when that was not kept. */
 export function modelName(app, message) {
   const id = message?.metrics?.model;
-  if (typeof id !== 'string' || !id) return '';
-  return (app.providerCatalog || []).find((item) => item?.id === id)?.displayName || id.split('/').pop();
+  return typeof id === 'string' && id ? modelTitle(app, id) : '';
 }
 
 function asksForMedia(task, index) {
@@ -195,7 +193,6 @@ function detailsShown() {
 function showDetails(on) {
   document.body.classList.toggle('show-reply-details', on);
   try { window.localStorage.setItem(DETAILS_KEY, on ? '1' : ''); } catch { /* for this run only then */ }
-  for (const button of document.querySelectorAll('[data-reply-details]')) relabel(button, 'info', on ? 'Hide details' : 'Show details');
 }
 
 // ---- Versions: ‹ 1/2 › ----------------------------------------------------------------------------
@@ -333,10 +330,10 @@ async function readyFolder(app, task) {
 // A conversation too long to keep twice goes on in a copy of its own instead.
 async function offerFork(app, task, index, opener) {
   const answer = await askConfirm({
-    title: 'Go on in a new task?',
+    title: 'Go on in a new chat?',
     context: task.title,
-    message: 'This part of the conversation is too long to keep as a second version. A new task can start from here, and this one stays as it is.',
-    confirmLabel: 'New task',
+    message: 'This part of the chat is too long to keep as a second version. A new chat can start from here, and this one stays as it is.',
+    confirmLabel: 'New chat',
     cancelLabel: 'Cancel',
     returnFocus: opener,
   });
@@ -414,33 +411,35 @@ export function tryAgain(app, taskId, message, { model = '', opener = null } = {
   });
 }
 
+// ---- The menu of a button under a message ----------------------------------------------------
+
 let menu = null;
-function closeModels() {
+function closeList() {
   if (menu?.matches(':popover-open')) menu.hidePopover();
 }
-function openModels(app, taskId, message, opener) {
+/** Opens the list of `items` ([{ label, note?, session?, run }]) at `opener`; pressed again, closes it. */
+function toggleList(opener, title, items, { heading = false } = {}) {
   if (menu?.matches(':popover-open') && menu.opener === opener) {
-    closeModels();
+    closeList();
     return;
   }
-  if (refuseBusy(app, taskId)) return;
   menu?.remove();
-  menu = element('div', 'composer-menu msg-model-menu');
+  const list = element('div', 'composer-menu msg-menu');
+  menu = list;
   menu.popover = 'auto';
   menu.opener = opener;
   menu.setAttribute('role', 'menu');
-  menu.setAttribute('aria-label', 'Try again with another model');
-  menu.append(element('div', 'composer-menu-title', 'Try again with'));
-  const used = message.metrics?.model || app.provider?.model;
-  for (const model of chatModelOptions(app)) {
-    if (model.available === false) continue;
+  menu.setAttribute('aria-label', title);
+  if (heading) menu.append(element('div', 'composer-menu-title', title));
+  for (const item of items) {
     const option = element('button', 'composer-menu-option');
     option.setAttribute('role', 'menuitem');
-    option.append(element('span', 'composer-menu-option-name', model.displayName || model.id));
-    if (model.id === used) option.append(element('span', 'composer-menu-option-desc', 'Wrote this answer'));
+    if (item.session) option.dataset.sessionAction = item.session;
+    option.append(element('span', 'composer-menu-option-name', item.label));
+    if (item.note) option.append(element('span', 'composer-menu-option-desc', item.note));
     option.addEventListener('click', () => {
-      closeModels();
-      void tryAgain(app, taskId, message, { model: model.id === app.provider?.model ? '' : model.id, opener });
+      closeList();
+      item.run();
     });
     menu.append(option);
   }
@@ -454,8 +453,9 @@ function openModels(app, taskId, message, opener) {
   });
   menu.addEventListener('toggle', (event) => {
     const open = event.newState === 'open';
-    opener.setAttribute('aria-expanded', String(open));
-    if (!open && menu?.contains(document.activeElement)) opener.focus();
+    opener.setAttribute('aria-expanded', String(open || (menu !== list && menu?.opener === opener && menu.matches(':popover-open'))));
+    // (`menu` may be the next list by now: this event comes a moment after the closing.)
+    if (!open && list.contains(document.activeElement)) opener.focus();
   });
   document.body.append(menu);
   menu.showPopover();
@@ -469,6 +469,16 @@ function openModels(app, taskId, message, opener) {
   menu.style.setProperty('top', `${spot.top}px`);
   menu.style.setProperty('max-height', `${Math.min(spot.maxHeight, 360)}px`);
   menu.querySelector('.composer-menu-option')?.focus();
+}
+
+function openModels(app, taskId, message, opener) {
+  if (refuseBusy(app, taskId)) return;
+  const used = message.metrics?.model || app.provider?.model;
+  toggleList(opener, 'Try again with', chatModelOptions(app).filter((model) => model.available !== false).map((model) => ({
+    label: model.displayName || model.id,
+    note: model.id === used ? 'Wrote this answer' : '',
+    run: () => void tryAgain(app, taskId, message, { model: model.id === app.provider?.model ? '' : model.id, opener }),
+  })), { heading: true });
 }
 
 // ---- Edit ---------------------------------------------------------------------------------------------
@@ -693,7 +703,7 @@ async function toggleReading(app, taskId, message) {
 /** The chat on screen changed: nothing is read from one that is gone. */
 export function chatShown(taskId) {
   if (reading.message && reading.taskId !== taskId) stopReading();
-  closeModels();
+  closeList();
 }
 
 /** Wires the conversation up, once: what its messages offer, its code blocks and tables, and reading it. */
@@ -707,5 +717,5 @@ export function bindMessageUi(app) {
   try { shown = window.localStorage.getItem(DETAILS_KEY) || ''; } catch { /* hidden then */ }
   document.body.classList.toggle('show-reply-details', shown === '1');
   window.addEventListener('pagehide', stopReading);
-  document.querySelector('#chat-messages')?.addEventListener('scroll', closeModels, { passive: true });
+  document.querySelector('#chat-messages')?.addEventListener('scroll', closeList, { passive: true });
 }

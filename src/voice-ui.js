@@ -1,6 +1,6 @@
 /**
  * Voice mode in the message box, with the user's ScaleMax key:
- *   - push-to-talk: hold the keys (⌘⇧Space on a Mac, Ctrl+Space elsewhere; Preferences > Voice) and
+ *   - push-to-talk: hold the keys (⌘⇧Space on a Mac, Ctrl+Space elsewhere; Settings > Voice) and
  *     talk, let go and the words land in the message box (a short tap listens until the next one);
  *     "Send what I say at once" sends them too. The microphone button does the same with a click
  *     (src/dictation-ui.js records and writes the words down).
@@ -11,7 +11,7 @@
  *   - hands-free (composerMode 'voice'): listen, write it down, send, read the answer aloud,
  *     listen again; the strip above the message box says what it is doing, with Stop always there.
  *     It never opens the microphone by itself after a start of the app: it waits for Listen.
- *   - Preferences > Voice: the voice (and a sample of it), its speed, sending at once, reading
+ *   - Settings > Voice: the voice (and a sample of it), its speed, sending at once, reading
  *     aloud from the start, and the push-to-talk keys.
  * The speaker, voice mode and push-to-talk show only once main says the gateway has ScaleMax Voice
  * switched on (lib/voice.cjs status); an answer refused for that reason hides them again.
@@ -20,8 +20,7 @@
 import {
   cancelDictation, dictationPhase, finishDictation, onDictation, startDictation,
 } from './dictation-ui.js';
-import { renderModelButton } from './composer-ui.js';
-import { effectivePermission } from './domain.mjs';
+import { chatPermission, renderModelButton } from './composer-ui.js';
 import { DEFAULT_VOICE_ID } from './voice-settings.mjs';
 import {
   PTT_SHORTCUTS, VOICE_SPEEDS, VOICE_TOP_UP, handsFreeWords, pttChoices, pttLabel, pttMatches, pttReleased, speakableAnswer, speechParts, speedLabel,
@@ -43,7 +42,7 @@ const LOOP_TEXT = {
   paused: 'Voice mode is on. Press Listen when you are ready.',
   listening: 'Listening… stop talking for a moment when you are done.',
   waiting: 'Sent. Waiting for the answer…',
-  speaking: 'Reading the answer aloud…',
+  speaking: 'Reading the answer aloud',
 };
 
 // Hands-free heard words it does not send by itself (src/voice.mjs handsFreeWords): they wait in
@@ -51,7 +50,7 @@ const LOOP_TEXT = {
 const HELD_TEXT = {
   filler: 'Your words are in the message box. Press Send, or Listen to go on.',
   short: 'Your words are in the message box. Press Send, or Listen to go on.',
-  bypass: 'Bypass is on, so voice mode does not send by itself. Your words are in the message box: press Send.',
+  bypass: 'ScaleMax never asks before it acts now, so voice mode does not send by itself. Your words are in the message box: press Send.',
   unattended: 'Are you still there? Your words are in the message box. Press Send, or Listen to go on.',
 };
 
@@ -74,6 +73,7 @@ const state = {
   ptt: { down: false, at: 0 },
   notice: null,
   voices: null,
+  standardVoice: '',
   voicesState: 'idle',
   previewing: null,
   lastAvailable: null,
@@ -331,7 +331,7 @@ export async function setVoiceMode(on) {
   if (!app) return;
   if (on) {
     if (!available()) {
-      app.showToast?.('Voice mode needs your ScaleMax key. Add it in Assistant.');
+      app.showToast?.('Voice mode needs your ScaleMax key. Add it in Settings.');
       return;
     }
     audioContext();
@@ -377,7 +377,7 @@ function handleDictation(event) {
   if (event.type === 'words') {
     state.emptyRuns = 0;
     if (!event.inTask) {
-      if (handsFree) pause('Your words went to the other task. Press Listen to go on here.');
+      if (handsFree) pause('Your words went to the other chat. Press Listen to go on here.');
       return;
     }
     if (!handsFree && settings().voiceAutoSend !== true) return;
@@ -386,7 +386,7 @@ function handleDictation(event) {
       // Not sent by itself: one word alone, Bypass permissions, or nobody at the computer for a while.
       const verdict = handsFreeWords(event.text, {
         hands: event.hands !== false,
-        permission: effectivePermission(settings()),
+        permission: chatPermission(app),
         turns: state.attention.turns,
         idleMs: performance.now() - state.attention.at,
       });
@@ -450,7 +450,7 @@ function showNotice(notice) {
 
 function noticeAction(notice) {
   // Voice characters and transcription minutes are sold on the Voice credits page.
-  if (notice?.action === 'topup') return button('button secondary compact', 'Top up', () => { void state.app?.topUp?.(VOICE_TOP_UP); });
+  if (notice?.action === 'topup') return button('button secondary compact', 'Add credit', () => { void state.app?.topUp?.(VOICE_TOP_UP); });
   if (notice?.action === 'settings') {
     return button('button secondary compact', 'Open settings', () => { void window.scalemaxAPI?.dictation?.open?.('settings'); });
   }
@@ -467,18 +467,18 @@ function stripContent() {
     const action = noticeAction(state.notice);
     if (action) nodes.push(action);
     if (state.loop === 'paused') {
-      const go = button('button primary compact voice-listen', 'Listen', () => { audioContext(); noteAttention(); listen(); });
+      const go = button('button secondary compact voice-listen', 'Listen', () => { audioContext(); noteAttention(); listen(); });
       nodes.push(go);
     } else {
       const stop = button('button secondary compact voice-stop', 'Stop', () => stopAll());
       stop.setAttribute('aria-keyshortcuts', 'Escape');
       nodes.push(stop);
     }
-    nodes.push(button('button secondary compact voice-off', 'Turn off', () => { void setVoiceMode(false); }));
+    nodes.push(button('button compact voice-off', 'Turn off', () => { void setVoiceMode(false); }));
     return nodes;
   }
   if (state.speaking) {
-    nodes.push(element('span', 'voice-dot'), element('span', 'voice-bar-text', 'Reading the answer aloud…'));
+    nodes.push(element('span', 'voice-bar-text', 'Reading the answer aloud'));
     const stop = button('button secondary compact voice-stop', 'Stop', () => stopSpeaking());
     stop.setAttribute('aria-keyshortcuts', 'Escape');
     nodes.push(stop);
@@ -488,7 +488,7 @@ function stripContent() {
     nodes.push(element('span', 'voice-bar-text', state.notice.text));
     const action = noticeAction(state.notice);
     if (action) nodes.push(action);
-    const close = button('button secondary compact voice-close', 'Close', () => showNotice(null));
+    const close = button('button compact voice-close', 'Close', () => showNotice(null));
     nodes.push(close);
   }
   return nodes;
@@ -506,17 +506,23 @@ export function render() {
     node.setAttribute('aria-label', text);
     node.title = text;
   };
+  // Two things of the + menu that are on or off.
+  const choice = (node, on) => {
+    node.setAttribute('role', 'menuitemcheckbox');
+    node.setAttribute('aria-checked', String(on));
+    node.removeAttribute?.('aria-pressed');
+  };
   if (speaker) {
     speaker.hidden = !works;
-    speaker.setAttribute('aria-pressed', String(state.readAloud));
-    label(speaker, state.readAloud ? 'Stop reading answers aloud' : 'Read answers aloud');
+    choice(speaker, state.readAloud);
+    label(speaker, 'Read answers aloud');
   }
   const mode = $('#voice-mode-btn');
   if (mode) {
     mode.hidden = !works;
     const on = state.loop !== 'off';
-    mode.setAttribute('aria-pressed', String(on));
-    label(mode, on ? 'Turn voice mode off' : 'Voice mode: talk and listen, hands-free');
+    choice(mode, on);
+    label(mode, 'Voice mode: talk and listen, hands-free');
   }
   const bar = $('#voice-bar');
   if (!bar) return;
@@ -575,7 +581,7 @@ export function renderVoice(app) {
   if (works && state.voicesState === 'idle') void loadVoices();
 }
 
-// ---- Preferences > Voice ---------------------------------------------------------------
+// ---- Settings > Voice ---------------------------------------------------------------
 
 function option(value, label) {
   const node = document.createElement('option');
@@ -592,6 +598,8 @@ async function loadVoices({ fresh = false } = {}) {
   const result = await api.voices({ fresh }).catch(() => null);
   if (result?.ok && Array.isArray(result.data?.voices)) {
     state.voices = result.data.voices;
+    // The voice main uses for whoever picked none (lib/voice.cjs standardVoice).
+    state.standardVoice = typeof result.data.standard === 'string' ? result.data.standard : '';
     state.voicesState = 'ready';
   } else {
     state.voicesState = 'failed';
@@ -603,7 +611,7 @@ function voiceLabel(voice) {
   return voice.languageLabel ? `${voice.name} · ${voice.languageLabel}` : voice.name;
 }
 
-/** Preferences > Voice, from the settings and the voices main listed. */
+/** Settings > Voice, from the settings and the voices main listed. */
 export function renderVoiceSettings() {
   const app = state.app;
   if (!app) return;
@@ -612,7 +620,7 @@ export function renderVoiceSettings() {
   const note = $('#voice-settings-note');
   if (note) {
     let text = 'Answers are read aloud with ScaleMax Voice (voice characters). What you say is written down with ScaleMax Transcribe (transcription minutes). Both come from your ScaleMax key.';
-    if (!usable(app)) text = 'Voice needs your ScaleMax key. Add it in Assistant to talk to ScaleMax and hear its answers.';
+    if (!usable(app)) text = 'Voice needs your ScaleMax key, in Models and keys.';
     else if (state.capability.state === 'no') text = 'ScaleMax Voice is not ready yet. The speaker and voice mode appear by themselves once it is.';
     else if (!works) text = 'Checking whether ScaleMax Voice is ready…';
     else if (state.voicesState === 'loading') text = 'Loading the voices…';
@@ -626,7 +634,7 @@ export function renderVoiceSettings() {
     const voices = Array.isArray(state.voices) ? state.voices : [];
     const wanted = values.voiceId || '';
     const known = voices.some((voice) => voice.id === wanted);
-    const standard = voices.find((voice) => voice.id === DEFAULT_VOICE_ID);
+    const standard = voices.find((voice) => voice.id === (state.standardVoice || DEFAULT_VOICE_ID));
     const options = [option('', standard ? `Default (${voiceLabel(standard)})` : 'Default voice'), ...voices.filter((voice) => voice !== standard).map((voice) => option(voice.id, voiceLabel(voice)))];
     if (wanted && !known) options.push(option(wanted, 'Your chosen voice'));
     const signature = options.map((node) => `${node.value}=${node.textContent}`).join('|');
@@ -698,7 +706,7 @@ async function preview() {
     return;
   }
   audioContext();
-  const voiceId = settings().voiceId || DEFAULT_VOICE_ID;
+  const voiceId = settings().voiceId || state.standardVoice || DEFAULT_VOICE_ID;
   const playing = { source: null };
   state.previewing = playing;
   renderVoiceSettings();

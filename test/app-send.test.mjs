@@ -42,7 +42,9 @@ const { openFileInTab, saveActiveTab, resetTabs } = await import('../src/workspa
 // setup() quiets these; the tests of the Send button use the real one.
 const realUpdateSendEnabled = app.updateSendEnabled;
 const realRenderReplyState = app.renderReplyState;
+const { effectivePermission } = await import('../src/domain.mjs');
 const { renderPlanCard } = await import('../src/specs-ui.js');
+const { renderRow } = await import('../src/home-ui.js');
 const { bindReportUi, reportAvailable } = await import('../src/report-ui.js');
 
 const input = nodes['#chat-input'];
@@ -69,7 +71,7 @@ function setup({ send } = {}) {
     provider: { configured: true, model: 'model-a' }, providerCatalog: [], demoBusy: false, attachment: null,
     leaving: false, saveVersions: {}, savedNow: {}, saveQueue: Promise.resolve(),
     workspace: { root: ROOT, files: [], recent: [], openPath: '', revision: '', dirty: false, tree: {}, expanded: new Set() },
-    settings: { ...app.settings, composerMode: 'chat', autoCompact: false, permission: 'basic' },
+    settings: { ...app.settings, composerMode: 'chat', autoCompact: false, permission: 'basic', startInPlan: false },
   });
   for (const name of ['renderChat', 'renderFolder', 'renderTasks', 'renderReplyState', 'updateSendEnabled', 'refreshGit']) app[name] = () => {};
   app.showToast = (message) => toasts.push(message);
@@ -106,97 +108,58 @@ test('a send goes out and resolves to true once the message is in the task', asy
   assert.equal(app.appendMessage('user', 'x', 'no-such-task'), false, 'a message for a missing task is refused');
 });
 
-test('a task is fixed to the product on screen at its first message, and every request sends its own', async () => {
+test('there is one agent: a new chat gets no product, and one from an older version still sends its own', async () => {
   const { task, sent, saved } = setup();
+  // What an older version left in the settings decides nothing any more.
   app.settings.mode = 'coding';
   input.value = 'Fix the failing test';
   assert.equal(await app.handleSend(), true);
-  assert.equal(task.mode, 'coding', 'stored with the task, like its folder');
-  assert.equal(sent[0].mode, 'coding');
-  assert.match(sent[0].systemPrompt, /ScaleMax Code:/);
-  assert.ok(saved.some((entry) => entry.key === 'tasks' && entry.value.some((item) => item.id === task.id && item.mode === 'coding')), 'and saved');
-  // The window now shows Cowork (a new task, another task): this task still sends Code.
-  app.settings.mode = 'working';
-  input.value = 'And the next one';
-  assert.equal(await app.handleSend(), true);
-  assert.equal(task.mode, 'coding');
-  assert.equal(sent[1].mode, 'coding');
-  assert.doesNotMatch(sent[1].systemPrompt, /ScaleMax Cowork/);
-  // A task saved before tasks had a product takes the window's with its next message.
-  const legacy = { id: 'task-old', title: 'Old', messages: [{ role: 'user', text: 'hi', time: 0 }, { role: 'assistant', text: 'hello', time: 0 }], createdAt: 0, updatedAt: 0, folder: { name: 'project', path: ROOT } };
-  app.tasks.push(legacy);
-  app.currentTaskId = legacy.id;
+  assert.equal('mode' in task, false, 'nothing is stored with the chat');
+  assert.equal('mode' in sent[0], false, 'and nothing is sent');
+  assert.ok(saved.some((entry) => entry.key === 'tasks' && entry.value.some((item) => item.id === task.id && !('mode' in item))), 'nor saved');
+  // A chat made in ScaleMax Code by an older version: its commands never ran in the virtual machine.
+  const old = { id: 'task-old', title: 'Old', messages: [{ role: 'user', text: 'hi', time: 0 }, { role: 'assistant', text: 'hello', time: 0 }], createdAt: 0, updatedAt: 0, mode: 'coding', folder: { name: 'project', path: ROOT } };
+  // And one from before there were products at all.
+  const older = { ...old, id: 'task-older', messages: [...old.messages], mode: undefined };
+  app.tasks.push(old, older);
+  app.selectTask(old.id, { show: false });
+  assert.equal(app.settings.mode, 'coding', 'choosing a chat changes no setting');
   input.value = 'Go on';
   assert.equal(await app.handleSend(), true);
-  assert.equal(legacy.mode, 'working');
-  assert.equal(sent[2].mode, 'working');
+  assert.equal(old.mode, 'coding', 'kept as it was stored');
+  assert.equal(sent[1].mode, 'coding');
+  app.selectTask(older.id, { show: false });
+  input.value = 'Go on';
+  assert.equal(await app.handleSend(), true);
+  assert.equal(older.mode, undefined);
+  assert.equal('mode' in sent[2], false);
 });
 
-test('selecting a task shows its product, also while another task\'s reply runs; a new task takes it', async () => {
+test('an old chat keeps its product while the reply of another one runs; the empty chat never has one', async () => {
   let release = null;
   // The first request waits until released; later ones answer at once.
   const { task, sent } = setup({ send: () => (release ? { ok: true, data: { text: 'at once' } }
     : new Promise((resolve) => { release = resolve; })) });
-  const code = { id: 'task-code', title: 'Code task', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: 0, mode: 'coding', folder: { name: 'project', path: ROOT } };
-  app.tasks.push(code);
-  app.settings.mode = 'working';
-  input.value = 'Research this';
+  task.mode = 'coding';
+  task.messages.push({ role: 'user', text: 'x', time: 0 });
+  // The one empty task, rewound from a chat that had a product: startTaskIn reuses it.
+  const rewound = { id: 'task-rewound', title: 'Old', messages: [], createdAt: 0, updatedAt: 0, mode: 'coding', folder: { name: 'project', path: ROOT } };
+  app.tasks.push(rewound);
+  input.value = 'Go on';
   const pending = app.handleSend();
   for (let i = 0; i < 20 && !release; i += 1) await new Promise((resolve) => setImmediate(resolve));
-  assert.ok(release, 'the Cowork request went out');
-  assert.equal(app.replies.has(task.id), true, 'and its reply runs');
-  app.selectTask(code.id, { show: false });
-  assert.equal(app.settings.mode, 'coding', 'the window shows the Code task\'s product');
-  // A new task takes the product on screen at its first message.
-  const fresh = app.newTask();
-  assert.ok(fresh && fresh !== task);
-  assert.equal(fresh.mode, undefined, 'not fixed before its first message');
-  input.value = 'New code work';
+  assert.ok(release, 'the first request went out');
+  const fresh = app.newChat();
+  assert.equal(fresh, rewound, 'the empty chat is reused');
+  assert.equal(Object.hasOwn(fresh, 'mode'), false, 'and loses the product it carried');
+  input.value = 'New work';
   assert.equal(await app.handleSend(), true);
-  assert.equal(fresh.mode, 'coding');
-  assert.equal(sent.at(-1).mode, 'coding');
+  assert.equal('mode' in fresh, false);
+  assert.equal('mode' in sent[1], false);
   release({ ok: true, data: { text: 'done' } });
   assert.equal(await pending, true);
-  assert.equal(task.mode, 'working', 'the running reply kept its own product');
-  assert.equal(sent[0].mode, 'working');
-});
-
-test('a task rewound to empty takes the product chosen for it, not the one it had', async () => {
-  const { setMode } = await import('../src/composer-ui.js');
-  const { task, sent } = setup();
-  app.settings.mode = 'working';
-  input.value = 'Research this';
-  assert.equal(await app.handleSend(), true);
-  assert.equal(task.mode, 'working');
-  // Rewound to its first message (src/sessions-ui.js): empty again, an old product still on it.
-  task.messages = [];
-  task.mode = 'working';
-  assert.equal(await setMode(app, 'coding'), 'coding', 'an empty task can change product');
-  assert.equal(app.settings.mode, 'coding');
-  input.value = 'Fix the bug instead';
-  assert.equal(await app.handleSend(), true);
-  assert.equal(task.mode, 'coding', 'its first message fixes the product on screen');
-  assert.equal(sent.at(-1).mode, 'coding');
-  assert.match(sent.at(-1).systemPrompt, /ScaleMax Code:/);
-});
-
-test('"New task in Code" reusing a rewound empty task shows and sends Code', async () => {
-  const { newTaskInMode, shownMode } = await import('../src/composer-ui.js');
-  const { sent } = setup();
-  const started = { id: 'task-cowork', title: 'Cowork task', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: 0, mode: 'working', folder: { name: 'project', path: ROOT } };
-  // The one empty task, rewound from a Cowork task: startTaskIn reuses it.
-  const rewound = { id: 'task-rewound', title: 'Old', messages: [], createdAt: 0, updatedAt: 0, mode: 'working', folder: { name: 'project', path: ROOT } };
-  app.tasks = [started, rewound];
-  app.currentTaskId = started.id;
-  app.settings.mode = 'working';
-  const fresh = await newTaskInMode(app, 'coding');
-  assert.equal(fresh, rewound, 'the empty task is reused');
-  assert.equal(Object.hasOwn(fresh, 'mode'), false, 'and loses the product it carried');
-  assert.equal(shownMode(app), 'coding');
-  input.value = 'Add tests';
-  assert.equal(await app.handleSend(), true);
-  assert.equal(fresh.mode, 'coding');
-  assert.equal(sent.at(-1).mode, 'coding');
+  assert.equal(task.mode, 'coding');
+  assert.equal(sent[0].mode, 'coding');
 });
 
 // Final review F3 I1: "New task" took over a scheduled task's empty task and kept its schedule
@@ -389,7 +352,7 @@ test('slash commands: the app\'s own act and send nothing; a custom command send
   assert.equal(await app.handleSend(), false);
   assert.equal(sent.length, 0);
   assert.equal(input.value, '', 'an app command empties the box like a sent message');
-  // A summary above the message box, not a toast that goes away (renderCostPanel), and no turn.
+  // A summary above the message box, not a toast that goes away, and no turn.
   assert.equal(app.costPanelTaskId, task.id);
   assert.equal(toasts.length, toastsBefore);
   assert.equal(task.messages.length, 0);
@@ -406,13 +369,13 @@ test('slash commands: the app\'s own act and send nothing; a custom command send
     app.newTask = newTask;
   }
   assert.deepEqual(created, [{ folder: { name: 'project', path: ROOT } }], 'a fresh task in the same folder');
-  assert.match(toasts.at(-1), /New task in project/);
+  assert.match(toasts.at(-1), /New chat in project/);
 
   input.value = '/plan';
   assert.equal(await app.handleSend(), false);
-  assert.equal(app.settings.permission, 'plan');
-  assert.equal(app.settings.prePlanPermission, 'basic');
-  app.settings.permission = 'basic';
+  assert.equal(app.currentTask().plan, true, 'this chat is in Plan');
+  assert.equal(effectivePermission(app.settings), 'basic', 'what Build asks stays as it is');
+  delete app.currentTask().plan;
 
   input.value = '/fix 42';
   assert.equal(await app.handleSend(), true);
@@ -547,36 +510,36 @@ test('a finished reply keeps how long it took and the time each of its steps ran
   assert.equal(answer.steps[0].durationMs, 420);
   assert.ok(Number.isSafeInteger(answer.elapsedMs) && answer.elapsedMs >= 0, 'the reply\'s own time');
   // The companion's moment belongs to this message, and the next reply starts a new one.
-  assert.equal(app.companionMoments.get(task.id).message, answer);
+  assert.equal(app.endedReplies.get(task.id).message, answer);
   input.value = 'Again';
   assert.equal(await app.handleSend(), true);
-  assert.equal(app.companionMoments.get(task.id).message, task.messages[3]);
+  assert.equal(app.endedReplies.get(task.id).message, task.messages[3]);
   // A reply that ended without a message leaves nothing for an unrelated message to take.
-  app.companionMoments.set(task.id, { at: Date.now() - 60_000, elapsedMs: 5, message: null });
+  app.endedReplies.set(task.id, { at: Date.now() - 60_000, elapsedMs: 5, message: null });
   app.appendMessage('assistant', 'Local demo response', task.id);
   assert.equal(task.messages.at(-1).elapsedMs, undefined);
 });
 
-test('the sidebar row of a task shows its mini mascot state: working, waiting for you, done or failed', () => {
+test('a chat\'s row on Home knows its state: working, waiting for you, done or failed', () => {
   const { task } = setup();
   const other = { id: 'task-2', title: 'Other', messages: [{ role: 'assistant', text: 'x', time: 0, interrupted: 'failed' }], createdAt: 0, updatedAt: 0 };
   app.tasks.push(other);
   const reply = app.beginReply(task.id, 'chat-task-1-1');
-  app.renderTaskRow(task);
-  assert.equal(app.taskMoods.get(task.id), 'thinking');
+  renderRow(app, task);
+  assert.equal(app.taskMoods.get(task.id), 'working');
   applyProgress(reply, { phase: 'approval', callId: 'c', title: 'Ran ls', serverId: 'Workspace', toolName: 'run_command' });
   app.updateTaskMood(reply);
   assert.equal(app.taskMoods.get(task.id), 'waiting', 'an approval pending in that task');
   app.endReply(task.id, 'chat-task-1-1', { quiet: true });
   app.unreadTasks.add(other.id);
-  app.renderTaskRow(other);
-  assert.equal(app.taskMoods.get(other.id), 'error', 'finished while away, and failed');
+  renderRow(app, other);
+  assert.equal(app.taskMoods.get(other.id), 'failed', 'finished while away, and failed');
   app.unreadTasks.delete(other.id);
-  app.renderTaskRow(other);
+  renderRow(app, other);
   assert.equal(app.taskMoods.has(other.id), false, 'idle tasks show nothing');
 });
 
-test('an active sidebar row prints its state tag and time under the title; idle rows keep one line', () => {
+test('a row on Home is three columns: the name, the folder, and the state or the time', () => {
   const { task } = setup();
   const createElement = document.createElement;
   const escape = globalThis.CSS;
@@ -592,50 +555,37 @@ test('an active sidebar row prints its state tag and time under the title; idle 
   };
   globalThis.CSS = { escape: (value) => value };
   try {
-    const other = { id: 'task-2', title: 'Other', messages: [{ role: 'assistant', text: 'x', time: 0, interrupted: 'failed' }], createdAt: 0, updatedAt: Date.now() - 5 * 60_000 };
-    const idle = { id: 'task-3', title: 'Idle', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: Date.now() - 2 * 60_000 };
+    const noon = new Date(2026, 5, 4, 12, 5).getTime();
+    const other = { id: 'task-2', title: 'Other', messages: [{ role: 'assistant', text: 'x', time: 0, interrupted: 'failed' }], createdAt: 0, updatedAt: noon };
+    const idle = { id: 'task-3', title: 'Idle', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: noon, folder: { name: 'project', path: ROOT } };
     app.tasks.push(other, idle);
     const reply = app.beginReply(task.id, 'chat-task-1-2');
-    const row = app.renderTaskRow(task);
-    const [status, title, line] = row.children;
-    assert.match(status.className, /\btask-status\b.*\bis-running\b.*\bhas-mascot\b/);
+    const row = renderRow(app, task);
+    const [title, folder, status] = row.children;
     assert.equal(title.className, 'task-title');
-    assert.ok(row.classList.contains('has-state'));
-    assert.equal(line.className, 'task-state-line');
-    const [tag, time] = line.children;
-    assert.equal(tag.className, 'sm-state-tag task-state-tag');
-    assert.deepEqual([tag.dataset.state, tag.textContent], ['working', 'Working']);
-    assert.match(time.className, /\btask-state-time\b/);
-    assert.match(time.textContent, /^\d+s$/);
-    assert.equal(time.dataset.startedAt, String(reply.startedAt));
-    // An approval: the tag turns to the highlighter in place.
-    nodes[`.task-item[data-task-id="${task.id}"]`] = fakeElement({
-      querySelector: (selector) => (selector === '.task-status' ? status : selector === '.task-state-tag' ? tag : null),
-    });
+    assert.deepEqual([folder.className, folder.textContent], ['task-folder', 'project']);
+    assert.match(status.className, /\btask-status\b.*\bis-running\b/);
+    assert.equal(status.textContent, 'Working');
+    // An approval: the word changes in place.
+    nodes[`#tasks-list .task-item[data-task-id="${task.id}"] .task-status`] = status;
     applyProgress(reply, { phase: 'approval', callId: 'c', title: 'Ran ls', serverId: 'Workspace', toolName: 'run_command' });
     app.updateTaskMood(reply);
-    assert.deepEqual([tag.dataset.state, tag.textContent], ['waiting', 'Waiting for you']);
+    assert.deepEqual([status.dataset.state, status.textContent], ['waiting', 'Needs you']);
     app.endReply(task.id, 'chat-task-1-2', { quiet: true });
-    // Finished while away: DONE, or FAILED, with when it ended.
+    // Finished while away: a new reply, or one that failed.
     app.unreadTasks.add(other.id);
-    // A task with messages prints its product after the title ("Cowork", the window's here).
-    const otherRow = app.renderTaskRow(other);
-    assert.deepEqual(otherRow.children.map((node) => node.className), ['task-status is-unread has-mascot', 'task-title', 'task-product-tag', 'task-state-line']);
-    const failed = otherRow.children[3].children;
-    assert.deepEqual([failed[0].dataset.state, failed[0].textContent, failed[1].textContent], ['failed', 'Failed', '5m ago']);
+    const failed = renderRow(app, other).children;
+    assert.deepEqual([failed[1].textContent, failed[2].className, failed[2].textContent], ['', 'task-status is-unread', 'Failed']);
     other.messages[0].interrupted = undefined;
-    assert.deepEqual(app.renderTaskRow(other).children[3].children[0].dataset.state, 'done');
+    assert.equal(renderRow(app, other).children[2].textContent, 'New reply');
     app.unreadTasks.delete(other.id);
-    // Idle: title and time, one line, no tag.
-    idle.mode = 'coding';
-    const quiet = app.renderTaskRow(idle);
-    assert.deepEqual(quiet.children.map((node) => node.className), ['task-title', 'task-product-tag', 'task-time']);
-    assert.deepEqual([quiet.children[1].textContent, quiet.children[1].dataset.mode, quiet.children[1].title], ['Code', 'coding', 'ScaleMax Code']);
-    assert.equal(quiet.children[2].textContent, '2m ago');
-    assert.equal(quiet.classList.contains('has-state'), false);
+    // At rest: when it was last used.
+    const quiet = renderRow(app, idle);
+    assert.deepEqual(quiet.children.map((node) => node.className), ['task-title', 'task-folder', 'task-time']);
+    assert.match(quiet.children[2].textContent, /^4 Jun( 2026)?$/);
   } finally {
     document.createElement = createElement;
-    delete nodes[`.task-item[data-task-id="task-1"]`];
+    delete nodes[`#tasks-list .task-item[data-task-id="task-1"] .task-status`];
     if (escape === undefined) delete globalThis.CSS;
     else globalThis.CSS = escape;
   }
@@ -679,10 +629,10 @@ test('a reply that fails before writing anything stays in the task as failed, an
   assert.deepEqual(task.messages.map((message) => [message.role, message.text, message.interrupted]), [['user', 'Fix the date bug', undefined], ['assistant', '', 'failed']]);
   assert.equal(task.messages[1].notice, 'The reply ended early: The provider refused the request (HTTP 500): Internal server error (stub)');
   assert.deepEqual(toasts, [], 'the reply says why itself, not a toast that disappears');
-  // Finished while away: the sidebar says FAILED, not DONE.
+  // Finished while away: Home says Failed, not New reply.
   app.unreadTasks.add(task.id);
-  app.renderTaskRow(task);
-  assert.equal(app.taskMoods.get(task.id), 'error');
+  renderRow(app, task);
+  assert.equal(app.taskMoods.get(task.id), 'failed');
   app.unreadTasks.delete(task.id);
   // Retry: the same request, the user's message once.
   assert.equal(await app.retryReply(task.id), true);
@@ -793,12 +743,9 @@ test('a reply stopped while the model answered keeps the usage main reported and
   const reply = task.messages.at(-1);
   assert.equal(reply.interrupted, 'stopped');
   assert.deepEqual(reply.metrics, { unreportedCalls: 1, costStatus: 'incomplete' });
-  const { metricsLabel, taskMetricsLabel } = await import('../src/domain.mjs');
-  assert.equal(metricsLabel(reply.metrics, { interrupted: reply.interrupted }), 'usage of the stopped part unknown');
-  assert.equal(taskMetricsLabel(task), 'Usage unknown');
 });
 
-test('Stop takes Send\'s place while a reply runs, and Escape in the composer stops it', async () => {
+test('Stop stands beside Send while a reply runs, never in its place, and Escape in the composer stops it', async () => {
   let finish;
   const { task } = setup({ send: () => new Promise((resolve) => { finish = resolve; }) });
   const cancelled = [];
@@ -818,9 +765,14 @@ test('Stop takes Send\'s place while a reply runs, and Escape in the composer st
     await new Promise((resolve) => setImmediate(resolve));
     const reply = app.replies.get(task.id);
     assert.ok(reply?.sent, 'the reply is running');
-    // One slot: Stop shows, Send goes.
+    // Send keeps its place, grey while the box is empty: the second press of a double click hits it.
     assert.equal(cancel.hidden, false);
-    assert.equal(send.hidden, true);
+    realUpdateSendEnabled.call(app);
+    assert.deepEqual([send.hidden, send.disabled], [false, true], 'the box is empty');
+    input.value = 'And then';
+    realUpdateSendEnabled.call(app);
+    assert.deepEqual([send.hidden, send.disabled], [false, false]);
+    input.value = '';
     const key = (name, extra = {}) => ({ key: name, isComposing: false, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...extra });
     // Escape while typing an IME composition, or with a composer menu open, does nothing.
     assert.equal(app.composerEscape(key('Escape', { isComposing: true })), false);
@@ -839,7 +791,7 @@ test('Stop takes Send\'s place while a reply runs, and Escape in the composer st
     assert.equal(reply.stopping, true);
     finish({ ok: false, error: { code: 'CANCELLED', message: 'Provider request was cancelled.' } });
     assert.equal(await sending, true);
-    assert.equal(cancel.hidden, true, 'Send is back once the reply ended');
+    assert.equal(cancel.hidden, true, 'Stop goes once the reply ended');
     assert.equal(send.hidden, false);
     // No reply: Escape in an empty box closes the /cost summary, and otherwise leaves the key alone.
     input.value = '';
@@ -854,10 +806,107 @@ test('Stop takes Send\'s place while a reply runs, and Escape in the composer st
   }
 });
 
+test('Enter pressed again while the folder of the chat still opens sends the message once', async () => {
+  const { task, sent } = setup();
+  const send = fakeElement();
+  nodes['#send-btn'] = send;
+  const replyFolder = app.replyFolder;
+  let opened;
+  app.replyFolder = () => new Promise((resolve) => { opened = () => resolve(ROOT); });
+  app.updateSendEnabled = realUpdateSendEnabled;
+  try {
+    input.value = 'Fix the bug';
+    const first = app.handleSend();
+    assert.equal(send.disabled, true, 'Send shows that it is on its way');
+    assert.equal(await app.handleSend(), false);
+    assert.equal(await app.handleSend(), false);
+    opened();
+    assert.equal(await first, true);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(task.messages.map((message) => message.role), ['user', 'assistant']);
+    // One that did not go leaves the way free.
+    app.replyFolder = async () => '';
+    input.value = 'Once more';
+    assert.equal(await app.handleSend(), false);
+    app.replyFolder = async () => ROOT;
+    assert.equal(await app.handleSend(), true);
+    assert.equal(sent.length, 2);
+  } finally {
+    app.replyFolder = replyFolder;
+    delete nodes['#send-btn'];
+  }
+});
+
+test('a press on Stop that was meant for Send does nothing', async () => {
+  const { task } = setup();
+  const cancel = fakeElement({ hidden: true });
+  nodes['#cancel-btn'] = cancel;
+  const { cancelResponse } = app;
+  let stopped = 0;
+  app.cancelResponse = async () => { stopped += 1; };
+  app.renderReplyState = realRenderReplyState;
+  try {
+    const press = (detail) => app.pressStop({ detail });
+    app.replies.set(task.id, { taskId: task.id, kind: 'chat', requestId: 'r' });
+    app.renderReplyState();
+    assert.equal(cancel.hidden, false);
+    press(1);
+    press(2);
+    assert.equal(stopped, 0);
+    press(0);
+    assert.equal(stopped, 1, 'the keyboard means it');
+    app.stopShownAt -= 700;
+    press(2);
+    assert.equal(stopped, 1, 'the second press of a double click never counts');
+    press(1);
+    assert.equal(stopped, 2);
+  } finally {
+    app.cancelResponse = cancelResponse;
+    delete nodes['#cancel-btn'];
+  }
+});
+
+test('a reply whose folder is gone says so, and the folder is no longer listed; one cut by a filter says who did', async () => {
+  const gone = { code: 'FOLDER_MISSING', message: 'This chat\'s folder "project" is no longer available.' };
+  const { task } = setup({ send: () => ({ ok: false, error: gone }) });
+  window.scalemaxAPI.checkpoints = { get: async () => ({ ok: true, data: null }) };
+  app.workspace.files = [{ path: 'index.html' }];
+  input.value = 'Change the title';
+  assert.equal(await app.handleSend(), true);
+  assert.match(task.messages.at(-1).notice, /no longer available/);
+  assert.equal(app.missingFolders.has(ROOT), true);
+  assert.deepEqual([app.workspace.root, app.workspace.files], ['', []]);
+  // Unsaved files are never dropped for it.
+  app.workspace = { ...app.workspace, root: ROOT, files: [{ path: 'a' }], dirty: true };
+  app.folderGone(ROOT);
+  assert.equal(app.workspace.files.length, 1);
+  app.missingFolders.clear();
+
+  const cut = setup({ send: () => ({ ok: true, data: { text: 'One two', cutBy: 'filter' } }) });
+  input.value = 'Go on';
+  assert.equal(await app.handleSend(), true);
+  assert.equal(cut.task.messages.at(-1).notice, "The model's provider stopped this answer here.");
+});
+
+test('a message without an answer says so, and Retry asks again without a second message', async () => {
+  const { task, sent } = setup();
+  task.messages.push({ role: 'user', text: 'Explain the date module', time: 1 });
+  app.repliesKnown = false;
+  assert.equal(app.renderUnanswered(task), null, 'main may still run its reply');
+  app.repliesKnown = true;
+  assert.ok(app.renderUnanswered(task));
+  app.replies.set(task.id, { taskId: task.id, kind: 'chat', requestId: 'r' });
+  assert.equal(app.renderUnanswered(task), null);
+  app.replies.clear();
+  assert.equal(await app.retryReply(task.id), true);
+  assert.deepEqual(sent[0].messages, [{ role: 'user', content: 'Explain the date module' }]);
+  assert.deepEqual(task.messages.map((message) => message.role), ['user', 'assistant']);
+  assert.equal(app.renderUnanswered(task), null);
+});
+
 test('"Run this plan" runs a plan once: the card then says "Plan run", also after it is drawn again', async () => {
   const { task, sent } = setup();
-  app.settings.permission = 'plan';
-  app.settings.prePlanPermission = 'basic';
+  app.settings.startInPlan = true;
   const plan = { role: 'assistant', text: '1. Add the helper\n2. Test it', time: 1, plan: true };
   task.messages.push({ role: 'user', text: 'Plan the helper', time: 0 }, plan);
   // A stand-in DOM that keeps what the card is built from.
@@ -880,7 +929,7 @@ test('"Run this plan" runs a plan once: the card then says "Plan run", also afte
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(sent.length, 1, 'the plan went out once');
     assert.equal(plan.planRun, true, 'kept with the reply (and saved with the task)');
-    assert.equal(app.settings.permission, 'basic');
+    assert.equal(effectivePermission(app.settings), 'basic');
     const again = renderPlanCard(app, plan, task.id);
     const [done, ...rest] = buttons(again);
     assert.equal(done.textContent, 'Plan run');
@@ -965,4 +1014,38 @@ test('files alone can be sent; each task keeps its own draft; the app\'s own wor
   app.selectTask(task.id, { show: false });
   assert.equal(input.value, 'half a thought');
   input.value = '';
+});
+
+test('the page stays at the end of a reply when the side panel narrows it, also when a late scroll event comes first', () => {
+  const listeners = [];
+  let resized = () => {};
+  const thread = { scrollTop: 1500, scrollHeight: 2000, clientHeight: 500, clientWidth: 900, addEventListener: (type, run) => { if (type === 'scroll') listeners.push(run); } };
+  const { querySelector } = document;
+  const before = globalThis.ResizeObserver;
+  document.querySelector = (selector) => (selector === '#chat-messages' ? thread : querySelector.call(document, selector));
+  globalThis.ResizeObserver = class { constructor(run) { resized = run; } observe() {} };
+  const scrolled = () => listeners.forEach((run) => run());
+  try {
+    app.keepThreadEnd();
+    resized();
+    // A reply is written: the page scrolled a moment ago, and its event is still on the way.
+    thread.scrollHeight = 2100;
+    thread.scrollTop = 1600;
+    scrolled();
+    // The panel opens: the lines are shorter, the text is longer. Only then the event, then the size.
+    Object.assign(thread, { clientWidth: 460, scrollHeight: 2900 });
+    scrolled();
+    resized();
+    assert.equal(thread.scrollTop, 2900, 'at the end');
+    // Somebody who reads further up stays there.
+    thread.scrollTop = 1000;
+    scrolled();
+    Object.assign(thread, { clientWidth: 900, scrollHeight: 2100 });
+    scrolled();
+    resized();
+    assert.equal(thread.scrollTop, 1000);
+  } finally {
+    document.querySelector = querySelector;
+    globalThis.ResizeObserver = before;
+  }
 });

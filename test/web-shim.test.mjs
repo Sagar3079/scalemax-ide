@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 
 // The browser preview's stand-in for preload.js (src/web-shim.js) installs itself on `window`
 // when no Electron bridge is there.
@@ -101,4 +102,17 @@ test('the preview\'s files: what there is, a new one, a new name, gone', async (
   assert.equal((await api.files.trash({ path: 'plan.md' })).ok, true);
   assert.equal((await api.workspace.read('plan.md')).error.code, 'ENOENT');
   assert.equal((await api.files.open({ path: 'README.md' })).error.code, 'UNAVAILABLE', 'other apps need the desktop app');
+});
+
+test('the preview lists add-ons in the shape of the desktop app, and changes none', async () => {
+  const { ok, data } = await api.addOns.list();
+  assert.equal(ok, true);
+  const { listAddOns } = createRequire(import.meta.url)('../lib/add-ons.cjs');
+  const { TOOLS, SERVER_ID } = createRequire(import.meta.url)('../lib/document-tools.cjs');
+  const definitions = () => TOOLS.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: {} } }));
+  const [real] = await listAddOns({ families: { documents: { SERVER_ID, definitions, resolve: () => null } } });
+  for (const row of data) assert.deepEqual(Object.keys(row), Object.keys(real));
+  assert.equal(data[0].tools, real.tools);
+  assert.equal((await api.addOns.set({ id: 'documents', on: false })).error.code, 'UNAVAILABLE');
+  assert.equal(typeof api.addOns.onChanged(() => {}), 'function');
 });

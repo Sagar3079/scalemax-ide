@@ -1,5 +1,5 @@
 /**
- * Sessions like Claude Code's:
+ * What can be done with a whole conversation:
  *   - "Rewind to here" on a message the user sent takes the conversation back to just before it
  *     (its text returns to the message box) and can also undo what the later replies changed in
  *     the folder (#rewind-dialog). Undo is lib/checkpoints.cjs's: a file goes back only while it
@@ -7,7 +7,7 @@
  *     they are, and why, are listed;
  *   - "Fork" copies the conversation before that message (or up to a reply) into a new task in the
  *     same folder, with the message waiting in the message box;
- *   - "Recent sessions" (⌘⇧O, #sessions-dialog) finds a task by its title or its words;
+ *   - "Recent chats" (⌘⇧O, #sessions-dialog) finds a chat by its title or its words;
  *   - the Export menu saves the conversation as Markdown, a PDF or a web page where the user
  *     chooses (src/transcript-html.mjs).
  * The pure half is src/sessions.mjs. DOM is built with createElement and textContent only.
@@ -16,13 +16,14 @@ import {
   rewindPlan, rewoundTask, undoOrder, rewindReport, forkedTask, sessionResults, transcriptMarkdown, unsharedChangeIds, fullTaskTitle,
   normalizeWorktree,
 } from './sessions.mjs';
-import { taskTime, plainPreview, taskTitleParts, asUserDraft, withOneDraft } from './domain.mjs';
+import { plainPreview, taskTitleParts, asUserDraft, withOneDraft } from './domain.mjs';
 import { reloadTabs } from './workspace-ui.js';
 import { fillComposerContext } from './context-ui.js';
 import { showSaved } from './file-bridge.js';
 import { transcriptHtml } from './transcript-html.mjs';
 import { keyLabel } from './shortcuts.mjs';
 import { isArchived } from './task-list.mjs';
+import { recentTime } from './home.mjs';
 import { appendMatches } from './task-menu-ui.js';
 import { versionMessages } from './versions.mjs';
 
@@ -75,14 +76,14 @@ export function openRewind(app, taskId, index, opener = null) {
   const task = app.tasks.find((item) => item.id === taskId);
   if (!dialog || !task) return;
   if (taskBusy(app, taskId)) {
-    app.showToast('Wait for the reply to finish, or stop it, then rewind.');
+    app.showToast('Wait for the reply to finish, or stop it, then go back.');
     return;
   }
   const plan = rewindPlan(task, index);
   if (!plan) return;
   Object.assign(rewind, { app, taskId, index, message: task.messages[index], length: task.messages.length, plan, opener, busy: false });
   const later = plan.removed - 1;
-  $('#rewind-text').textContent = `The conversation goes back to just before “${excerpt(plan.text)}”. This message${later ? ` and the ${plural(later, 'message')} after it are` : ' is'} removed, and its text returns to the message box.`
+  $('#rewind-text').textContent = `The chat goes back to just before “${excerpt(plan.text)}”. This message${later ? ` and the ${plural(later, 'message')} after it are` : ' is'} removed, and its text returns to the message box.`
     + (plan.versions ? ' Its other versions are removed too.' : '')
     + (plan.compaction === 'dropped' ? ' The summary of older messages goes too, as it covered some of them.' : '');
   const files = $('#rewind-files');
@@ -91,7 +92,7 @@ export function openRewind(app, taskId, index, opener = null) {
   files.hidden = !plan.files;
   undo.hidden = !plan.files;
   if (plan.files) {
-    files.textContent = `${plural(replies.length, 'later reply', 'later replies')} changed ${plural(plan.files, 'file')} in the folder. "Rewind and undo file changes" puts them back as they were; a file changed since is left as it is and listed.`;
+    files.textContent = `${plural(replies.length, 'later reply', 'later replies')} changed ${plural(plan.files, 'file')} in the folder. "Go back and undo file changes" puts them back as they were. A file changed since stays as it is and is listed.`;
   }
   $('#rewind-draft').hidden = !$('#chat-input')?.value.trim();
   $('#rewind-report').hidden = true;
@@ -124,11 +125,11 @@ async function runRewind({ undoFiles = false } = {}) {
   if (rewind.busy || !plan) return;
   let task = rewindTarget();
   if (!task) {
-    setRewindStatus('This conversation changed meanwhile. Close this and try again.');
+    setRewindStatus('This chat changed meanwhile. Close this and try again.');
     return;
   }
   if (taskBusy(app, task.id)) {
-    setRewindStatus('A reply is working in this task. Wait for it to finish, or stop it.');
+    setRewindStatus('A reply is working in this chat. Wait for it to finish, or stop it.');
     return;
   }
   let report = null;
@@ -164,7 +165,7 @@ async function runRewind({ undoFiles = false } = {}) {
     report = rewindReport(outcomes);
     task = rewindTarget();
     if (!task) {
-      setRewindStatus('The files were put back, but the conversation changed meanwhile, so it was not rewound.');
+      setRewindStatus('The files were put back, but the chat changed meanwhile, so nothing was removed from it.');
       return;
     }
   }
@@ -202,7 +203,7 @@ async function runRewind({ undoFiles = false } = {}) {
     rewind.plan = null;
     const list = $('#rewind-report');
     list.replaceChildren(
-      element('li', 'rewind-report-head', `Rewound. ${report.restored.length ? `${plural(report.restored.length, 'file')} put back; ` : ''}${plural(report.notRestored.length, 'file was', 'files were')} left as ${report.notRestored.length === 1 ? 'it is' : 'they are'}:`),
+      element('li', 'rewind-report-head', `Went back. ${report.restored.length ? `${plural(report.restored.length, 'file')} put back; ` : ''}${plural(report.notRestored.length, 'file was', 'files were')} left as ${report.notRestored.length === 1 ? 'it is' : 'they are'}:`),
       ...report.notRestored.slice(0, 50).map((item) => element('li', 'rewind-report-item', item.message)),
     );
     list.hidden = false;
@@ -216,7 +217,7 @@ async function runRewind({ undoFiles = false } = {}) {
   }
   rewind.opener = null;
   $('#rewind-dialog').close();
-  app.showToast(report ? `Rewound and put back ${plural(report.restored.length, 'file')}` : 'Rewound: the message is back in the message box');
+  app.showToast(report ? `Went back and put back ${plural(report.restored.length, 'file')}` : 'Went back. Your message is in the message box again.');
 }
 
 // ---- Fork ---------------------------------------------------------------------------------
@@ -246,13 +247,13 @@ export function forkFrom(app, taskId, index) {
   }
   if (message.role !== 'user') {
     $('#chat-input')?.focus();
-    app.showToast('Copied into a new task. Go on from here; the first one stays as it is.');
+    app.showToast('Copied into a new chat. Go on from here; the first one stays as it is.');
     return;
   }
   const placed = toComposer(app, typeof message.typed === 'string' && message.typed ? message.typed : message.text);
   if (placed) fillComposerContext(app, message);
-  app.showToast(placed ? 'Forked into a new task: the message waits in the message box'
-    : 'Forked into a new task (your draft stays in the message box)');
+  app.showToast(placed ? 'New chat made. Your message waits in the message box.'
+    : 'New chat made. What you were writing stays in the message box.');
 }
 
 // ---- Recent sessions ------------------------------------------------------------------------
@@ -294,7 +295,7 @@ function renderPicker() {
   picker.results = sessionResults(picker.app.tasks, query);
   picker.active = Math.min(Math.max(0, picker.active), Math.max(0, picker.results.length - 1));
   if (!picker.results.length) {
-    list.replaceChildren(element('p', 'sessions-empty', query.trim() ? `No task mentions “${query.trim()}”.` : 'No conversations yet.'));
+    list.replaceChildren(element('p', 'sessions-empty', query.trim() ? `No chat mentions “${query.trim()}”.` : 'No chats yet.'));
     input.removeAttribute('aria-activedescendant');
     return;
   }
@@ -312,8 +313,8 @@ function renderPicker() {
     const title = element('span', 'sessions-item-title');
     if (parts.fork) title.append(element('span', 'task-fork-tag', 'fork'), ' ');
     appendMatches(title, parts.title, query);
-    head.append(title, element('span', 'sessions-item-time', taskTime(result.updatedAt)));
-    const meta = element('span', 'sessions-item-meta', `${result.folderName || 'No folder'} · ${plural(result.messages, 'message')}`);
+    head.append(title, element('span', 'sessions-item-time', recentTime(result.updatedAt)));
+    const meta = element('span', 'sessions-item-meta', result.folderName || 'No folder');
     if (result.folderPath) meta.title = result.folderPath;
     item.append(head, meta);
     const task = picker.app.tasks.find((entry) => entry.id === result.id);
@@ -331,7 +332,7 @@ function choose(taskId) {
   const dialog = $('#sessions-dialog');
   picker.opener = null;
   dialog?.close();
-  picker.app.selectTask(taskId);
+  picker.app.openTask(taskId);
 }
 
 /** Opens the Recent sessions picker. */
@@ -352,7 +353,7 @@ export function openSessions(app) {
 async function exportTranscript(app, format = 'md') {
   const task = app.currentTask();
   if (!task?.messages.length) {
-    app.showToast('This task has no conversation yet');
+    app.showToast('This chat has no messages yet');
     return;
   }
   const api = window.scalemaxAPI?.sessions;
@@ -369,7 +370,7 @@ async function exportTranscript(app, format = 'md') {
   } catch (error) {
     result = { ok: false, error: { message: error?.message } };
   }
-  if (!result?.ok) app.showToast(result?.error?.message || 'The conversation could not be saved. Try again.');
+  if (!result?.ok) app.showToast(result?.error?.message || 'The chat could not be saved. Try again.');
   else if (result.data?.saved) showSaved(app, result.data);
 }
 
@@ -379,7 +380,6 @@ export function bindSessionsUi(app) {
   const rewindDialog = $('#rewind-dialog');
   if (rewindDialog) {
     $('#rewind-cancel')?.addEventListener('click', () => rewindDialog.close());
-    $('#rewind-close')?.addEventListener('click', () => rewindDialog.close());
     $('#rewind-confirm')?.addEventListener('click', () => void runRewind());
     $('#rewind-undo')?.addEventListener('click', () => void runRewind({ undoFiles: true }));
     // Escape while files are being put back would leave the result unseen: wait for it.
@@ -423,5 +423,5 @@ export function bindSessionsUi(app) {
   }
   // ⌘⇧O (Ctrl+Shift+O elsewhere) opens it from anywhere: src/shortcuts.mjs, run by src/app.js.
   const button = $('#sessions-btn');
-  if (button) button.title = `Recent sessions (${keyLabel({ mod: true, shift: true, key: 'O' }, { mac: app.isMac?.() !== false })})`;
+  if (button) button.title = `Recent chats (${keyLabel({ mod: true, shift: true, key: 'O' }, { mac: app.isMac?.() !== false })})`;
 }

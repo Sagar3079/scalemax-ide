@@ -189,7 +189,7 @@ test('nested .gitmodules are followed (bounded), and a .git file\'s folder is bo
   write(path.join(outside, '.gitmodules'), '[submodule "x"]\n\tpath = evil\n');
   write(path.join(project, '.gitmodules'), '[submodule "a"]\n\tpath = libs/a\n[submodule "o"]\n\tpath = linked\n');
   fs.symlinkSync(outside, path.join(project, 'linked'));
-  // The paths come from lib/gitlinks.cjs (the one source, shared with the Cowork machine), which
+  // The paths come from lib/gitlinks.cjs (the one source, shared with the virtual machine), which
   // reads a .gitmodules behind the link too; the sandbox binds and makes nothing out there.
   write(path.join(outside, 'evil', 'keep'), 'x\n');
   assert.deepEqual(gitlinks.submoduleSet(project, { memory: null }).paths, ['libs/a', 'linked', 'libs/a/node_modules/b', 'linked/evil']);

@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const { createToolLoop, compactionMessages, MAX_ROUNDS_LIMIT, MAX_STOP_CONTINUES } = require('../lib/tool-loop.cjs');
 const { COMPACT_SYSTEM_PROMPT, MAX_COMPACT_BYTES, SUMMARY_HEADER } = require('../lib/compaction.cjs');
 const { createMetrics, MAX_ROUNDS } = require('../lib/metrics.cjs');
-const { modeMaxRounds } = require('../lib/modes.cjs');
+const { AGENT } = require('../lib/modes.cjs');
 const subagents = require('../lib/subagents.cjs');
 
 const INPUT = Object.freeze({ requestId: 'r1', systemPrompt: 'Be helpful.', messages: [{ role: 'user', content: 'Fix the build' }] });
@@ -58,9 +58,8 @@ function provider(answer, { snapshot = null } = {}) {
   };
 }
 
-test('the round budget: 400 per reply in both modes, never more than 2,000; subagents get 100 and 2 hours', () => {
-  assert.equal(modeMaxRounds('working'), 400);
-  assert.equal(modeMaxRounds('coding'), 400);
+test('the round budget: 400 per reply, never more than 2,000; subagents get 100 and 2 hours', () => {
+  assert.equal(AGENT.maxRounds, 400);
   assert.equal(MAX_ROUNDS_LIMIT, 2000);
   assert.equal(subagents.MAX_ROUNDS, 100);
   assert.equal(subagents.TIMEOUT_MS, 2 * 60 * 60 * 1000);
@@ -96,9 +95,14 @@ test('the wall clock ends a reply too: checked before every round, then one answ
   assert.equal(quick.limit, undefined);
 });
 
-// A model with a small context: 2,000 tokens (6,000 bytes; old results are shortened past 3,600
-// bytes, and the older rounds are summarized past 5,100).
-const SMALL = { model: 'm1', models: [{ id: 'm1', contextWindow: 2000 }] };
+// A model with a small context: 1,500 tokens, so its wall is at 1,275 (about 5,100 characters):
+// the older rounds are summarized there.
+// Its own name each time: what a model was seen to take is remembered (lib/live-meter.cjs).
+let models = 0;
+const small = (contextWindow = 1500, more = {}) => {
+  const id = `small-${(models += 1)}`;
+  return { model: id, models: [{ id, contextWindow, ...more }] };
+};
 
 function compactingModel({ summary = 'Read files 1 to 4; the build fails in step 2.', after = 6, egressArgs = null } = {}) {
   let rounds = 0;
@@ -111,7 +115,7 @@ function compactingModel({ summary = 'Read files 1 to 4; the build fails in step
     if (egressArgs && rounds === after) return tools([call(`e${rounds}`, 'open', egressArgs)], { usage });
     if (rounds > after) return text('Fixed.', { usage });
     return tools([call(`c${rounds}`, 'read', JSON.stringify({ n: rounds, note: 'x'.repeat(200) }))], { content: `Reading part ${rounds}.`, usage });
-  }, { snapshot: SMALL });
+  }, { snapshot: small() });
 }
 const bigResults = { read: ({ arguments: args }) => ({ isError: false, text: `part ${args.n}: ${'y'.repeat(1500)}` }) };
 
@@ -146,7 +150,7 @@ test('when shortening old results is not enough, the older rounds are summarized
   const compactRounds = result.usageRounds.filter((round) => round.usage.prompt_tokens === 900);
   assert.equal(compactRounds.length, summaries.length);
   assert.ok(result.usage.prompt_tokens >= 900 * summaries.length);
-  assert.ok(result.steps.some((step) => step.type === 'note' && /summarized the earlier steps/.test(step.text)));
+  assert.ok(result.steps.some((step) => step.type === 'note' && /summarised the earlier steps/.test(step.text)));
   assert.ok(events.some((event) => event.phase === 'compacting'));
   // The summary never streamed into the reply's text.
   assert.ok(!events.some((event) => event.phase === 'delta' && /build fails/.test(event.text || '')));
@@ -166,7 +170,7 @@ test('a summary cannot launder an address: one the model made up still asks afte
     if (rounds < 7) return tools([call(`c${rounds}`, 'read', JSON.stringify({ n: rounds }))]);
     if (rounds === 7) return tools([call('e7', 'open', JSON.stringify({ url: made }))]);
     return text('done');
-  }, { snapshot: SMALL });
+  }, { snapshot: small() });
   const approve = async (request) => { approvals.push(request); return 'deny'; };
   const result = await createToolLoop({ provider: model, mcp: source({ results: bigResults, egress: true }), maxRounds: 20, approve })
     .send({ ...INPUT }, { permission: 'basic' });
@@ -184,7 +188,7 @@ test('a summary cannot launder an address: one the model made up still asks afte
     if (rounds < 7) return tools([call(`c${rounds}`, 'read', JSON.stringify({ n: rounds }))]);
     if (rounds === 7) return tools([call('e7', 'open', JSON.stringify({ url: given }))]);
     return text('done');
-  }, { snapshot: SMALL });
+  }, { snapshot: small() });
   const opened = await createToolLoop({ provider: model2, mcp: source({ results: bigResults, egress: true }), maxRounds: 20, approve: async (request) => { asked.push(request); return 'deny'; } })
     .send({ ...INPUT, requestId: 'r2', messages: [{ role: 'user', content: `Read ${given} and fix the build` }] }, { permission: 'basic' });
   assert.ok(opened.compactions >= 1);
@@ -208,9 +212,11 @@ test('the summary request stays within provider:compact limits', () => {
   const turns = compactionMessages(older);
   const bytes = turns.reduce((total, turn) => total + Buffer.byteLength(turn.content), 0);
   assert.ok(bytes <= MAX_COMPACT_BYTES, `${bytes} bytes`);
-  assert.ok(turns.length <= 400);
+  assert.ok(turns.length <= 4000, 'what one request may hold');
   assert.equal(turns[0].content, 'Look at this\n[a picture]');
-  assert.match(turns[1].content, /left out some turns/);
+  // All 300 rounds are in it, each result with its start and its end.
+  assert.equal(turns.filter((turn) => turn.role === 'assistant').length, 300);
+  assert.ok(turns.slice(2).filter((turn) => turn.role === 'user').every((turn) => /^\[Tool result\]\nz+\n\[… [\d,]+ characters left out here …\]\nz+$/.test(turn.content)));
   assert.match(turns.at(-1).content, /^\[Tool result\]/);
 });
 
@@ -286,7 +292,7 @@ test('a tail too big to summarize away: summaries are spaced out, not one per ro
     rounds += 1;
     if (rounds > 40) return text('done');
     return tools([call(`a${rounds}`, 'read', JSON.stringify({ n: rounds })), call(`b${rounds}`, 'read', JSON.stringify({ n: rounds + 1000 }))]);
-  }, { snapshot: SMALL });
+  }, { snapshot: small() });
   // Every round reads 2 × 4 KB: the last two rounds alone are over the limit.
   const huge = { read: ({ arguments: args }) => ({ isError: false, text: `part ${args.n}: ${'y'.repeat(4000)}` }) };
   const result = await createToolLoop({ provider: model, mcp: source({ results: huge }), maxRounds: 60 }).send({ ...INPUT }, BYPASS);
@@ -306,7 +312,7 @@ test('a summary request that keeps failing is not retried every round', async ()
     if (!request.tools.length) return text('Out of room.');
     rounds += 1;
     return rounds > 40 ? text('done') : tools([call(`c${rounds}`, 'read', JSON.stringify({ n: rounds }))]);
-  }, { snapshot: SMALL });
+  }, { snapshot: small() });
   const result = await createToolLoop({ provider: model, mcp: source({ results: bigResults }), maxRounds: 60 }).send({ ...INPUT }, BYPASS);
   const summaries = model.requests.filter((request) => request.messages[0]?.content === COMPACT_SYSTEM_PROMPT);
   assert.ok(summaries.length <= 3, `${summaries.length} summaries`);
@@ -327,9 +333,9 @@ test('the request keeps its picture through a summary, and the to-do list goes w
     // Eight small results a round (never shortened): the text alone goes over the limit in one
     // step, so the picture is not what needs the room and stays.
     return tools(Array.from({ length: 8 }, (_, at) => call(`c${rounds}-${at}`, 'read', JSON.stringify({ n: rounds * 10 + at }))));
-  }, { snapshot: { model: 'm1', models: [{ id: 'm1', contextWindow: 10000 }] } });
-  const small = { read: ({ arguments: args }) => ({ isError: false, text: `part ${args.n}: ${'y'.repeat(780)}` }) };
-  const mcp = source({ results: { ...small, todo: () => ({ isError: false, text: 'saved', todos: [{ content: 'Find the bug', status: 'in_progress' }] }) } });
+  }, { snapshot: small(10_000) });
+  const bits = { read: ({ arguments: args }) => ({ isError: false, text: `part ${args.n}: ${'y'.repeat(780)}` }) };
+  const mcp = source({ results: { ...bits, todo: () => ({ isError: false, text: 'saved', todos: [{ content: 'Find the bug', status: 'in_progress' }] }) } });
   const chatTools = mcp.chatTools;
   mcp.chatTools = async () => {
     const catalog = await chatTools();
@@ -401,7 +407,7 @@ test('summary failures count only in a row: one that brings the conversation und
     if (!request.tools.length) return text('Out of room.');
     rounds += 1;
     return rounds > 80 ? text('done') : tools([call(`c${rounds}`, 'read', JSON.stringify({ n: rounds }))]);
-  }, { snapshot: SMALL });
+  }, { snapshot: small() });
   const result = await createToolLoop({ provider: model, mcp: source({ results: bigResults }), maxRounds: 100 }).send({ ...INPUT }, BYPASS);
   assert.ok(summaries >= 4, `${summaries} summaries`);
   assert.equal(result.limit, undefined, 'never three failures in a row');

@@ -1,6 +1,6 @@
 ---
 name: pdf
-description: Produce a print-ready PDF with document_write_pdf, or read the text of a PDF with document_read. Use for reports, handouts, invoices-style summaries, letters and anything meant to be shared or printed as it is.
+description: "Make a PDF that is ready to print, or read the text of one: reports, handouts, letters."
 ---
 # PDF files
 

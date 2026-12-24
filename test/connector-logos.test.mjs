@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { CONNECTOR_LOGO_IDS, connectorLogo } from '../src/connector-logos.mjs';
+import { CONNECTOR_LOGO_IDS, DARK_LOGO_IDS, connectorLogo } from '../src/connector-logos.mjs';
 import { CONNECTOR_CATALOG } from '../src/connector-catalog.js';
 
 const folder = new URL('../src/connector-logos/', import.meta.url);
@@ -39,9 +39,9 @@ test('the card code draws the logo and keeps the initials for the rest', () => {
   assert.match(badge, /connectorLogo\(id\)/);
   assert.match(badge, /addEventListener\('error', letters/, 'a file that cannot be read falls back to the initials');
   assert.doesNotMatch(badge, /innerHTML|https?:/, 'no markup strings, and nothing from the network');
-  for (const file of ['hub-ui.js', 'app.js']) {
-    assert.match(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'), /connectorBadge\(/, `${file} draws it`);
-  }
+  assert.match(readFileSync(new URL('../src/hub-ui.js', import.meta.url), 'utf8'), /connectorBadge\(/, 'the rows draw it');
   const css = readFileSync(new URL('../src/hub.css', import.meta.url), 'utf8');
-  assert.match(css, /\.hub-avatar\.has-logo\s*\{[^}]*background:\s*#fff/, 'a logo sits on white in both themes');
+  assert.match(css, /\[data-theme="dark"\] \.hub-avatar\.is-dark\s*\{[^}]*background:/, 'only a dark mark gets a light ground, and only in the dark');
+  assert.match(badge, /DARK_LOGO_IDS\.has\(id\)/);
+  for (const id of DARK_LOGO_IDS) assert.ok(CONNECTOR_LOGO_IDS.has(id), id);
 });

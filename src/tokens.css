@@ -1,0 +1,220 @@
+/* The colours, sizes and fonts every other style sheet uses. Linked first.
+ *
+ * One neutral scale and one accent. Violet (--accent) has five uses and no others: the Send
+ * button (and the one main button of a page without a message box; Stop is a plain line button), a switch that is on, the dot of
+ * a reply not seen yet, the focus ring and the context bar. What is selected is grey (--press) or
+ * has an ink underline.
+ *
+ * --riso-* and --sm-* are the names earlier versions gave these; the feature files still use them.
+ * New rules use the names of the first block. lib/window-state.cjs has --bg-deep and --text-muted
+ * too: the window shows them before the page paints (test/window-state.test.cjs compares).
+ */
+
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/Inter-Variable.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+}
+
+:root {
+  color-scheme: light;
+
+  /* Grounds: the window, the page card, then steps of grey. */
+  --bg-deep: #f4f4f6;
+  --bg-base: #ffffff;
+  --layer-1: #fafafb;
+  --layer-2: #f4f4f6;
+  --layer-3: #e9e9ed;
+  --layer-4: #c9c9d1;
+  --menu: #ffffff;
+
+  /* Words. --text-faint is for heads and placeholders, never for something that must be read. */
+  --text: #14151a;
+  --text-muted: #5d606b;
+  --text-faint: #6a6d78;
+
+  /* Hairlines, from quiet to strong; what the pointer is on; what is pressed or selected. */
+  --line: #ececf0;
+  --line-2: #dfdfe5;
+  --line-3: #cdcdd5;
+  --hover: #f7f7f9;
+  --press: #ececf0;
+  /* The same two on the strip, whose ground is darker. */
+  --hover-deep: #ececf0;
+  --press-deep: #e2e2e8;
+  /* The outline of everything one types into, and of nothing else. */
+  --line-field: #8f929d;
+
+  --accent: #5b21b6;
+  --accent-fill: #5b21b6;
+  --accent-fill-hover: #4c1d95;
+  --on-accent: #ffffff;
+  --focus: #5b21b6;
+  --switch-off: #8a8d98;
+  --select-bg: #5b21b6;
+  --select-text: #ffffff;
+
+  --ok: #0b7350;
+  --warn: #865300;
+  --bad: #b42318;
+  --bad-fill: #b42318;
+  --add-line: #eaf6f0;
+  --del-line: #fcefed;
+  --warn-ground: #faf4e8;
+
+  --shadow-float: 0 8px 24px -8px rgba(0, 0, 0, 0.18);
+  --scrim: rgba(20, 21, 26, 0.32);
+
+  /* Type: Inter, 13 / 20 for controls and rows, 14 / 23 for answers, 12 / 16 for group heads and meta. */
+  --font-ui: "Inter", system-ui, sans-serif;
+  --font-code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --w-regular: 440;
+  --w-medium: 530;
+  --w-bold: 600;
+
+  --r-4: 4px;
+  --r-6: 6px;
+  --r-8: 8px;
+  --r-10: 10px;
+
+  /* The strip across the top (lib/window-state.cjs STRIP_HEIGHT), the card's margin, the columns. */
+  --strip-h: 36px;
+  --gap: 8px;
+  --places-w: 231px;
+  --page-w: 968px;
+  --settings-w: 720px;
+  --chat-w: 680px;
+
+  /* Code. */
+  --tok-keyword: #1d4f91;
+  --tok-string: #0b7350;
+  --tok-comment: #6a6d78;
+  --tok-number: #865300;
+  --tok-tag: #1d4f91;
+  --tok-attr: #5d606b;
+  --tok-heading: #14151a;
+  --tok-function: #14151a;
+  --tok-type: #1d4f91;
+  --tok-regexp: #865300;
+  --tok-meta: #6a6d78;
+  --tok-invalid: #b42318;
+
+  /* --- The earlier names --------------------------------------------------------------------- */
+
+  --riso-paper: var(--bg-base);
+  --riso-paper-raised: var(--menu);
+  --riso-ink: var(--text);
+  --riso-ink-2: var(--text-muted);
+  --riso-ink-3: var(--text-muted);
+  --riso-ink-black: #14151a;
+  --riso-rule: var(--line);
+  --riso-rule-strong: var(--line-3);
+  --riso-ink-tint: var(--hover);
+  --riso-ink-tint-strong: var(--press);
+  /* Focus, the caret and what is on; words that used to be violet are ink. */
+  --riso-blue: var(--accent);
+  --riso-blue-text: var(--text);
+  --riso-blue-tint: var(--press);
+  --riso-blue-wash: var(--layer-2);
+  --riso-blue-fill: var(--accent-fill);
+  --riso-yellow: #c98b1b;
+  --riso-yellow-text: var(--warn);
+  --riso-yellow-wash: var(--warn-ground);
+  --riso-highlight: rgba(227, 179, 65, 0.38);
+  --riso-red: var(--bad);
+  --riso-red-text: var(--bad);
+  --riso-red-wash: var(--del-line);
+  --riso-danger-fill: var(--bad-fill);
+  --riso-green-text: var(--ok);
+  --riso-diff-add-bg: var(--add-line);
+  --riso-diff-del-bg: var(--del-line);
+  --riso-thumb: #ffffff;
+  --riso-backdrop: var(--scrim);
+  --sm-app-surface: var(--menu);
+  --sm-app-surface-hover: var(--layer-2);
+  --sm-color-border-secondary: var(--line);
+  --sm-color-border-tertiary: var(--line);
+  --sm-text-strong: var(--text);
+  --sm-text-medium: var(--text-muted);
+
+  --sm-font-display: var(--font-ui);
+  --sm-font-ui: var(--font-ui);
+  --sm-font-mono: var(--font-code);
+  --sm-r-xs: 4px;
+  --sm-r-ctl: 6px;
+  --sm-r-card: 8px;
+  --sm-edge: 0 0 0 1px var(--line-2);
+  --sm-shadow-2: var(--shadow-float);
+  --sm-shadow-lift: 0 0 0 1px var(--line-2), var(--shadow-float);
+
+  /* Nothing moves on hover or press; 120 ms for what appears on hover, 200 ms for the side panel. */
+  --sm-dur-1: 0s;
+  --sm-dur-2: 120ms;
+  --sm-dur-3: 200ms;
+  --sm-ease-out: ease-out;
+}
+
+:root[data-platform="win"] {
+  --strip-h: 40px;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-deep: #0b0c10;
+  --bg-base: #131419;
+  --layer-1: #17181e;
+  --layer-2: #1c1d24;
+  --layer-3: #2a2c35;
+  --layer-4: #454854;
+  --menu: #17181e;
+
+  --text: #eeeff3;
+  --text-muted: #9fa2ae;
+  --text-faint: #868995;
+
+  --line: #202229;
+  --line-2: #292b34;
+  --line-3: #3a3d48;
+  --hover: rgba(255, 255, 255, 0.045);
+  --press: rgba(255, 255, 255, 0.085);
+  --hover-deep: rgba(255, 255, 255, 0.045);
+  --press-deep: rgba(255, 255, 255, 0.085);
+  --line-field: #666a78;
+
+  --accent: #a78bfa;
+  --accent-fill: #7c3aed;
+  --accent-fill-hover: #6d28d9;
+  --focus: #a78bfa;
+  --switch-off: #6d707c;
+  --select-bg: #a78bfa;
+  --select-text: #0c061c;
+
+  --ok: #4cc38a;
+  --warn: #e3b341;
+  --bad: #f2766b;
+  --add-line: #12251d;
+  --del-line: #2b191a;
+  --warn-ground: #282113;
+
+  --shadow-float: 0 8px 24px -8px rgba(0, 0, 0, 0.6);
+  --scrim: rgba(0, 0, 0, 0.55);
+
+  --tok-keyword: #8fb8ee;
+  --tok-string: #4cc38a;
+  --tok-comment: #868995;
+  --tok-number: #e3b341;
+  --tok-tag: #8fb8ee;
+  --tok-attr: #9fa2ae;
+  --tok-heading: #eeeff3;
+  --tok-function: #eeeff3;
+  --tok-type: #8fb8ee;
+  --tok-regexp: #e3b341;
+  --tok-meta: #868995;
+  --tok-invalid: #f2766b;
+
+  --riso-yellow: #e3b341;
+  --riso-highlight: rgba(227, 179, 65, 0.3);
+}

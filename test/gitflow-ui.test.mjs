@@ -94,10 +94,10 @@ test('the worktree "More" menu: arrow keys wrap, Home and End go to the ends, ot
 test('Merge and Remove prompts name the worktree by project and branch and say what is kept', () => {
   const worktree = { path: '/Users/you/Library/Application Support/ScaleMax/worktrees/api-task-1792746527836-6goj6v', branch: 'feat/health', base: 'main', mainRoot: '/Users/you/api', mainName: 'api', createdAt: 1 };
   const clean = removeQuestion(worktree, { changed: 0, unmerged: 0, notes: false });
-  assert.equal(clean.title, 'Remove this task\'s worktree?');
+  assert.equal(clean.title, 'Remove this chat\'s separate copy?');
   assert.equal(clean.context, 'api (feat/health)');
   assert.equal(clean.message, 'Its folder is deleted. The branch feat/health and its commits are kept.');
-  assert.equal(clean.confirmLabel, 'Remove worktree');
+  assert.equal(clean.confirmLabel, 'Remove copy');
   assert.equal(clean.danger, true);
   for (const text of [clean.title, clean.context, clean.message, clean.note]) {
     assert.equal(text.includes('api-task-'), false, 'never the generated folder name');
@@ -105,7 +105,7 @@ test('Merge and Remove prompts name the worktree by project and branch and say w
   }
   const busy = removeQuestion(worktree, { changed: 2, unmerged: 3, notes: true, changedNames: 'src/a.js, src/b.js' }, { others: 1 });
   assert.equal(busy.message, 'Its folder is deleted. 2 uncommitted changes are lost with it: src/a.js, src/b.js. The branch feat/health is kept, with its 3 commits not merged into main.');
-  assert.equal(busy.note, 'ScaleMax\'s project notes there go with it. 1 other task also works there.');
+  assert.equal(busy.note, 'ScaleMax\'s project notes there go with it. 1 other chat also works there.');
   assert.equal(busy.confirmLabel, 'Remove and lose changes');
   const merge = mergeQuestion(worktree, { unmerged: 2 });
   assert.equal(merge.title, 'Merge 2 commits into main?');
@@ -113,5 +113,5 @@ test('Merge and Remove prompts name the worktree by project and branch and say w
   assert.equal(merge.confirmLabel, 'Merge into main');
   assert.equal(merge.danger, undefined, 'a merge is not destructive: it is undone if it conflicts');
   assert.match(mergeQuestion(worktree, { unmerged: 0 }).note, /main already has everything from feat\/health/);
-  assert.equal(mergeQuestion(worktree).title, 'Merge this worktree\'s branch into main?');
+  assert.equal(mergeQuestion(worktree).title, 'Merge this copy\'s branch into main?');
 });

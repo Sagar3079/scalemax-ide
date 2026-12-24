@@ -1,0 +1,539 @@
+/* The pages: Home's frame, Settings and Schedule. A page starts at the left of the card; its
+ * groups are a heading and hairline rows, never boxes. */
+
+.page {
+  flex: 1;
+  min-height: 0;
+  /* The right edge of the lines stays where it is whether the page scrolls or not (10px bar). */
+  padding: 20px 22px 44px 32px;
+  /* A row's fill runs 10px past the lines, in a small window past the padding too. */
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
+}
+
+.page > * {
+  max-width: var(--page-w);
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 32px;
+}
+
+.page-title {
+  font-size: 16px;
+  font-weight: var(--w-bold);
+  line-height: 24px;
+  letter-spacing: -0.008em;
+}
+
+/* --- Settings ----------------------------------------------------------------------------------------- */
+
+.settings-view.active {
+  flex-direction: row;
+}
+
+.settings-home {
+  margin-bottom: 20px;
+}
+
+/* Brought into view, a row keeps its distance to the edge. */
+.settings-nav > .place {
+  scroll-margin-block: 12px;
+}
+
+.settings-page > * {
+  max-width: var(--settings-w);
+}
+
+.settings-page > .page-title {
+  margin-bottom: 8px;
+}
+
+/* A section's heading is a group head; the page's title says the section. */
+.settings-card + .settings-card {
+  margin-top: 28px;
+}
+
+.settings-card > h2:not(.sr-only) {
+  margin-bottom: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* The line under the page's title is the first row's own. */
+.settings-page > .page-title + .settings-section > .settings-card:first-child > h2:not(.sr-only) {
+  margin-top: 12px;
+}
+
+/* It starts with a field, not with a row that has its own line. */
+#provider-form {
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+
+/* A form's own rows of switches and buttons end it. */
+.settings-card > .preference-row:last-child:not(:first-child):has(> #profile-add) {
+  margin-top: 28px;
+}
+
+/* The first line of a section: above its first row, or above what stands there instead. */
+.settings-card > h2:not(.sr-only) + :not(.preference-row, .settings-line, .addons-stack) {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.settings-card > :not(h2, .preference-row, .settings-line, .settings-details, .settings-note, .shortcuts-list, .form-row, div[id]):not(:last-child) {
+  margin-bottom: 14px;
+}
+
+.preference-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+}
+
+.preference-row .form-group {
+  gap: 0;
+  margin-bottom: 0;
+}
+
+.preference-text {
+  flex: 1;
+}
+
+.preference-text .status-text {
+  max-width: 480px;
+}
+
+/* A row that waits for the switch above it. */
+.preference-row.is-off .preference-text {
+  color: var(--text-faint);
+}
+
+.status-text.is-warn {
+  color: var(--warn);
+}
+
+.preference-row > :is(select, .sm-select) {
+  flex: none;
+  width: 240px;
+}
+
+/* The choice of what asks first: cut in parts, or the dropdown where the page is narrow. */
+.preference-row:has(> #permission-choice) > :is(select, .sm-select) {
+  display: none;
+}
+
+/* Bold does not move its neighbours: the width is that of the word in bold. */
+.segmented-option[data-name] {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.segmented-option[data-name]::after {
+  content: attr(data-name);
+  height: 0;
+  overflow: hidden;
+  font-weight: var(--w-medium);
+  visibility: hidden;
+}
+
+/* A row of buttons none of which can be used now takes no room. */
+.settings-card > .button-row:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+/* A choice of ours looks like one. */
+.settings-page .picker-button::after {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  margin: -3px 4px 0 auto;
+  border: solid var(--text-muted);
+  border-width: 0 1.6px 1.6px 0;
+  rotate: 45deg;
+}
+
+/* News at the left, what one can do about it at the right. */
+.settings-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 54px;
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+}
+
+.settings-line > .status-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-line > .button-row {
+  flex: none;
+}
+
+.settings-card > .settings-note {
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+}
+
+.settings-card > .settings-note:empty {
+  display: none;
+}
+
+/* Several things to know, one a line. */
+.settings-points {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 640px;
+  margin: 8px 0 0;
+  padding-inline-start: 18px;
+}
+
+/* The whole of it, for who wants to know. */
+.settings-details {
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+}
+
+/* The arrow is the app's own. */
+.settings-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  list-style: none;
+}
+
+.settings-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-details > summary::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin-top: -3px;
+  border: solid var(--text-muted);
+  border-width: 0 1.25px 1.25px 0;
+  rotate: 45deg;
+}
+
+.settings-details[open] > summary::after {
+  margin-top: 3px;
+  rotate: 225deg;
+}
+
+.settings-details > p {
+  max-width: 640px;
+  margin-top: 8px;
+}
+
+.profile-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.profile-row :is(select, .sm-select) {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.profile-row input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.profile-row .button {
+  height: 32px;
+}
+
+.shortcuts-list .shortcut-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+
+.shortcut-label {
+  flex: 1 1 140px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+:is(.shortcut-note, .shortcut-or) {
+  color: var(--text-muted);
+}
+
+.shortcut-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 0 8px;
+  margin: 0;
+}
+
+.shortcut-keys kbd {
+  padding: 0;
+  border: 0;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.about-card {
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  align-items: center;
+  gap: 2px 12px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+
+.settings-card.about-card h2:not(.sr-only) {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+@container shell (max-width: 735px) {
+  .page {
+    padding-inline: 16px 6px;
+  }
+
+}
+
+.settings-page {
+  container: settings / inline-size;
+}
+
+/* A narrow page: the words first, the control under them on the same left edge. A switch stays beside. */
+@container settings (max-width: 559px) {
+  .settings-page :is(.preference-row:not(:has(> .switch)), .settings-line) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+}
+
+/* Its three choices are 328px wide. */
+@container settings (max-width: 339px) {
+  .preference-row:has(> #permission-choice) > .segmented {
+    display: none;
+  }
+
+  .preference-row:has(> #permission-choice) > .sm-select {
+    display: inline-flex;
+  }
+}
+
+.updates-progress {
+  display: block;
+  width: 100%;
+  max-width: 400px;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--layer-3);
+  overflow: hidden;
+  appearance: none;
+}
+
+.updates-progress::-webkit-progress-bar {
+  background: var(--layer-3);
+}
+
+.updates-progress::-webkit-progress-value {
+  background: var(--text);
+}
+
+/* Repeats that need no more than a time leave the second line out. */
+.form-row:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+/* --- Schedule ------------------------------------------------------------------------------------------ */
+
+.schedule-page > * {
+  max-width: var(--settings-w);
+}
+
+#scheduler-status {
+  margin-top: 4px;
+}
+
+.schedule-list {
+  margin-top: 20px;
+}
+
+.schedule-list > .group-head {
+  margin-bottom: 8px;
+}
+
+/* Without a schedule the page starts with the form. */
+.schedule-list:has(> #automation-list:empty) {
+  display: none;
+}
+
+.schedule-page > .settings-card {
+  margin-top: 28px;
+}
+
+.automation-run-settings {
+  flex-wrap: wrap;
+}
+
+.automation-run-settings .form-group {
+  min-width: 160px;
+}
+
+#automation-form > .automation-permission-hint {
+  margin: -8px 0 16px;
+}
+
+/* The name and when, what can be done with it at the right; under them, over the whole width, what it does. */
+.automation-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 20px;
+  padding: 10px 0 12px;
+  border-top: 1px solid var(--line);
+}
+
+.automation-item > :not(.automation-head, .automation-end) {
+  grid-column: 1 / -1;
+}
+
+.automation-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 28px;
+}
+
+.automation-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--w-regular);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.automation-when {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.automation-end {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.automation-end > .switch {
+  margin-left: 8px;
+}
+
+.automation-prompt {
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.automation-history {
+  color: var(--text-muted);
+}
+
+.automation-history-list {
+  margin: 4px 0 0 16px;
+  padding: 0;
+}
+
+.automation-error {
+  color: var(--bad);
+}
+
+.automation-warning {
+  color: var(--warn);
+}
+
+:is(.automation-run-now, .automation-edit, .automation-delete) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--text-muted);
+}
+
+.automation-run-now {
+  width: auto;
+  margin-right: 4px;
+  padding: 0 11px;
+  border: 1px solid var(--line-3);
+  color: var(--text);
+  font-weight: var(--w-medium);
+}
+
+:is(.automation-run-now, .automation-edit, .automation-delete):hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.automation-run-now:disabled {
+  color: var(--text-faint);
+}
+
+.automation-icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* A narrow page: the time goes under the name. */
+@container shell (max-width: 735px) {
+  .automation-head {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 0;
+  }
+
+  .automation-prompt {
+    white-space: normal;
+  }
+}

@@ -1,7 +1,8 @@
 /**
- * What a reply changed in its folder, shown under the reply the way coding agents let you review
- * their work: "2 files changed · +12 −4", each file with Undo and Keep, and Undo all / Keep all.
- * A file's name opens its change as a diff in #changes-dialog. Undo puts a file back only while
+ * What a reply changed in its folder, as rows under the reply: a file, the lines added and removed,
+ * and, under the pointer or the keyboard, Undo and Keep, for one file and for all of them. A file's
+ * name opens its change as a diff in #changes-dialog; the changes of the whole chat are in the side
+ * panel (src/changes-panel-ui.js). Undo puts a file back only while
  * it is exactly as the reply left it (main checks, lib/checkpoints.cjs), so later work is never
  * overwritten; the model hears about undone files with the next message (historyMessages in
  * src/domain.mjs). DOM is built with createElement and textContent only (no HTML).
@@ -24,13 +25,18 @@ function element(tag, className, text) {
 function bridge() {
   return window.scalemaxAPI?.checkpoints || null;
 }
+// The side panel's Changes, told when a reply's record changed.
+let onChanged = () => {};
+export function whenChanged(run) {
+  onChanged = run;
+}
 const STATUS_LABELS = { kept: 'Kept', undone: 'Undone' };
 const CURRENT_TEXT = {
   same: '',
   original: 'Back as it was before this reply.',
   changed: 'Changed since this reply, so it cannot be undone here.',
   missing: 'This file no longer exists.',
-  unknown: 'Open the task\'s folder to undo this file.',
+  unknown: 'Open this chat\'s folder to undo this file.',
 };
 const MIXED_TEXT = 'Also changed by someone else while the reply ran, so it cannot be undone here.';
 // Part of a file's change undone in the editor's review (lib/checkpoints.cjs editorUndo): the
@@ -70,10 +76,11 @@ function actionButton(label, className, ariaLabel, onClick) {
   button.addEventListener('click', onClick);
   return button;
 }
-function counts(file) {
+/** The lines a file gained and lost, in two columns; a word where lines say nothing. */
+export function counts(file) {
   const node = element('span', 'changes-counts');
   if (file.binary) {
-    node.append(element('span', 'changes-zero', 'Binary file'));
+    node.append(element('span', 'changes-zero', 'Not text'));
     return node;
   }
   // Replaced whole: the counts are the size of the change, not a line-by-line comparison.
@@ -95,12 +102,13 @@ export function renderChangesCard(app, message, taskId) {
   const card = element('section', 'changes-card');
   card.dataset.changesId = id;
   card.setAttribute('aria-label', 'Files this reply changed');
-  const head = element('div', 'changes-head');
-  head.append(element('span', 'changes-summary', changesSummary(changes)));
+  // For a screen reader; the rows say it to the eye.
+  card.append(element('span', 'changes-summary sr-only', changesSummary(changes)));
+  // For all of them, over the rows: there while the pointer or the keyboard is in the card.
+  const actions = element('div', 'changes-actions');
   const open = changes.files.filter((file) => file.status === 'changed' && !file.untracked);
   const canUndo = open.filter(undoable);
   if (open.length > 1) {
-    const actions = element('div', 'changes-actions');
     if (canUndo.length) {
       const undoAll = actionButton('Undo all', 'changes-action', `Undo all ${canUndo.length} changed files of this reply`,
         () => void undoFiles(app, taskId, id, canUndo.map((file) => file.path), { all: true }));
@@ -111,7 +119,6 @@ export function renderChangesCard(app, message, taskId) {
       () => void keepFiles(app, taskId, id, open.map((file) => file.path), { all: true }));
     keepAll.disabled = waiting;
     actions.append(keepAll);
-    head.append(actions);
   }
   // Commit what the reply changed (src/gitflow-ui.js): the dialog ticks this reply's files.
   if (window.scalemaxAPI?.git?.commit) {
@@ -120,10 +127,9 @@ export function renderChangesCard(app, message, taskId) {
       void openCommitDialog(app, { folder: task?.folder?.path || '', taskId, paths: changes.files.map((file) => file.path), opener: event.currentTarget });
     });
     commitButton.dataset.action = 'commit';
-    const actions = head.querySelector('.changes-actions') || head.appendChild(element('div', 'changes-actions'));
+    commitButton.title = 'Save these changes as a version in Git';
     actions.append(commitButton);
   }
-  card.append(head);
   const list = element('ul', 'changes-list');
   for (const file of changes.files) {
     const row = element('li', 'changes-row');
@@ -131,7 +137,7 @@ export function renderChangesCard(app, message, taskId) {
     row.dataset.status = file.status;
     const kind = element('span', `changes-kind is-${file.kind}`, file.kind === 'created' ? 'New' : 'Edited');
     const name = element('button', 'changes-file', file.path);
-    name.title = file.untracked ? 'This file was not recorded' : `Review the changes to ${file.path}`;
+    if (file.untracked) name.title = 'This file was not recorded';
     name.setAttribute('aria-label', `Review the changes to ${file.path}`);
     name.disabled = Boolean(file.untracked);
     name.addEventListener('click', (event) => void openReview(app, taskId, id, file.path, event.currentTarget));
@@ -170,6 +176,7 @@ export function renderChangesCard(app, message, taskId) {
   if (ranCommands(message)) {
     card.append(element('p', 'changes-note', 'Commands this reply ran may have changed other files too; those are not listed here.'));
   }
+  if (actions.childElementCount) card.append(actions);
   return card;
 }
 
@@ -199,6 +206,7 @@ function applyChanges(app, taskId, id, summary) {
   if (app.currentTaskId === taskId) app.renderChat();
   // The editor stops marking files of this reply that were kept or undone here.
   settleReviews(app, id, changes);
+  onChanged();
 }
 // Files among `paths` open in the editor with unsaved edits (an undo would conflict with them).
 function unsavedAmong(app, taskId, paths) {
@@ -209,18 +217,46 @@ function unsavedAmong(app, taskId, paths) {
 }
 
 /** Undoes files of a reply. `paths` are the files as the card lists them. */
-export async function undoFiles(app, taskId, id, paths, { all = false } = {}) {
+export async function undoFiles(app, taskId, id, paths, options = {}) {
+  const outcome = await undoReply(app, taskId, id, paths, options);
+  if (!outcome) return false;
+  sayUndone(app, outcome);
+  return outcome.failed.length === 0;
+}
+
+/**
+ * Undoes what several replies of a chat changed, a reply at a time (`steps`: undoSteps in
+ * src/changes-list.mjs, the newest first), and says once what came of it.
+ */
+export async function undoSeveral(app, taskId, steps) {
+  const outcome = { done: [], failed: [] };
+  for (const { id, paths } of steps) {
+    const one = await undoReply(app, taskId, id, paths, { all: true });
+    if (!one) continue;
+    outcome.done.push(...one.done);
+    outcome.failed.push(...one.failed);
+  }
+  // A file two replies changed counts once.
+  outcome.done = [...new Set(outcome.done)];
+  sayUndone(app, outcome);
+  return outcome.failed.length === 0 && outcome.done.length > 0;
+}
+
+function sayUndone(app, { done, failed }) {
+  if (failed.length) app.showToast(failed.length > 1 ? `${failed[0]} (${failed.length - 1} more not undone)` : failed[0]);
+  else if (done.length) app.showToast(done.length === 1 ? `Undid the changes to ${done[0]}` : `Undid the changes to ${done.length} files`);
+}
+
+// { done: paths, failed: the words why not }, or null when there was nothing to do.
+async function undoReply(app, taskId, id, paths, { all = false } = {}) {
   const api = bridge();
   const { message, task } = findMessage(app, taskId, id);
-  if (!api?.undo || !message || busy.has(id)) return false;
+  if (!api?.undo || !message || busy.has(id)) return null;
   const files = normalizeChanges(message.changes)?.files || [];
   const targets = files.filter((file) => undoable(file) && paths.includes(file.path)).map((file) => file.path);
-  if (!targets.length) return false;
+  if (!targets.length) return null;
   const unsaved = unsavedAmong(app, taskId, targets);
-  if (unsaved.length) {
-    app.showToast(`Save or close ${unsaved[0]} in the editor first.`);
-    return false;
-  }
+  if (unsaved.length) return { done: [], failed: [`Save or close ${unsaved[0]} in the editor first.`] };
   const refocus = focusInCard(id);
   busy.add(id);
   if (app.currentTaskId === taskId) app.renderChat();
@@ -235,28 +271,22 @@ export async function undoFiles(app, taskId, id, paths, { all = false } = {}) {
     busy.delete(id);
   }
   if (!result?.ok) {
-    app.showToast(result?.error?.message || 'The changes could not be undone.');
     if (app.currentTaskId === taskId) app.renderChat();
     if (refocus) focusCard(id, all ? '' : targets[0]);
-    return false;
+    return { done: [], failed: [result?.error?.message || 'The changes could not be undone.'] };
   }
   applyChanges(app, taskId, id, result.data.changes);
   if (refocus) focusCard(id, all ? '' : targets[0]);
   const results = Array.isArray(result.data.results) ? result.data.results : [];
   const done = results.filter((item) => item.ok).map((item) => item.path);
-  const failed = results.filter((item) => !item.ok);
-  if (failed.length) {
-    app.showToast(failed.length > 1 ? `${failed[0].message} (${failed.length - 1} more not undone)` : failed[0].message);
-  } else if (done.length) {
-    app.showToast(done.length === 1 ? `Undid the changes to ${done[0]}` : `Undid the changes to ${done.length} files`);
-  }
+  const failed = results.filter((item) => !item.ok).map((item) => item.message || `${item.path} could not be undone.`);
   // The open folder shows the files as they are now.
   if (done.length && task?.folder?.path && task.folder.path === app.workspace.root) {
     void app.refreshWorkspace?.();
     void reloadTabs(app, done);
   }
   if (review.id === id && $('#changes-dialog')?.open) await showFile(review.path);
-  return failed.length === 0;
+  return { done, failed };
 }
 
 /** Keeps files of a reply: no more undo for them. */
@@ -327,7 +357,7 @@ export async function keepEditorReview(app, id, path, { quiet = false } = {}) {
 /** Undo all in the editor's review: the card's Undo for the file. */
 export async function undoEditorReview(app, id, path, { unsaved = false } = {}) {
   const { task, file } = replyFile(app, id, path);
-  if (!task) { app.showToast('That reply is no longer in a task.'); return false; }
+  if (!task) { app.showToast('That reply is no longer in a chat.'); return false; }
   if (!file || file.status !== 'changed') { app.showToast(`The changes to ${path} were already ${file?.status || 'decided'}.`); return false; }
   if (file.untracked) { app.showToast(`${path} was not recorded, so it cannot be undone here.`); return false; }
   if (file.mixed) { app.showToast(`${path} was also changed by someone else while the reply ran, so it cannot be undone as a whole. Undo its changes one at a time.`); return false; }
@@ -618,7 +648,7 @@ function renderReviewActions(file) {
   const here = Boolean(task?.folder?.path && task.folder.path === review.app.workspace.root);
   if (openButton) {
     openButton.disabled = !here || !file || review.current === 'missing' || (file.kind === 'created' && review.current === 'original');
-    openButton.title = here ? '' : 'Open the task\'s folder to edit this file.';
+    openButton.title = here ? '' : 'Open this chat\'s folder to edit this file.';
   }
   // A button that just turned off keeps no focus: move it to the next thing that works.
   const dialog = $('#changes-dialog');
@@ -729,7 +759,7 @@ export function bindChangesUi(app) {
     // Keyboard focus goes to the file in the editor, not back to what opened the review.
     review.toEditor = true;
     dialog.close();
-    app.switchView('workspace');
+    app.openSide('files');
     // The editor marks this reply's changes in the file, with Keep and Undo on each.
     if (await app.openFile(target)) await reviewReplyChanges(app, normalizeChanges(message?.changes), [target]);
   });

@@ -1,7 +1,7 @@
 /**
- * Preferences > Cowork: "Run commands in a virtual machine" (lib/vm). Main owns the setting and
+ * Settings > Commands: "Run commands in a virtual machine" (lib/vm). Main owns the setting and
  * the machine; this module shows their state (`vm:changed`), asks main to act, and asks once
- * when the first Cowork command finds the switch on and no machine (`vm:needed`). It binds itself
+ * when the first command finds the switch on and no machine (`vm:needed`). It binds itself
  * when the page loads, so app.js needs nothing for it. DOM by createElement / textContent only.
  */
 import { askConfirm } from './confirm-dialog.js';
@@ -46,17 +46,47 @@ export function vmStatus(value) {
   };
 }
 
-// What the switch's description says, per platform, and only what holds there (lib/vm/guest.cjs,
+// What stands behind "What it can and cannot do", per platform, and only what holds there (lib/vm/guest.cjs,
 // lib/vm/wsl.cjs). Until main says which machine this is, only what holds on both.
-const DESCRIPTION_COMMON = 'Cowork\'s commands run as a user without admin rights, and each sees only its own task\'s folder, not other tasks\' folders or the rest of this computer. If that folder holds private data (your keys and other credential folders, other tools\' sign-ins, browser profiles, shell histories or ScaleMax\'s own data, as when it is your home folder), those places are hidden from the command, or, where the machine cannot be sure to hide them (on a disk that ignores upper and lower case, as macOS and Windows disks usually do), the task runs its commands on this computer instead. Git folders and files and hook settings stay read-only there. A task that is a Git worktree runs its commands on this computer instead (in the sandbox where there is one). "Network in the sandbox" applies there too (on Windows, except for the machine\'s VM sockets to Windows). ScaleMax Code keeps using the sandbox.';
-const DESCRIPTIONS = {
-  '': DESCRIPTION_COMMON,
-  lima: 'Cowork\'s commands run in a small Linux computer of their own, as a user without admin rights, and each sees only its own task\'s folder, not other tasks\' folders or the rest of this computer. If that folder holds private data (your keys and other credential folders, other tools\' sign-ins, browser profiles, shell histories or ScaleMax\'s own data, as when it is your home folder), those places are hidden from the command, or, where the machine cannot be sure to hide them (on a disk that ignores upper and lower case, as macOS and Windows disks usually do), the task runs its commands on this computer instead. Git folders and files and hook settings stay read-only there. A task that is a Git worktree runs its commands in the sandbox on this computer instead. "Network in the sandbox" applies there too, and with network on commands still cannot reach this computer\'s own services. Servers started there (a dev server preview) are not reachable from this computer. ScaleMax Code keeps using the sandbox.',
-  wsl: 'Cowork\'s commands run in a Linux distribution of WSL 2 of their own, as a user without admin rights, and each sees only its own task\'s folder: not your Windows drives or other tasks\' folders, and they cannot start Windows programs. A task whose folder holds private data (your keys and other credential folders, other tools\' sign-ins, browser profiles or ScaleMax\'s own data, as when it is your user folder) asks before each command instead, as Windows disks ignore upper and lower case and the machine cannot be sure to hide them. Git folders and files and hook settings stay read-only there. A task that is a Git worktree asks before each command instead. "Network in the sandbox" applies there too, except for VM sockets. Not isolated on Windows: VM sockets (AF_VSOCK) from the machine to Windows are not blocked, also with network off, so a Windows service that listens on one may be reachable; with network on, commands share WSL\'s network with your other WSL distributions, so servers running in those and services Windows offers to the network may be reachable (Windows\' own localhost is not), and servers started in the machine may be reachable from this computer through WSL\'s localhost forwarding. WSL in mirrored networking is not used. ScaleMax Code is not affected.',
-};
+const PRIVATE = 'your keys and other credential folders, other tools\' sign-ins, browser profiles, shell histories or ScaleMax\'s own data, as in your home folder';
+const HIDDEN = [
+  `If that folder holds private data (${PRIVATE}), those places are hidden from the command.`,
+  'Where the machine cannot be sure to hide them (on a disk that ignores upper and lower case, as macOS and Windows disks usually do), the chat runs its commands on this computer instead.',
+];
+const READ_ONLY = 'Git folders and files and hook settings stay read-only there.';
+const DESCRIPTIONS = Object.freeze({
+  '': [
+    'The model\'s commands run as a user without admin rights.',
+    'Each sees only its own chat\'s folder, not other chats\' folders or the rest of this computer.',
+    ...HIDDEN,
+    READ_ONLY,
+    'A chat in a separate copy runs its commands on this computer instead (in the sandbox where there is one).',
+    '"Network in the sandbox" applies there too (on Windows, except for the machine\'s VM sockets to Windows).',
+  ],
+  lima: [
+    'The model\'s commands run in a small Linux computer of their own, as a user without admin rights.',
+    'Each sees only its own chat\'s folder, not other chats\' folders or the rest of this computer.',
+    ...HIDDEN,
+    READ_ONLY,
+    'A chat in a separate copy runs its commands in the sandbox on this computer instead.',
+    '"Network in the sandbox" applies there too, and with network on commands still cannot reach this computer\'s own services.',
+    'Servers started there (a dev server preview) are not reachable from this computer.',
+  ],
+  wsl: [
+    'The model\'s commands run in a Linux of their own (WSL 2), as a user without admin rights.',
+    'Each sees only its own chat\'s folder: not your Windows drives or other chats\' folders. They cannot start Windows programs.',
+    'A folder that holds private data (your keys and other credential folders, other tools\' sign-ins, browser profiles or ScaleMax\'s own data, as in your user folder): the chat asks before each command instead, as Windows disks ignore upper and lower case and the machine cannot be sure to hide them.',
+    READ_ONLY,
+    'A chat in a separate copy asks before each command instead.',
+    '"Network in the sandbox" applies there too, except for VM sockets.',
+    'Not isolated on Windows: VM sockets (AF_VSOCK) from the machine to Windows are not blocked, also with network off, so a Windows service that listens on one may be reachable.',
+    'With network on, commands share WSL\'s network with your other WSL distributions, so servers running in those and services Windows offers to the network may be reachable (Windows\' own localhost is not).',
+    'Servers started in the machine may be reachable from this computer through WSL\'s localhost forwarding. WSL in mirrored networking is not used.',
+  ],
+});
 
-/** The description under the switch, for the machine main reported ('lima', 'wsl' or unknown). */
-export function descriptionText(driver) {
+/** The points of the description, for the machine main reported ('lima', 'wsl' or unknown). */
+export function descriptionPoints(driver) {
   return DESCRIPTIONS[driver === 'wsl' || driver === 'lima' ? driver : ''];
 }
 
@@ -88,7 +118,7 @@ export function stateText(status) {
     case 'starting': return 'Starting the virtual machine…';
     case 'running': return `Running.${folders}${status.busy ? ` ${status.busy} command${status.busy === 1 ? '' : 's'} running.` : ' It stops after 15 idle minutes.'}`;
     case 'stopping': return 'Stopping…';
-    case 'stopped': return status.enabled ? 'Set up. It starts when a Cowork command needs it.' : 'Set up, and switched off.';
+    case 'stopped': return status.enabled ? 'Set up. It starts when a command needs it.' : 'Set up, and switched off.';
     case 'failed': return status.error || 'The virtual machine failed.';
     default: return '';
   }
@@ -127,23 +157,38 @@ function render() {
   }
   const setup = $('#vm-setup-btn');
   if (setup) {
+    // Only what can be done now is there: a set-up machine has nothing to set up.
+    setup.hidden = !can.setup && status?.state !== 'not-set-up';
     setup.disabled = !can.setup;
-    setup.textContent = status?.state === 'failed' && status.ready ? 'Start again' : 'Set up';
+    setup.textContent = status?.state === 'failed' && status.ready ? 'Start again' : 'Set up…';
   }
   const cancel = $('#vm-cancel-btn');
   if (cancel) cancel.hidden = !can.cancel;
   const stop = $('#vm-stop-btn');
-  if (stop) stop.disabled = !can.stop;
+  if (stop) {
+    stop.hidden = !can.stop;
+    stop.disabled = !can.stop;
+  }
   const remove = $('#vm-remove-btn');
-  if (remove) remove.disabled = !can.remove;
+  if (remove) {
+    remove.hidden = !can.remove;
+    remove.disabled = !can.remove;
+  }
   const bar = $('#vm-progress');
   if (bar) {
     const progress = status?.state === 'downloading' ? status.progress : null;
     bar.hidden = !progress || !progress.total;
     if (progress?.total) bar.value = Math.min(1, progress.received / progress.total);
   }
-  const description = $('#vm-enabled-desc');
-  if (description) description.textContent = descriptionText(status?.driver);
+  const description = $('#vm-more-text');
+  if (description && description.dataset.driver !== (status?.driver || 'unknown')) {
+    description.dataset.driver = status?.driver || 'unknown';
+    description.replaceChildren(...descriptionPoints(status?.driver).map((point) => {
+      const item = document.createElement('li');
+      item.textContent = point;
+      return item;
+    }));
+  }
   setText(stateText(status));
 }
 
@@ -173,8 +218,8 @@ async function act(run, failure) {
 async function confirmSetup(returnFocus) {
   const size = sizeText(state.status?.downloadBytes);
   return askConfirm({
-    title: 'Set up the virtual machine for Cowork?',
-    message: `ScaleMax downloads ${size ? `about ${size}` : 'Lima and Ubuntu 24.04'} from GitHub and Ubuntu, checks each file against its pinned checksum, and starts a small Linux machine (2 processors, 2 GB of memory, a disk of up to 20 GB) that sees only the folders of your Cowork tasks.`,
+    title: 'Set up the virtual machine?',
+    message: `ScaleMax downloads ${size ? `about ${size}` : 'Lima and Ubuntu 24.04'} from GitHub and Ubuntu, checks each file against its pinned checksum, and starts a small Linux machine (2 processors, 2 GB of memory, a disk of up to 20 GB) that sees only the folders of your chats.`,
     note: 'Nothing that fails its checksum is kept or run. You can stop or remove it here at any time.',
     confirmLabel: 'Download and set up',
     returnFocus,
@@ -204,7 +249,7 @@ async function remove(event) {
   if (!api) return;
   const confirmed = await askConfirm({
     title: 'Remove the virtual machine?',
-    message: 'Its disk, the downloaded Ubuntu image and Lima are deleted. Anything installed inside it is lost. Your task folders are not touched.',
+    message: 'Its disk, the downloaded Ubuntu image and Lima are deleted. Anything installed inside it is lost. Your folders stay.',
     confirmLabel: 'Remove',
     danger: true,
     returnFocus: event?.currentTarget || null,
@@ -227,7 +272,7 @@ async function refresh() {
   } catch { /* the line keeps saying it checks */ }
 }
 
-// The first Cowork command found the switch on and no machine: offer it once.
+// The first command found the switch on and no machine: offer it once.
 export async function needed(value, { ask = confirmSetup } = {}) {
   const next = vmStatus(value);
   if (next) {

@@ -27,26 +27,14 @@ test('a limit says when the next report can go', () => {
   const now = new Date(2026, 10, 1, 9, 0);
   const today = new Date(2026, 10, 1, 15, 40).toISOString();
   const tomorrow = new Date(2026, 10, 2, 8, 5).toISOString();
-  assert.equal(laterText(today, now, 'en-US'), 'after 3:40 PM');
-  assert.equal(laterText(tomorrow, now, 'en-US'), 'tomorrow after 8:05 AM');
-  assert.equal(outcomeText({ sent: false, code: 'LIMIT', resetAt: today }, now, 'en-US'),
-    "You've sent 3 reports today. You can send another after 3:40 PM.");
-  assert.equal(outcomeText({ sent: false, code: 'NETWORK_LIMIT', resetAt: tomorrow }, now, 'en-US'),
-    'Too many reports came from your network today. You can send another tomorrow after 8:05 AM.');
-  assert.equal(outcomeText({ sent: false, code: 'LIMIT', resetAt: null }, now, 'en-US'), "You've sent 3 reports today. Please try again tomorrow.");
+  assert.equal(laterText(today, now), 'after 15:40');
+  assert.equal(laterText(tomorrow, now), 'tomorrow after 08:05');
+  assert.equal(outcomeText({ sent: false, code: 'LIMIT', resetAt: today }, now),
+    "You've sent 3 reports today. You can send another after 15:40.");
+  assert.equal(outcomeText({ sent: false, code: 'NETWORK_LIMIT', resetAt: tomorrow }, now),
+    'Too many reports came from your network today. You can send another tomorrow after 08:05.');
+  assert.equal(outcomeText({ sent: false, code: 'LIMIT', resetAt: null }, now), "You've sent 3 reports today. Please try again tomorrow.");
   assert.equal(outcomeText({ sent: false, code: 'BUSY', resetAt: today }), 'Reports are paused for today. Please try again tomorrow.');
-});
-
-test('a narrow no-break space before AM or PM (some ICU versions print one) reads as a space', () => {
-  const format = Date.prototype.toLocaleTimeString;
-  Date.prototype.toLocaleTimeString = () => '3:40\u202fPM';
-  try {
-    const now = new Date(2026, 10, 1, 9, 0);
-    assert.equal(laterText(new Date(2026, 10, 1, 15, 40).toISOString(), now, 'en-US'), 'after 3:40 PM');
-    assert.equal(laterText(new Date(2026, 10, 2, 15, 40).toISOString(), now, 'en-US'), 'tomorrow after 3:40 PM');
-  } finally {
-    Date.prototype.toLocaleTimeString = format;
-  }
 });
 
 test('anything else asks to try again; a build without reports says so', () => {

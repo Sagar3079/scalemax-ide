@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_PROMPT, canResume, failureText, isMediaMessage, jobAspect, jobCount, mediaCaption, mediaFailure, nearestShape,
-  normalizeMediaItems, normalizeMediaJob, promptProblem, qualityLabel, sizeLabel, sizeParts, sourceKind,
+  canResume, failureText, isMediaMessage, jobAspect, jobCount, mediaCaption, mediaFailure, nearestShape,
+  normalizeMediaItems, normalizeMediaJob, qualityLabel, sizeLabel, sizeParts, sourceKind,
 } from '../src/media-job.mjs';
 
 const ID = 'm-00000000000000a1';
@@ -70,21 +70,24 @@ test('the line under a picture: the model, its real size, the quality', () => {
   assert.equal(mediaCaption({ kind: 'image' }, null), '');
 });
 
-test('too long a description is said before it is sent', () => {
-  assert.equal(promptProblem('image', 'x'.repeat(MAX_PROMPT)), '');
-  assert.equal(promptProblem('video', 'x'.repeat(4321)), 'That is too long for a video: 4,000 letters at most (yours has 4,321).');
-});
-
 test('what went wrong, in plain words', () => {
   const said = (kind, code, message) => { const { title, detail, topUp } = mediaFailure(kind, { code, message }); return [title, detail, topUp]; };
   assert.deepEqual(said('image', 'INSUFFICIENT_CREDIT', 'Not enough credit on this key: you have $0.01 left'), ['There is not enough credit for this picture.', 'You have $0.01 left', true]);
   assert.deepEqual(said('image', 'PROVIDER_ERROR', 'The provider refused the request (HTTP 502): no capacity right now'), ['The picture could not be made.', 'No capacity right now', false]);
-  assert.deepEqual(said('image', 'PROVIDER_ERROR', 'The provider refused the request (HTTP 400): rejected by our safety system'), ['The model would not make this.', 'Try other words.', false]);
+  assert.deepEqual(said('image', 'PROVIDER_ERROR', 'The provider refused the request (HTTP 400): rejected by our safety system'), ['This picture was refused because of what it would show.', 'Change the description.', false]);
+  const refused = (kind, words) => said(kind, 'PROVIDER_ERROR', `The provider refused the request (HTTP 400): ${words}`)[1];
+  assert.equal(refused('video', "'duration' must be an integer between 4 and 15."), 'This model makes videos of 4 to 15 seconds. Choose a length between them.');
+  assert.equal(refused('image', "'prompt' must be at most 31900 characters."), 'The description is too long: this model takes 31,900 characters at most.');
+  assert.equal(refused('video', "'aspect_ratio' must be one of 16:9, 9:16."), 'This model does not take that shape. Choose another one.');
   assert.deepEqual(said('video', 'CANCELLED', 'x'), ['You stopped this one.', 'If it had started, it may still be charged.', false]);
   assert.deepEqual(said('image', 'CANCELLED', 'x'), ['You stopped this one.', '', false]);
   assert.deepEqual(said('video', 'TIMEOUT', 'Check the provider dashboard.'), ['The video took too long.', 'Try again in a moment.', false]);
   assert.deepEqual(said('video', '', ''), ['The video could not be made.', 'Try again in a moment.', false]);
   assert.equal(failureText('image', { code: 'NETWORK_ERROR', message: 'ECONNRESET' }), 'ScaleMax could not be reached. Check your internet connection, then try again.');
+  // The key is what is wrong, not the model that was picked.
+  assert.deepEqual(said('image', 'UNAUTHORIZED', 'Your ScaleMax key expired on 24 Dec 2026. Renew it, then try again.'), ['The picture could not be made.', 'Your ScaleMax key expired on 24 Dec 2026. Renew it, then try again.', true]);
+  assert.deepEqual(said('video', 'UNAUTHORIZED', 'This ScaleMax key is switched off. Use another key in Settings.'), ['The video could not be made.', 'This ScaleMax key is switched off. Use another key in Settings.', false]);
+  assert.deepEqual(said('image', 'UNAUTHORIZED', 'Your plan does not include this model. Pick another one.'), ['Your key cannot use this model.', 'Your plan does not include this model. Pick another one.', false]);
   // Nothing a customer reads speaks of "the provider".
   for (const code of ['', 'PROVIDER_ERROR', 'UNAUTHORIZED', 'RATE_LIMITED', 'TIMEOUT', 'NOT_FOUND', 'CLOSED']) {
     assert.doesNotMatch(failureText('video', { code, message: 'The provider refused the request (HTTP 500).' }), /provider|HTTP/i, code);

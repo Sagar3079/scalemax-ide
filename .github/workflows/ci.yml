@@ -73,6 +73,9 @@ jobs:
       - name: Smoke check (the real app, Linux)
         if: (success() || failure()) && runner.os == 'Linux'
         run: xvfb-run -a node build/ci-smoke.cjs
+      - name: Journey (the real app, driven like a person would, Linux)
+        if: (success() || failure()) && runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" node test/journey/run.cjs
 
   build:
     name: Build (${{ matrix.os }})
