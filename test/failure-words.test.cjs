@@ -9,12 +9,13 @@ const { createProvider } = require('../lib/provider.cjs');
 const alive = setInterval(() => {}, 1000);
 test.after(() => clearInterval(alive));
 
-async function failed(answer, { stream = false } = {}) {
+async function failed(answer, { stream = false, ours = false } = {}) {
   const state = { provider: { kind: 'custom', baseUrl: 'http://127.0.0.1:9/v1', model: 'm', keyStorage: 'none' } };
   const provider = createProvider({
     store: { readAll: () => structuredClone(state), update: (change) => { change(state); return state; } },
     safeStorage: { isEncryptionAvailable: () => false }, approve: async () => true, fetchImpl: async () => answer(),
   });
+  if (ours) await provider.save({ kind: 'scalemax', baseUrl: 'https://api.scalemax.pro/v1', model: 'm', enabledModels: ['m'], models: [{ id: 'm', displayName: 'M', available: true }], apiKey: 'sm_live_test_key_1234567890' });
   try {
     await provider.complete({ requestId: 'r', messages: [{ role: 'user', content: 'Hi' }] }, { retryDelays: [], ...(stream ? { onDelta() {} } : {}) });
   } catch (error) { return sayPlainly(error); }
@@ -79,10 +80,21 @@ test('a key that ran out, or a plan without the model, is not "too little balanc
     [402, 'bonus_allowance_exhausted', 'Your bonus allowance for this model is used up or has expired.', 'Your bonus for this model is used up. Pick another model.'],
     [400, 'image_input_unsupported', 'This model does not accept images.', 'This model cannot read pictures.'],
   ]) {
-    const error = await failed(refusal(status, message, code));
+    const error = await failed(refusal(status, message, code), { ours: true });
     assert.equal(error.message, words);
     assert.ok(error.detail.includes(message.slice(0, 40)), 'what the server said is kept beside it');
   }
   assert.equal(keyWords(), '');
-  assert.equal(keyWords({ providerCode: 'insufficient_credit', detail: 'Your balance is used up' }), '');
+  assert.equal(keyWords({ scaleMax: true, providerCode: 'insufficient_credit', detail: 'Your balance is used up' }), '');
+  // Said in the middle of a stream it is the same refusal.
+  const late = await failed(events({ error: { message: 'API key has expired on 2026-12-24 14:50 IST.', code: 'key_expired' } }), { stream: true, ours: true });
+  assert.equal(late.message, 'Your ScaleMax key expired on 24 Dec 2026. Renew it, then press Retry.');
+});
+
+test('another provider with the same codes is not called ScaleMax', async () => {
+  for (const [status, code, message] of [[403, 'key_expired', 'API key has expired'], [401, 'key_expired', 'API key has expired'], [403, 'key_disabled', 'API key has been suspended.'], [402, 'spend_cap_reached', 'Cap reached']]) {
+    const error = await failed(refusal(status, message, code));
+    assert.doesNotMatch(error.message, /ScaleMax|Renew/, code);
+    assert.equal(keyWords(error), '');
+  }
 });

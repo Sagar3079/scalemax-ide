@@ -68,6 +68,19 @@ async function openApp({ profile, folder, port, size = '1280,800', args = [] }) 
     await send('Runtime.enable');
     await send('Page.enable');
   }
+  /** attach(), until the page answers: right after a crash the dead one can still be on the list. */
+  async function attachAgain() {
+    for (let tries = 0; ; tries += 1) {
+      const alive = await Promise.race([attach().then(() => true, () => false), wait(4000).then(() => false)]);
+      if (alive) return;
+      const dead = socket;
+      socket = null;
+      dead?.close();
+      waiting.clear();
+      if (tries >= 14) throw new Error(`The page did not come back:\n${output.slice(-1500)}`);
+      await wait(500);
+    }
+  }
   await attach();
 
   /** The value of an expression in the page (a promise is waited for). */
@@ -158,7 +171,7 @@ async function openApp({ profile, folder, port, size = '1280,800', args = [] }) 
     socket = null;
     old.close();
     waiting.clear();
-    await attach();
+    await attachAgain();
     await ready();
   }
   /** Whether the app ends within `ms`. */

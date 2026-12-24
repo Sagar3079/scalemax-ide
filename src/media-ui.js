@@ -59,9 +59,14 @@ function state(app) {
   return app.mediaState;
 }
 
+/** The same of any chat, on screen or not; null when nothing was chosen in it. */
+function stateOf(app, chat) {
+  if (chat === (app.currentTaskId || '')) return state(app);
+  return (app.mediaChat === chat ? app.mediaState : app.mediaKept?.get(chat)) || null;
+}
+
 // The options in force: the saved ones, and while something is started from, its shape.
-function optionsFor(app, kind, model) {
-  const { shape, source } = state(app)[kind];
+function optionsFor(app, kind, model, { shape, source } = state(app)[kind]) {
   return effectiveOptions(model, { ...app.settings[optionSetting(kind)], ...(shape && source ? shape : {}) });
 }
 
@@ -441,7 +446,7 @@ export async function runMediaJob(app, taskId, job, { resume = '' } = {}) {
   app.appendMessage('assistant', `${kind === 'image' ? `${count} picture${count === 1 ? '' : 's'}` : 'Video'} · ${kept.modelName || model}`, taskId, { media: items, mediaJob: kept });
   // One change after another: the next one starts from this result.
   const shown = taskId === app.currentTaskId;
-  const made = (shown ? state(app) : app.mediaKept?.get(taskId))?.[kind];
+  const made = stateOf(app, taskId)?.[kind];
   if (mode === 'edit' && kind === 'image' && count === 1 && made?.source && made.source.id === sourceId) {
     made.source = { id: items[0].id, kind: 'image', label: 'The picture just made' };
     if (shown && mediaMode(app) === kind) renderMediaBar(app);
@@ -456,7 +461,8 @@ export async function runMediaJob(app, taskId, job, { resume = '' } = {}) {
 export async function generateFromComposer(app, text, taskId) {
   const kind = mediaMode(app);
   if (!mediaBridge()?.generate) { app.showToast('Pictures and videos need the desktop app'); return false; }
-  const media = state(app)[kind];
+  // Of the chat it was sent in: another one may be on screen by now.
+  const media = stateOf(app, taskId)?.[kind] || { mode: 'generate', source: null };
   const model = currentMediaModel(app, kind);
   if (!model) { app.showToast(`Choose a model for the ${kind === 'image' ? 'picture' : 'video'} first`); return false; }
   const problem = tooLong(model, text);
@@ -466,7 +472,7 @@ export async function generateFromComposer(app, text, taskId) {
     app.showToast(needs === 'video' ? 'Press Edit under a video in this chat first' : 'Choose a picture first');
     return false;
   }
-  const options = needs === 'video' && media.mode === 'edit' ? {} : optionsFor(app, kind, model);
+  const options = needs === 'video' && media.mode === 'edit' ? {} : optionsFor(app, kind, model, media);
   const job = { kind, model: model.id, modelName: model.displayName || model.id, mode: media.mode, prompt: text, options, ...(needs ? { sourceId: media.source.id } : {}) };
   return startJob(app, taskId, job, model);
 }

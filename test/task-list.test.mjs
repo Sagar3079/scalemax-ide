@@ -82,6 +82,12 @@ test('a task is named in words, cut between them', () => {
   assert.equal(fullTaskTitle({ title: long, messages: [{ role: 'user', text }] }), text);
 });
 
+test('a chat an older version named after a greeting, full stop and all, takes the name of the next message', () => {
+  const task = { title: 'Hello.', messages: [{ role: 'user', text: 'Hello.' }, { role: 'assistant', text: 'Hi' }] };
+  assert.equal(autoTitle(task, 'fix the login page'), 'Fix the login page');
+  assert.equal(autoTitle({ ...task, title: 'Hello' }, 'fix the login page'), 'Fix the login page');
+});
+
 test('the next and previous task go round; a task that leaves gives its place to the one under it', () => {
   const ids = ['a', 'b', 'c'];
   assert.equal(neighbourTask(ids, 'c', 1), 'a');

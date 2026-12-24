@@ -2659,6 +2659,8 @@ const app = {
       contextWindow: model?.contextWindow,
       maxOutputTokens: model?.maxOutputTokens,
       compactTokens: this.settings.compactTokens,
+      model: this.provider?.model,
+      models: (this.providerCatalog || []).map((item) => item.id),
     });
     return plan?.through ? plan : null;
   },
@@ -2933,6 +2935,8 @@ const app = {
     // The reply shows at once; the task can be left while it works (Home says so).
     const requestId = `chat-${taskId}-${Date.now()}`;
     const live = this.beginReply(taskId, requestId);
+    // The model that answers this time ("Try again with another model" is not the one in the menu).
+    live.meterModel = model || this.provider?.model || '';
     const thinking = live.thinking;
     const startedAt = Date.now();
     // The message this reply answers (also on Retry): what main puts in front of it is kept with it.

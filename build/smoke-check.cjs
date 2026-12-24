@@ -2608,7 +2608,7 @@ async function run(win) {
         && /sandbox: false/.test(e2e.refusalText) && !fs.existsSync(SMOKE_REFUSED)),
       // Leaving the sandbox asks even in Bypass, one call at a time, and then works.
       unsandboxedAsks: Boolean(e2e && e2e.outsideAsked && e2e.outsideTitle === 'Run this command outside the sandbox?'
-        && /outside the sandbox/.test(e2e.outsideSummary) && e2e.outsideAllHidden && /outside-ok/.test(e2e.outsideText)),
+        && /outside the sandbox/i.test(e2e.outsideSummary) && e2e.outsideAllHidden && /outside-ok/.test(e2e.outsideText)),
     } : {}),
     // Usage/provider cost persist on a reply; exact /compact never becomes a user/model prompt,
     // and automatic compaction uses the published context limit before a normal send.

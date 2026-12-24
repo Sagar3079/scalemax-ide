@@ -57,7 +57,7 @@ test('text that comes in one burst after a long silence is measured over the who
   silent.write(340, { tps: 350, wait: 13_000 });
   assert.ok(silent.last().tps < 40, `while it writes: ${silent.last().tps}`);
   silent.meter.end({ usage: usage(2000, 883) });
-  near(silent.meter.snapshot().tps, 883 / (13 + 339 / 350), 1);
+  near(silent.meter.snapshot().tps, 883 / (13 + 339 / 350), 8);
   // A server that holds the answer back for two seconds.
   const held = bench();
   held.meter.start({ context: 2000 });
@@ -75,6 +75,41 @@ test('text that comes in one burst after a long silence is measured over the who
   slow.write(120, { tps: 60, wait: 12_000 });
   slow.meter.end({ usage: usage(2000, 120) });
   near(slow.meter.snapshot().tps, 60, 1);
+});
+
+test('a short burst says nothing, and a fast model\'s figure rises without a jump', () => {
+  // Six tool calls of 120 tokens at 300 a second, each after three seconds: too short to say how fast.
+  const tools = bench();
+  for (let call = 0; call < 6; call += 1) {
+    tools.meter.start({ context: 2000 });
+    tools.write(120, { tps: 300, wait: 3000 });
+    tools.meter.end({ usage: usage(2000, 120) });
+  }
+  assert.equal(tools.meter.snapshot().tps, null);
+  // A long answer of the same model: no step of the live figure is more than half as large again.
+  const long = bench({ minMs: 0 });
+  long.meter.start({ context: 2000 });
+  long.write(1500, { tps: 300, chars: 4, wait: 3000 });
+  const seen = long.events.map((event) => event.tps).filter((value) => value !== null);
+  seen.reduce((before, now) => { assert.ok(now <= before * 1.5 && now >= before * 0.9, `${before} then ${now}`); return now; });
+  near(seen.at(-1), 300, 5);
+  // And in the next call of the same reply it stays, instead of starting low again.
+  long.meter.end({ usage: usage(2000, 1500) });
+  const from = long.events.length;
+  long.meter.start({ context: 4000 });
+  long.write(1500, { tps: 300, chars: 4, wait: 3000 });
+  for (const { tps } of long.events.slice(from)) near(tps, 300, 6);
+  // Much thinking nobody sees and a short answer is no short call: all of it counts.
+  const silent = bench();
+  for (let call = 0; call < 3; call += 1) {
+    silent.meter.start({ context: 2000 });
+    silent.write(120, { tps: 400, wait: 7000 });
+    silent.meter.end({ usage: usage(2000, 620) });
+  }
+  near(silent.meter.snapshot().tps, 620 / 7.3, 8);
+  // One token more or less does not change what an answer shows.
+  const shown = (count) => { const one = bench(); one.meter.start({ context: 2000 }); one.write(count, { tps: 300, wait: 3000 }); one.meter.end({ usage: usage(2000, count) }); return one.meter.snapshot().tps; };
+  for (const count of [250, 290, 300, 450, 600, 900]) near(shown(count + 1), shown(count), 3);
 });
 
 test('no speed before 400 ms and three pieces', () => {

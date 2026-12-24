@@ -1003,19 +1003,31 @@ export function compactionBoundary(task, keep = COMPACTION_TAIL_MESSAGES) {
 // How much larger the provider counts this chat than estimateTokens does (1 to 1.6): from the newest
 // reply since the last summary that says how large its first request was. Main decides by what the
 // provider counts (lib/tool-loop.cjs); deciding here by less would leave the summary to it, inside
-// the reply, where it is not kept with the chat.
-const MEASURED_FROM = 4000;
-function measuredFactor(task, systemPrompt, files) {
+// the reply, where it is not kept with the chat. Only a reply of the model that answers now (every
+// model counts in its own way; a name the catalog does not know is a server's other name for it),
+// and not to a question that named a file or an address: what that brought along went once and is
+// not in the chat. In a small request the tools weigh more than the chat.
+const MEASURED_FROM = 20_000;
+const BROUGHT_ALONG = /(?:^|\s)@\S|github\.com\//i;
+const bareModelId = (id) => (typeof id === 'string' ? id.trim().toLowerCase().replace(/\[[^[\]]*\]$/, '').replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, '') : '');
+/** Whether two names mean the same model: a server may leave out "[1m]" or add the day of its version. */
+export const sameModelId = (one, other) => bareModelId(one) === bareModelId(other);
+function measuredFactor(task, systemPrompt, files, model, models) {
   const messages = Array.isArray(task?.messages) ? task.messages : [];
   const since = normalizeCompaction(task?.compaction);
+  // Without its time nobody knows which replies were counted after it.
+  if (since && !since.time) return 1;
   for (let index = messages.length - 1; index > (since?.through || 0); index -= 1) {
     const message = messages[index];
-    if (since?.time && !(message?.time > since.time)) break;
-    const counted = message?.role === 'assistant' ? normalizeMetrics(message.metrics)?.contextStart : null;
-    if (!counted) continue;
+    if (message?.role !== 'assistant') continue;
+    if (since && !(message.time > since.time)) break;
+    const metrics = normalizeMetrics(message.metrics);
+    if (!metrics?.contextStart) continue;
+    const other = model && metrics.model && !sameModelId(model, metrics.model);
+    if (other && models.some((id) => sameModelId(id, metrics.model))) continue;
+    if (BROUGHT_ALONG.test(messages.slice(0, index).findLast((item) => item?.role === 'user')?.text || '')) continue;
     const estimate = estimateTokens(taskHistoryMessages({ ...task, messages: messages.slice(0, index) }), systemPrompt, files);
-    // In a small request the tools and the project notes weigh more than the chat.
-    return estimate < MEASURED_FROM ? 1 : Math.min(1.6, Math.max(1, counted / estimate));
+    return estimate < MEASURED_FROM ? 1 : Math.min(1.6, Math.max(1, metrics.contextStart / estimate));
   }
   return 1;
 }
@@ -1025,11 +1037,11 @@ function measuredFactor(task, systemPrompt, files) {
  * null: no summary of older messages would bring it under the limit. The message can be sent then
  * all the same: a reply makes room itself (lib/tool-loop.cjs), and only `hard` can end one.
  */
-export function automaticCompactionPlan(task, { systemPrompt = '', contextWindow, maxOutputTokens, compactTokens } = {}) {
+export function automaticCompactionPlan(task, { systemPrompt = '', contextWindow, maxOutputTokens, compactTokens, model = '', models = [] } = {}) {
   const { limit, hard } = contextLimits({ contextWindow, maxOutputTokens, compactTokens });
   const messages = taskHistoryMessages(task);
   const files = { fileBytes: attachmentBudget({ contextWindow, maxOutputTokens }) };
-  const factor = measuredFactor(task, systemPrompt, files);
+  const factor = measuredFactor(task, systemPrompt, files, model, models);
   const sized = (list) => Math.ceil(estimateTokens(list, systemPrompt, files) * factor);
   const estimate = sized(messages);
   if (estimate <= limit && messages.length <= MAX_SENT_TURNS) return null;

@@ -642,7 +642,8 @@ export function renderVoiceSettings() {
       select.replaceChildren(...options);
       select.dataset.signature = signature;
     }
-    select.value = wanted;
+    // Whoever had picked the voice that is the default now.
+    select.value = standard && wanted === standard.id ? '' : wanted;
     select.disabled = !works;
   }
   const play = $('#voice-preview-btn');

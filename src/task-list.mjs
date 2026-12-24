@@ -87,7 +87,8 @@ export function autoTitle(task, text, { pictures = 0 } = {}) {
   if (!isRecord(task) || task.named === true) return '';
   const said = (Array.isArray(task.messages) ? task.messages : []).filter((message) => isRecord(message) && message.role === 'user');
   const greeted = said.length > 0 && said.every((message) => isGreeting(message.text))
-    && String(task.title).toLowerCase() === titleFromMessage(said.at(-1).text).toLowerCase();
+    // (A title of an older version may still have its full stop.)
+    && String(task.title).toLowerCase().replace(/\.$/, '') === titleFromMessage(said.at(-1).text).toLowerCase();
   if (said.length && !greeted) return '';
   return titleFromMessage(text) || (pictures ? (pictures === 1 ? 'Picture' : 'Pictures') : '');
 }

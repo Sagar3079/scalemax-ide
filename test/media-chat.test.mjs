@@ -46,6 +46,7 @@ function makeApp(messages = [], catalog = [IMAGE, VIDEO]) {
   }
   const task = { id: 'task-1', messages };
   return {
+    provider: { kind: 'scalemax' },
     settings: { composerMode: 'image', imageModel: 'img-1', videoModel: 'vid-1' }, providerCatalog: catalog,
     tasks: [task], task, currentTaskId: 'task-1', replies: new Map(), toasts: [], topUps: 0,
     currentTask() { return this.task; }, currentReply() { return this.replies.get('task-1'); },
@@ -270,6 +271,30 @@ test('what is changed belongs to its chat: another chat makes a new picture, and
   renderMediaBar(app);
   assert.equal(app.mediaState.image.mode, 'edit');
   assert.equal(app.mediaState.image.source.id, id('f'));
+});
+
+test('a change that was sent goes with the picture of its own chat, whichever chat is on screen by then', async () => {
+  calls.length = 0;
+  const app = makeApp([one()]);
+  press(draw(app, app.task.messages[0]), 'Edit');
+  app.tasks.push({ id: 'task-2', title: 'New chat', messages: [] });
+  // Its folder was still opening while the user went to look at another chat.
+  app.currentTaskId = 'task-2';
+  renderMediaBar(app);
+  answer = () => ({ ok: true, data: { items: [{ id: id('f'), kind: 'image', mime: 'image/png' }] } });
+  await generateFromComposer(app, 'Add a boat', 'task-1');
+  assert.deepEqual([calls[0][1].mode, calls[0][1].sourceId, calls[0][1].options.size], ['edit', id('a'), '1536x1024']);
+  assert.equal(body.querySelector('.media-source'), null, 'nothing of it in the chat on screen');
+  app.currentTaskId = 'task-1';
+  renderMediaBar(app);
+  assert.equal(app.mediaState.image.source.id, id('f'), 'and the next change starts from the new picture');
+  // The state of a chat that no bar was drawn after (a chat model was picked meanwhile).
+  app.currentTaskId = 'task-3';
+  answer = () => ({ ok: true, data: { items: [{ id: id('e'), kind: 'image', mime: 'image/png' }] } });
+  await generateFromComposer(app, 'Add a bird', 'task-1');
+  app.currentTaskId = 'task-1';
+  renderMediaBar(app);
+  assert.equal(app.mediaState.image.source.id, id('e'));
 });
 
 test('Animate makes it the first picture of a video, in its shape', () => {

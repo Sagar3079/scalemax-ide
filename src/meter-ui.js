@@ -8,7 +8,7 @@
  * Only what is known is shown: a figure nobody reported is left out, never a zero in its place, and
  * the price is always the model maker's own, never what a key was charged.
  */
-import { compactTokensOf, contextLimits, formatUsd, normalizeCompaction, normalizeMetrics } from './domain.mjs';
+import { compactTokensOf, contextLimits, formatUsd, normalizeCompaction, normalizeMetrics, sameModelId } from './domain.mjs';
 
 /** The figures are drawn at most this often while a reply writes. */
 export const PACE_MS = 250;
@@ -319,7 +319,7 @@ export function chatFigures(app, now = Date.now()) {
   const running = live?.official || 0;
   const nano = (ledger.official || 0) + running;
   // While another model answers, the last reply's speed says nothing about it.
-  const same = !reply || !stored?.model || !reply.meterModel || stored.model === reply.meterModel;
+  const same = !reply || !stored?.model || !reply.meterModel || sameModelId(stored.model, reply.meterModel);
   const speed = live?.tps ? { tps: live.tps, live: true } : (stored?.tps && same ? { tps: stored.tps, live: false } : null);
   const rates = officialRates(app, model);
   return {

@@ -583,13 +583,41 @@ test('one summary makes room for the messages after it, and it goes by what the 
   assert.equal(plan.keep, 2);
   const after = { messages, compaction: { summary: 'The code is KIWI-7731.', through: plan.through, time: 1000 } };
   assert.equal(next(after), null, 'the message itself');
-  messages.push({ role: 'user', text: list, time: 1001 }, { role: 'assistant', text: 'ok', time: 1002, metrics: { contextStart: 30_000 } });
+  messages.push({ role: 'user', text: list, time: 1001 }, { role: 'assistant', text: 'ok', time: 1002, metrics: { contextStart: 27_000 } });
   assert.equal(next(after), null, 'and the one after it needs no summary of its own');
   // Counted before the summary, a reply says nothing about the chat as it is sent now.
   assert.equal(automaticCompactionPlan({ messages: messages.slice(0, 8), compaction: { summary: 's', through: 4, time: 5000 } }, { ...model, compactTokens: 100_000 }), null);
+  // The chat grows to the limit again after a summary: seen in time that time too, by the provider's count.
+  const later = [...messages, { role: 'user', text: list, time: 1003 }, { role: 'assistant', text: 'ok', time: 1004, metrics: { contextStart: 54_000 } }];
+  // 90,000 by the estimate, 101,000 by the provider.
+  const grown = automaticCompactionPlan({ messages: [...later, { role: 'user', text: list + list.slice(0, 72_000) }], compaction: after.compaction }, model);
+  assert.ok(grown?.through > after.compaction.through, 'main is not left to do it');
   // Messages so large that not even one fits in half: as many as fit at all.
   const huge = { messages: Array.from({ length: 6 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', text: 'x'.repeat(index === 5 ? 280_000 : 60_000) })) };
   assert.equal(automaticCompactionPlan(huge, model).keep, 2);
+});
+
+test('a request that was larger for once, or by another model, makes no summary', () => {
+  const turn = (text, counted, model = 'm') => [{ role: 'user', text, time: 1 }, { role: 'assistant', text: 'ok', time: 1, metrics: { model, contextStart: counted } }];
+  const plan = (messages, options) => automaticCompactionPlan({ messages: [...messages, { role: 'user', text: 'and now?' }] }, { contextWindow: 1_000_000, maxOutputTokens: 128_000, model: 'm', ...options });
+  const text = (tokens) => 'x'.repeat(tokens * 4);
+  // The last question named a large file with @: its text went along once and is not in the chat.
+  const named = (tokens, counted) => { const pair = turn(text(tokens), counted); pair[0].text += ' see @src/data.json'; return pair; };
+  const file = [...turn(text(30_000), 30_100), ...named(20_000, 82_000), ...named(20_000, 112_000)];
+  assert.equal(plan(file, { compactTokens: 100_000 }), null);
+  // The last reply came from a model that counts more for the same text.
+  const models = ['m', 'dense[1m]'];
+  const mixed = [...turn(text(150_000), 150_000, 'm-2026-12-14'), ...turn(text(160_000), 403_000, 'dense')];
+  assert.equal(plan(mixed, { models }), null);
+  assert.ok(plan(mixed, { model: 'dense[1m]', models })?.through, 'and that one needs it');
+  // A server that calls the model by another name than it is asked for: its count is the one that holds.
+  assert.ok(plan(mixed, { model: 'my-deployment', models: ['my-deployment'] })?.through);
+  // Prose first, then logs that count much more: the newest count is the one that holds.
+  const logs = [...turn(text(40_000), 40_000), ...turn(text(15_000), 62_500), ...turn(text(15_000), 85_000), ...turn(text(8_000), 97_000)];
+  assert.ok(plan([...logs, ...turn(text(3_000), 101_500)], { compactTokens: 100_000 })?.through);
+  // A small chat, where tools and pictures weighed more than the words.
+  const small = [...turn(text(5_000), 14_000), ...turn('ok', 14_100)];
+  assert.equal(automaticCompactionPlan({ messages: [...small, { role: 'user', text: text(64_000) }] }, { contextWindow: 1_000_000, model: 'm', compactTokens: 100_000 }), null);
 });
 
 test('automatic compaction goes by the model\'s metadata and the setting, whichever is less', () => {

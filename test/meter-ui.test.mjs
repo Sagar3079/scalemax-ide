@@ -117,6 +117,15 @@ test('while another model answers, the last reply\'s speed is not shown as its o
   assert.equal(words(app).speed, null);
   noteMeter(app, running, event({ tps: 90, writing: true }));
   assert.equal(words(app).speed, '90 tokens/s');
+  // The same model under the name with the day of its version, or without "[1m]".
+  const { model } = reply(DRAWING).metrics;
+  for (const name of [`${model}-2026-12-14`, `${model}[1m]`]) {
+    const again = { kind: 'chat', requestId: `r-${name}`, taskId: 't1', startedAt: Date.now() - 2000, meterModel: name };
+    const other = appWith([reply(DRAWING)], { running: again });
+    other.replies = new Map();
+    noteMeter(other, again, event());
+    assert.equal(words(other).speed, '48 tokens/s', name);
+  }
 });
 
 test('while a reply works its figures come on top of the stored ones', () => {
