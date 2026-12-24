@@ -205,12 +205,16 @@ test('a slider knows how far along it is', () => {
 
 const CONTROL_FILES = ['src/controls.mjs', 'src/select-ui.js', 'src/picker-ui.js', 'src/tooltip-ui.js', 'src/controls-ui.js'];
 
-test('the page loads the custom controls: their styles before the theme, their script as a module', () => {
+test('the page loads the custom controls: their styles after the tokens and the page parts, their script as a module', () => {
   const html = read('src/index.html');
   const controls = html.indexOf('<link rel="stylesheet" href="controls.css"');
-  const theme = html.indexOf('<link rel="stylesheet" href="theme.css"');
+  const at = (file) => html.indexOf(`<link rel="stylesheet" href="${file}.css"`);
   assert.ok(controls > 0, 'controls.css is linked');
-  assert.ok(theme > controls, 'theme.css stays the last stylesheet');
+  const order = ['tokens', 'base', 'shell', 'chat', 'meter', 'addons', 'pages'].map(at);
+  assert.ok(order.every((place) => place > 0));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'tokens first, then what every page is made of');
+  assert.equal(html.indexOf('<link rel="stylesheet"'), order[0]);
+  assert.ok(controls > order.at(-1), 'and the controls over them');
   assert.match(html, /<script type="module" src="controls-ui\.js"><\/script>/);
   assert.ok(html.indexOf('src="controls-ui.js"') > html.indexOf('src="app.js"'), 'after the app, which fills the selects');
 });

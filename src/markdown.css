@@ -1,15 +1,13 @@
 /*
- * Chat replies rendered from Markdown (src/markdown.js). Everything is scoped to .md, the class
- * of the reply body. Riso Zine Press: prose in the system face at 15px/1.6, headings in the
- * display face on the type scale, code on the raised sheet with a 1px rule, inline code on a
- * faint blue tint, tables with rules (no boxes), links in blue-text.
- * Smaller contexts (step notes, specs) set their own size on .md and the rest follows in em.
+ * Chat replies rendered from Markdown (src/markdown.js). Everything is scoped to .md, the class of
+ * the reply body: 14 / 23 words, headings by weight more than by size, code on its own quiet ground,
+ * tables with hairlines, links underlined in the colour of the words. Smaller contexts (step notes,
+ * specs) set their own size on .md and the rest follows.
  */
 .md {
-  font-family: var(--sm-font-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif);
-  font-size: 15px;
-  line-height: 1.6;
-  color: var(--riso-ink, #1A1B1F);
+  font-size: 14px;
+  line-height: 23px;
+  color: var(--text);
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -20,43 +18,35 @@
   margin-bottom: 0;
 }
 .md p {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
+  text-wrap: pretty;
 }
 .md strong {
-  font-weight: 600;
+  font-weight: var(--w-bold);
 }
 .md del {
-  color: var(--riso-ink-3, #6B6F78);
+  color: var(--text-muted);
 }
 
-/* Headings: the display face, on the scale (20 / 15 / 13). A reply is not a document. */
-.md h3,
-.md h4,
-.md h5,
-.md h6 {
+/* A reply is not a document: three sizes at most. */
+.md :is(h3, h4, h5, h6) {
   margin: 20px 0 8px;
-  font-family: var(--sm-font-display, "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif);
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--riso-ink, #1A1B1F);
+  font-size: 14px;
+  font-weight: var(--w-bold);
+  line-height: 20px;
+  color: var(--text);
 }
 .md .md-h1 {
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: 16px;
+  line-height: 24px;
 }
 .md .md-h2 {
   font-size: 15px;
-  font-weight: 700;
+  line-height: 22px;
 }
-.md .md-h3 {
-  font-size: 15px;
-}
-.md .md-h4,
-.md .md-h5,
-.md .md-h6 {
+.md :is(.md-h4, .md-h5, .md-h6) {
   font-size: 13px;
-  color: var(--riso-ink-2, #4A4D55);
+  color: var(--text-muted);
 }
 
 /* Lists */
@@ -69,7 +59,7 @@
   margin: 4px 0;
 }
 .md li::marker {
-  color: var(--riso-ink-3, #6B6F78);
+  color: var(--riso-ink-3);
   font-variant-numeric: tabular-nums;
 }
 .md li > ul,
@@ -85,26 +75,37 @@
 .md .md-task {
   list-style: none;
 }
-.md .md-checkbox {
+.md input.md-checkbox:disabled {
   margin: 0 8px 0 -20px;
+  width: 14px;
+  height: 14px;
+  border-color: var(--line-3);
+  border-radius: var(--r-4);
+  background-color: transparent;
+  background-size: 10px;
   vertical-align: -2px;
-  accent-color: var(--riso-blue, #0078BF);
+  opacity: 1;
+  cursor: default;
+}
+.md input.md-checkbox:disabled:checked {
+  border-color: var(--text-muted);
+  background-color: var(--text-muted);
 }
 
-/* Code: inline on a faint blue tint; blocks on the raised sheet with a 1px rule. */
+/* Code: words on a quiet ground; a block in one hairline with its head. */
 .md code {
-  padding: 1px 4px;
-  border-radius: var(--sm-r-xs);
-  background: color-mix(in srgb, var(--riso-blue, #0078BF) 8%, transparent);
-  color: var(--riso-ink, #1A1B1F);
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 0.867em;
+  padding: 2px 5px;
+  border-radius: var(--r-4);
+  background: var(--layer-2);
+  color: var(--text);
+  font-family: var(--font-code);
+  font-size: 12.5px;
 }
 .md .md-code {
-  margin: 8px 0 12px;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: var(--sm-r-card);
-  background: var(--riso-paper-raised, #FAFAF8);
+  margin: 10px 0 14px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-8);
+  background: var(--bg-base);
   overflow: hidden;
 }
 .md .md-code-head {
@@ -114,13 +115,12 @@
   gap: 8px;
   min-height: 32px;
   padding: 4px 4px 4px 12px;
-  border-bottom: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  font-size: 11px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
   line-height: 16px;
-  color: var(--riso-ink-3, #6B6F78);
+  color: var(--text-muted);
 }
 .md .md-code-lang {
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
   text-transform: lowercase;
 }
 .md .md-copy {
@@ -129,19 +129,18 @@
   border: 0;
   border-radius: var(--sm-r-ctl);
   background: transparent;
-  color: var(--riso-ink-2, #4A4D55);
+  color: var(--riso-ink-2);
   font: inherit;
-  font-family: var(--sm-font-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif);
+  font-family: var(--font-ui);
   font-size: 12px;
-  font-weight: 500;
   cursor: pointer;
 }
 .md .md-copy:hover {
-  background: var(--riso-ink-tint, color-mix(in srgb, #1A1B1F 5%, transparent));
-  color: var(--riso-ink, #1A1B1F);
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink);
 }
 .md .md-copy:focus-visible {
-  outline: 2px solid var(--riso-blue, #0078BF);
+  outline: 2px solid var(--riso-blue);
   outline-offset: 2px;
 }
 .md pre {
@@ -155,7 +154,7 @@
   padding: 0;
   border-radius: 0;
   background: none;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 20px;
   overflow-wrap: normal;
 }
@@ -179,8 +178,8 @@
 }
 .md th,
 .md td {
-  padding: 8px 16px 8px 0;
-  border-bottom: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  padding: 7px 20px 7px 0;
+  border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
 }
@@ -189,9 +188,13 @@
   padding-right: 0;
 }
 .md th {
-  font-weight: 600;
-  color: var(--riso-ink-2, #4A4D55);
-  border-bottom-color: color-mix(in srgb, var(--riso-ink, #1A1B1F) 40%, transparent);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: var(--w-medium);
+  white-space: nowrap;
+}
+.md tr:last-child td {
+  border-bottom: 0;
 }
 .md .md-left {
   text-align: left;
@@ -205,17 +208,17 @@
 
 .md blockquote {
   margin: 0 0 12px;
-  padding: 0 0 0 16px;
-  border-left: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  color: var(--riso-ink-2, #4A4D55);
+  padding: 0 0 0 14px;
+  border-left: 2px solid var(--line-3);
+  color: var(--text-muted);
 }
 .md hr {
   margin: 16px 0;
   border: 0;
-  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border-top: 1px solid var(--riso-rule);
 }
 .md .md-link {
-  color: var(--riso-blue-text, #005E96);
+  color: var(--riso-blue-text);
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 2px;
@@ -224,7 +227,7 @@
   text-decoration-thickness: 2px;
 }
 .md .md-link:focus-visible {
-  outline: 2px solid var(--riso-blue, #0078BF);
+  outline: 2px solid var(--riso-blue);
   outline-offset: 2px;
   border-radius: 2px;
 }
@@ -233,15 +236,8 @@
 }
 
 /* The small buttons of a code block: pictures drawn in the text's own colour. */
-.md .md-code-count {
-  margin-right: auto;
-  font-variant-numeric: tabular-nums;
-}
-.md .md-code-count::before {
-  content: "\00b7";
-  margin-right: 8px;
-}
 .md .md-code-tools {
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -254,7 +250,7 @@
   border: 0;
   border-radius: var(--sm-r-ctl);
   background: transparent;
-  color: var(--riso-ink-2, #4A4D55);
+  color: var(--riso-ink-2);
   cursor: pointer;
 }
 .md .md-tool::before {
@@ -265,27 +261,27 @@
   mask: var(--md-tool) center / 14px 14px no-repeat;
 }
 .md .md-tool:hover {
-  background: var(--riso-ink-tint, color-mix(in srgb, #1A1B1F 5%, transparent));
-  color: var(--riso-ink, #1A1B1F);
+  background: var(--riso-ink-tint);
+  color: var(--riso-ink);
 }
 .md .md-tool[aria-pressed="true"] {
-  color: var(--riso-blue-text, #005E96);
+  color: var(--riso-blue-text);
 }
 .md .md-tool:focus-visible,
 .md .md-code-more:focus-visible,
 .md .md-file:focus-visible,
 .md .md-picture-card:focus-visible {
-  outline: 2px solid var(--riso-blue, #0078BF);
+  outline: 2px solid var(--riso-blue);
   outline-offset: 2px;
 }
 .md .md-tool[data-md-action="wrap"] {
-  --md-tool: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.5 3.5h11M2.5 8h9a2 2 0 0 1 0 4H8M9.5 10 7.5 12l2 2M2.5 12h2.5' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --md-tool: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.5 3.5h11M2.5 8h9a2 2 0 0 1 0 4H8M9.5 10 7.5 12l2 2M2.5 12h2.5' fill='none' stroke='%23000' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 .md .md-tool[data-md-action="download"] {
-  --md-tool: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 2.5v7.5M4.8 7 8 10.2 11.2 7M2.8 13.2h10.4' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --md-tool: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 2.5v7.5M4.8 7 8 10.2 11.2 7M2.8 13.2h10.4' fill='none' stroke='%23000' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 .md .md-tool:is([data-md-action="preview"], [data-md-action="page"]) {
-  --md-tool: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8zM8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --md-tool: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8zM8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z' fill='none' stroke='%23000' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 .md .md-code[data-wrap] pre {
   white-space: pre-wrap;
@@ -297,21 +293,20 @@
 .md .md-code.is-folded pre {
   max-height: 372px;
   overflow: hidden;
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 72px), transparent);
 }
 .md .md-code-more {
   display: block;
   width: 100%;
   height: 32px;
   border: 0;
-  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border-top: 1px solid var(--riso-rule);
   background: transparent;
-  color: var(--riso-blue-text, #005E96);
-  font: 500 12px/1 var(--sm-font-ui, -apple-system, BlinkMacSystemFont, sans-serif);
+  color: var(--text-muted);
+  font: 440 12px/1 var(--font-ui);
   cursor: pointer;
 }
 .md .md-code-more:hover {
-  background: var(--riso-ink-tint, color-mix(in srgb, #1A1B1F 5%, transparent));
+  background: var(--riso-ink-tint);
 }
 .md .md-code.has-picture > pre,
 .md .md-code.has-picture > .md-code-more {
@@ -330,22 +325,7 @@
   max-width: 100%;
   max-height: 420px;
 }
-/* The inks are the theme's text colours: readable in both themes. (The editor's own --tok-* are
-   only there inside the editor, src/workspace.css.) */
-.md .md-code {
-  --tok-keyword: var(--riso-blue-text);
-  --tok-string: var(--riso-green-text);
-  --tok-regexp: var(--riso-green-text);
-  --tok-comment: var(--riso-ink-3);
-  --tok-number: var(--riso-yellow-text);
-  --tok-tag: var(--riso-blue-text);
-  --tok-attr: var(--riso-yellow-text);
-  --tok-function: var(--riso-pink-text);
-  --tok-type: var(--riso-pink-text);
-  --tok-meta: var(--riso-ink-3);
-  --tok-heading: var(--riso-ink);
-  --tok-invalid: var(--riso-red-text);
-}
+/* The inks are the --tok-* colours of tokens.css. */
 .md .md-code .tok-keyword { color: var(--tok-keyword); }
 .md .md-code .tok-string { color: var(--tok-string); }
 .md .md-code .tok-regexp { color: var(--tok-regexp); }
@@ -370,7 +350,7 @@
   margin-top: 4px;
   margin-left: -8px;
   opacity: 0;
-  transition: opacity var(--sm-dur-1, 120ms) var(--sm-ease-out, ease-out);
+  transition: opacity var(--sm-dur-1) var(--sm-ease-out);
 }
 .md .md-table-wrap:hover .md-table-tools,
 .md .md-table-wrap:focus-within .md-table-tools,
@@ -383,7 +363,7 @@
   cursor: pointer;
 }
 .md code.md-file {
-  color: var(--riso-blue-text, #005E96);
+  color: var(--riso-blue-text);
 }
 .md code.md-file:hover {
   text-decoration: underline;
@@ -405,10 +385,10 @@
   min-height: 32px;
   margin: 2px 0;
   padding: 4px 12px;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border: 1px solid var(--riso-rule);
   border-radius: var(--sm-r-ctl);
-  background: var(--riso-paper-raised, #FAFAF8);
-  color: var(--riso-ink-2, #4A4D55);
+  background: var(--riso-paper-raised);
+  color: var(--riso-ink-2);
   font-size: 13px;
   line-height: 18px;
   text-decoration: none;
@@ -420,11 +400,11 @@
   width: 16px;
   height: 16px;
   background: currentcolor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.5 3h11v10h-11zM2.5 11l3.2-3.2 2.6 2.6 1.8-1.8 3.4 3.4M10.2 6.2h.01' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.5 3h11v10h-11zM2.5 11l3.2-3.2 2.6 2.6 1.8-1.8 3.4 3.4M10.2 6.2h.01' fill='none' stroke='%23000' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .md a.md-picture-card:hover {
-  border-color: var(--riso-rule-strong, currentcolor);
-  color: var(--riso-ink, #1A1B1F);
+  border-color: var(--riso-rule-strong);
+  color: var(--riso-ink);
 }
 .md .md-picture-name {
   overflow: hidden;
@@ -433,8 +413,8 @@
 }
 .md .md-picture-open {
   flex: none;
-  color: var(--riso-blue-text, #005E96);
-  font-weight: 500;
+  color: var(--riso-blue-text);
+  font-weight: var(--w-medium);
 }
 .md .md-picture-card.has-picture {
   display: block;
@@ -461,10 +441,10 @@
   text-align: center;
 }
 .md .md-math.is-source {
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-family: var(--sm-font-mono);
   font-size: 0.867em;
   white-space: pre-wrap;
-  color: var(--riso-ink-2, #4A4D55);
+  color: var(--riso-ink-2);
 }
 .md .md-math menclose[notation~="box"] {
   border: 1px solid currentcolor;
@@ -481,12 +461,12 @@
 }
 .md .md-math-bold { font-weight: 700; }
 .md .md-math-italic { font-style: italic; }
-.md .md-math-monospace { font-family: var(--sm-font-mono, ui-monospace, monospace); }
-.md .md-math-sans { font-family: var(--sm-font-ui, sans-serif); }
+.md .md-math-monospace { font-family: var(--sm-font-mono); }
+.md .md-math-sans { font-family: var(--sm-font-ui); }
 
 /* Footnotes */
 .md .md-footref {
-  color: var(--riso-blue-text, #005E96);
+  color: var(--riso-blue-text);
   font-size: 0.75em;
   font-weight: 600;
   line-height: 1;
@@ -495,7 +475,7 @@
   display: flex;
   gap: 8px;
   margin: 0 0 4px;
-  color: var(--riso-ink-2, #4A4D55);
+  color: var(--riso-ink-2);
   font-size: 13px;
   line-height: 20px;
 }

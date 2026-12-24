@@ -1,0 +1,704 @@
+/* Add-ons (Apps, Tools, Skills, Advanced), the add-ons of a chat in the + menu, and the dialogs of
+ * these pages. A list is a small head and rows on hairlines: a logo where there is one, the name,
+ * what it does, a figure, and the switch or button at the right edge of the lines. */
+
+#view-connectors .word-tabs {
+  margin-top: 12px;
+}
+
+:is(#addons-search, #skills-search) {
+  flex: 0 0 240px;
+}
+
+/* The heads stand at the same height on every tab, with a button beside them or not. */
+.addons-panel {
+  padding-top: 20px;
+}
+
+/* What is hidden takes no room, before it or after it. */
+:is(.addons-panel, .addons-stack) > :not([hidden], .is-unfound) ~ * {
+  margin-top: 28px;
+}
+
+/* No skill is there, or none matches: the templates come first. */
+#skills-prefs-card:not(:has(.addon-group:not(.is-unfound), .status-text)) {
+  display: none;
+}
+
+#skills-prefs-card:not(:has(.addon-group:not(.is-unfound), .status-text)) + .addon-group,
+#skills-prefs-card:not(:has(.addon-group:not(.is-unfound), .status-text)) + .is-unfound + .addon-group,
+#skills-prefs-card:not(:has(.addon-group:not(.is-unfound), .status-text)) + .is-unfound + .is-unfound + .addon-group {
+  margin-top: 0;
+}
+
+.addon-group > .group-head {
+  margin-bottom: 8px;
+}
+
+.addon-head + .status-text {
+  margin-bottom: 8px;
+}
+
+:is(.addons-panel, .settings-page) h2 {
+  scroll-margin-top: 20px;
+}
+
+.addon-group.is-unfound {
+  display: none;
+}
+
+/* A head with something at its right. A button there does not push the first line down. */
+.addon-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 16px;
+  margin-bottom: 8px;
+}
+
+.addon-head > .button {
+  margin: -8px 0 -6px auto;
+}
+
+.addon-head-note {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Over the column of figures: a switch (30) and its gap (20) from the right edge. */
+.addon-head-cost {
+  margin: 0 50px 0 auto;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* It waits for an answer. */
+:is(.button, .switch)[aria-disabled="true"] {
+  color: var(--text-faint);
+  cursor: progress;
+}
+
+.switch[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+/* --- Rows ------------------------------------------------------------------------------------------------- */
+
+.addon-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 12px;
+  min-height: 44px;
+  border-top: 1px solid var(--line);
+  isolation: isolate;
+}
+
+/* Names without a logo are longer: those of skills, servers and hooks. */
+:is(#addons-skills, #addons-advanced, #hooks-panel) :is(.addon-row, .skill-card, .expert-card) {
+  grid-template-columns: 200px minmax(0, 1fr) auto;
+}
+
+.addon-row:has(> .hub-avatar) {
+  grid-template-columns: 20px 160px minmax(0, 1fr) auto;
+}
+
+.addon-row:has(> .addon-cost) {
+  grid-template-columns: 160px minmax(0, 1fr) auto auto;
+}
+
+/* What a click opens lies over the whole row; its controls stand above that. */
+button:is(.addon-name, .skill-name, .expert-name)::after {
+  content: "";
+  position: absolute;
+  inset: 0 -10px;
+  z-index: 0;
+  border-radius: var(--r-6);
+}
+
+.addon-row:has(> button.addon-name):hover::before {
+  content: "";
+  position: absolute;
+  inset: 0 -10px;
+  z-index: -1;
+  border-radius: var(--r-6);
+  background: var(--hover);
+}
+
+button:is(.addon-name, .skill-name, .expert-name):focus-visible {
+  outline: none;
+}
+
+button:is(.addon-name, .skill-name, .expert-name):focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+:is(.addon-name, .skill-name, .expert-name) {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  font-weight: var(--w-regular);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.addon-tag {
+  color: var(--text-muted);
+}
+
+.addon-line {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.addon-line.is-code {
+  font-family: var(--font-code);
+  font-size: 12px;
+}
+
+:is(.addon-line, .addon-state)[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.addon-cost {
+  margin-right: 8px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.addon-end {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.addon-state {
+  color: var(--text-muted);
+}
+
+.addon-row[aria-busy="true"] {
+  cursor: progress;
+}
+
+/* What a marketplace offers stands under its own row. */
+.addon-row.is-inner {
+  margin-left: 16px;
+}
+
+:is(.addon-rows, .hooks-list) > .empty-state,
+#hub-loading {
+  border-top: 1px solid var(--line);
+}
+
+.addons-status:empty {
+  display: none;
+}
+
+.addons-status {
+  margin-top: 8px;
+}
+
+/* A search that finds nothing. */
+.addons-none {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* The last row of the list, without a logo: its line starts where the others do. */
+#hub-more {
+  grid-template-columns: 192px minmax(0, 1fr) auto;
+}
+
+.addons-panel > .addon-group:not([hidden]) ~ #hub-more {
+  margin-top: 0;
+}
+
+/* One field with its button. */
+.addons-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 480px;
+}
+
+.addons-panel > .addon-group + .addons-field {
+  margin-top: 20px;
+}
+
+.addons-field-row {
+  display: flex;
+  gap: 8px;
+}
+
+.addons-field-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.addons-field-row .button {
+  height: 32px;
+}
+
+/* --- Templates, experts and collections (src/app.js draws the first two) ----------------------------- */
+
+:is(.expert-card, .skill-card) {
+  position: relative;
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 12px;
+  min-height: 44px;
+  border-top: 1px solid var(--line);
+  isolation: isolate;
+}
+
+:is(.expert-card, .skill-card):hover::before {
+  content: "";
+  position: absolute;
+  inset: 0 -10px;
+  z-index: -1;
+  border-radius: var(--r-6);
+  background: var(--hover);
+}
+
+:is(.expert-desc, .skill-desc) {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.expert-actions, .skill-card-foot, .community-copy) {
+  position: relative;
+  z-index: 1;
+}
+
+:is(.expert-actions, .skill-card-foot) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+:is(.expert-use, .skill-toggle, .skill-run, .custom-edit, .custom-delete) {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--line-3);
+  border-radius: var(--r-6);
+  background: none;
+  font-weight: var(--w-medium);
+  white-space: nowrap;
+}
+
+:is(.expert-use, .skill-toggle, .skill-run, .custom-edit, .custom-delete):hover {
+  background: var(--hover);
+}
+
+:is(.expert-use, .skill-toggle)[aria-pressed="true"] {
+  background: var(--press);
+}
+
+.custom-delete {
+  color: var(--bad);
+}
+
+.custom-tag {
+  margin-inline-start: 6px;
+  color: var(--text-muted);
+}
+
+/* --- An open row: an MCP server or a plugin ------------------------------------------------------------ */
+
+.mcp-server {
+  scroll-margin-top: 32px;
+}
+
+.mcp-server:focus {
+  outline: none;
+}
+
+.mcp-server.is-new > .addon-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 -10px;
+  z-index: -1;
+  border-radius: var(--r-6);
+  background: var(--press);
+}
+
+.mcp-details {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 20px 16px;
+}
+
+:is(.mcp-tools, .code-lines) {
+  display: flex;
+  flex-direction: column;
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+:is(.mcp-details, .detail-section) :is(h3, h4) {
+  margin: 0;
+}
+
+.mcp-tool {
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.mcp-tool-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.mcp-tool .button {
+  margin-top: 8px;
+}
+
+:is(.mcp-tool-name, .mcp-resource-uri, .code-lines code) {
+  font-family: var(--font-code);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+:is(.mcp-tool-desc, .mcp-tool-empty, .mcp-resource-uri) {
+  color: var(--text-muted);
+}
+
+.mcp-tool-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.mcp-prompt-args {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.mcp-prompt-arg {
+  display: flex;
+  flex: 1 1 160px;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-muted);
+}
+
+/* --- The add-ons of a chat, behind the + menu -------------------------------------------------------------- */
+
+.addons-entry {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.addons-entry > .composer-menu-option-name {
+  flex: 1;
+}
+
+.addons-entry-count {
+  color: var(--text-muted);
+}
+
+.addons-entry svg {
+  width: 12px;
+  height: 12px;
+  color: var(--text-muted);
+}
+
+.composer-menu.addons-quick {
+  width: 300px;
+}
+
+.addons-option {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+}
+
+/* The switch says it: the row takes no fill for being on. */
+.composer-menu-option.addons-option[aria-checked="true"]:not(:hover) {
+  background: none;
+}
+
+.composer-menu-option.addons-option[aria-checked="true"] .composer-menu-option-name {
+  font-weight: var(--w-regular);
+}
+
+.addons-option > .composer-menu-option-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.addons-option-state {
+  color: var(--text-muted);
+}
+
+/* --- Dialogs ------------------------------------------------------------------------------------------------ */
+
+.detail-facts {
+  border-bottom: 1px solid var(--line);
+}
+
+.detail-fact {
+  display: flex;
+  align-items: baseline;
+  gap: 20px;
+  min-height: 32px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.detail-fact-name {
+  flex: 0 0 140px;
+  color: var(--text-muted);
+}
+
+.detail-fact-value {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A line under the last fact and one over the row after it would be two. */
+.detail-facts + .preference-row {
+  margin-top: -16px;
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.detail-value {
+  overflow-wrap: anywhere;
+}
+
+#detail-dialog {
+  width: min(560px, 92vw);
+}
+
+/* One of these dialogs scrolls in one place, between its title and its buttons, which stay in view. */
+dialog:is(#detail-dialog, #connector-dialog, #hub-dialog, #custom-dialog, #mcp-dialog, #report-dialog, #hooks-dialog)[open] {
+  display: flex;
+  flex-direction: column;
+  max-height: 84vh;
+  overflow: hidden;
+}
+
+dialog:is(#detail-dialog, #connector-dialog, #hub-dialog, #custom-dialog, #mcp-dialog, #report-dialog, #hooks-dialog) > .dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  padding-right: 10px;
+  scrollbar-gutter: stable;
+}
+
+:is(.detail-actions, .dialog-actions) {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  justify-content: flex-end;
+  margin: 4px 0 0;
+  padding: 12px 0 20px;
+  background: var(--menu);
+}
+
+/* The room under the buttons is theirs, so nothing shows below them while the rest scrolls. */
+.dialog-body:has(.detail-actions, .dialog-actions) {
+  padding-bottom: 0;
+}
+
+/* What went wrong, over the buttons. */
+.dialog-status {
+  flex: 1 0 100%;
+}
+
+.dialog-status:empty {
+  display: none;
+}
+
+:is(.detail-actions, .dialog-actions) > .button.danger:first-child:not(:last-child) {
+  margin-right: auto;
+}
+
+[data-mcp-field] > .notice {
+  margin-bottom: 16px;
+}
+
+.dialog-body > .checkbox-label {
+  display: flex;
+  width: fit-content;
+  margin-bottom: 8px;
+}
+
+.connector-current {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.connector-section {
+  margin-top: 16px;
+  padding: 16px 0 4px;
+  border-top: 1px solid var(--line);
+}
+
+.connector-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.connector-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 12px;
+  padding-inline-start: 20px;
+  color: var(--text-muted);
+}
+
+#connector-redirect-note {
+  margin-bottom: 12px;
+}
+
+.connector-advanced > summary {
+  width: fit-content;
+  color: var(--text-muted);
+}
+
+/* A sign-in's link while it waits: two lines of it, the rest is copied whole. */
+.connector-consent {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.connector-consent-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.connector-consent-url {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  user-select: all;
+}
+
+/* The line says what an app can change: in a smaller window it takes two lines before anything is cut. */
+@container shell (max-width: 1000px) {
+  :is(.addon-row, .skill-card, .expert-card) {
+    padding-block: 4px;
+  }
+
+  :is(.addon-line:not(.is-code), .skill-desc, .expert-desc) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+}
+
+/* --- A narrow page: what it does goes under the name ------------------------------------------------- */
+
+@container shell (max-width: 735px) {
+  /* The fill of a row stays inside the page. */
+  button:is(.addon-name, .skill-name, .expert-name)::after,
+  .addon-row:has(> button.addon-name):hover::before,
+  .mcp-server.is-new > .addon-row::before,
+  :is(.addon-row, .skill-card, .expert-card):hover::before {
+    inset: 0 -6px 0 -10px;
+  }
+
+  :is(#addons-search, #skills-search) {
+    flex-basis: 180px;
+  }
+
+  :is(.addon-row, .expert-card, .skill-card),
+  :is(#addons-skills, #addons-advanced, #hooks-panel) :is(.addon-row, .skill-card, .expert-card),
+  #hub-more {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 6px 0;
+  }
+
+  .addon-row:has(> .hub-avatar) {
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+  }
+
+  .addon-row:has(> .addon-cost) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
+  :is(.addon-name, .skill-name, .expert-name) {
+    grid-row: 1;
+  }
+
+  .hub-avatar {
+    grid-row: 1 / span 2;
+  }
+
+  :is(.addon-line, .skill-desc, .expert-desc) {
+    grid-row: 2;
+  }
+
+  .addon-row:has(> .hub-avatar) > :is(.addon-name, .addon-line) {
+    grid-column: 2;
+  }
+
+  :is(.addon-row:not(:has(> .hub-avatar)) > .addon-line, .skill-desc, .expert-desc) {
+    grid-column: 1;
+  }
+
+  :is(.addon-cost, .addon-end, .expert-actions, .skill-card-foot, .community-copy) {
+    grid-row: 1 / span 2;
+  }
+
+  .addon-head-note {
+    display: none;
+  }
+}

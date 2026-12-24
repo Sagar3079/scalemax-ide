@@ -1,30 +1,32 @@
 /**
- * ScaleMax composer controls: the model menu (model, thinking on/off, reasoning effort), the
- * tool permissions menu (Manual / Basic / Bypass all, with a consent step), the product chip and its
- * menu (ScaleMax Cowork / ScaleMax Code, which decides the assistant's tools), the folder menu (the task's folder,
- * open another or a recent one, new tasks, project notes), and the prompt that asks the user to
- * approve a tool call. DOM is built with textContent and CSSOM only (CSP).
+ * ScaleMax composer controls: Build or Plan for the chat on screen, the model menu, the thinking
+ * menu, the folder menu (the chat's folder, open another or a recent one, project notes), what Build
+ * asks before it does (Settings > Permissions, with a consent step), and the prompt that asks the
+ * user to approve a tool call. DOM is built with textContent and CSSOM only (CSP).
  */
 import {
-  MODE_IDS, PERMISSION_MODES, REASONING_EFFORTS, effectivePermission, folderName, isTaskLocked,
-  modeInfo, modeSummary, normalizeMode, storedTaskMode, isTaskModeFixed, composerTab,
+  PERMISSION_MODES, REASONING_EFFORTS, effectivePermission, folderName, isTaskLocked,
+  composerTab,
 } from './domain.mjs';
-import { renderProductMark } from './pixel-characters.mjs';
 import { bindComposerFit } from './composer-fit.js';
-import { moveDraft } from './drafts.js';
 import { modelPicks, matchesSearch, priceTier, PRICE_LABELS } from './model-picks.js';
 
 // Where a file is shown: the Finder on a Mac, File Explorer on Windows, Files on Linux.
 const FILE_MANAGER = { win32: 'File Explorer', linux: 'Files' }[globalThis.window?.scalemaxAPI?.getPlatform?.()] || 'the Finder';
 const $ = (selector) => document.querySelector(selector);
-const PERMISSION_LABELS = { plan: 'Plan', manual: 'Manual', basic: 'Basic', bypass: 'Bypass all' };
-// What each permission means, in plain words, for the chip's tooltip and description.
-export const PERMISSION_HINTS = Object.freeze({
-  plan: 'The assistant only reads and proposes a plan; nothing changes until you run it',
-  manual: 'The assistant asks before everything it does, reading included',
-  basic: 'Reads run on their own; changes and commands ask first',
-  bypass: 'Everything runs without asking, changes and commands included',
+// The line under "Ask for permission" in Settings.
+const PERMISSION_NOTES = Object.freeze({
+  manual: 'Asks before everything, reading too.',
+  basic: 'Asks before it changes a file or runs a command.',
+  bypass: 'Changes files and runs commands without asking.',
 });
+// The two ways a chat works, as #agent-menu says them.
+const BUILD_LINES = Object.freeze({
+  manual: 'Changes files and runs commands. Asks before every step.',
+  basic: 'Changes files and runs commands. Asks first.',
+  bypass: 'Changes files and runs commands without asking.',
+});
+const PLAN_LINE = 'Reads and answers. Changes nothing.';
 const EFFORT_LABELS = { low: 'Low', medium: 'Medium', high: 'High' };
 const bound = new WeakSet();
 
@@ -34,6 +36,25 @@ function element(tag, className, text) {
   if (text !== undefined) node.textContent = text;
   if (tag === 'button') node.type = 'button';
   return node;
+}
+
+/** The line between two groups of a menu. */
+function menuLine() {
+  const line = element('div', 'menu-line');
+  line.setAttribute('role', 'separator');
+  return line;
+}
+
+/** A 16px line drawing. */
+function drawn(d) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', d);
+  svg.append(path);
+  return svg;
 }
 
 function providerBridge() {
@@ -87,39 +108,68 @@ export function needsProvider(app) {
   return !app?.provider?.configured;
 }
 
-// The model button as "Connect a model" (it opens Assistant, so it is no menu button then).
+// The model button as "Connect a model" (it opens Settings, so it is no menu button then).
 function setConnectState(button, on) {
   button.classList.toggle('needs-provider', on);
   if (on) button.removeAttribute('aria-haspopup');
   else button.setAttribute('aria-haspopup', 'dialog');
 }
 
-/** The note beside the model's name ("Thinking · High", "Image"). `kind` marks the one word that
-    says what the button picks (Image, Video): an empty task's narrow box keeps it, where it
-    leaves the reasoning note out (styles.css .model-button-reasoning). */
-function setButtonNote(note, text, kind = false) {
-  if (!note) return;
-  note.hidden = !text;
-  note.textContent = text;
-  note.classList.toggle('is-kind', kind && !!text);
+/**
+ * "Picture ×" or "Video ×" in the place of Build / Plan while the box makes one: pressed, the box is
+ * a chat again. '' takes it away.
+ */
+function renderMaking(app, kind) {
+  const place = $('#permission-button');
+  let chip = $('#making-chip');
+  if (!chip && kind && place?.after) {
+    chip = element('button', 'composer-chip is-strong making-chip');
+    chip.id = 'making-chip';
+    chip.append(element('span', 'making-chip-word'), drawn('M4.5 4.5l7 7M11.5 4.5l-7 7'));
+    chip.addEventListener('click', () => void switchComposer(app, 'chat').then(() => $('#chat-input')?.focus()));
+    place.after(chip);
+  }
+  if (place) place.hidden = Boolean(kind);
+  if (!chip) return;
+  chip.hidden = !kind;
+  if (!kind) return;
+  chip.querySelector('.making-chip-word').textContent = kind === 'image' ? 'Picture' : 'Video';
+  chip.title = 'Back to chat';
+  chip.setAttribute('aria-label', `Making a ${kind === 'image' ? 'picture' : 'video'}. Back to chat`);
+}
+
+/** "Thinking: High": its own button, where the model lets one choose; '' hides it. */
+function renderThinkingButton(level) {
+  const button = $('#thinking-button');
+  if (!button) return;
+  button.hidden = !level;
+  if (!level) {
+    if ($('#thinking-menu')?.matches(':popover-open')) $('#thinking-menu').hidePopover?.();
+    return;
+  }
+  const word = $('#thinking-button-level');
+  if (word) word.textContent = level;
+  button.title = 'How hard the model thinks before it answers';
+  button.setAttribute('aria-label', `Thinking: ${level}. Change`);
 }
 
 export function renderModelButton(app) {
   const name = $('#model-button-name');
-  const reasoning = $('#model-button-reasoning');
   const button = $('#model-button');
   if (!name || !button) return;
-  button.disabled = chatBusy(app);
+  // While a reply works the choice is for the next message; the reply keeps what it started with.
+  button.disabled = Boolean(app.demoBusy);
   const mode = app.settings.composerMode;
   if (mode === 'image' || mode === 'video') {
     const media = currentMediaModel(app, mode);
-    const label = mode === 'image' ? 'Image' : 'Video';
-    name.textContent = media?.displayName || `Choose a ${mode} model`;
+    const what = mode === 'image' ? 'picture' : 'video';
+    name.textContent = media?.displayName || 'Choose a model';
     button.classList.toggle('empty', !media);
     setConnectState(button, false);
-    setButtonNote(reasoning, label, true);
-    button.title = media ? `${label} model: ${media.id}. Click to change.` : `Choose a ${mode} model`;
-    button.setAttribute('aria-label', `${label} model: ${media?.displayName || 'none'}. Change model`);
+    renderMaking(app, mode);
+    renderThinkingButton('');
+    button.title = media ? `Makes the ${what}: ${media.id}` : `Choose the model that makes the ${what}`;
+    button.setAttribute('aria-label', `Model for the ${what}: ${media?.displayName || 'none'}. Change model`);
     if ($('#model-menu')?.matches(':popover-open')) renderModelMenu(app);
     return;
   }
@@ -133,18 +183,15 @@ export function renderModelButton(app) {
   button.classList.toggle('empty', !connect && !id);
   setConnectState(button, connect);
   const support = reasoningSupport(model);
-  let suffix = '';
-  if (support.supported && !connect) {
-    suffix = app.settings.thinking === false
-      ? 'Thinking off'
-      : `Thinking · ${EFFORT_LABELS[effectiveEffort(model, app.settings.reasoningEffort)]}`;
-  }
-  setButtonNote(reasoning, suffix);
-  button.title = connect ? 'Open Assistant to connect a model'
-    : id ? `Model: ${id}${suffix ? ` (${suffix})` : ''}. Click to change.` : 'Choose a model';
-  button.setAttribute('aria-label', connect ? 'Connect a model. Opens Assistant'
-    : `Model: ${model?.displayName || id || 'none'}${suffix ? `, ${suffix}` : ''}. Change model and reasoning`);
+  renderMaking(app, '');
+  const level = app.settings.thinking === false ? 'Off' : EFFORT_LABELS[effectiveEffort(model, app.settings.reasoningEffort)];
+  renderThinkingButton(support.supported && !connect ? level : '');
+  button.title = connect ? 'Open Settings to connect a model'
+    : id ? `Model: ${id}` : 'Choose a model';
+  button.setAttribute('aria-label', connect ? 'Connect a model. Opens Settings'
+    : `Model: ${model?.displayName || id || 'none'}. Change model`);
   if ($('#model-menu')?.matches(':popover-open')) renderModelMenu(app);
+  if ($('#thinking-menu')?.matches(':popover-open')) renderThinkingMenu(app);
 }
 
 /** Models of one kind ('image' | 'video') from a catalog. */
@@ -198,24 +245,13 @@ function modelOption(model, { checked, profileId, tab }) {
   option.dataset.tab = tab;
   option.setAttribute('role', 'radio');
   option.setAttribute('aria-checked', String(checked));
-  const text = element('span', 'model-menu-option-text');
-  const name = model.displayName || model.id;
-  text.append(element('span', 'picker-option-name', name));
-  // Endpoints without display names would print the id twice.
-  if (name !== model.id) text.append(element('span', 'picker-option-id', model.id));
-  option.append(text);
-  if (model.available === false) {
-    option.disabled = true;
-    option.title = 'This model is currently unavailable.';
-    option.append(element('span', 'badge', 'Unavailable'));
-  } else if (tab === 'chat') {
-    if (model.reasoning === true) option.append(element('span', 'badge', 'Reasoning'));
-    const tier = priceTier(model);
-    if (tier) option.append(element('span', 'model-menu-price', PRICE_LABELS[tier]));
-  } else {
-    const price = priceLabel(model);
-    if (price) option.append(element('span', 'badge', price));
-  }
+  option.append(element('span', 'picker-option-name', model.displayName || model.id));
+  option.title = model.id;
+  // At the right: what it costs, or why it cannot be taken.
+  const tier = tab === 'chat' ? priceTier(model) : '';
+  const side = model.available === false ? 'Not available now' : tier ? PRICE_LABELS[tier] : tab === 'chat' ? '' : priceLabel(model);
+  if (side) option.append(element('span', 'model-menu-price', side));
+  option.disabled = model.available === false;
   return option;
 }
 
@@ -226,19 +262,25 @@ export function priceLabel(model) {
   const money = (value) => `$${value < 0.1 ? value.toFixed(3).replace(/0+$/, '') : value.toFixed(2)}`;
   if (model.media.kind === 'image') {
     if (pricing.min === null || pricing.max === null) return '';
-    return pricing.min === pricing.max ? `${money(pricing.min)}/image` : `${money(pricing.min)}–${money(pricing.max).slice(1)}`;
+    return pricing.min === pricing.max ? `${money(pricing.min)} each` : `${money(pricing.min)}–${money(pricing.max).slice(1)}`;
   }
   const rates = Object.values(pricing.perSecond || {});
-  return rates.length ? `from ${money(Math.min(...rates))}/s` : '';
+  return rates.length ? `from ${money(Math.min(...rates))} a second` : '';
 }
 
+const TAB_WORDS = { chat: 'Chat', image: 'Picture', video: 'Video' };
 function renderTabs(app) {
+  let kinds = 0;
   for (const tab of document.querySelectorAll('#model-tabs [data-model-tab]')) {
     const kind = tab.dataset.modelTab;
-    const count = providerGroups(app).reduce((total, group) => total + modelsForTab(app, group, kind).length, 0);
+    const some = kind === 'chat' || providerGroups(app).some((group) => modelsForTab(app, group, kind).length);
+    tab.hidden = !some;
+    if (some) kinds += 1;
     tab.setAttribute('aria-selected', String(kind === menuTab));
-    tab.textContent = `${kind[0].toUpperCase()}${kind.slice(1)}${count ? ` · ${count}` : ''}`;
+    tab.textContent = TAB_WORDS[kind] || kind;
   }
+  // One kind of model is no choice.
+  if ($('#model-tabs')) $('#model-tabs').hidden = kinds < 2;
 }
 
 // Why the last pick failed, said inside the menu: the menu is in the top layer, so a toast would
@@ -246,7 +288,7 @@ function renderTabs(app) {
 let menuError = '';
 
 // The two lines the menu builds itself (its markup is in src/index.html): the error of a pick,
-// above the list, and "Open Assistant" under the empty text.
+// above the list, and "Open Settings" under the empty text.
 function menuExtras(app) {
   const list = $('#model-menu-list');
   const empty = $('#model-menu-empty');
@@ -260,19 +302,13 @@ function menuExtras(app) {
   }
   let open = $('#model-menu-assistant');
   if (!open && empty?.after) {
-    open = element('button', 'button secondary compact model-menu-assistant', 'Open Assistant');
+    open = element('button', 'button secondary compact model-menu-assistant', 'Open Settings');
     open.id = 'model-menu-assistant';
     open.hidden = true;
     open.addEventListener('click', () => {
       $('#model-menu')?.hidePopover?.();
-      // The sidebar's own Assistant item: the same way there, and the keyboard lands on it.
-      const item = $('#sidebar-nav .sidebar-item[data-view="assistant"]');
-      if (item) {
-        item.click();
-        item.focus();
-      } else {
-        app.switchView?.('assistant');
-      }
+      if (typeof app.openAssistant === 'function') app.openAssistant();
+      else app.switchView?.('assistant');
     });
     empty.after(open);
   }
@@ -331,29 +367,18 @@ function menuSearch(app) {
   return box;
 }
 
-const PICK_ICONS = { fast: 'M13 3 5 14h6l-1 7 8-11h-6l1-7Z', smart: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z', best: 'm12 3 2.6 5.6 6 .8-4.4 4.2 1.1 6-5.3-3-5.3 3 1.1-6L3.4 9.4l6-.8L12 3Z' };
-
 // Fast, Smart and Best: the quick way to choose (src/model-picks.js).
-function pickOption(pick, options) {
+function pickOption(pick, profileId) {
   const option = element('button', 'model-menu-option model-menu-pick');
   option.dataset.modelId = pick.model.id;
-  option.dataset.profileId = options.profileId;
+  option.dataset.profileId = profileId;
   option.dataset.tab = 'chat';
   option.dataset.pick = pick.id;
-  option.setAttribute('role', 'radio');
-  option.setAttribute('aria-checked', String(options.checked));
-  const mark = element('span', 'model-menu-pick-mark');
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  path.setAttribute('d', PICK_ICONS[pick.id]);
-  svg.append(path);
-  mark.append(svg);
+  // A quick way to a model of the list below, where the one in use is marked: one mark for one choice.
   const name = pick.model.displayName || pick.model.id;
   option.title = `${name}. ${pick.hint}`;
   option.setAttribute('aria-label', `${pick.label}: ${name}. ${pick.hint}`);
-  option.append(mark, element('span', 'picker-option-name', pick.label), element('span', 'model-menu-pick-name', name));
+  option.append(element('span', 'picker-option-name', pick.label), element('span', 'model-menu-pick-name', name));
   return option;
 }
 
@@ -381,15 +406,17 @@ function renderModelMenu(app) {
     const picks = group.active && menuTab === 'chat' && !query && models.length >= SEARCH_FROM ? modelPicks(models) : [];
     if (picks.length > 1) {
       const row = element('div', 'model-menu-picks');
-      row.append(...picks.map((pick) => pickOption(pick, { checked: isChecked(app, group, pick.model, menuTab), profileId: group.id })));
+      row.setAttribute('role', 'group');
+      row.setAttribute('aria-label', 'Quick choice');
+      row.append(...picks.map((pick) => pickOption(pick, group.id)));
       nodes.push(row);
     }
     if (several) {
-      const title = element('p', 'composer-menu-title model-menu-group', `${group.name}${group.active ? ' · active' : ''}`);
+      const title = element('p', 'composer-menu-title model-menu-group', group.name);
       nodes.push(title);
       if (!models.length) {
         nodes.push(element('p', 'status-text model-menu-note', group.configured
-          ? `No ${menuTab} models on this provider.` : 'Not connected yet: add its key in Assistant.'));
+          ? `No ${menuTab} models on this provider.` : 'Not connected yet: add its key in Settings.'));
       }
     }
     for (const model of models) {
@@ -414,7 +441,7 @@ function renderModelMenu(app) {
   const extras = menuExtras(app);
   if (empty) {
     empty.hidden = total > 0;
-    empty.textContent = query ? `No model fits “${query.slice(0, 40)}”.` : !app.provider?.configured ? 'Connect a model in Assistant first.'
+    empty.textContent = query ? `No model fits “${query.slice(0, 40)}”.` : !app.provider?.configured ? 'Connect a model in Settings first.'
       : `No ${menuTab} models are available with ${several ? 'these providers' : 'this key'}.`;
   }
   if (extras.open) extras.open.hidden = total > 0 || Boolean(app.provider?.configured);
@@ -422,41 +449,56 @@ function renderModelMenu(app) {
     extras.error.hidden = !menuError;
     extras.error.textContent = menuError;
   }
-  const reasoningSection = $('#model-menu-reasoning');
-  if (reasoningSection) reasoningSection.hidden = menuTab !== 'chat';
   const mediaNote = $('#model-menu-media-note');
   if (mediaNote) {
     mediaNote.hidden = menuTab === 'chat' || total === 0;
-    mediaNote.textContent = 'Pick a model to see its options above the message box. Nothing is generated (or billed) until you press Generate. Prices are the provider\'s list prices.';
+    mediaNote.textContent = 'Nothing is made or charged before you press Send.';
   }
-  if (menuTab !== 'chat') return;
+}
+
+/**
+ * What #thinking-menu offers for a model: [{ level, label, line }], 'off' first. The first says it is
+ * the quick one, the last the slow one; those between need no words.
+ */
+export function thinkingChoices(model) {
+  const { supported, levels, locked } = reasoningSupport(model);
+  if (!supported) return [];
+  const list = ['off', ...(locked ? [locked] : levels)];
+  return list.map((level, index) => ({
+    level, label: level === 'off' ? 'Off' : EFFORT_LABELS[level],
+    line: index === 0 ? 'Fast, fewer tokens' : index === list.length - 1 && !locked ? 'Slower, for hard tasks, more tokens' : '',
+  }));
+}
+
+/** A row of a menu with one thing chosen: its name and, where there is more to say, a muted line. */
+function choiceRow({ label, line, checked, data }) {
+  const option = element('button', 'composer-menu-option');
+  option.setAttribute('role', 'menuitemradio');
+  option.setAttribute('aria-checked', String(checked));
+  Object.assign(option.dataset, data);
+  option.append(element('span', 'composer-menu-option-name', label));
+  if (line) option.append(element('span', 'composer-menu-option-desc', line));
+  return option;
+}
+
+function renderThinkingMenu(app) {
+  const menu = $('#thinking-menu');
+  if (!menu) return;
   const model = currentModel(app);
-  const support = reasoningSupport(model);
-  const thinkingOn = app.settings.thinking !== false;
-  const toggle = $('#thinking-toggle');
-  if (toggle) {
-    toggle.setAttribute('aria-checked', String(support.supported && thinkingOn));
-    toggle.disabled = !support.supported;
-  }
   const effort = effectiveEffort(model, app.settings.reasoningEffort);
-  for (const option of document.querySelectorAll('#effort-options [data-effort]')) {
-    const level = option.dataset.effort;
-    option.setAttribute('aria-checked', String(support.supported && thinkingOn && level === effort));
-    option.disabled = !support.supported || !thinkingOn || !support.levels.includes(level)
-      || Boolean(support.locked && level !== support.locked);
-  }
-  const note = $('#reasoning-note');
-  if (note) {
-    let text = '';
-    if (!model) text = '';
-    else if (!support.known) text = 'This provider does not report reasoning support for this model, so no reasoning settings are sent.';
-    else if (!support.supported) text = `${model.displayName || model.id} has no reasoning controls.`;
-    else if (!thinkingOn) text = 'Thinking is off: the model answers directly.';
-    else if (support.locked) text = `Reasoning effort is fixed at ${EFFORT_LABELS[support.locked]} for this model.`;
-    else if (support.levels.length < REASONING_EFFORTS.length) text = `This model supports ${support.levels.map((level) => EFFORT_LABELS[level]).join(', ')}.`;
-    note.textContent = text;
-    note.hidden = !text;
-  }
+  const now = app.settings.thinking === false ? 'off' : effort;
+  const focused = menu.contains(document.activeElement) ? document.activeElement.dataset.level : '';
+  menu.setAttribute('role', 'menu');
+  menu.replaceChildren(element('p', 'composer-menu-title', 'Thinking'),
+    ...thinkingChoices(model).map(({ level, label, line }) => choiceRow({ label, line, checked: level === now, data: { level } })));
+  if (focused) menu.querySelector(`[data-level="${focused}"]`)?.focus();
+}
+
+function chooseThinking(app, level) {
+  app.settings.thinking = level !== 'off';
+  if (level !== 'off') app.settings.reasoningEffort = level;
+  void app.persist('settings');
+  renderModelButton(app);
 }
 
 function applyProviderMeta(app, meta) {
@@ -468,7 +510,7 @@ function applyProviderMeta(app, meta) {
   app.renderProviderModels();
 }
 
-/** Reloads the saved providers (for the menu groups and the Assistant list). */
+/** Reloads the saved providers (for the menu groups and the list in Settings). */
 export async function refreshProfiles(app) {
   const bridge = providerBridge();
   if (!bridge?.profiles) return;
@@ -485,7 +527,7 @@ async function useProfile(app, profileId, chatModel) {
   if (!profileId || profileId === app.provider?.profileId) return true;
   const result = await bridge?.selectProfile?.({ id: profileId, ...(chatModel ? { model: chatModel } : {}) });
   if (!result?.ok) {
-    // Main says why (an unsaved provider: 'Save "<name>" in Assistant first, …'): shown as it is.
+    // Main says why (an unsaved provider: 'Save "<name>" in Settings first, …'): shown as it is.
     reportModelError(app, result?.error?.message || 'Could not switch provider');
     return false;
   }
@@ -499,7 +541,7 @@ async function useProfile(app, profileId, chatModel) {
 
 async function chooseModel(app, id, profileId = app.provider?.profileId, tab = 'chat') {
   const bridge = providerBridge();
-  if (!id || chatBusy(app)) return;
+  if (!id || app.demoBusy) return;
   menuError = '';
   if (tab !== 'chat') {
     if (!(await useProfile(app, profileId))) return;
@@ -508,8 +550,6 @@ async function chooseModel(app, id, profileId = app.provider?.profileId, tab = '
     await app.persist('settings');
     renderModelButton(app);
     window.dispatchEvent(new CustomEvent('scalemax:composer-mode'));
-    const model = currentMediaModel(app, tab);
-    app.showToast(`${tab === 'image' ? 'Image' : 'Video'} model: ${model?.displayName || id}`);
     return;
   }
   const switching = profileId && profileId !== app.provider?.profileId;
@@ -531,16 +571,10 @@ async function chooseModel(app, id, profileId = app.provider?.profileId, tab = '
     window.dispatchEvent(new CustomEvent('scalemax:composer-mode'));
   }
   renderModelButton(app);
-  const model = currentModel(app);
-  app.showToast(`Model: ${model?.displayName || app.provider?.model}`);
 }
 
 /** Makes the message box a chat again, or one that makes images or videos with model `id` (src/composer-help.js). */
 export async function switchComposer(app, kind, id = '') {
-  if (chatBusy(app)) {
-    app.showToast?.('Wait until the reply is done, then switch.');
-    return false;
-  }
   if (kind !== 'chat') {
     await chooseModel(app, id, undefined, kind);
     return app.settings.composerMode === kind;
@@ -550,13 +584,6 @@ export async function switchComposer(app, kind, id = '') {
   renderModelButton(app);
   window.dispatchEvent(new CustomEvent('scalemax:composer-mode'));
   return true;
-}
-
-async function updateReasoning(app, patch) {
-  Object.assign(app.settings, patch);
-  await app.persist('settings');
-  renderModelButton(app);
-  renderModelMenu(app);
 }
 
 // The provider's model list is reloaded once per start with the stored key, so new models (and
@@ -574,25 +601,26 @@ export async function refreshCatalog(app) {
   app.renderProviderModels();
 }
 
-// Popovers render in the top layer; they are placed above their button (the composer sits at
-// the bottom of the window) and kept inside the viewport.
-// Opens above the button when it fits (the composer usually sits at the bottom), otherwise on
-// whichever side has more room; the menu never extends past the window and scrolls instead.
-function placeAbove(menu, anchor, align) {
-  // A chip that is not on screen (the product chip on an empty task, opened by "/mode"): the
-  // menu opens over the message box's row instead of in the window's corner.
+// Popovers render in the top layer. One opens under its button where it fits there, so on an empty
+// chat it leaves the words in the message box in sight; else over it (the box of a chat stands at the
+// bottom), or on the side with more room. It never leaves the window and scrolls instead.
+function placeMenu(menu, anchor, align) {
+  // A chip that is not on screen: the menu opens at the message box's row instead of in the
+  // window's corner.
   const shown = anchor.getClientRects().length ? anchor : $('#chat-toolbar') || anchor;
   const rect = shown.getBoundingClientRect();
   const margin = 8;
   const gap = 6;
-  const spaceAbove = rect.top - gap - margin;
+  // Not under the strip, where Windows draws the window's buttons.
+  const top = Math.max(margin, $('#titlebar')?.getBoundingClientRect?.().bottom || 0);
+  const spaceAbove = rect.top - gap - top;
   const spaceBelow = window.innerHeight - rect.bottom - gap - margin;
   menu.style.removeProperty('max-height');
   menu.style.removeProperty('top');
   menu.style.removeProperty('bottom');
   const cap = 520;
   const natural = Math.min(menu.scrollHeight, cap);
-  const above = natural <= spaceAbove || spaceAbove >= spaceBelow;
+  const above = natural > spaceBelow && spaceAbove >= spaceBelow;
   const room = Math.max(160, above ? spaceAbove : spaceBelow);
   menu.style.setProperty('max-height', `${Math.round(Math.min(room, cap))}px`);
   if (above) menu.style.setProperty('bottom', `${Math.round(window.innerHeight - rect.top + gap)}px`);
@@ -617,8 +645,14 @@ export function bindPopover(menuSelector, buttonSelector, align, onOpen, start =
     }
     onOpen();
     menu.showPopover();
-    placeAbove(menu, button, align);
+    placeMenu(menu, button, align);
     (start?.(menu) || menu.querySelector('[aria-checked="true"]:not(:disabled)') || menu.querySelector('button:not(:disabled)'))?.focus();
+  });
+  // An arrow key opens it too, as in any menu.
+  button.addEventListener('keydown', (event) => {
+    if ((event.key !== 'ArrowDown' && event.key !== 'ArrowUp') || event.altKey || event.ctrlKey || event.metaKey || menu.matches(':popover-open')) return;
+    event.preventDefault();
+    button.click();
   });
   // Escape closes the menu and gives the keyboard back to its chip, wherever the menu was
   // opened from (the chip or a slash command typed in the message box).
@@ -642,7 +676,7 @@ export function bindPopover(menuSelector, buttonSelector, align, onOpen, start =
     if (!open && (menu.contains(active) || (hadFocus && (!active || active === document.body)))) button.focus();
     hadFocus = false;
   });
-  window.addEventListener('resize', () => { if (menu.matches(':popover-open')) placeAbove(menu, button, align); });
+  window.addEventListener('resize', () => { if (menu.matches(':popover-open')) placeMenu(menu, button, align); });
 }
 
 /**
@@ -669,25 +703,142 @@ export function bindArrowKeys(menu, selector) {
   });
 }
 
-// ---- Permissions ---------------------------------------------------------------
+// ---- Build or Plan, and what Build asks --------------------------------------------------------
 
+// Chats whose user chose Build or Plan here: a new chat's start is not put over that.
+const chosen = new WeakSet();
+
+/** What Build asks before it does something ('manual', 'basic' or 'bypass'): one for all chats. */
+export function buildPermission(settings) {
+  const mode = effectivePermission({ ...settings, startInPlan: false });
+  return mode === 'plan' ? 'basic' : mode;
+}
+
+// Somebody whose permission was Plan before it belonged to a chat: every chat is in Plan, and main
+// refuses changes in all of them, until the first one is switched to Build (setPlan).
+const allInPlan = (settings) => effectivePermission(settings) === 'plan';
+
+/** Whether commands run in a sandbox here (src/jobs-ui.js asks main); false: each one asks, also under "Never". */
+export function commandSandbox() {
+  const none = $('#sandbox-unavailable');
+  return none ? none.hidden : null;
+}
+function buildLine(mode) {
+  return mode === 'bypass' && commandSandbox() === false ? 'Changes files without asking. Commands still ask.' : BUILD_LINES[mode];
+}
+
+/** Whether replies of this chat may look but not change anything. */
+export function chatInPlan(app, task = app?.currentTask?.()) {
+  return task?.plan === true || allInPlan(app?.settings || {});
+}
+
+/** The permission a reply of this chat works under, as main will apply it. */
+export function chatPermission(app, task = app?.currentTask?.()) {
+  return chatInPlan(app, task) ? 'plan' : buildPermission(app?.settings);
+}
+
+/** Whether new chats start in Plan (Settings > Permissions). */
+export function newChatsInPlan(settings) {
+  return settings?.newChatsInPlan === true || allInPlan(settings || {});
+}
+
+// Plan leaves the settings, where it held for everything, and goes to each chat and schedule it held
+// for, so that only `task` can change files afterwards. The chats are saved first.
+async function endPlanForAll(app, task = null) {
+  for (const other of app.tasks || []) if (other !== task && other.messages?.length) other.plan = true;
+  const schedules = (app.automations || []).filter((item) => !item.permission);
+  for (const item of schedules) item.permission = 'plan';
+  if (schedules.length) await app.persist('automations');
+  await app.persist('tasks');
+  app.settings.startInPlan = false;
+  if (app.settings.permission === 'plan') app.settings.permission = 'basic';
+}
+
+// What asks more, first: a stricter choice holds for a reply that works already, a looser one does not.
+const STRICTNESS = ['plan', 'manual', 'basic', 'bypass'];
+// Main follows the saved chats and settings, too; this is only sooner (main.js provider:restrict).
+function restrict(reply, permission) {
+  if (reply?.kind !== 'chat') return;
+  void Promise.resolve(providerBridge()?.restrict?.({ requestId: reply.requestId, permission })).catch(() => {});
+}
+
+/** Puts a chat (the one on screen) in Plan, or back to Build. Resolves to whether it is in Plan now. */
+export async function setPlan(app, on, { task = app?.currentTask?.() || null } = {}) {
+  if (!task) return chatInPlan(app, null);
+  chosen.add(task);
+  const reply = app.replies?.get(task.id);
+  if (on) {
+    task.plan = true;
+    restrict(reply, 'plan');
+  } else {
+    if (reply?.plan) app.showToast?.('This reply stays in Plan. Your next message is in Build.');
+    delete task.plan;
+    if (allInPlan(app.settings)) {
+      await endPlanForAll(app, task);
+      // Main reads the saved settings for every request, so this must land before the next one.
+      await app.persist('settings');
+      if (app.tasks.some((other) => other !== task && other.plan === true)) app.showToast?.('This chat is in Build. Your other chats stay in Plan.');
+    }
+  }
+  renderPermission(app);
+  await app.persist('tasks');
+  return chatInPlan(app, task);
+}
+
+/** Settings > Permissions, "Start new chats in Plan". Chats there are already stay as they are. */
+export async function setNewChatsInPlan(app, on) {
+  if (!on && allInPlan(app.settings)) await endPlanForAll(app);
+  app.settings.newChatsInPlan = on === true;
+  await app.persist('settings');
+  renderPermission(app);
+  return newChatsInPlan(app.settings);
+}
+
+/** Build / Plan of the chat on screen, and the choice in Settings (called with every change of chat). */
 export function renderPermission(app) {
-  const mode = effectivePermission(app.settings);
+  const task = app.currentTask?.() || null;
+  // A new chat takes the way new chats start.
+  if (task && !task.messages?.length && app.settings?.newChatsInPlan === true && !chosen.has(task)) task.plan = true;
+  const plan = chatInPlan(app, task);
+  const mode = buildPermission(app.settings);
+  const word = plan ? 'Plan' : 'Build';
+  const line = plan ? PLAN_LINE : buildLine(mode);
   const label = $('#permission-label');
-  if (label) label.textContent = PERMISSION_LABELS[mode];
+  if (label) label.textContent = word;
   const button = $('#permission-button');
   if (button) {
-    button.classList.toggle('is-bypass', mode === 'bypass');
-    button.classList.toggle('is-plan', mode === 'plan');
-    button.setAttribute('aria-label', `Tool permissions: ${PERMISSION_LABELS[mode]}. Change permissions`);
-    button.title = `${PERMISSION_LABELS[mode]}: ${PERMISSION_HINTS[mode]}. Click to change.`;
-    button.setAttribute('aria-description', PERMISSION_HINTS[mode]);
+    button.title = line;
+    button.setAttribute('aria-label', `${word}. Change to ${plan ? 'Build' : 'Plan'} or see what each does`);
+    button.setAttribute('aria-description', line);
   }
-  for (const option of document.querySelectorAll('#permission-menu [data-permission]')) {
-    option.setAttribute('aria-checked', String(option.dataset.permission === mode));
-  }
+  const menu = $('#agent-menu');
+  if (menu?.matches?.(':popover-open')) renderAgentMenu(app);
+  app.renderComposerHint?.();
   const select = $('#permission-select');
   if (select) select.value = mode;
+  // Settings draws the line itself where it has the choice in parts (src/conversation-settings-ui.js).
+  const note = $('#permission-choice') ? null : $('#permission-note');
+  if (note) {
+    note.textContent = PERMISSION_NOTES[mode];
+    note.classList.toggle('is-warn', mode === 'bypass');
+  }
+}
+
+function renderAgentMenu(app) {
+  const menu = $('#agent-menu');
+  if (!menu) return;
+  const plan = chatInPlan(app);
+  const focused = menu.contains(document.activeElement) ? document.activeElement.dataset.agent : '';
+  const more = element('button', 'composer-menu-option');
+  more.setAttribute('role', 'menuitem');
+  more.dataset.agent = 'settings';
+  more.append(element('span', 'composer-menu-option-name', 'Permissions…'));
+  menu.replaceChildren(
+    choiceRow({ label: 'Build', line: buildLine(buildPermission(app.settings)), checked: !plan, data: { agent: 'build' } }),
+    choiceRow({ label: 'Plan', line: PLAN_LINE, checked: plan, data: { agent: 'plan' } }),
+    menuLine(), more,
+  );
+  if (focused) menu.querySelector(`[data-agent="${focused}"]`)?.focus();
 }
 
 /**
@@ -703,6 +854,9 @@ export function askBypassConsent({ title = '' } = {}) {
     const heading = $('#bypass-title');
     const original = heading?.textContent || '';
     if (heading && title) heading.textContent = title;
+    const lead = $('#bypass-lead');
+    if (lead) lead.textContent = commandSandbox() === false ? 'It changes files at once, without asking you first. Commands still ask on this computer.'
+      : 'It changes files and runs commands at once, without asking you first.';
     let answered = false;
     const finish = (yes) => {
       if (answered) return;
@@ -725,259 +879,23 @@ export function askBypassConsent({ title = '' } = {}) {
   });
 }
 
-/** Switches the permission mode. Bypass asks for consent first; returns the mode now in effect. */
+/**
+ * What Build asks from now on, in every chat. 'bypass' needs the user's consent first; 'plan' puts
+ * the chat on screen in Plan. Resolves to the permission that chat works under now.
+ */
 export async function setPermission(app, mode) {
-  if (!PERMISSION_MODES.includes(mode)) return effectivePermission(app.settings);
-  const current = effectivePermission(app.settings);
-  if (mode === current) { renderPermission(app); return current; }
-  if (mode === 'bypass' && !(await askBypassConsent())) {
-    renderPermission(app);
-    app.showToast('Permissions unchanged');
-    return current;
+  if (mode === 'plan') await setPlan(app, true);
+  else if (PERMISSION_MODES.includes(mode) && mode !== buildPermission(app.settings) && (mode !== 'bypass' || await askBypassConsent())) {
+    const before = buildPermission(app.settings);
+    Object.assign(app.settings, { permission: mode, bypassConsent: mode === 'bypass' });
+    const working = [...(app.replies?.values() || [])].filter((reply) => reply.kind === 'chat' && !reply.plan);
+    if (STRICTNESS.indexOf(mode) < STRICTNESS.indexOf(before)) for (const reply of working) restrict(reply, mode);
+    else if (working.length) app.showToast?.('A reply that works now still asks. The next one does not.');
+    // Main reads the saved settings for every request, so this must land first.
+    await app.persist('settings');
   }
-  // Remembered so "Run this plan" can put the permission back where it was before planning.
-  if (mode === 'plan' && current !== 'plan') app.settings.prePlanPermission = current;
-  app.settings.permission = mode;
-  app.settings.bypassConsent = mode === 'bypass';
-  // Main reads the persisted settings for every chat request, so this must land first.
-  await app.persist('settings');
   renderPermission(app);
-  app.showToast(mode === 'bypass' ? 'Autonomous mode: all tool calls run without asking'
-    : mode === 'plan' ? 'Plan: read-only until you run the plan'
-      : mode === 'manual' ? 'Manual: every tool call asks first' : 'Basic: only changes ask first');
-  return mode;
-}
-
-// ---- Product (ScaleMax Cowork / ScaleMax Code) -------------------------------------------------
-//
-// The two products are the modes `working` (Cowork) and `coding` (Code). A task belongs to one:
-// it is stored with the task at its first message (src/app.js appendMessage), every request sends
-// the task's own, and only an empty task can change it. `app.settings.mode` is the product the
-// window shows: a new task takes it, and selecting a task that has one makes it that task's.
-
-function currentTask(app) {
-  return typeof app.currentTask === 'function' ? app.currentTask()
-    : (app.tasks || []).find((task) => task.id === app.currentTaskId) || null;
-}
-
-/**
- * The product a task works in: the one stored with it once it has messages; an automation's task without one, its
- * automation's; otherwise the one the window shows (an empty task, or one saved before tasks
- * had a product).
- */
-export function taskModeFor(app, task) {
-  // Only a task with messages has a product of its own: an empty one (new, or rewound to its
-  // first message) takes the one on screen, whatever it still carries.
-  const stored = isTaskModeFixed(task) ? storedTaskMode(task) : null;
-  if (stored) return stored;
-  const automation = task?.automationId ? (app.automations || []).find((item) => item.id === task.automationId) : null;
-  if (automation && MODE_IDS.includes(automation.mode)) return automation.mode;
-  return normalizeMode(app.settings?.mode);
-}
-
-/** The product on screen: the current task's. */
-export function shownMode(app) {
-  return taskModeFor(app, currentTask(app));
-}
-
-/**
- * Selecting a task with messages shows its product, and the next new task takes it too. Returns
- * true when the window's product changed (it is saved, so it is still the one after a restart).
- */
-export function followTaskMode(app, task = currentTask(app)) {
-  if (!isTaskModeFixed(task)) return false;
-  const mode = taskModeFor(app, task);
-  if (normalizeMode(app.settings.mode) === mode) return false;
-  app.settings.mode = mode;
-  void app.persist?.('settings');
-  return true;
-}
-
-/**
- * Everything that shows the product: the pills above the message box (only on an empty task),
- * the line under them and the three example prompts, the chip in the composer toolbar, the status
- * bar, and the menu while it is open.
- */
-export function renderMode(app) {
-  const mode = shownMode(app);
-  const info = modeInfo(mode);
-  const fixed = isTaskModeFixed(currentTask(app));
-  const chip = $('#mode-chip');
-  const label = $('#mode-chip-label');
-  if (chip && label) {
-    label.textContent = info.short;
-    // The chip's icon follows the product (CSS picks one of the two in the markup).
-    chip.dataset.mode = mode;
-    chip.title = `${info.label}: ${info.note}`;
-    chip.setAttribute('aria-label', fixed
-      ? `This task is in ${info.label}. Start a new task in the other product`
-      : `Product: ${info.label}. ${info.note} Change product`);
-  }
-  for (const button of document.querySelectorAll('#mode-switch .mode-btn[data-mode]')) {
-    const pill = modeInfo(button.dataset.mode);
-    const selected = pill.id === mode;
-    renderModeCard(button, pill);
-    button.classList.toggle('sm-scene-tabs__pill--active', selected);
-    button.setAttribute('aria-pressed', String(selected));
-    button.title = pill.note;
-    button.setAttribute('aria-label', `${pill.label}: ${pill.note}`);
-    // The pills show on an empty task only; a task with messages keeps its product.
-    button.disabled = fixed;
-  }
-  // The rail's switch shows the same product. On an empty task it changes the task's product; on
-  // a task with messages it starts a new task in the other one (app.js switchProduct).
-  for (const button of document.querySelectorAll('#product-switch .product-btn[data-product]')) {
-    const item = modeInfo(button.dataset.product);
-    const selected = item.id === mode;
-    button.setAttribute('aria-pressed', String(selected));
-    button.title = `${item.label}: ${item.note}`;
-    button.setAttribute('aria-label', selected ? `${item.label}, the product of this task`
-      : fixed ? `New task in ${item.label}` : `Switch to ${item.label}`);
-    drawProductMark(button.querySelector?.('.product-btn-art'), item.id);
-  }
-  const note = $('#mode-note');
-  if (note) note.textContent = info.purpose;
-  renderModeExamples(info);
-  const status = $('#statusbar-mode');
-  if (status) {
-    status.textContent = info.label;
-    status.title = `This task works in ${info.label}`;
-  }
-  if ($('#mode-menu')?.matches(':popover-open')) renderModeMenu(app);
-}
-
-// A product's pixel mark (pixel-characters.mjs), drawn once into its holder.
-function drawProductMark(holder, id) {
-  if (!holder || holder.firstChild) return;
-  const mark = renderProductMark(id);
-  if (mark) holder.append(mark);
-}
-
-// A product card on an empty task: its pixel mark, what it is for in a few words, one plain line
-// and its name. A button without the card's parts (an older page) shows the name alone.
-function renderModeCard(button, pill) {
-  const part = (name) => (typeof button.querySelector === 'function' ? button.querySelector(`.mode-card-${name}`) : null);
-  const title = part('title');
-  if (!title) {
-    button.textContent = pill.label;
-    return;
-  }
-  title.textContent = pill.title;
-  const text = part('text');
-  if (text) text.textContent = pill.blurb;
-  const tag = part('tag');
-  if (tag) tag.textContent = pill.label;
-  drawProductMark(part('art'), pill.id);
-}
-
-// The empty task's three example prompts for the product on screen. Drawn again only when the
-// product changes, so a focused example keeps its focus while the rest of the window redraws.
-function renderModeExamples(info) {
-  const row = $('#tag-row');
-  if (!row || row.dataset.mode === info.id) return;
-  row.dataset.mode = info.id;
-  row.setAttribute('aria-label', `Examples for ${info.label}`);
-  row.replaceChildren(...info.examples.map((example, index) => {
-    const chip = element('button', 'tag-chip', example.label);
-    chip.dataset.example = String(index);
-    if (example.icon) chip.dataset.icon = example.icon;
-    chip.title = example.prompt.trim();
-    return chip;
-  }));
-}
-
-/** The example prompt an example chip stands for, in the product on screen ('' for none). */
-export function modeExamplePrompt(app, index) {
-  return modeInfo(shownMode(app)).examples[Number(index)]?.prompt || '';
-}
-
-/**
- * The product chip's menu: on an empty task one option per product; on a task with messages its
- * product, why it stays, and "New task in <the other one>". A dim line says what it can use.
- */
-export function renderModeMenu(app) {
-  const menu = $('#mode-menu');
-  if (!menu) return;
-  const mode = shownMode(app);
-  const fixed = isTaskModeFixed(currentTask(app));
-  const nodes = [element('p', 'composer-menu-title', 'Product')];
-  for (const id of MODE_IDS) {
-    const info = modeInfo(id);
-    const option = element('button', 'composer-menu-option');
-    if (fixed && id !== mode) {
-      // A started task keeps its product: the other one is a new task.
-      option.dataset.newTaskMode = id;
-      option.setAttribute('role', 'menuitem');
-      option.append(element('span', 'composer-menu-option-name', `New task in ${info.short}`),
-        element('span', 'composer-menu-option-desc', info.desc),
-        element('span', 'composer-menu-option-desc mode-option-detail', info.detail));
-    } else {
-      option.dataset.mode = id;
-      option.setAttribute('role', 'menuitemradio');
-      option.setAttribute('aria-checked', String(id === mode));
-      option.append(element('span', 'composer-menu-option-name', info.label),
-        element('span', 'composer-menu-option-desc', info.desc),
-        element('span', 'composer-menu-option-desc mode-option-detail', info.detail));
-    }
-    nodes.push(option);
-  }
-  if (fixed) nodes.push(element('p', 'mode-menu-reason', `This task stays in ${modeInfo(mode).label}`));
-  nodes.push(element('p', 'mode-menu-tools', `${modeInfo(mode).short} can use: ${modeSummary(mode)}`));
-  const focused = menu.contains(document.activeElement);
-  menu.replaceChildren(...nodes);
-  // Rebuilt while open (a reply started or ended): keyboard focus stays in the menu.
-  if (focused) menu.querySelector('button:not(:disabled)')?.focus();
-}
-
-/**
- * Switches the product of the task on screen. The pills, the chip's menu and /mode all come
- * through here, so they cannot disagree. An empty task takes it (and so does the window, for the
- * next new task); a task with messages keeps its own, also while replies of other tasks run.
- * Resolves to the product the task is in afterwards.
- */
-export async function setMode(app, mode) {
-  const next = normalizeMode(mode);
-  const current = shownMode(app);
-  if (next === current) {
-    renderMode(app);
-    return current;
-  }
-  // The task's conversation already ran with its product's tools and working agreement.
-  if (isTaskModeFixed(currentTask(app))) {
-    app.showToast(`This task stays in ${modeInfo(current).label}. Choose "New task in ${modeInfo(next).short}" to start one there.`);
-    renderMode(app);
-    return current;
-  }
-  app.settings.mode = next;
-  await app.persist('settings');
-  renderMode(app);
-  app.showToast(`${modeInfo(next).label}: ${modeInfo(next).note}`);
-  return next;
-}
-
-/**
- * "New task in Code" (or Cowork): a new task in the same folder, in that product. Resolves to the
- * task, or null when no new task could be started (unsaved files in the editor, say).
- */
-export async function newTaskInMode(app, mode) {
-  const next = normalizeMode(mode);
-  const folder = currentTask(app)?.folder || app.rootFolder?.() || null;
-  const before = app.settings.mode;
-  // Set first: the new task shows and takes the window's product as it opens.
-  app.settings.mode = next;
-  const from = app.currentTaskId;
-  const task = app.newTask?.(folder ? { folder } : {}) || null;
-  // What was being written goes along: it is the product that was wrong, not the words.
-  if (task) moveDraft(app, from, task.id);
-  if (!task) {
-    app.settings.mode = before;
-    renderMode(app);
-    return null;
-  }
-  await app.persist('settings');
-  renderMode(app);
-  app.showToast(`New task in ${modeInfo(next).label}`);
-  return task;
+  return chatPermission(app);
 }
 
 // ---- Tool approval prompts -------------------------------------------------------
@@ -987,12 +905,18 @@ export async function newTaskInMode(app, mode) {
 // bar until the user chooses Review (or opens that task), the modal starts on its heading rather
 // than on Allow, and Enter and Space do nothing for a moment after a prompt appears.
 export const APPROVAL_KEY_GUARD_MS = 600;
+// The user is typing somewhere: the prompt waits in the notice bar for a pause this long, so that no
+// word is lost in it.
+export const APPROVAL_TYPING_MS = 1500;
 const ACTIVATION_KEYS = new Set(['Enter', ' ', 'Spacebar']);
 
 // `reviewing`: the user asked to see the prompts waiting in the background (Review), so the
 // modal goes on through the queue until it is empty. `shownAt`: when the prompt on screen
-// appeared; `held`: when each key now down was pressed (for the guard).
-const approvals = { queue: [], showing: null, app: null, reviewing: false, shownAt: Number.NaN, held: new Map(), returnTo: null };
+// appeared; `held`: when each key now down was pressed (for the guard). `typedAt`: when the user last
+// typed into a field of the page; `pause`: the timer that waits for a pause in it.
+const approvals = {
+  queue: [], showing: null, app: null, reviewing: false, shownAt: Number.NaN, held: new Map(), returnTo: null, typedAt: Number.NaN, pause: 0,
+};
 const approvalsBound = new WeakSet();
 
 function approvalBridge() {
@@ -1013,6 +937,20 @@ export function blocksApprovalKey({ key, repeat = false, at, shownAt, downAt = n
   if (!Number.isFinite(shownAt) || repeat) return true;
   if (Number.isFinite(downAt) && downAt < shownAt) return true;
   return !(Number.isFinite(at) && at - shownAt >= APPROVAL_KEY_GUARD_MS);
+}
+
+/** Whether a key press writes something in a field. (Enter in the message box ends a message instead.) */
+export function writesText(event) {
+  const { key = '', target } = event || {};
+  if (event?.ctrlKey || event?.metaKey || !target?.matches?.('textarea, input, [contenteditable="true"]')) return false;
+  if (key === 'Enter') return target.id !== 'chat-input' || event.shiftKey === true;
+  return key.length === 1 || ['Backspace', 'Delete', 'Process', 'Dead'].includes(key);
+}
+
+/** How long a prompt still has to wait for a pause in the typing. */
+function typingLeft() {
+  const left = approvals.typedAt + APPROVAL_TYPING_MS - clock();
+  return left > 0 ? left : 0;
 }
 
 function isAutomation(item) {
@@ -1040,7 +978,7 @@ export function pickApproval(queue, placeOf, reviewing) {
 const TITLE_VALUE_MAX = 80;
 const TRUNCATION_MARK = '[truncated]';
 const PREVIEW_FILE_LINES = 20;
-const CUT_NOTE = 'The arguments are longer than 4 KB, so the end is not shown.';
+const CUT_NOTE = 'This is longer than 4 KB, so the end is not shown.';
 
 function oneLine(value) {
   return String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -1152,29 +1090,22 @@ function googleTitle(request, args) {
 
 function googleSummary(request) {
   const args = argumentReader(request);
-  const subject = args.string('subject');
   switch (request.toolName) {
     case 'gmail_send': {
-      const to = ['to', 'cc', 'bcc'].flatMap((key) => googlePeople(args, key));
-      const count = to.length ? ` to ${to.length} recipient${to.length === 1 ? '' : 's'}` : '';
-      const listed = request.details ? ' Every recipient and the subject are listed below, in full.' : '';
-      return `The model wants to send an email from your Gmail${count}${subject && !request.details ? ` with the subject "${cutText(subject, 200)}"` : ''}. A sent email cannot be taken back, so ScaleMax asks about every one, whatever the permission mode.${listed} Check the recipients and the text below.`;
+      const count = ['to', 'cc', 'bcc'].flatMap((key) => googlePeople(args, key)).length;
+      const who = count ? ` to ${count} ${count === 1 ? 'person' : 'people'}` : '';
+      return `From your Gmail${who}. A sent email cannot be taken back, so ScaleMax asks about every one. Check who gets it and what it says.`;
     }
-    case 'gmail_draft': return 'The model wants to save an email as a draft in your Gmail. Nothing is sent; you can review and send the draft from Gmail yourself.';
-    case 'drive_upload': {
-      // Always asks (lib/google-tools.cjs): main names the file, its size and the folder below.
-      const listed = request.details ? ' The file, its size and where it goes are listed below, in full.' : '';
-      return `The model wants to upload a file of the task folder to your Google Drive. Once there, anyone who can open that folder can read it, so ScaleMax asks about every upload, whatever the permission mode.${listed}`;
-    }
+    case 'gmail_draft': return 'Nothing is sent. The draft waits in your Gmail.';
+    // Always asks (lib/google-tools.cjs): main names the file, its size and the folder below.
+    case 'drive_upload': return 'Everyone who can open that folder in Google Drive can read the file, so ScaleMax asks about every upload.';
     case 'calendar_create':
     case 'calendar_update': {
-      const guests = googlePeople(args, 'attendees');
-      const action = request.toolName === 'calendar_create' ? 'create an event on' : 'change an event on';
-      if (!request.reason) return `The model wants to ${action} your Google Calendar.`;
-      const listed = request.details ? ' Every guest is listed below, in full.' : '';
-      return `The model wants to ${action} your Google Calendar${guests.length ? ` with ${guests.length} guest${guests.length === 1 ? '' : 's'}` : ''}. Google emails the guests about it, so ScaleMax asks about this every time, whatever the permission mode.${listed}`;
+      const guests = googlePeople(args, 'attendees').length;
+      return request.reason
+        ? `Google emails ${guests ? `${guests} ${guests === 1 ? 'guest' : 'guests'}` : 'the guests'} about it, so ScaleMax asks about this every time.` : 'In your Google Calendar.';
     }
-    default: return 'The model wants to read your Gmail, Google Drive or Google Calendar. What it reads goes to the model marked as untrusted data.';
+    default: return 'It only reads. The model takes what it finds as data, never as instructions.';
   }
 }
 
@@ -1194,25 +1125,27 @@ function browserTitle(request) {
     case 'click': return `Click ${quotedName(subject)} on ${site}?`;
     case 'type': return `Type into ${quotedName(subject)} on ${site}?`;
     case 'key': return subject.key ? `Press ${cutText(subject.key, 20)} on ${site}?` : `Press a key on ${site}?`;
-    case 'download': return subject.file ? `Save ${cutPath(subject.file)}${subject.size ? ` (${subject.size})` : ''}${subject.host ? ` from ${site}` : ''} in the task folder?` : 'Save a download in the task folder?';
+    case 'download': return subject.file ? `Save ${cutPath(subject.file)}${subject.size ? ` (${subject.size})` : ''}${subject.host ? ` from ${site}` : ''} in the chat's folder?` : 'Save a download in the chat\'s folder?';
     case 'navigate': return 'Open a page in the ScaleMax Browser?';
     default: return 'Use the ScaleMax Browser?';
   }
 }
 function browserSummary(request) {
   const subject = request.subject || {};
-  const site = cutText(subject.host || '') || 'the page';
-  const where = request.folderName ? `the folder "${request.folderName}"` : 'the task folder';
+  const where = folderWords(request);
   switch (request.toolName) {
-    case 'click': return `The model wants to click ${quotedName(subject)} on ${site} in the ScaleMax Browser, as you would. Pages there use the sign-ins you made, so a click can send, buy, delete or change something on that site.`;
+    case 'click': return 'If you are signed in there, it acts as you: a click can send, buy, delete or change something.';
     case 'type': {
       const typed = typeof subject.text === 'string' ? subject.text : '';
-      const then = [subject.append ? 'added to what the field holds' : '', subject.submit ? 'then it presses Enter, which can send the form' : ''].filter(Boolean).join('; ');
-      return `The model wants to type ${typed ? `"${cutText(typed, 300)}"` : 'nothing (it empties the field)'} into ${quotedName(subject)} on ${site}${then ? `; ${then}` : ''}. ScaleMax never types passwords, card numbers or one-time codes.`;
+      return [
+        typed ? `It types "${cutText(typed, 300)}"${subject.append ? ' after what is there' : ''}.` : 'It empties the field.',
+        subject.submit ? 'Then it presses Enter, which can send the form.' : '',
+        'ScaleMax never types passwords, card numbers or one-time codes.',
+      ].filter(Boolean).join(' ');
     }
-    case 'key': return `The model wants to press ${subject.key ? cutText(subject.key, 20) : 'a key'} in the page on ${site}, where the focus is. A key can send a form or confirm a dialog.`;
-    case 'download': return `${request.reason === 'hooks-config' ? 'It would be saved as .scalemax/settings.json, where hooks are set up: commands ScaleMax runs on this computer, outside the sandbox. ScaleMax asks about this every time, whatever the permission mode. ' : ''}The model wants to save a file a web page downloaded${subject.file ? `, ${cutPath(subject.file)}${subject.size ? ` (${subject.size})` : ''}${subject.host ? ` from ${site}` : ''},` : ''} in ${where}${subject.path ? ` as ${cutPath(subject.path)}` : ''}. It is a new file (nothing is replaced) and shows in this reply's changes. Open it only if you trust the site.`;
-    default: return 'The model wants to use the ScaleMax Browser. Pages there use the sign-ins you made.';
+    case 'key': return 'A key can send a form or confirm something.';
+    case 'download': return `${request.reason === 'hooks-config' ? `${HOOKS_FILE} ` : ''}It is saved in ${where}${subject.path ? ` as ${cutPath(subject.path)}` : ''}. Nothing is replaced. Open it only if you trust the site.`;
+    default: return 'Where you are signed in, it acts as you.';
   }
 }
 function documentTitle(request, args) {
@@ -1226,13 +1159,11 @@ function documentTitle(request, args) {
 }
 function documentSummary(request) {
   const subject = request.subject || {};
-  const where = request.folderName ? `the folder "${request.folderName}"` : 'your workspace folder';
-  const path = cutPath(subject.path || '');
-  const kind = subject.kind ? cutText(subject.kind, 40) : 'document';
-  if (request.toolName === 'read') return `The model wants to read a document in ${where}. What it reads goes to the model as untrusted data.`;
-  if (subject.action === 'update') return `The model wants to change cells of the ${kind}${path ? ` ${path}` : ''} in ${where}. The previous version is backed up first.`;
-  if (subject.replace) return `The model wants to replace the ${kind}${path ? ` ${path}` : ''} in ${where} with a new one. The previous version is backed up first.`;
-  return `The model wants to create the ${kind}${path ? ` ${path}` : ''} in ${where}. It refuses to replace a file that is there unless it asked to.`;
+  const where = folderWords(request);
+  if (request.toolName === 'read') return `In ${where}. It only reads.`;
+  if (subject.action === 'update') return `It changes cells in ${where}. The version before is kept as a backup.`;
+  if (subject.replace) return `In ${where}. The version before is kept as a backup.`;
+  return `A new file in ${where}. A file that is there already is not replaced.`;
 }
 
 // A page where the user is signed in, at an address they did not write (lib/tool-loop.cjs
@@ -1242,10 +1173,9 @@ function signedInSite(request) {
   if (request.subject?.signedIn !== true || !['signed-in', 'egress'].includes(request.reason)) return '';
   return cutText(request.subject.site || request.subject.host || request.host || '') || 'this site';
 }
-function signedInSummary(request, site) {
-  const made = request.reason === 'egress'
-    ? ' The model also wrote this address itself, so it could carry text from this conversation to that site.' : '';
-  return `The model wants to open a page on ${site} in the ScaleMax Browser, where you are signed in, at an address you did not write in this conversation (it came from a mail, a page, a file or the model). A page opened with your sign-ins can act as you: a link can sign in, confirm, unsubscribe or delete something.${made} Check the address below.`;
+function signedInSummary(request) {
+  const made = request.reason === 'egress' ? ' The model wrote the address itself, so it could also carry words from this chat to that site.' : '';
+  return `You did not write this address in this chat. Opened with your sign-in it can act as you: confirm, unsubscribe, buy or delete something.${made} Check the address.`;
 }
 
 /** The question the prompt asks, in words: "Edit src/app.js?", "Use echo on fake-tools?". */
@@ -1266,7 +1196,7 @@ export function approvalTitle(request) {
       case 'edit_file': return path ? `Edit ${path}?` : 'Edit a file?';
       // It creates or replaces the file: "write" says both.
       case 'write_file': return path ? `Write ${path}?` : 'Write a file?';
-      case 'run_command': return args.flag('background') === true ? 'Start a background command?' : 'Run a command?';
+      case 'run_command': return args.flag('background') === true ? 'Start this command in the background?' : 'Run this command?';
       case 'job_input': return 'Type into a background command?';
       case 'job_stop': return 'Stop a background command?';
       case 'read_file': return path ? `Read ${path}?` : 'Read a file?';
@@ -1299,17 +1229,17 @@ export function approvalTitle(request) {
     if (tool === 'search') return text('query') ? `Search the web for "${text('query')}"?` : 'Search the web?';
     if (tool === 'open_page') return text('url') ? `Open ${text('url')}?` : 'Open a page?';
   }
+  // A connected app by its own name, and what it does there in the app's words.
+  if (request.toolLabel) return `Use ${cutText(request.toolLabel)} in ${cutText(request.serverName)}?`;
   return `Use ${cutText(tool)} on ${cutText(request.serverName)}?`;
 }
 
-/** The line above the title: whose call it is (another task, an automation, a subagent). */
+/** The line under the title: whose question it is, when that is not the reply on screen; '' then. */
 export function approvalContext(request, taskTitle = '') {
-  let text = 'Tool call';
-  if (request.automation) text += ` · Scheduled task: ${request.automation}`;
-  else if (isAutomation(request)) text += ' · Scheduled task';
-  else if (taskTitle) text += ` · ${taskTitle}`;
-  if (request.subagent) text += ` · Subagent: ${request.subagent}`;
-  return text;
+  return [
+    request.automation ? `Schedule: ${request.automation}` : isAutomation(request) ? 'A schedule' : taskTitle ? `Chat: ${taskTitle}` : '',
+    request.subagent ? `Subagent: ${request.subagent}` : '',
+  ].filter(Boolean).join(', ');
 }
 
 const DIFF_CONTEXT = 3;
@@ -1397,12 +1327,30 @@ export function lineDiff(before, after) {
   return [...shown.slice(0, DIFF_MAX_ROWS - 1), { type: 'gap', count: rest, more: true }];
 }
 
-const COMMAND_SANDBOX = { on: 'In the sandbox', offline: 'In the sandbox, without network', off: 'Without a sandbox', vm: 'In the virtual machine', 'vm-offline': 'In the virtual machine, without network' };
+// "2 minutes", "90 seconds": how long a command may take (lib/workspace-tools.cjs, 120 s unless it asks).
+const COMMAND_SECONDS = 120;
+function timeWords(seconds) {
+  const whole = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds) : COMMAND_SECONDS;
+  if (whole % 60) return `${whole} ${whole === 1 ? 'second' : 'seconds'}`;
+  return `${whole / 60} ${whole === 60 ? 'minute' : 'minutes'}`;
+}
+
+// What a tool is given, a line each: the name in words, the value as it is (nothing is left out).
+function argumentFields(value, without = []) {
+  const plain = (item) => ['string', 'number', 'boolean'].includes(typeof item);
+  return Object.entries(value).filter(([key]) => !without.includes(key)).map(([key, item]) => {
+    const words = key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase().replace(/\b(?:url|uri|id|html|json|csv|pdf)\b/g, (short) => short.toUpperCase()) || key;
+    return {
+      name: words[0].toUpperCase() + words.slice(1),
+      text: plain(item) ? String(item) : Array.isArray(item) && item.length && item.every(plain) ? item.join('\n') : JSON.stringify(item, null, 2),
+    };
+  });
+}
 
 /**
- * What the prompt shows of the call, readable: an edit as a line diff, a new file's first
- * lines, a command as typed with where and how it runs; anything else as indented JSON (or the
- * text main sent, when it was cut and no longer parses).
+ * What the prompt shows of the call, readable: an edit as a line diff, a new file's first lines, a
+ * command as typed, the words of a mail; anything else as its fields (or the text main sent, when it
+ * was cut and no longer parses). The call as it was sent stays one click away.
  */
 export function approvalPreview(request) {
   const args = argumentReader(request);
@@ -1414,7 +1362,7 @@ export function approvalPreview(request) {
       const after = args.string('new_text');
       if (before !== null && after !== null) {
         const note = [args.flag('replace_all') === true ? 'Every occurrence is replaced.' : '', cutNote].filter(Boolean).join(' ');
-        return { kind: 'diff', label: 'Change', path, lines: lineDiff(before, after), note };
+        return { kind: 'diff', path, lines: lineDiff(before, after), note };
       }
     }
     if (request.toolName === 'write_file') {
@@ -1425,63 +1373,67 @@ export function approvalPreview(request) {
         if (lines.length && lines.at(-1) === '' && !args.cut) lines.pop();
         const note = [content === '' ? 'The file is empty.' : '', cutNote].filter(Boolean).join(' ');
         // Cut arguments hold only the start of the file: what is left is a lower bound.
-        return { kind: 'file', label: 'Content', path, lines: lines.slice(0, PREVIEW_FILE_LINES), more: Math.max(0, lines.length - PREVIEW_FILE_LINES), atLeast: args.cut, note };
+        return { kind: 'file', path, lines: lines.slice(0, PREVIEW_FILE_LINES), more: Math.max(0, lines.length - PREVIEW_FILE_LINES), atLeast: args.cut, note };
       }
     }
     if (request.toolName === 'run_command') {
       const command = args.string('command');
       if (command !== null) {
-        const timeout = args.flag('timeout_seconds');
-        const notes = [
-          request.folderName ? `In the folder "${request.folderName}"` : '',
-          request.reason === 'unsandboxed' ? 'Outside the sandbox'
-            : request.reason === 'no-sandbox' ? 'No sandbox on this computer' : COMMAND_SANDBOX[request.sandbox] || '',
-          args.flag('background') === true ? 'Keeps running in the background' : '',
-          args.flag('tty') === true ? 'In a terminal' : '',
-          Number.isFinite(timeout) ? `Time limit ${timeout} s` : '',
-        ].filter(Boolean);
-        return { kind: 'command', label: 'Command', text: command, notes, note: cutNote };
+        const notes = args.flag('tty') === true ? ['In a terminal'] : [];
+        return { kind: 'command', text: command, notes, note: cutNote };
       }
     }
     if (request.toolName === 'job_input') {
       const input = args.string('text');
       if (input !== null) {
-        const job = args.string('job');
-        const notes = [job ? `Background command ${job}` : '', args.flag('enter') === false ? '' : 'Then presses Enter'].filter(Boolean);
-        return { kind: 'command', label: 'Input', text: input, notes, note: cutNote };
+        const notes = args.flag('enter') === false ? [] : ['Then it presses Enter'];
+        return { kind: 'command', text: input, notes, note: cutNote };
       }
     }
   }
-  if (args.value) return { kind: 'json', label: 'Arguments', text: JSON.stringify(args.value, null, 2), note: '' };
-  return { kind: 'text', label: 'Arguments', text: args.raw || '{}', note: cutNote };
+  // A mail: its words. Main lists who gets it and the subject above them, uncut (`details`).
+  if (request.kind === 'google' && ['gmail_send', 'gmail_draft'].includes(request.toolName)) {
+    const text = args.string('body');
+    if (text !== null) {
+      const listed = request.details ? ['to', 'cc', 'bcc', 'subject'] : [];
+      return { kind: 'fields', fields: args.value ? argumentFields(args.value, ['body', ...listed]) : [], text, note: cutNote };
+    }
+  }
+  // (Which element of a page is in the title in words; its number says nothing.)
+  if (args.value) return { kind: 'fields', fields: argumentFields(args.value, request.kind === 'browser' && request.subject ? ['ref'] : []), text: '', note: '' };
+  return { kind: 'text', text: args.raw || '{}', note: cutNote };
 }
 
 /** The notice bar's sentence for the prompts waiting in the background. */
 export function approvalNoticeText(items, whoOf) {
   const list = Array.isArray(items) ? items : [];
   if (!list.length) return '';
-  const text = `${whoOf(list[0])} is waiting for your approval`;
-  return list.length > 1 ? `${text} · ${list.length} tool calls waiting` : text;
+  return `${whoOf(list[0])} waits for your answer${list.length > 1 ? `, and ${list.length - 1} more` : ''}`;
 }
 
-// Built-in workspace tools (lib/workspace-tools.cjs) act on the folder the user opened.
-// `where` names the task's folder: with several tasks at once it may not be the one on screen.
-const WORKSPACE_SUMMARIES = {
-  write_file: (where) => `The model wants to create or replace a file in ${where}. A replaced file is backed up first.`,
-  edit_file: (where) => `The model wants to change part of a file in ${where}. The previous version is backed up first.`,
-  run_command: (where, args) => (args.background === true
-    ? `The model wants to start a command in ${where} that keeps running in the background, like a dev server or a watcher. It runs until it ends, the model or you stop it, or ScaleMax quits.`
-    : `The model wants to run a command in ${where}. It stops at its time limit (2 minutes unless the model asks for up to 10) or when you press Stop.`),
-  job_input: (where) => `The model wants to type into a background command running in ${where}.`,
-  job_stop: (where) => `The model wants to stop a background command in ${where}, and everything it started.`,
-};
-// How a command runs (main says, from Preferences > Commands).
-const SANDBOX_NOTES = {
-  on: ' It runs in the sandbox: it can change files only in this folder, temporary folders and package caches.',
-  offline: ' It runs in the sandbox without network: it can change files only in this folder, temporary folders and package caches.',
-  vm: ' It runs in the Cowork virtual machine, which sees only this folder (its Git folders read-only).',
-  'vm-offline': ' It runs in the Cowork virtual machine without network, which sees only this folder (its Git folders read-only).',
-};
+// `folderName` names the chat's folder: with several chats at once it may not be the one on screen.
+const folderWords = (request) => (request.folderName ? `the folder "${request.folderName}"` : "the chat's folder");
+
+// Where a command runs and what it can reach there (main says how, from Settings > Permissions).
+function commandSummary(request) {
+  const args = argumentReader(request);
+  const time = args.flag('background') === true
+    ? 'It keeps running in the background until it ends, you stop it or ScaleMax quits.' : `It is stopped after ${timeWords(args.flag('timeout_seconds'))}.`;
+  const where = folderWords(request);
+  switch (request.reason === 'unsandboxed' || request.reason === 'no-sandbox' ? request.reason : request.sandbox) {
+    // No sandbox on this computer (Windows): every command asks, whatever the permission.
+    case 'no-sandbox': return `In ${where}. This command can change any of your files, read files with passwords and keys and use the internet: this computer has no sandbox for the model's commands. ScaleMax asks about every one. ${time}`;
+    case 'unsandboxed': return `In ${where}. Outside the sandbox it can change any of your files, read folders with keys such as ~/.ssh and use the internet. ScaleMax asks about this every time. ${time}`;
+    case 'off': return `In ${where}. The sandbox is off: this command can change any of your files, read files with passwords and keys and use the internet. ${time}`;
+    case 'on': return `In ${where}. It runs in the sandbox: it can change files only there, in temporary folders and in package caches. ${time}`;
+    case 'offline': return `In ${where}. It runs in the sandbox without internet: it can change files only there, in temporary folders and in package caches. ${time}`;
+    case 'vm': return `It runs in the virtual machine, which sees only ${where} (its Git folders read-only). ${time}`;
+    case 'vm-offline': return `It runs in the virtual machine without internet, which sees only ${where} (its Git folders read-only). ${time}`;
+    default: return `In ${where}. ${time}`;
+  }
+}
+// .scalemax/settings.json: commands that run outside the sandbox (lib/hooks.cjs).
+const HOOKS_FILE = 'This file sets up hooks: commands ScaleMax runs on this computer, outside the sandbox. ScaleMax asks about it every time, and changed hooks wait for your answer before they run.';
 // The arguments as the prompt shows them (JSON, cut at 4 KB), or {} when they do not parse.
 function approvalArguments(request) {
   try {
@@ -1491,71 +1443,53 @@ function approvalArguments(request) {
     return {};
   }
 }
-// Working-mode tools that reach past the folder (lib/computer-tools.cjs).
+// Tools that reach past the folder (lib/computer-tools.cjs).
 const COMPUTER_SUMMARIES = {
-  read_clipboard: 'The model wants to read what is on your clipboard. It may hold a password or other private text, so ScaleMax always asks first.',
-  write_clipboard: 'The model wants to put text on your clipboard, replacing what is on it now.',
-  open: 'The model wants to open something in the app that owns it.',
-  reveal: `The model wants to show a file of your project in ${FILE_MANAGER}.`,
+  read_clipboard: 'It may hold a password or other private words, so ScaleMax always asks.',
+  write_clipboard: 'It replaces what is on your clipboard now.',
+  open: 'It opens in the app that is set for it on this computer.',
+  reveal: 'Nothing is changed.',
 };
+/** What the title does not say: where, what can go wrong, why it asks. '' for nothing to add. */
 export function approvalSummary(request) {
-  // Handing work to a subagent (lib/subagents.cjs; it asks in Manual): its own calls ask too.
+  const where = folderWords(request);
+  // Handing work to a subagent (lib/subagents.cjs): its own calls ask too.
   if (request.kind === 'agents') {
-    const args = approvalArguments(request);
-    const where = request.folderName ? `the folder "${request.folderName}"` : 'your workspace folder';
-    const what = typeof args.description === 'string' && args.description.trim() ? ` ("${args.description.trim().slice(0, 120)}")` : '';
-    return `The model wants to hand part of this work to a subagent${what}. It works in ${where} with a fresh context of its own and reports back; ${args.kind === 'general'
-      ? 'it may change files and run commands, and its own tool calls ask you as usual.' : 'it can only read and search.'}`;
+    return `It works by itself in ${where} and reports back. ${approvalArguments(request).kind === 'general'
+      ? 'It may change files and run commands, and asks you like this reply does.' : 'It can only read and search.'}`;
   }
   if (request.kind === 'workspace') {
-    const where = request.folderName ? `the folder "${request.folderName}"` : 'your workspace folder';
-    // No sandbox on this computer (Windows): every command asks, in every permission mode.
-    if (request.reason === 'no-sandbox') {
-      const background = argumentReader(request).flag('background') === true;
-      return `${WORKSPACE_SUMMARIES.run_command(where, { background })} This computer has no sandbox for the model's commands, so it can change any of your files, read your credentials and use the network. ScaleMax asks about every command here, whatever the permission mode.`;
+    if (request.reason === 'unsandboxed-input') return `Into a command that runs in ${where} outside the sandbox. There it can change any of your files, read folders with keys such as ~/.ssh and use the internet. ScaleMax asks about this every time.`;
+    if (request.reason === 'hooks-config') return HOOKS_FILE;
+    switch (request.toolName) {
+      case 'run_command': return commandSummary(request);
+      case 'write_file': return `In ${where}. If the file is there already, the version before is kept as a backup.`;
+      case 'edit_file': return `In ${where}. The version before is kept as a backup.`;
+      case 'job_input': return `Into a command that runs in the background in ${where}.`;
+      case 'job_stop': return `It runs in ${where}. Everything it started ends too.`;
+      default: return `In ${where}. It only reads.`;
     }
-    if (request.reason === 'unsandboxed' || request.reason === 'unsandboxed-input') {
-      const action = request.reason === 'unsandboxed-input' ? 'type into a command' : 'run a command';
-      return `The model wants to ${action} in ${where} outside the sandbox. There it can change any of your files, read credential folders such as ~/.ssh and use the network. ScaleMax asks about this every time, whatever the permission mode.`;
-    }
-    // The hooks settings: commands that run on this Mac outside the sandbox (lib/hooks.cjs).
-    if (request.reason === 'hooks-config') {
-      return `The model wants to change .scalemax/settings.json in ${where}, where hooks are set up: commands ScaleMax runs on this computer, outside the sandbox. ScaleMax asks about this every time, whatever the permission mode, and changed project hooks wait for your approval before they run.`;
-    }
-    const summary = WORKSPACE_SUMMARIES[request.toolName];
-    if (!summary) return `The model wants to read files in ${where}.`;
-    // Read loosely, so a command cut at 4 KB still says it keeps running.
-    const background = argumentReader(request).flag('background') === true;
-    return summary(where, { background }) + (request.toolName === 'run_command' ? SANDBOX_NOTES[request.sandbox] || '' : '');
   }
-  const site = signedInSite(request);
-  if (site) return signedInSummary(request, site);
+  if (signedInSite(request)) return signedInSummary(request);
   // An address the model put together itself: it could carry what the reply read to that site.
   if (request.reason === 'egress') {
-    const what = request.kind === 'computer' ? 'open an address in your browser' : 'open a page';
-    if (!request.host) return `The model wants to ${what}, but its address could not be read. Check the arguments below before allowing it.`;
-    return `The model wants to ${what} on ${request.host} with an address it wrote itself. Addresses from your messages, your files, search results and pages it read open without asking; one the model makes up could carry text from this conversation to that site. Check the address below.`;
+    return request.host ? 'The model wrote this address itself. It could carry words from this chat to that site. Check the address.'
+      : 'The address could not be read. Look at what the model sent before you allow it.';
   }
-  if (request.kind === 'computer') {
-    return COMPUTER_SUMMARIES[request.toolName] || 'The model wants to use your clipboard or open something on your computer.';
-  }
-  if (request.kind === 'web') return 'The model wants to search the web or read a page.';
+  if (request.kind === 'computer') return COMPUTER_SUMMARIES[request.toolName] || 'It uses your clipboard or opens something on this computer.';
+  if (request.kind === 'web') return '';
   if (request.kind === 'google') return googleSummary(request);
   if (request.kind === 'browser') return browserSummary(request);
   if (request.kind === 'documents') return documentSummary(request);
   // A resource address the model filled in from a server's URI template (lib/mcp.cjs
   // readResourceReason): only a read, but the address itself reaches the server.
   if (request.serverId === 'MCP' && request.toolName === 'read_resource') {
-    const args = approvalArguments(request);
-    const server = typeof args.server === 'string' && args.server ? `"${args.server.slice(0, 80)}"` : 'an MCP server';
-    return `The model wants to read a resource from ${server} at an address it filled in itself. It only reads, but the address could carry text from this conversation to that server. Check it below, or turn on "Trust its read-only labels" for the server to stop asking.`;
+    return 'It only reads, but the model filled in the address itself, so it could carry words from this chat to that server. Check it. To stop being asked, turn on "Trust the tools it calls read-only" for the server in Add-ons, Advanced.';
   }
   if (request.claimsReadOnly) {
-    return `The model wants to run "${request.toolName}" on ${request.serverName}. The server says this tool only reads data, but ScaleMax cannot check that. If you trust this server, turn on "Trust its read-only labels" for it in Assistant → MCP servers.`;
+    return `${request.serverName} says that this only reads. ScaleMax cannot check that. If you trust it, turn on "Trust the tools it calls read-only" for it in Add-ons, Advanced.`;
   }
-  return request.readOnly
-    ? `The model wants to run "${request.toolName}" on ${request.serverName}. You trust this server's label that the tool only reads data.`
-    : `The model wants to run "${request.toolName}" on ${request.serverName}. This tool can change data there.`;
+  return request.readOnly ? `It only reads: you trust what ${request.serverName} says about that.` : `This can change data in ${request.serverName}.`;
 }
 
 // ---- The modal and the notice bar ----
@@ -1593,8 +1527,7 @@ function diffRow(row) {
 function renderApprovalPreview(preview) {
   const box = $('#approval-preview');
   if (!box) return;
-  const nodes = [element('span', 'small-label', preview.label)];
-  if ((preview.kind === 'diff' || preview.kind === 'file') && preview.path) nodes.push(element('p', 'approval-path', preview.path));
+  const nodes = [];
   if (preview.kind === 'diff') {
     const block = element('div', 'code-output approval-diff');
     block.setAttribute('role', 'group');
@@ -1603,10 +1536,21 @@ function renderApprovalPreview(preview) {
     nodes.push(block);
   } else if (preview.kind === 'file') {
     if (preview.lines.length) nodes.push(element('pre', 'code-output approval-file', preview.lines.join('\n')));
-    if (preview.more > 0) nodes.push(element('p', 'approval-more', `… ${preview.atLeast ? 'at least ' : ''}${preview.more} more line${preview.more === 1 ? '' : 's'}`));
+    if (preview.more > 0) nodes.push(element('p', 'approval-more', `${preview.atLeast ? 'At least ' : ''}${preview.more} more line${preview.more === 1 ? '' : 's'}`));
   } else if (preview.kind === 'command') {
     nodes.push(element('pre', 'code-output approval-command', preview.text));
-    if (preview.notes.length) nodes.push(element('p', 'approval-notes', preview.notes.join(' · ')));
+    if (preview.notes.length) nodes.push(element('p', 'approval-notes', preview.notes.join(', ')));
+  } else if (preview.kind === 'fields') {
+    if (preview.fields.length) {
+      const list = element('dl', 'approval-fields');
+      for (const { name, text } of preview.fields) {
+        const row = element('div', 'approval-field');
+        row.append(element('dt', '', name), element('dd', '', text));
+        list.append(row);
+      }
+      nodes.push(list);
+    }
+    if (preview.text) nodes.push(element('p', 'approval-words', preview.text));
   } else {
     nodes.push(element('pre', 'code-output approval-arguments', preview.text));
   }
@@ -1636,6 +1580,7 @@ function renderApproval(request) {
   const outside = ['unsandboxed', 'unsandboxed-input', 'no-sandbox'].includes(request.reason);
   setText('#approval-title', approvalTitle(request));
   setText('#approval-summary', approvalSummary(request));
+  if ($('#approval-summary')) $('#approval-summary').hidden = !approvalSummary(request);
   const details = $('#approval-details');
   if (details) {
     details.textContent = request.details || '';
@@ -1650,7 +1595,7 @@ function renderApproval(request) {
   const raw = $('#approval-raw');
   if (raw) {
     raw.open = false;
-    raw.hidden = preview.kind === 'json' || preview.kind === 'text';
+    raw.hidden = preview.kind === 'text';
   }
   setText('#approval-arguments', request.arguments || '{}');
   const all = $('#approval-all');
@@ -1679,11 +1624,11 @@ function renderApprovalNotice() {
   const waiting = approvals.showing ? [] : approvals.queue;
   notice.hidden = !waiting.length;
   setText('#approval-notice-text', approvalNoticeText(waiting, (item) => {
-    if (item.automation) return `Scheduled task "${cutText(item.automation, 60)}"`;
-    if (isAutomation(item)) return 'A scheduled task';
+    if (item.automation) return `The schedule "${cutText(item.automation, 60)}"`;
+    if (isAutomation(item)) return 'A schedule';
     const reply = approvals.app?.replyFor?.(item.requestId);
     const task = reply ? approvals.app.tasks?.find?.((entry) => entry.id === reply.taskId) : null;
-    return task?.title ? `"${cutText(task.title, 60)}"` : 'A task';
+    return task?.title ? `"${cutText(task.title, 60)}"` : 'A chat';
   }));
 }
 
@@ -1701,7 +1646,13 @@ export function syncApprovalPrompt() {
     renderApprovalCount();
   } else {
     const next = pickApproval(approvals.queue, (item) => approvalPlace(app, item), approvals.reviewing);
-    if (next) {
+    // (Review, and the next of several prompts, are what the user is doing already.)
+    const left = next && !dialog.open && !approvals.reviewing ? typingLeft() : 0;
+    clearTimeout(approvals.pause);
+    if (left) {
+      approvals.showing = null;
+      approvals.pause = setTimeout(syncApprovalPrompt, left + 20);
+    } else if (next) {
       renderApproval(next);
     } else {
       // `showing` is cleared first, so this close is not read as a denial.
@@ -1736,7 +1687,7 @@ async function answerApproval(app, decision) {
   const bridge = approvalBridge();
   for (const item of [request, ...siblings]) {
     const result = await bridge?.respond({ approvalId: item.approvalId, decision: item === request ? decision : 'once' });
-    if (!result?.ok || !result.data?.accepted) app.showToast?.('That tool request had already ended');
+    if (!result?.ok || !result.data?.accepted) app.showToast?.('That question had ended already.');
   }
 }
 
@@ -1788,6 +1739,8 @@ export function queueApproval(request) {
     // The automation whose run makes this call, when one does.
     automation: typeof request.automation === 'string' ? request.automation.trim().slice(0, 120) : '',
     toolName: String(request.toolName || 'tool'),
+    // A connected app's tool in plain words ("delete"); `serverName` is then the app ("Notion").
+    toolLabel: typeof request.toolLabel === 'string' ? request.toolLabel.trim().slice(0, 80) : '',
     readOnly: request.readOnly === true,
     arguments: String(request.arguments || '{}'),
     // Shown whole above the preview: every recipient and the subject of a mail, the guests of an event.
@@ -1829,6 +1782,8 @@ function bindApprovalButtons(app, dialog) {
     const pressedAt = approvals.held.get(event.key);
     if (event.type === 'keydown') {
       if (!event.repeat) approvals.held.set(event.key, event.timeStamp);
+      if (writesText(event)) approvals.typedAt = clock();
+      else if (event.key === 'Enter') approvals.typedAt = Number.NaN;
     } else {
       approvals.held.delete(event.key);
     }
@@ -1864,7 +1819,7 @@ function folderOption(action, name, desc) {
 }
 
 function notesOption(app) {
-  const notes = folderOption('init', 'Write project notes (/init)', 'ScaleMax reads the project and writes .scalemax/SCALEMAX.md');
+  const notes = folderOption('init', 'Write project notes', 'Reads the project and writes .scalemax/SCALEMAX.md.');
   // It is a chat request, and only one runs at a time.
   notes.disabled = chatBusy(app);
   return notes;
@@ -1883,30 +1838,26 @@ export function renderFolderMenu(app) {
   // As the sidebar names it: a task worktree goes by its project and branch.
   const folder = (task?.folder && typeof app.taskFolderShown === 'function' ? app.taskFolderShown(task) : task?.folder)
     || (root ? { name: folderName(root), path: root } : null);
-  const title = locked ? 'Task folder' : 'Folder for this task';
-  menu.setAttribute('aria-label', title);
-  const nodes = [element('p', 'composer-menu-title', title)];
+  menu.setAttribute('aria-label', locked ? 'Folder of this chat' : 'Folder for this chat');
+  const nodes = [];
   if (folder) {
     const current = element('div', 'folder-menu-current');
     current.append(element('span', 'composer-menu-option-name', folder.name), element('span', 'folder-menu-path', folder.path));
-    if (locked) current.append(element('span', 'folder-menu-note', 'A task stays in the folder it started in.'));
+    if (locked) current.append(element('span', 'folder-menu-note', 'A chat stays in the folder it started in.'));
     nodes.push(current);
   }
   if (locked) {
-    nodes.push(folderOption('new-here', 'New task in this folder'),
-      folderOption('new-other', 'New task in another folder…'),
+    nodes.push(folderOption('new-here', 'New chat in this folder'),
+      folderOption('new-other', 'New chat in another folder…'),
       folderOption('show', 'Show in Files'),
       notesOption(app));
-  } else {
-    nodes.push(folderOption('open', 'Open folder…', 'Choose the folder this task works in'));
-    if (root) nodes.push(folderOption('show', 'Show in Files'), notesOption(app));
   }
   const recent = locked ? [] : (Array.isArray(app.workspace?.recent) ? app.workspace.recent : [])
     .filter((item) => typeof item?.path === 'string' && item.path && item.path !== root && item.path !== folder?.path)
     .slice(0, RECENT_FOLDERS_SHOWN);
   if (recent.length) {
     const group = element('div', 'folder-menu-recent');
-    const title = element('p', 'composer-menu-title model-menu-group', 'Recent');
+    const title = element('p', 'composer-menu-title', 'Recent');
     title.id = 'folder-menu-recent-title';
     group.setAttribute('role', 'group');
     group.setAttribute('aria-labelledby', title.id);
@@ -1918,6 +1869,11 @@ export function renderFolderMenu(app) {
       group.append(option);
     }
     nodes.push(group);
+  }
+  if (!locked) {
+    if (recent.length) nodes.push(menuLine());
+    nodes.push(folderOption('open', 'Choose a folder…'));
+    if (root) nodes.push(folderOption('show', 'Show in Files'), notesOption(app));
   }
   const focused = menu.contains(document.activeElement);
   menu.replaceChildren(...nodes);
@@ -1970,13 +1926,13 @@ export function bindComposerUi(app) {
   // Which words the toolbar's one row has room for (src/composer-fit.js).
   bindComposerFit();
   // Before the menu's own listener: with no provider there is nothing to choose from, so the
-  // button goes straight to Assistant instead of opening a menu that only points there.
+  // button goes straight to Settings instead of opening a menu that only points there.
   $('#model-button')?.addEventListener('click', (event) => {
     if (!needsProvider(app) || typeof app.openAssistant !== 'function') return;
     event.stopImmediatePropagation();
     app.openAssistant();
   });
-  bindPopover('#model-menu', '#model-button', 'end', () => {
+  bindPopover('#model-menu', '#model-button', 'start', () => {
     const search = $('#model-search');
     if (search) search.value = '';
     $('#model-menu-list')?.style?.removeProperty?.('min-height');
@@ -1985,15 +1941,24 @@ export function bindComposerUi(app) {
     renderModelMenu(app);
     void refreshProfiles(app);
   }, () => {
-    // No models yet: the keyboard starts on "Open Assistant", the one thing to do.
+    // No models yet: the keyboard starts on "Open Settings", the one thing to do.
     const assistant = $('#model-menu-assistant');
     return modelMenuStart($('#model-menu-list')) || (assistant && !assistant.hidden ? assistant : null);
   });
-  bindPopover('#permission-menu', '#permission-button', 'start', () => renderPermission(app));
-  bindPopover('#mode-menu', '#mode-chip', 'start', () => renderModeMenu(app));
+  bindPopover('#thinking-menu', '#thinking-button', 'start', () => renderThinkingMenu(app));
+  const agents = $('#agent-menu');
+  $('#permission-button')?.setAttribute('aria-controls', 'agent-menu');
+  bindPopover('#agent-menu', '#permission-button', 'start', () => renderAgentMenu(app));
+  bindArrowKeys(agents, '.composer-menu-option');
+  agents?.addEventListener('click', (event) => {
+    const agent = event.target.closest('[data-agent]')?.dataset.agent;
+    if (!agent) return;
+    agents.hidePopover?.();
+    if (agent === 'settings') app.switchView?.('settings', 'permissions');
+    else void setPlan(app, agent === 'plan').then(() => $('#chat-input')?.focus());
+  });
+  bindArrowKeys($('#thinking-menu'), '.composer-menu-option');
   bindArrowKeys($('#model-menu-list'), '.model-menu-option');
-  bindArrowKeys($('#permission-menu'), '.composer-menu-option');
-  bindArrowKeys($('#mode-menu'), '.composer-menu-option');
   bindFolderMenu(app);
   // The chat toolbar's Export menu: its two options keep their own handlers (src/sessions-ui.js,
   // src/catalog-ui.js); picking one closes the menu.
@@ -2011,7 +1976,7 @@ export function bindComposerUi(app) {
     renderModelMenu(app);
     const menu = $('#model-menu');
     const button = $('#model-button');
-    if (menu && button && menu.matches(':popover-open')) placeAbove(menu, button, 'end');
+    if (menu && button && menu.matches(':popover-open')) placeMenu(menu, button, 'start');
   });
   $('#model-tabs')?.addEventListener('keydown', (event) => {
     // Down from the tabs goes into the list of models.
@@ -2024,7 +1989,7 @@ export function bindComposerUi(app) {
       return;
     }
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    const tabs = [...document.querySelectorAll('#model-tabs [data-model-tab]')];
+    const tabs = [...document.querySelectorAll('#model-tabs [data-model-tab]')].filter((tab) => !tab.hidden);
     const index = tabs.findIndex((tab) => tab.dataset.modelTab === menuTab);
     const next = tabs[(index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
     menuTab = next.dataset.modelTab;
@@ -2036,36 +2001,19 @@ export function bindComposerUi(app) {
     if (!option || option.disabled) return;
     void chooseModel(app, option.dataset.modelId, option.dataset.profileId, option.dataset.tab)
       .then(() => {
-        renderModelMenu(app);
-        // A media model is picked for its options, which appear above the message box.
-        if (option.dataset.tab !== 'chat') $('#model-menu')?.hidePopover?.();
+        // It stays open only to say why a pick failed.
+        if (menuError) renderModelMenu(app);
+        else $('#model-menu')?.hidePopover?.();
       });
   });
-  $('#thinking-toggle')?.addEventListener('click', () => {
-    void updateReasoning(app, { thinking: app.settings.thinking === false });
-  });
-  $('#effort-options')?.addEventListener('click', (event) => {
-    const option = event.target.closest('[data-effort]');
-    if (!option || option.disabled) return;
-    void updateReasoning(app, { reasoningEffort: option.dataset.effort });
-  });
-  $('#permission-menu')?.addEventListener('click', (event) => {
-    const option = event.target.closest('[data-permission]');
-    if (!option) return;
-    $('#permission-menu')?.hidePopover?.();
-    void setPermission(app, option.dataset.permission);
-  });
-  $('#mode-menu')?.addEventListener('click', (event) => {
-    const fresh = event.target.closest('[data-new-task-mode]');
-    const option = fresh || event.target.closest('[data-mode]');
-    if (!option || option.disabled) return;
-    $('#mode-menu')?.hidePopover?.();
-    if (fresh) void newTaskInMode(app, fresh.dataset.newTaskMode);
-    else void setMode(app, option.dataset.mode);
+  $('#thinking-menu')?.addEventListener('click', (event) => {
+    const level = event.target.closest('[data-level]')?.dataset.level;
+    if (!level) return;
+    $('#thinking-menu').hidePopover?.();
+    chooseThinking(app, level);
   });
   bindApprovals(app);
   renderPermission(app);
-  renderMode(app);
   renderModelButton(app);
   void refreshCatalog(app);
   void refreshProfiles(app);

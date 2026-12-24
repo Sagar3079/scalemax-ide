@@ -10,7 +10,11 @@
  */
 import { normalizeMessageFiles } from './domain.mjs';
 import { draftOf, noteDraft, ownerOf } from './drafts.js';
-import { bindPopover, bindArrowKeys } from './composer-ui.js';
+import { bindPopover, bindArrowKeys, switchComposer } from './composer-ui.js';
+import { offered } from './composer-help.js';
+import { closeButton } from './dialog-close.js';
+import { separateCopy, toggleSeparateCopy } from './gitflow-ui.js';
+import { mediaMode } from './media-ui.js';
 import { canView, viewAttachment } from './page-viewer.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -494,10 +498,7 @@ function viewer() {
       say('The text could not be copied. Select it and copy it yourself.');
     }
   });
-  const close = element('button', 'changes-close', '×');
-  close.setAttribute('aria-label', 'Close');
-  close.addEventListener('click', () => dialog.close());
-  head.append(words, copy, close);
+  head.append(words, copy, closeButton(() => dialog.close()));
   const body = element('div', 'dialog-body file-viewer-body');
   const note = element('p', 'file-viewer-note');
   note.hidden = true;
@@ -551,6 +552,93 @@ export async function openFileViewer(file) {
 
 // ---- Wiring -------------------------------------------------------------------------------
 
+// ---- The + menu ---------------------------------------------------------------------------------
+
+function plusOption(id, label, note = '') {
+  const option = element('button', 'composer-menu-option');
+  option.id = id;
+  option.setAttribute('role', 'menuitem');
+  option.append(element('span', 'composer-menu-option-name', label));
+  if (note) option.append(element('span', 'composer-menu-option-desc', note));
+  return option;
+}
+
+/**
+ * Everything that goes with a message or is needed now and then: files first, then what else the box
+ * can make or do, then the add-ons. What does not apply to this chat is not in the list.
+ */
+function bindPlusMenu(app, host) {
+  const menu = $('#attach-menu');
+  if (!menu) return;
+  const image = plusOption('make-image', 'Make a picture');
+  const video = plusOption('make-video', 'Make a video');
+  const commands = plusOption('commands-open', 'Commands');
+  const copy = plusOption('copy-open', 'Work in a separate copy', 'Your files stay as they are until you merge it.');
+  const line = () => {
+    const node = element('div', 'menu-line');
+    node.setAttribute('role', 'separator');
+    return node;
+  };
+  const there = (...ids) => ids.map((id) => $(`#${id}`)).filter(Boolean);
+  for (const old of menu.querySelectorAll?.('.menu-line') || []) old.remove();
+  menu.append(...there('attach-files', 'attach-folder', 'image-btn', 'attach-open-file'),
+    line(), image, video, ...there('voice-mode-btn', 'read-aloud-btn'),
+    line(), commands, ...there('specs-open'), copy, ...there('compact-btn'),
+    line(), ...there('addons-menu', 'active-settings-indicator'));
+  // A line stands only between two entries that show.
+  const drawLines = () => {
+    let some = false;
+    for (const node of menu.children) {
+      if (!node.classList.contains('menu-line')) some ||= !node.hidden;
+      else {
+        node.hidden = !some;
+        some = false;
+      }
+    }
+  };
+  bindPopover('#attach-menu', '#attach-btn', 'start', () => {
+    const making = onlyPictures();
+    const files = $('#attach-files');
+    if (files) files.hidden = making;
+    const folder = $('#attach-folder');
+    if (folder) folder.hidden = making || !bridge()?.pickFolder;
+    const open = host.openFile?.() || null;
+    const option = $('#attach-open-file');
+    if (option) {
+      option.hidden = !open || making;
+      const desc = option.querySelector('.composer-menu-option-desc');
+      if (open && desc) desc.textContent = open.name;
+    }
+    const mode = mediaMode(app);
+    image.hidden = mode === 'image' || !offered(app, 'image');
+    video.hidden = mode === 'video' || !offered(app, 'video');
+    // They stand at the start of a message.
+    commands.hidden = making || Boolean($('#chat-input')?.value.trim());
+    const own = making ? null : separateCopy(app);
+    copy.hidden = own === null;
+    copy.setAttribute('role', 'menuitemcheckbox');
+    copy.setAttribute('aria-checked', String(own === true));
+    drawLines();
+  });
+  bindArrowKeys(menu, '.composer-menu-option:not([hidden])');
+  menu.addEventListener('click', (event) => { if (event.target.closest('.composer-menu-option')) menu.hidePopover?.(); });
+  const make = (kind) => {
+    const model = offered(app, kind);
+    if (model) void switchComposer(app, kind, model.id).then(() => $('#chat-input')?.focus());
+  };
+  image.addEventListener('click', () => make('image'));
+  video.addEventListener('click', () => make('video'));
+  copy.addEventListener('click', () => toggleSeparateCopy(app));
+  commands.addEventListener('click', () => {
+    const input = $('#chat-input');
+    if (!input) return;
+    input.value = '/';
+    input.focus();
+    input.setSelectionRange(1, 1);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
 /**
  * `host` (src/context-ui.js): addPictures(files), acceptPicture(taskId, item) and changed(taskId).
  * `openFile()`: { name, content } of the file open in the editor, or null.
@@ -572,24 +660,7 @@ export function bindAttachments(app, host) {
       unpaste(state.undo.entry);
     }
   });
-  const menu = $('#attach-menu');
-  if (menu) {
-    bindPopover('#attach-menu', '#attach-btn', 'start', () => {
-      const files = $('#attach-files');
-      if (files) files.hidden = onlyPictures();
-      const folder = $('#attach-folder');
-      if (folder) folder.hidden = onlyPictures() || !bridge()?.pickFolder;
-      const open = host.openFile?.() || null;
-      const option = $('#attach-open-file');
-      if (option) {
-        option.hidden = !open || onlyPictures();
-        const desc = option.querySelector('.composer-menu-option-desc');
-        if (open && desc) desc.textContent = open.name;
-      }
-    });
-    bindArrowKeys(menu, '.composer-menu-option:not([hidden])');
-    menu.addEventListener('click', (event) => { if (event.target.closest('.composer-menu-option')) menu.hidePopover?.(); });
-  }
+  bindPlusMenu(app, host);
   $('#attach-files')?.addEventListener('click', () => void pickFiles());
   $('#attach-folder')?.addEventListener('click', () => void pickFolder());
   $('#attach-open-file')?.addEventListener('click', () => {

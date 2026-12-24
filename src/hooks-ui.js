@@ -3,19 +3,20 @@
  *   - before a message goes out in a folder whose own hooks (.scalemax/settings.json) have not been
  *     allowed in their current form, #hooks-dialog shows them and asks (reviewProjectHooks);
  *     "Not now" sends the message without them and does not ask again for those hooks this session;
- *   - Preferences > Hooks lists the hooks of the folder on screen and the user's own, per scope,
+ *   - Settings > Commands, Hooks lists the hooks of the folder on screen and the user's own, per scope,
  *     with a switch for each hook, and Allow / Take back for the project's.
  * The window shows what main says and sends the user's answers: main allows a project's hooks
  * only when the hash the window was shown is still the hash of the file.
  * DOM is built with createElement and textContent only (no HTML).
  */
 import { normalizeWorktree } from './sessions.mjs';
+import { redraw, rowNode, switchNode } from './addons-rows.js';
 
 const $ = (selector) => document.querySelector(selector);
 
 const SCOPE_TITLES = {
-  project: 'This project (.scalemax/settings.json)',
-  user: 'Yours, in every project (~/.scalemax/settings.json)',
+  project: 'Hooks of this folder',
+  user: 'Your hooks, in every folder',
 };
 
 const state = { app: null, dismissed: new Map(), busy: false };
@@ -104,10 +105,10 @@ export async function reviewProjectHooks(app, folder) {
   try {
     if (await askAboutHooks(scope, result.data.folder)) {
       const answer = await api.approve({ folder, hash: scope.hash });
-      app.showToast?.(answer?.ok ? 'This project\'s hooks are allowed' : answer?.error?.message || 'The hooks were not allowed');
+      app.showToast?.(answer?.ok ? 'This folder\'s hooks are allowed' : answer?.error?.message || 'The hooks were not allowed');
     } else {
       state.dismissed.set(folder, scope.hash);
-      app.showToast?.('This project\'s hooks will not run. You can allow them in Settings > Hooks.');
+      app.showToast?.('This folder\'s hooks will not run. You can allow them in Settings > Commands.');
     }
   } finally {
     state.busy = false;
@@ -115,50 +116,36 @@ export async function reviewProjectHooks(app, folder) {
   void renderHooksPanel(app);
 }
 
-function switchFor(hook) {
-  const button = element('button', 'switch hooks-switch');
-  button.setAttribute('role', 'switch');
-  button.setAttribute('aria-checked', String(hook.enabled !== false));
-  button.setAttribute('aria-label', `${hookLabel(hook)}: ${hook.command}`);
-  button.dataset.hookId = hook.id;
-  button.append(element('span', 'switch-thumb'));
-  return button;
+function hookSwitchRow(hook) {
+  const toggle = switchNode({ label: `${hookLabel(hook)}: ${hook.command}`, checked: hook.enabled !== false, key: `hook:${hook.id}` });
+  toggle.dataset.hookId = hook.id;
+  const row = rowNode({ key: `hook:${hook.id}`, name: hookLabel(hook), line: hook.command, end: [toggle] });
+  row.querySelector('.addon-line').classList.add('is-code');
+  return row;
 }
 
+/** One scope: its hooks as rows; a folder's own hooks with the button that allows them or stops them. */
 function scopeSection(scope, folder) {
-  const section = element('section', 'hooks-scope');
-  section.append(element('h3', 'hooks-scope-title', SCOPE_TITLES[scope.scope] || scope.scope));
-  const status = element('p', 'status-text hooks-scope-status');
-  if (!scope.hooks.length) {
-    status.textContent = scope.exists ? 'No hooks set up.' : 'No settings file.';
-  } else if (scope.scope === 'user') {
-    status.textContent = 'Your own hooks run without asking.';
-  } else {
-    status.textContent = scope.approved ? 'Allowed in this form. A change asks again.' : 'Waiting for your approval: these hooks do not run.';
-  }
-  section.append(status);
+  const section = element('section', 'addon-group');
+  const head = element('div', 'addon-head');
+  head.append(element('h3', 'group-head', SCOPE_TITLES[scope.scope] || scope.scope));
   if (scope.scope === 'project' && scope.hooks.length && folder) {
-    const action = element('button', 'button secondary compact hooks-approve', scope.approved ? 'Take back' : 'Allow these hooks');
+    const action = element('button', 'button secondary', scope.approved ? 'Stop these hooks' : 'Allow these hooks');
     action.dataset.hooksAction = scope.approved ? 'revoke' : 'approve';
     action.dataset.hash = scope.hash;
-    section.append(action);
+    action.dataset.key = 'hooks:project';
+    head.append(action);
   }
-  for (const error of Array.isArray(scope.errors) ? scope.errors : []) section.append(element('p', 'status-text hooks-error', error));
-  if (scope.hooks.length) {
-    const list = element('ul', 'hooks-rows');
-    for (const hook of scope.hooks) {
-      const row = element('li', 'hooks-row');
-      const text = element('div', 'hooks-row-text');
-      text.append(element('span', 'hooks-item-head', hookLabel(hook)), element('code', 'hooks-item-command', hook.command));
-      row.append(text, switchFor(hook));
-      list.append(row);
-    }
-    section.append(list);
-  }
+  section.append(head);
+  if (scope.scope === 'project' && scope.hooks.length && !scope.approved) section.append(element('p', 'status-text is-warn', 'They do not run until you allow them.'));
+  for (const error of Array.isArray(scope.errors) ? scope.errors : []) section.append(element('p', 'status-text is-warn', error));
+  const rows = element('div', 'addon-rows');
+  rows.append(...(scope.hooks.length ? scope.hooks.map(hookSwitchRow) : [element('p', 'empty-state', 'None.')]));
+  section.append(rows);
   return section;
 }
 
-/** Preferences > Hooks: the hooks of the folder on screen and the user's own. */
+/** Settings > Commands, Hooks: the hooks of the folder on screen and the user's own. */
 export async function renderHooksPanel(app = state.app) {
   const panel = $('#hooks-panel');
   const api = bridge();
@@ -180,9 +167,8 @@ export async function renderHooksPanel(app = state.app) {
   }
   const scopes = Array.isArray(result.data?.scopes) ? result.data.scopes : [];
   const nodes = [];
-  if (!folder) nodes.push(element('p', 'status-text', 'Open a folder to see its own hooks.'));
-  for (const scope of scopes) nodes.push(scopeSection(scope, folder));
-  panel.replaceChildren(...nodes);
+  for (const scope of scopes) if (scope.scope !== 'project' || folder) nodes.push(scopeSection(scope, folder));
+  redraw(panel, nodes);
 }
 
 async function onPanelClick(event) {
@@ -206,7 +192,7 @@ async function onPanelClick(event) {
   if (!result?.ok) app?.showToast?.(result?.error?.message || 'The hooks could not be changed');
   else {
     state.dismissed.delete(folder);
-    app?.showToast?.(action.dataset.hooksAction === 'revoke' ? 'This project\'s hooks will not run' : 'This project\'s hooks are allowed');
+    app?.showToast?.(action.dataset.hooksAction === 'revoke' ? 'This folder\'s hooks will not run' : 'This folder\'s hooks are allowed');
   }
   await renderHooksPanel(app);
 }
@@ -214,10 +200,12 @@ async function onPanelClick(event) {
 export function bindHooksUi(app) {
   state.app = app;
   $('#hooks-panel')?.addEventListener('click', (event) => void onPanelClick(event));
-  $('#hooks-refresh')?.addEventListener('click', () => void renderHooksPanel(app));
-  // Preferences shows the hooks as they are when it is opened.
-  $('#sidebar-nav')?.addEventListener('click', (event) => {
-    if (event.target.closest?.('[data-view="more"]')) void renderHooksPanel(app);
+  // Settings shows the hooks as they are when it is opened.
+  document.addEventListener('scalemax:view', (event) => {
+    if (event.detail === 'settings') void renderHooksPanel(app);
+  });
+  window.addEventListener?.('focus', () => {
+    if ($('#view-more')?.classList.contains('active')) void renderHooksPanel(app);
   });
   void renderHooksPanel(app);
 }

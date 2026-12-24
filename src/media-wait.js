@@ -24,7 +24,7 @@ export function waitCard(job) {
   bar.setAttribute('aria-valuemax', '100');
   bar.append(element('span', 'media-wait-fill'));
   const hint = element('p', 'media-wait-hint', job.kind === 'video'
-    ? 'A video usually takes one to three minutes. You can work in another task meanwhile.'
+    ? 'A video usually takes one to three minutes. You can work in another chat meanwhile.'
     : 'A picture usually takes less than a minute.');
   card.append(frames, bar, hint);
   setWaitProgress(card, null);

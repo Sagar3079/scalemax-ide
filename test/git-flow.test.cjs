@@ -494,11 +494,11 @@ test('a branch checked out in another worktree is marked and cannot be switched 
   assert.equal(inWorktree.branches.find((branch) => branch.name === base).elsewhere, root);
   assert.equal(inWorktree.branches.find((branch) => branch.name === 'scalemax/fix-the-answer').elsewhere, null, 'its own branch is not elsewhere');
   await assert.rejects(flow.switchBranch(made.path, { branch: base }), { code: 'BRANCH_IN_USE', message: new RegExp(`"${path.basename(root)}"`) });
-  // From the main checkout, a task worktree is named as such, never by its generated folder name.
+  // From the main checkout, a separate copy is named as such, never by its generated folder name.
   git(root, env, 'checkout', '-q', '-b', 'side');
   await assert.rejects(flow.switchBranch(root, { branch: 'scalemax/fix-the-answer' }), (error) => {
     assert.equal(error.code, 'BRANCH_IN_USE');
-    assert.match(error.message, /a task's separate worktree/);
+    assert.match(error.message, /the separate copy of a chat/);
     assert.equal(error.message.includes(path.basename(made.path)), false, error.message);
     return true;
   });

@@ -165,7 +165,7 @@ test('D: WSL\'s own word (wslinfo) on mirrored networking stops the start; no fi
   assert.equal(old.blocked(), '');
 });
 
-test('round 3 / 6: a mirrored answer from wslinfo is asked again when Set up is pressed or Preferences reopens', async () => {
+test('round 3 / 6: a mirrored answer from wslinfo is asked again when Set up is pressed or Settings reopens', async () => {
   let mode = 'mirrored\n';
   const driver = wsl.createWslDriver({ userData, env: profile, arch: 'x64', io: stubIo(verified()), run: fakeRun([], { '/usr/bin/wslinfo': () => ({ code: 0, stdout: mode, stderr: '' }) }) });
   await assert.rejects(driver.start({ mounts: [] }), { code: 'VM_UNAVAILABLE' });

@@ -8,7 +8,7 @@
  * src/markdown.js, which also builds elements.
  */
 import { renderMarkdown } from './markdown.js';
-import { effectivePermission, taskFolderStatus } from './domain.mjs';
+import { taskFolderStatus } from './domain.mjs';
 import { reloadTabs } from './workspace-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -300,7 +300,7 @@ export function bindSpecsUi(app) {
 }
 
 // What a spec is, in plain words (the chip's tooltip and description).
-const SPECS_HINT = 'Specs are written plans for a feature (what it should do, how, and a task list) that the assistant builds from, one task at a time';
+const SPECS_HINT = 'Specs are written plans for a feature (what it should do, how, and a task list) that the model builds from, one task at a time';
 
 // One list at a time: renderFolder runs on every message, and a second request would only race
 // the first for the same answer.
@@ -335,47 +335,30 @@ export async function renderSpecsChip(app = view.app) {
 }
 
 /**
- * The card under a reply that could only plan (Plan permission). "Run this plan" puts the
- * permission back where it was before planning and asks the assistant to carry the plan out; the
- * plan itself stays in the conversation, so the model works from what the user just read.
+ * Under a reply that could only plan: "Run this plan" puts the chat in Build and asks for the plan to
+ * be carried out; the plan stays in the conversation, so the model works from what the user just read.
  */
 export function renderPlanCard(app, message, taskId) {
   if (!message?.plan || message.role !== 'assistant' || !message.text?.trim()) return null;
   const card = element('section', 'plan-card');
   card.setAttribute('aria-label', 'This reply only planned');
-  const head = element('div', 'plan-head');
-  head.append(element('span', 'plan-title', 'Plan only · this reply changed nothing'));
-  card.append(head);
-  // A plan is run once: afterwards the card says so (message.planRun is saved with the task, so
-  // a reload does not offer it again); the reply that carried it out follows below.
-  if (message.planRun === true) {
-    card.classList.add('is-run');
-    card.append(element('p', 'plan-note', 'This plan was run; the reply that carried it out follows. To run it again, ask for it in a message.'));
-    const actions = element('div', 'plan-actions');
-    const done = element('button', 'button secondary compact', 'Plan run');
-    done.disabled = true;
-    actions.append(done);
-    card.append(actions);
-    return card;
-  }
-  card.append(element('p', 'plan-note', 'Plan permission refuses every tool that changes anything, so this reply could only look and propose. Run it when you agree, or keep planning.'));
+  // A plan is run once: afterwards it says so (message.planRun is saved with the chat, so a restart
+  // does not offer it again); the reply that carried it out follows below.
+  const ran = message.planRun === true;
+  card.classList.toggle('is-run', ran);
+  card.append(element('span', 'plan-title', ran ? 'Plan only. It was run in the reply below.' : 'Plan only. Nothing was changed.'));
   const actions = element('div', 'plan-actions');
-  const run = element('button', 'button primary compact', 'Run this plan');
-  run.addEventListener('click', () => {
-    // One click runs it once: the button waits while the run gets going.
-    if (run.disabled) return;
-    run.disabled = true;
-    void runPlan(app, taskId, message).finally(() => { if (run.isConnected && message.planRun !== true) run.disabled = false; });
-  });
-  const keep = element('button', 'button secondary compact', 'Keep planning');
-  keep.addEventListener('click', () => {
-    $('#chat-input')?.focus();
-    // The permission may have been changed by hand since this reply was written.
-    app.showToast(effectivePermission(app.settings) === 'plan'
-      ? 'Still in Plan: say what to change about the plan'
-      : 'Say what to change about the plan (the permission is no longer Plan)');
-  });
-  actions.append(run, keep);
+  const run = element('button', 'button secondary plan-run', ran ? 'Plan run' : 'Run this plan');
+  run.disabled = ran;
+  actions.append(run);
+  if (!ran) {
+    run.addEventListener('click', () => {
+      // One click runs it once: the button waits while the run gets going.
+      if (run.disabled) return;
+      run.disabled = true;
+      void runPlan(app, taskId, message).finally(() => { if (run.isConnected && message.planRun !== true) run.disabled = false; });
+    });
+  }
   card.append(actions);
   return card;
 }
@@ -402,12 +385,12 @@ async function runPlan(app, taskId, message = null) {
     const outcome = await app.openTaskFolder?.(task);
     if (status() !== 'ready') {
       // The switch already said why when it was refused or failed.
-      if (!['unsaved', 'missing', 'failed'].includes(outcome)) app.showToast(`This task works in "${task.folder?.name}". Open it first, then run the plan.`);
+      if (!['unsaved', 'missing', 'failed'].includes(outcome)) app.showToast(`This chat works in "${task.folder?.name}". Open it first, then run the plan.`);
       return;
     }
   }
   if (status() === 'none') {
-    app.showToast('Choose a project folder first.');
+    app.showToast('Choose a folder first.');
     return;
   }
   // The user moved on while the folder opened, or another reply started meanwhile.
@@ -416,17 +399,12 @@ async function runPlan(app, taskId, message = null) {
     app.showToast('Wait for the running reply to finish, then run the plan');
     return;
   }
-  const { setPermission, renderPermission } = await import('./composer-ui.js');
-  const back = app.settings.prePlanPermission === 'manual' ? 'manual' : 'basic';
-  const mode = await setPermission(app, back);
-  if (mode === 'plan') {
-    app.showToast('The permission could not be changed, so the plan was not run');
+  const { chatInPlan, setPlan } = await import('./composer-ui.js');
+  const planned = chatInPlan(app, task);
+  if (await setPlan(app, false, { task })) {
+    app.showToast('The chat could not be put in Build, so the plan was not run');
     return;
   }
-  const input = $('#chat-input');
-  const draft = input ? input.value : '';
-  if (input) input.value = RUN_PLAN;
-  app.updateSendEnabled?.();
   // Used from now on: the card says "Plan run" (also after a reload) instead of offering it again.
   // Taken back below if the send is refused after all.
   if (message) {
@@ -434,8 +412,8 @@ async function runPlan(app, taskId, message = null) {
     const task = app.tasks?.find?.((item) => item.id === taskId);
     if (task) app.updateTask?.(task, task.updatedAt);
   }
-  // An app-written message: the pictures and attachment in the message box are not taken.
-  const sent = await app.handleSend?.({ internal: true });
+  // An app-written message: what is in the message box stays there.
+  const sent = await app.handleSend?.({ internal: true, given: RUN_PLAN });
   if (sent) return;
   if (message) {
     delete message.planRun;
@@ -443,16 +421,6 @@ async function runPlan(app, taskId, message = null) {
     if (task) app.updateTask?.(task, task.updatedAt);
     if (app.currentTaskId === taskId) app.renderChat?.();
   }
-  // Refused after all (compaction failed, the task was deleted…): give the draft back, and put
-  // the permission back to Plan quietly (the send already said why), unless it was changed since.
-  if (input && input.value === RUN_PLAN) {
-    input.value = draft;
-    app.updateSendEnabled?.();
-  }
-  if (effectivePermission(app.settings) === mode) {
-    app.settings.permission = 'plan';
-    app.settings.bypassConsent = false;
-    await app.persist('settings');
-    renderPermission(app);
-  }
+  // Refused after all (the summary failed, the chat was deleted…; the send said why): back in Plan.
+  if (planned) await setPlan(app, true, { task });
 }

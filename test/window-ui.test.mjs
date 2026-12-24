@@ -10,6 +10,8 @@ test('a toast stays long enough to be read, and longer with a button', () => {
   assert.equal(toastTime('x'.repeat(2000)), 9000);
   assert.equal(toastTime('Archived', { action: true }), 7000);
   assert.ok(Number.isFinite(toastTime(undefined)));
+  const stays = toastTime('Not saved', { action: true, stay: true });
+  assert.ok(stays > 60 * 60 * 1000 && stays < 2 ** 31, 'until it is closed, within what a timer can count');
 });
 
 test('the zoom is said in per cent', () => {

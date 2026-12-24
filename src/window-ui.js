@@ -128,6 +128,14 @@ export function bindWindowUi(app) {
     });
   }
 
+  // ---- F10 opens the menu of a window without a menu bar, as Alt or F10 do elsewhere on Windows ----
+  document.addEventListener('keydown', (event) => {
+    const button = $('#app-menu-btn');
+    if (event.key !== 'F10' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented || !button || button.hidden) return;
+    event.preventDefault();
+    button.click();
+  });
+
   // ---- The mouse's back and forward buttons: the app is one page ----
   for (const type of ['mousedown', 'mouseup', 'auxclick']) {
     window.addEventListener(type, (event) => { if (event.button === 3 || event.button === 4) event.preventDefault(); });
@@ -143,7 +151,8 @@ export function bindWindowUi(app) {
     if (now) away = false;
     running = now;
     const put = new Set(app.tasks.filter((task) => task.archived).map((task) => task.id));
-    const count = badgeCountFor({ unread: app.unreadTasks, archived: (id) => put.has(id), away });
+    // (The chat in front counts once, seen on Home or not.)
+    const count = badgeCountFor({ unread: app.unreadTasks, archived: (id) => put.has(id), away: away && !app.unreadTasks.has(app.currentTaskId) });
     if (count === shown) return;
     shown = count;
     void Promise.resolve(api?.badge?.({ count })).catch(() => {});

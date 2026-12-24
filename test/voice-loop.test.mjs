@@ -236,7 +236,7 @@ async function reset() {
   Object.assign(bridge, {
     transcript: 'Please tidy the readme file', transcribed: [], spoken: [], cancelled: [], speak: null, status: { ok: true, data: { available: true } },
   });
-  if (speakerButton.getAttribute('aria-pressed') === 'true') speakerButton.click();
+  if (speakerButton.getAttribute('aria-checked') === 'true') speakerButton.click();
   input.value = '';
   sound.level = 0;
   // ScaleMax Voice is switched on again (an earlier test may have said it is not).
@@ -275,7 +275,7 @@ test('voice mode\'s Top up asks for the Voice credits page, not the token page',
   bridge.speak = () => ({ ok: false, error: { code: 'NO_CREDITS', message: 'You are out of voice characters. Top up to keep hearing answers.' } });
   await replyEnded('A');
   assert.match(stripText(), /out of voice characters/);
-  stripButton(voiceBar, 'Top up').click();
+  stripButton(voiceBar, 'Add credit').click();
   assert.deepEqual(app.topUps, [{ next: '/voice/credits' }]);
 });
 
@@ -287,7 +287,7 @@ test('dictation\'s Top up asks for the Voice credits page too', async () => {
   pushToTalk('keyup');
   await flush();
   assert.equal(dictationPhase(), 'failed');
-  stripButton(dictationBar, 'Top up').click();
+  stripButton(dictationBar, 'Add credit').click();
   assert.deepEqual(app.topUps, [{ next: '/voice/credits' }]);
 });
 
@@ -298,7 +298,7 @@ test('listening in another task forgets the answer it waited for: that answer is
   await voiceModeOn();
   await talk();
   assert.deepEqual(app.sent.map((each) => each.taskId), ['A']);
-  assert.equal(modeButton.getAttribute('aria-pressed'), 'true');
+  assert.equal(modeButton.getAttribute('aria-checked'), 'true');
   // The user moves to task B and talks there while A's answer is still being written.
   app.currentTaskId = 'B';
   pushToTalk('keydown');
@@ -411,7 +411,7 @@ test('with Bypass permissions, voice mode never sends by itself: the words wait 
   await talk();
   assert.equal(app.sent.length, 0);
   assert.equal(input.value, 'Please tidy the readme file');
-  assert.match(stripText(), /Bypass/);
+  assert.match(stripText(), /never asks/);
   assert.ok(stripButton(voiceBar, 'Listen'));
   assert.equal(dictationPhase(), 'idle', 'the microphone is shut');
 });
@@ -618,7 +618,7 @@ test('out of voice characters: Top up is offered, nothing more is read, and the 
   await talk();
   bridge.speak = () => ({ ok: false, error: { code: 'NO_CREDITS', message: 'You are out of voice characters. Top up to keep hearing answers.' } });
   await replyEnded('A');
-  assert.ok(stripButton(voiceBar, 'Top up'));
+  assert.ok(stripButton(voiceBar, 'Add credit'));
   assert.ok(stripButton(voiceBar, 'Listen'), 'it waits');
   assert.equal(dictationPhase(), 'idle');
   assert.equal(microphone.open, 0);
@@ -644,7 +644,7 @@ test('Stop and Turn off cancel the parts already asked for', async () => {
   stripButton(voiceBar, 'Turn off').click();
   await flush();
   assert.deepEqual(bridge.cancelled, [bridge.spoken[0].id, bridge.spoken[1].id]);
-  assert.equal(modeButton.getAttribute('aria-pressed'), 'false');
+  assert.equal(modeButton.getAttribute('aria-checked'), 'false');
   assert.equal(app.settings.composerMode, 'chat');
 });
 

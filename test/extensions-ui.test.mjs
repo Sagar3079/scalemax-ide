@@ -1,27 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { orderedScopes, modeNote, SCOPE_TITLES } from '../src/skills-ui.js';
-import { serverLine, hookLine, contentsSummary, focusSelectors, cssString } from '../src/plugins-ui.js';
+import { orderedScopes, SCOPE_TITLES } from '../src/skills-ui.js';
+import { serverLine, hookLine, contentsSummary, pluginLine, focusSelectors, cssString } from '../src/plugins-ui.js';
 import { mergeCommands } from '../src/slash-ui.js';
 
-test('Preferences > Skills: scopes in order, empty project and user scopes kept, mode notes', () => {
+test('Add-ons > Skills: a group each place that has skills, in one order', () => {
   const scopes = [
-    { scope: 'builtin', skills: [] },
+    { scope: 'builtin', skills: [{ name: 'docx' }] },
     { scope: 'user', skills: [] },
     { scope: 'project', skills: [{ name: 'a' }] },
     { scope: 'plugin', skills: [{ name: 'p:b' }] },
   ];
-  assert.deepEqual(orderedScopes(scopes).map((scope) => scope.scope), ['project', 'user', 'plugin']);
-  assert.deepEqual(orderedScopes(scopes, { hasFolder: false }).map((scope) => scope.scope), ['user', 'plugin']);
-  assert.deepEqual(orderedScopes(undefined).map((scope) => scope.scope), ['project', 'user']);
-  assert.equal(modeNote({ mode: 'coding' }), 'ScaleMax Code only');
-  assert.equal(modeNote({ mode: 'working' }), 'ScaleMax Cowork only');
-  assert.equal(modeNote({}), '');
-  assert.ok(SCOPE_TITLES.plugin);
+  assert.deepEqual(orderedScopes(scopes).map((scope) => scope.scope), ['project', 'plugin', 'builtin'], 'an empty one has no head');
+  assert.deepEqual(orderedScopes(undefined), []);
+  for (const scope of ['project', 'user', 'plugin', 'builtin']) assert.ok(SCOPE_TITLES[scope], scope);
 });
 
-test('Preferences > Plugins: what a plugin runs is shown as it is', () => {
+test('a plugin\'s row says what waits for a yes before what it does', () => {
+  assert.deepEqual(pluginLine({ description: 'Runs the linter', hooks: { approved: true, list: [{}] } }), { text: 'Runs the linter', warn: false });
+  assert.match(pluginLine({ description: 'x', hooks: { approved: false, list: [{}] } }).text, /hooks wait for your approval/);
+  assert.match(pluginLine({ mcp: { approved: false, servers: [{}] } }).text, /MCP servers wait for your approval/);
+  assert.deepEqual(pluginLine({ broken: 'no plugin.json' }), { text: 'This plugin cannot be read: no plugin.json', warn: true });
+  assert.equal(pluginLine({ commands: [{}] }).text, '1 command');
+});
+
+test('Add-ons > Advanced, Plugins: what a plugin runs is shown as it is', () => {
   assert.equal(serverLine({ name: 'tools', transport: 'stdio', command: '/p/server', args: ['--port', '1'] }), 'tools: /p/server --port 1');
   assert.equal(serverLine({ name: 'tools', transport: 'stdio', command: 'node', args: ['s.js'], cwd: '/p', env: { NODE_OPTIONS: '--require /tmp/x.js' } }),
     'tools: node s.js · in /p · with NODE_OPTIONS=--require /tmp/x.js');
@@ -43,9 +47,9 @@ test('the command menu keeps plugin commands and skills apart from the user\'s o
   assert.deepEqual(custom, [['acme:deploy', 'plugin'], ['release', 'skill'], ['mine', 'user'], ['odd', 'user']]);
 });
 
-test('the Skills and Plugins cards are in Preferences, built without HTML strings or inline styles', () => {
+test('Skills and Plugins are in Add-ons, built without HTML strings or inline styles', () => {
   const html = fs.readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
-  for (const id of ['skills-prefs-panel', 'skills-prefs-refresh', 'plugins-panel', 'plugins-add-folder', 'plugins-git-form', 'plugins-market-form', 'plugins-market']) {
+  for (const id of ['skills-prefs-panel', 'plugins-panel', 'plugins-add-folder', 'plugins-git-form', 'plugins-market-form', 'plugins-market']) {
     assert.match(html, new RegExp(`id="${id}"`), id);
   }
   for (const file of ['skills-ui.js', 'plugins-ui.js']) {

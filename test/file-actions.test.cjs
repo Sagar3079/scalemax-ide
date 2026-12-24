@@ -12,7 +12,7 @@ const { createFileActions, candidates, safeName, nameProblem, runsWhenOpened, pr
 
 const POSIX = process.platform !== 'win32';
 
-function setup(t) {
+function setup(t, options = {}) {
   const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-files-')));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const root = path.join(base, 'project');
@@ -46,6 +46,7 @@ function setup(t) {
     downloads: () => downloads,
     fileIcon: async () => ({ icon: true }),
     notify: (payload) => calls.notes.push(payload),
+    ...options,
   });
   const put = (relative, content = relative, mode = 0o644) => {
     const file = path.join(root, ...relative.split('/'));
@@ -323,6 +324,18 @@ test('made() finds what a command made for the user, at the time of the reply', 
   assert.deepEqual(files[0].map((item) => item.path).sort(), ['charts/sales.png', 'dist/manual.pdf', 'slides.pptx']);
   assert.deepEqual(files[1], []);
   await assert.rejects(actions.made({ windows: [{ since: 5, until: 1 }] }), refused('INVALID_TIME'));
+  // A separate copy made for this message: every file of the project got a new time a moment ago.
+  let copied = 0;
+  const copy = setup(t, { madeAt: () => copied });
+  copy.put('index.pdf');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  copied = Date.now();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  copy.put('report.docx');
+  const made = async () => (await copy.actions.made({ windows: [{ since: now - 60_000, until: Date.now() + 1000 }] })).files[0].map((item) => item.path).sort();
+  assert.deepEqual(await made(), ['report.docx']);
+  copied = 0;
+  assert.deepEqual(await made(), ['index.pdf', 'report.docx'], 'in any other folder');
   await assert.rejects(actions.made({}), refused('INVALID_TIME'));
 });
 

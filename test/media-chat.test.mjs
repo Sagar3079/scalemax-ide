@@ -22,6 +22,7 @@ window.scalemaxAPI = {
 globalThis.Event ||= class { constructor(type) { this.type = type; } };
 const { appendMessageMedia } = await import('../src/media-chat.js');
 const { bindMediaUi, effectiveOptions, generateFromComposer, renderMediaBar, renderWaiting, startFrom, startFromPicture, unfinishedJob } = await import('../src/media-ui.js');
+const { promptLimit, tooLong } = await import('../src/media-ui.js');
 const { conversationItems } = await import('../src/media-view.js');
 
 const id = (letter) => `m-${letter.repeat(16)}`;
@@ -45,6 +46,7 @@ function makeApp(messages = [], catalog = [IMAGE, VIDEO]) {
   }
   const task = { id: 'task-1', messages };
   return {
+    provider: { kind: 'scalemax' },
     settings: { composerMode: 'image', imageModel: 'img-1', videoModel: 'vid-1' }, providerCatalog: catalog,
     tasks: [task], task, currentTaskId: 'task-1', replies: new Map(), toasts: [], topUps: 0,
     currentTask() { return this.task; }, currentReply() { return this.replies.get('task-1'); },
@@ -148,8 +150,8 @@ test('not made: why, and what to do', () => {
   const app = makeApp([message]);
   let bubble = draw(app, message);
   assert.equal(bubble.querySelector('strong').textContent, 'There is not enough credit for this picture.');
-  assert.deepEqual(labels(bubble), ['Top up', 'Try again', 'Change the words']);
-  assert.equal(press(bubble, 'Top up').classList.contains('is-main'), true);
+  assert.deepEqual(labels(bubble), ['Add credit', 'Try again', 'Change the words']);
+  assert.equal(press(bubble, 'Add credit').classList.contains('is-main'), true);
   assert.equal(app.topUps, 1);
   // A video that did not arrive in time can be fetched; one that failed cannot.
   bubble = draw(app, failed({ kind: 'video', code: 'TIMEOUT', taskId: 'video-9' }));
@@ -199,12 +201,12 @@ test('Make again asks the same as a new message, once at a time, with a model th
   assert.equal(calls.splice(0).length, 1);
   assert.deepEqual(app.toasts.splice(0), ['Wait until this one is finished']);
   assert.deepEqual(app.task.messages.slice(2).map((each) => [each.role, each.text, each.mediaRequest || '']), [
-    ['user', 'A lake at dawn', 'Image · Image One · 1536 × 1024 · Low'], ['assistant', '1 image · Image One', ''],
+    ['user', 'A lake at dawn', 'Picture · Image One · 1536 × 1024 · Low'], ['assistant', '1 picture · Image One', ''],
   ]);
   app.providerCatalog = [VIDEO];
   press(draw(app, message), 'Make again');
   assert.equal(calls.length, 0);
-  assert.deepEqual(app.toasts, ['Image One is not here any more. Choose another image model.']);
+  assert.deepEqual(app.toasts, ['Image One is not here any more. Choose another one.']);
 });
 
 test('Change the words puts them back in the message box, never over others', () => {
@@ -230,7 +232,7 @@ test('Edit under a picture: the composer starts from it, in its shape, and says 
   app.settings.composerMode = 'chat';
   press(draw(app, app.task.messages[0]), 'Edit');
   assert.equal(app.settings.composerMode, 'image');
-  assert.equal(body.querySelector('#chat-input').placeholder, 'Say what to change in the picture…');
+  assert.equal(body.querySelector('#chat-input').placeholder, 'Say what to change in the picture');
   const bar = body.querySelector('#media-bar');
   assert.equal(bar.querySelector('.media-source img').src, `scalemax-media://${id('a')}/`);
   answer = () => ({ ok: true, data: { items: [{ id: id('f'), kind: 'image', mime: 'image/png' }] } });
@@ -243,6 +245,56 @@ test('Edit under a picture: the composer starts from it, in its shape, and says 
   press(body.querySelector('#media-bar'), 'Remove the picture');
   assert.equal(app.mediaState.image.mode, 'generate');
   assert.equal(body.querySelector('.media-source'), null);
+});
+
+test('what is changed belongs to its chat: another chat makes a new picture, and the first one finds its own again', async () => {
+  calls.length = 0;
+  const app = makeApp([one()]);
+  press(draw(app, app.task.messages[0]), 'Edit');
+  const second = { id: 'task-2', title: 'New chat', messages: [] };
+  app.tasks.push(second);
+  let finish = null;
+  answer = () => new Promise((resolve) => { finish = () => resolve({ ok: true, data: { items: [{ id: id('f'), kind: 'image', mime: 'image/png' }] } }); });
+  const changing = generateFromComposer(app, 'Add a boat', 'task-1');
+  await new Promise((resolve) => setImmediate(resolve));
+  app.currentTaskId = 'task-2';
+  renderMediaBar(app);
+  assert.equal(body.querySelector('.media-source'), null, 'nothing to change in the new chat');
+  // The first chat's result comes while the second is on screen: it is the first one's to go on from.
+  finish();
+  await changing;
+  answer = () => ({ ok: true, data: { items: [{ id: id('e'), kind: 'image', mime: 'image/png' }] } });
+  calls.length = 0;
+  await generateFromComposer(app, 'A green teapot', 'task-2');
+  assert.deepEqual([calls[0][1].mode, calls[0][1].sourceId], ['generate', undefined]);
+  app.currentTaskId = 'task-1';
+  renderMediaBar(app);
+  assert.equal(app.mediaState.image.mode, 'edit');
+  assert.equal(app.mediaState.image.source.id, id('f'));
+});
+
+test('a change that was sent goes with the picture of its own chat, whichever chat is on screen by then', async () => {
+  calls.length = 0;
+  const app = makeApp([one()]);
+  press(draw(app, app.task.messages[0]), 'Edit');
+  app.tasks.push({ id: 'task-2', title: 'New chat', messages: [] });
+  // Its folder was still opening while the user went to look at another chat.
+  app.currentTaskId = 'task-2';
+  renderMediaBar(app);
+  answer = () => ({ ok: true, data: { items: [{ id: id('f'), kind: 'image', mime: 'image/png' }] } });
+  await generateFromComposer(app, 'Add a boat', 'task-1');
+  assert.deepEqual([calls[0][1].mode, calls[0][1].sourceId, calls[0][1].options.size], ['edit', id('a'), '1536x1024']);
+  assert.equal(body.querySelector('.media-source'), null, 'nothing of it in the chat on screen');
+  app.currentTaskId = 'task-1';
+  renderMediaBar(app);
+  assert.equal(app.mediaState.image.source.id, id('f'), 'and the next change starts from the new picture');
+  // The state of a chat that no bar was drawn after (a chat model was picked meanwhile).
+  app.currentTaskId = 'task-3';
+  answer = () => ({ ok: true, data: { items: [{ id: id('e'), kind: 'image', mime: 'image/png' }] } });
+  await generateFromComposer(app, 'Add a bird', 'task-1');
+  app.currentTaskId = 'task-1';
+  renderMediaBar(app);
+  assert.equal(app.mediaState.image.source.id, id('e'));
 });
 
 test('Animate makes it the first picture of a video, in its shape', () => {
@@ -273,7 +325,7 @@ test('nothing is sent that cannot work, and the words stay', async () => {
   app.settings.imageModel = 'none';
   assert.equal(await generateFromComposer(app, 'A lake', 'task-1'), false);
   assert.equal(app.toasts.length, 3);
-  assert.match(app.toasts[0], /too long/);
+  assert.match(app.toasts[0], /^Too long for this model: 4,001 of 4,000 characters\.$/);
   assert.deepEqual([calls.length, app.task.messages.length], [0, 0]);
 });
 
@@ -316,9 +368,38 @@ test('the choices above the message box are in words, and a model\'s own', () =>
   renderMediaBar(app);
   const bar = body.querySelector('#media-bar');
   assert.deepEqual(bar.querySelectorAll('option').slice(0, 5).map((option) => option.textContent), ['Square · 1024 × 1024', 'Wide · 1536 × 1024', 'Tall · 1024 × 1536', 'Low', 'High']);
-  assert.equal(bar.querySelector('.media-cost').textContent, '≈ $0.010–$0.020 list price');
+  assert.equal(bar.querySelector('.media-cost').textContent, '≈ $0.01–$0.02');
   assert.deepEqual(effectiveOptions(IMAGE, { size: 'gone', quality: 'high', n: 9 }), { size: '1024x1024', quality: 'high', n: 1 });
   app.settings.composerMode = 'chat';
   renderMediaBar(app);
   assert.equal(bar.hidden, true);
+});
+
+test('each model has its own limits, as its entry names them', () => {
+  const model = (media) => ({ id: 'v', output: 'video', media: { kind: 'video', durationMin: 4, durationMax: 8, defaultDuration: 8, aspectRatios: [], resolutions: [], ...media } });
+  assert.deepEqual([promptLimit(model({ maxPrompt: 15_000 })), promptLimit(model()), promptLimit(null)], [15_000, 4000, 4000]);
+  assert.equal(tooLong(model({ maxPrompt: 15_000 }), ` ${'x'.repeat(15_000)} `), '');
+  assert.equal(tooLong(model({ maxPrompt: 15_000 }), 'x'.repeat(15_001)), 'Too long for this model: 15,001 of 15,000 characters.');
+  // A length chosen for another model is not sent to one that does not take it.
+  assert.equal(effectiveOptions(model(), { duration: 12 }).duration, 8);
+  assert.equal(effectiveOptions(model({ durationMax: 15 }), { duration: 12 }).duration, 12);
+});
+
+test('the length of a long description shows before it is sent, and the seconds a clip may have', () => {
+  const app = makeApp();
+  app.settings.composerMode = 'video';
+  renderMediaBar(app);
+  const bar = body.querySelector('#media-bar');
+  const input = body.querySelector('#chat-input');
+  assert.equal(bar.querySelector('.media-length').hidden, true, 'nothing to say about a short one');
+  input.value = 'x'.repeat(3900);
+  renderMediaBar(app);
+  assert.equal(bar.querySelector('.media-length').textContent, '3,900 of 4,000 characters');
+  assert.equal(bar.querySelector('.media-length').classList.contains('is-over'), false);
+  input.value = 'x'.repeat(4001);
+  renderMediaBar(app);
+  assert.equal(bar.querySelector('.media-length').classList.contains('is-over'), true);
+  input.value = '';
+  const { durationMin, durationMax } = app.providerCatalog.find((model) => model.id === 'vid-1').media;
+  assert.ok(bar.querySelectorAll('.media-field-label').some((label) => label.textContent === `${durationMin} to ${durationMax}`));
 });

@@ -100,17 +100,6 @@ export function sentDraft(app, taskId, text) {
   noteDraft(taskId);
 }
 
-/** "New task in Code" takes what was being written along, if that task has nothing of its own. */
-export function moveDraft(app, from, to) {
-  if (!from || !to || from === to) return;
-  const source = draftOf(from);
-  if (isEmpty(source) || !isEmpty(draftOf(to))) return;
-  drafts.set(to, source);
-  drafts.set(from, { text: '', images: [], files: [], at: Date.now() });
-  noteDraft(to);
-  if (app.currentTaskId === to) showDraft(app);
-}
-
 /** Reads the stored drafts at start, and shows the one of the task on screen. */
 export function loadDrafts(app) {
   const known = new Set((app.tasks || []).map((task) => task.id));

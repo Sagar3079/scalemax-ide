@@ -708,7 +708,7 @@ test('a page\'s download is held outside the project, refused in Plan, and saved
     assert.match(target.precheck({ download: id }, { agent: 'agent-x' }), /no held download/);
     await assert.rejects(tools.call('download', { download: id, path: 'taken.zip' }, { permission: 'basic' }), /already exists/);
     const saved = await tools.call('download', { download: id }, { permission: 'basic' });
-    assert.match(saved.text, /Saved envrc \(1 KB, from example\.com\) as envrc in the task folder/);
+    assert.match(saved.text, /Saved envrc \(1 KB, from example\.com\) as envrc in the chat's folder/);
     assert.equal(writes.at(-1).revision, null, 'a new file through the workspace service, never over one');
     assert.equal(Buffer.from(writes.at(-1).bytes).toString(), 'secret=1');
     assert.equal(changes.length, 1);
@@ -780,7 +780,7 @@ test('waiting, scrolling, going back, the console and screenshots', async () => 
 
 // ---- The tools --------------------------------------------------------------------------------------
 
-test('the tools: approvals, egress, exclusivity, and off in Preferences', () => {
+test('the tools: approvals, egress, exclusivity, and off in Settings', () => {
   const { browser } = setup();
   let enabled = true;
   const tools = createBrowserTools({ browser, owner: 'task:a', enabled: () => enabled });

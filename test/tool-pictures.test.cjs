@@ -63,13 +63,19 @@ test('a model that does not read pictures gets a note instead', async () => {
   assert.match(second.find((message) => message.role === 'tool').content, /does not read pictures/);
 });
 
-test('only the newest pictures stay; only data URLs of pictures are used', () => {
+test('old pictures go rarely and together, so the start of the chat stays as it was sent; only data URLs of pictures are used', () => {
   const chat = [];
-  addToolPictures(chat, [PICTURE]);
-  addToolPictures(chat, [PICTURE]);
+  const held = () => chat.filter((message) => Array.isArray(message.content)).length;
+  for (let shot = 1; shot <= 8; shot += 1) {
+    const before = JSON.stringify(chat);
+    addToolPictures(chat, [PICTURE]);
+    assert.equal(JSON.stringify(chat.slice(0, -1)), before, `picture ${shot} changes nothing before it`);
+  }
+  assert.equal(held(), 8);
   addToolPictures(chat, [PICTURE]);
   assert.match(chat[0].content, /earlier screenshot was here/);
-  assert.equal(chat.filter((message) => Array.isArray(message.content)).length, 2);
+  assert.equal(held(), 2, 'the ninth leaves the newest two');
+  assert.ok(Array.isArray(chat.at(-1).content));
   assert.deepEqual(toolPictures([PICTURE, 'data:text/html;base64,AAAA', 'https://x/y.png', 42, `data:image/png;base64,${'A'.repeat(2 * 1024 * 1024)}`]), [PICTURE]);
   assert.equal(readsPictures({ model: 'm', models: [{ id: 'm', vision: true }] }), true);
   assert.equal(readsPictures({ model: 'm', models: [{ id: 'm' }] }), false);

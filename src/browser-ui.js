@@ -1,7 +1,7 @@
 /**
  * The ScaleMax Browser in the app window (lib/browser.cjs is the window itself): the Browser button
- * in the title bar shows it (with how many pages are open), and Preferences > Browser holds "Let
- * the assistant use the browser" and "Clear browser data". Main owns the setting and the pages;
+ * in the title bar shows it (with how many pages are open), and Add-ons > Tools holds its switch
+ * ("Chats may use Browser") and "Browser data". Main owns the setting and the pages;
  * this module only shows their state (`browser:changed`) and asks main to act. It binds itself
  * when the page loads, so app.js needs nothing for it. DOM by createElement / textContent only.
  */
@@ -39,11 +39,12 @@ function setStatus(text) {
 function render() {
   const button = $('#browser-btn');
   if (button) {
-    button.hidden = !state.known;
+    // In the strip only while it is in use: a window of its own, or pages open in it.
+    button.hidden = !state.known || !(state.open || state.tabs);
     button.setAttribute('aria-label', browserButtonLabel(state.tabs));
     button.title = state.enabled
-      ? 'Show the ScaleMax Browser, where the assistant opens web pages'
-      : 'Show the ScaleMax Browser (the assistant may not use it: Settings > Browser)';
+      ? 'Show the ScaleMax Browser'
+      : 'Show the ScaleMax Browser. Chats may not use it: Add-ons, Tools.';
   }
   const count = $('#browser-btn-count');
   if (count) {
@@ -90,7 +91,7 @@ async function flip() {
   const wanted = !state.enabled;
   try {
     const result = await api.setEnabled(wanted);
-    if (apply(result)) setStatus(wanted ? 'The assistant can use the browser again.' : 'The assistant will not use the browser. Its pages were closed.');
+    if (apply(result)) setStatus(wanted ? '' : 'Chats do not use the browser now. Its pages were closed.');
     else setStatus(result?.error?.message || 'The setting could not be saved.');
   } catch {
     setStatus('The setting could not be saved.');
@@ -104,10 +105,10 @@ async function clearData(event) {
   const api = bridge();
   if (!api || state.busy) return;
   const confirmed = await askConfirm({
-    title: 'Clear the ScaleMax Browser\'s data?',
-    message: 'You are signed out of every site in the ScaleMax Browser, and its cookies, site data and cache are removed. Its open pages close.',
-    note: 'Your tasks, settings and files are not touched.',
-    confirmLabel: 'Clear browser data',
+    title: 'Clear browser data?',
+    message: 'You are signed out of every site in the ScaleMax Browser. Its cookies, site data and cache are removed and its pages close.',
+    note: 'Your chats, settings and files stay.',
+    confirmLabel: 'Clear',
     danger: true,
     returnFocus: event?.currentTarget || null,
   });

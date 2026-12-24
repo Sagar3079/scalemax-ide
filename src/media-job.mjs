@@ -6,8 +6,8 @@
 const MEDIA_ID = /^m-[a-f0-9]{16}$/;
 const TASK_ID = /^[A-Za-z0-9._:-]{1,200}$/;
 const MODES = ['generate', 'edit', 'animate', 'extend'];
-/** The longest description the API takes, for pictures and videos alike. */
-export const MAX_PROMPT = 4000;
+/** As much of a description as is kept with a message: more than any model takes (src/media-ui.js promptLimit). */
+export const MAX_PROMPT = 32_000;
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '');
@@ -139,17 +139,23 @@ export function mediaCaption(item, job, modelName = '') {
   return parts.filter(Boolean).join('  ·  ');
 }
 
-/** Why a description cannot be sent, or ''. */
-export function promptProblem(kind, prompt) {
-  const length = String(prompt ?? '').trim().length;
-  if (length <= MAX_PROMPT) return '';
-  return `That is too long for a ${noun(kind)}: ${MAX_PROMPT.toLocaleString('en-US')} letters at most (yours has ${length.toLocaleString('en-US')}).`;
-}
-
 // The API's own words without the app's technical beginning ("The provider refused the request (HTTP 502): ").
 function ownWords(message) {
   return String(message ?? '').replace(/^The provider refused the request \(HTTP \d{3}\)(?::\s*|\.\s*)?/i, '')
     .replace(/^Not enough credit on this key(?::\s*|\.\s*)?/i, '').replace(/^The video could not be generated(?::\s*|\.\s*)?/i, '').trim();
+}
+
+// What the server did not take, and what to do about it, from its own words about a field; '' when
+// it speaks of nothing we know.
+function refusedInput(kind, words) {
+  const number = (value) => Number(value).toLocaleString('en-US');
+  const length = /prompt\W+must be at most (\d+) characters/i.exec(words);
+  if (length) return `The description is too long: this model takes ${number(length[1])} characters at most.`;
+  const seconds = /duration\W+must be (?:an integer )?between (\d+) and (\d+)/i.exec(words);
+  if (seconds) return `This model makes videos of ${seconds[1]} to ${seconds[2]} seconds. Choose a length between them.`;
+  const field = /^'?(size|quality|aspect_ratio|resolution|n|image)'?\s+(?:must|is not|should)/i.exec(words);
+  if (field) return `This model does not take that ${{ aspect_ratio: 'shape', n: 'number of pictures', image: 'picture' }[field[1].toLowerCase()] || field[1].toLowerCase()}. Choose another one.`;
+  return '';
 }
 
 const REFUSED = /safety|moderat|content[ _-]?polic|policy violation|flagged|not allowed|inappropriate|sensitive content/i;
@@ -164,12 +170,17 @@ export function mediaFailure(kind, { code = '', message = '' } = {}) {
   if (code === 'CANCELLED') return { title: 'You stopped this one.', detail: kind === 'video' ? 'If it had started, it may still be charged.' : '', topUp: false };
   if (code === 'CLOSED') return { title: `The window closed before the ${what} was ready.`, detail: '', topUp: false };
   if (code === 'INSUFFICIENT_CREDIT') return { title: `There is not enough credit for this ${what}.`, detail: words, topUp: true };
+  if (code === 'UNAUTHORIZED' && /^(?:Your ScaleMax key expired|This (?:ScaleMax )?key )|free trial/i.test(words)) return { title: `The ${what} could not be made.`, detail: words, topUp: /top up|expired/i.test(words) };
   if (code === 'UNAUTHORIZED') return { title: 'Your key cannot use this model.', detail: words || 'Choose another model, or sign in again in Settings.', topUp: false };
   if (code === 'RATE_LIMITED') return { title: 'That was a lot at once.', detail: words || 'Wait a moment, then try again.', topUp: false };
   if (code === 'NETWORK_ERROR') return { title: 'ScaleMax could not be reached.', detail: 'Check your internet connection, then try again.', topUp: false };
   if (code === 'TIMEOUT') return { title: `The ${what} took too long.`, detail: 'Try again in a moment.', topUp: false };
   if (code === 'NOT_FOUND') return { title: `This ${what} is no longer there to get.`, detail: 'Make it again.', topUp: false };
-  if (REFUSED.test(words)) return { title: 'The model would not make this.', detail: 'Try other words.', topUp: false };
+  const wrong = refusedInput(kind, words);
+  if (wrong) return { title: `The ${what} could not be made.`, detail: wrong, topUp: false };
+  if (REFUSED.test(words)) return { title: `This ${what} was refused because of what it would show.`, detail: 'Change the description.', topUp: false };
+  // The API's one sentence for whatever the maker of the model refuses without a reason.
+  if (/request was rejected/i.test(words)) return { title: `The model did not accept this ${what}.`, detail: 'Change the description, then try again.', topUp: false };
   // The app's own checks say what to do already.
   if (['NO_SOURCE', 'UNSUPPORTED', 'UNAVAILABLE', 'UNKNOWN_MODEL', 'INVALID_OPTION', 'INVALID_PROMPT', 'TOO_LARGE', 'NOT_CONFIGURED'].includes(code) && words) {
     return { title: `The ${what} could not be made.`, detail: words, topUp: false };

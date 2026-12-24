@@ -1,7 +1,7 @@
 /**
  * Pictures and videos: the viewer over the whole window (src/viewer-ui.js), the video player
  * (src/player-ui.js), and what was made in the chat (src/media-chat.js, src/media-wait.js).
- * Loaded after theme.css and drawn with its tokens; the viewer is dark in both themes.
+ * Drawn with the tokens of tokens.css; the viewer is dark in both themes.
  */
 
 .media-icon {
@@ -48,21 +48,15 @@ dialog.viewer {
 
 dialog.viewer[open] {
   display: block;
-  animation: viewer-in var(--sm-dur-2, 160ms) var(--sm-ease-out, ease-out);
 }
 
 dialog.viewer::backdrop {
   background: transparent;
-  animation: none;
 }
 
 dialog.viewer.is-closing {
   opacity: 0;
   transition: opacity 120ms ease-in;
-}
-
-@keyframes viewer-in {
-  from { opacity: 0; }
 }
 
 .viewer-stage {
@@ -140,8 +134,19 @@ dialog.viewer.is-closing {
 }
 
 /* Beside the window's own three buttons on a Mac. */
-:root:not([data-platform="other"]) .viewer-bar {
+:root[data-platform="mac"] .viewer-bar {
   padding-left: 92px;
+}
+
+/* Windows draws its three buttons over the strip: the viewer starts under it, and its own Close
+   does not stand below the one that ends the app. */
+:root[data-platform="win"] dialog.viewer {
+  inset: var(--strip-h) 0 0;
+  height: calc(100vh - var(--strip-h));
+}
+
+:root[data-platform="win"] .viewer-bar {
+  padding-right: calc(152px / var(--sm-zoom, 1));
 }
 
 .viewer-bar button {
@@ -159,7 +164,7 @@ dialog.viewer.is-closing {
 .viewer-name {
   overflow: hidden;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: var(--w-medium);
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -198,7 +203,7 @@ dialog.viewer.is-closing {
   font: inherit;
   font-size: 13px;
   cursor: pointer;
-  transition: background-color var(--sm-dur-1, 120ms) ease-out, opacity var(--sm-dur-1, 120ms) ease-out;
+  transition: background-color var(--sm-dur-1) ease-out, opacity var(--sm-dur-1) ease-out;
 }
 
 .viewer-btn {
@@ -322,12 +327,7 @@ dialog.viewer.is-closing {
   background: rgb(24 22 32 / 0.66);
   color: #fff;
   cursor: pointer;
-  backdrop-filter: blur(8px);
-  transition: transform var(--sm-dur-2, 160ms) var(--sm-ease-out, ease-out), opacity var(--sm-dur-2, 160ms) ease-out;
-}
-
-.player-big:hover {
-  transform: scale(1.06);
+  transition: opacity var(--sm-dur-2) ease-out;
 }
 
 .player-big .media-icon {
@@ -349,7 +349,7 @@ dialog.viewer.is-closing {
   gap: 4px;
   padding: 22px 8px 7px;
   background: linear-gradient(transparent, rgb(8 7 12 / 0.74));
-  transition: opacity var(--sm-dur-2, 160ms) ease-out;
+  transition: opacity var(--sm-dur-2) ease-out;
 }
 
 /* While it plays, its buttons come with the pointer. */
@@ -370,7 +370,7 @@ dialog.viewer.is-closing {
   color: #fff;
   font: inherit;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: var(--w-medium);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
@@ -507,7 +507,7 @@ dialog.viewer.is-closing {
   border-radius: inherit;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--riso-ink) 10%, transparent);
   pointer-events: none;
-  transition: background-color var(--sm-dur-1, 120ms) ease-out;
+  transition: background-color var(--sm-dur-1) ease-out;
 }
 
 .picture-open:hover:not(:disabled)::after {
@@ -625,7 +625,7 @@ dialog.viewer.is-closing {
   display: flex;
   gap: 4px;
   opacity: 0;
-  transition: opacity var(--sm-dur-1, 120ms) ease-out;
+  transition: opacity var(--sm-dur-1) ease-out;
 }
 
 .made-item:is(:hover, :focus-within) .made-tools {
@@ -647,7 +647,6 @@ dialog.viewer.is-closing {
   background: rgb(22 20 30 / 0.66);
   color: #fff;
   cursor: pointer;
-  backdrop-filter: blur(8px);
 }
 
 .made-tool:hover {
@@ -712,7 +711,7 @@ dialog.viewer.is-closing {
   font-size: 12.5px;
   line-height: 16px;
   cursor: pointer;
-  transition: background-color var(--sm-dur-1, 120ms) ease-out, color var(--sm-dur-1, 120ms) ease-out;
+  transition: background-color var(--sm-dur-1) ease-out, color var(--sm-dur-1) ease-out;
 }
 
 .media-act:hover:not(:disabled) {
@@ -814,7 +813,7 @@ dialog.viewer.is-closing {
   background: var(--riso-paper-raised);
   box-shadow: var(--sm-edge);
   color: var(--riso-ink);
-  font-weight: 500;
+  font-weight: var(--w-medium);
 }
 
 /* Being made. */
@@ -836,10 +835,8 @@ dialog.viewer.is-closing {
   content: '';
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(60% 70% at 25% 20%, color-mix(in srgb, var(--riso-blue) 26%, transparent), transparent 70%),
-    radial-gradient(60% 70% at 80% 85%, color-mix(in srgb, #f472b6 22%, transparent), transparent 70%);
-  animation: media-breathe 3.2s ease-in-out infinite alternate;
+  background: var(--layer-3);
+  opacity: 0.6;
 }
 
 .media-wait-frame .media-icon {
@@ -848,15 +845,6 @@ dialog.viewer.is-closing {
   height: 34px;
   stroke-width: 1.2;
   opacity: 0.7;
-}
-
-.made-grid.is-many > .media-wait-frame:nth-child(2)::before { animation-delay: -0.8s; }
-.made-grid.is-many > .media-wait-frame:nth-child(3)::before { animation-delay: -1.6s; }
-.made-grid.is-many > .media-wait-frame:nth-child(4)::before { animation-delay: -2.4s; }
-
-@keyframes media-breathe {
-  from { opacity: 0.35; transform: scale(1); }
-  to { opacity: 1; transform: scale(1.15); }
 }
 
 .media-wait-bar {
@@ -873,18 +861,13 @@ dialog.viewer.is-closing {
   width: 0;
   height: 100%;
   border-radius: inherit;
-  background: var(--riso-blue-fill);
-  transition: width 600ms var(--sm-ease-out, ease-out);
+  background: var(--text-muted);
+  transition: width 600ms var(--sm-ease-out);
 }
 
-.media-wait-bar.is-unknown .media-wait-fill {
-  width: 34%;
-  animation: media-slide 1.8s ease-in-out infinite;
-}
-
-@keyframes media-slide {
-  from { transform: translateX(-110%); }
-  to { transform: translateX(310%); }
+/* Without a figure from the model there is no bar: the words say how long it has worked. */
+.media-wait-bar.is-unknown {
+  display: none;
 }
 
 .media-wait-hint {
@@ -964,24 +947,14 @@ dialog.viewer.is-closing {
   padding: 0 10px 0 8px;
   border: 0;
   border-radius: var(--sm-r-ctl);
-  background: var(--riso-blue-tint);
-  color: var(--riso-blue);
+  background: var(--press);
+  color: var(--text);
   font: inherit;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: var(--w-medium);
   cursor: pointer;
 }
 
 .media-source-choose:hover {
-  background: color-mix(in srgb, var(--riso-blue) 18%, transparent);
-}
-
-/* ------------------------------------------------------------------ */
-
-@media (prefers-reduced-motion: reduce) {
-  dialog.viewer[open],
-  .media-wait-frame::before,
-  .media-wait-bar.is-unknown .media-wait-fill {
-    animation: none;
-  }
+  background: var(--layer-3);
 }

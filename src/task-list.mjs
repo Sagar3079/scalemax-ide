@@ -1,12 +1,11 @@
 /**
- * The sidebar's task list, without its DOM (src/task-menu-ui.js draws it): what a task remembers
- * about itself there (pinned, archived, named by the user, a reply not seen yet), what goes in
- * which section, and the name a task gets from its first message. Tested in test/task-list.test.mjs.
+ * What a chat remembers about itself for the lists it stands in (pinned, archived, named by the
+ * user, a reply not seen yet), the keys that move through a list, and the name a task gets from its first message. Tested in test/task-list.test.mjs.
  */
-import { isRecord, plainPreview, taskGroups } from './domain.mjs';
+import { isRecord, plainPreview } from './domain.mjs';
 
 export const MAX_TASK_NAME = 120;
-// A folder with more tasks than this shows the newest of them and a "Show all" button.
+// A group of Home with more chats than this shows the newest of them and a "Show all" button.
 export const ROWS_SHOWN = 30;
 const MAX_AUTO_TITLE = 46;
 
@@ -31,20 +30,6 @@ export function startTask(tasks) {
   return (Array.isArray(tasks) ? tasks : []).find((task) => !isArchived(task)) || null;
 }
 
-/**
- * The sidebar's sections: pinned tasks (the first pinned on top), the folders with theirs (and
- * chats from before tasks had folders), and the archived ones, the last one put away first.
- */
-export function taskSections(tasks, currentTaskId) {
-  const list = (Array.isArray(tasks) ? tasks : []).filter((task) => isRecord(task) && typeof task.id === 'string');
-  const shown = (task) => Array.isArray(task.messages) && task.messages.length > 0;
-  const archived = list.filter((task) => isArchived(task) && shown(task)).sort((left, right) => right.archived - left.archived);
-  const live = list.filter((task) => !isArchived(task));
-  const pinned = live.filter((task) => isPinned(task) && shown(task)).sort((left, right) => left.pinned - right.pinned);
-  const { groups, legacy } = taskGroups(live.filter((task) => !pinned.includes(task)), currentTaskId);
-  return { pinned, groups, legacy, archived };
-}
-
 /** The rows a long group shows: the newest, and the one on screen wherever it is. */
 export function rowsShown(tasks, currentTaskId, { all = false, limit = ROWS_SHOWN } = {}) {
   if (all || tasks.length <= limit + 3) return tasks;
@@ -64,11 +49,13 @@ export function isGreeting(text) {
   return typeof text === 'string' && text.length < 60 && GREETING.test(text.replace(/\s+/g, ' ').trim());
 }
 
-/** `text` cut between words, with "…" when something was cut. */
+/** `text` cut after its last whole sentence that fits, else between words with "…". */
 function cutTitle(text, max = MAX_AUTO_TITLE) {
   const letters = [...text];
   if (letters.length <= max) return text;
   const cut = letters.slice(0, max).join('');
+  const sentence = /^.{11,}[.!?](?=\s)/u.exec(`${cut} `)?.[0];
+  if (sentence) return sentence.replace(/\.$/, '');
   const space = cut.lastIndexOf(' ');
   return `${(space >= max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.(-]+$/, '')}…`;
 }
@@ -83,7 +70,10 @@ export function titleFromMessage(text) {
   // The first line, unless it is only a greeting or a word before the request itself.
   const lines = plainPreview(words).split('\n').map((line) => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const first = lines.length > 1 ? lines.find((line) => !isGreeting(line) && line.length >= 12) || '' : '';
-  const title = cutTitle(first || plain);
+  // A name has no full stop.
+  const title = cutTitle(first || plain).replace(/([^.])\.$/, '$1');
+  // A name from the code keeps its own letters: "find() in …", "package.json", "getUser".
+  if (/^(?:\S*[()_/\\=]|\S+\.\w|[a-z]+[A-Z])/.test(title)) return title;
   return title ? title.charAt(0).toLocaleUpperCase() + title.slice(1) : '';
 }
 
@@ -97,7 +87,8 @@ export function autoTitle(task, text, { pictures = 0 } = {}) {
   if (!isRecord(task) || task.named === true) return '';
   const said = (Array.isArray(task.messages) ? task.messages : []).filter((message) => isRecord(message) && message.role === 'user');
   const greeted = said.length > 0 && said.every((message) => isGreeting(message.text))
-    && String(task.title).toLowerCase() === titleFromMessage(said.at(-1).text).toLowerCase();
+    // (A title of an older version may still have its full stop.)
+    && String(task.title).toLowerCase().replace(/\.$/, '') === titleFromMessage(said.at(-1).text).toLowerCase();
   if (said.length && !greeted) return '';
   return titleFromMessage(text) || (pictures ? (pictures === 1 ? 'Picture' : 'Pictures') : '');
 }

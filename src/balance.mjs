@@ -31,6 +31,16 @@ export function balanceText(balance) {
   return '';
 }
 
+/** The same beside the word "Balance": the amount alone. */
+export function balanceAmount(balance) {
+  if (balance?.kind === 'unlimited') return 'Unlimited plan';
+  if (!Number.isFinite(balance?.left)) return '';
+  if (balance.kind === 'tokens') return `${balance.left > 0 ? shortNumber(balance.left) : '0'} tokens`;
+  if (balance.kind !== 'credit') return '';
+  if (balance.left <= 0) return '$0.00';
+  return balance.left < 0.01 ? 'Under $0.01' : `$${(Math.floor(balance.left * 100) / 100).toFixed(2)}`;
+}
+
 /** How it is shown: 'empty', 'low' or ''. */
 export function balanceTone(balance) {
   if (balance?.kind === 'unlimited') return '';

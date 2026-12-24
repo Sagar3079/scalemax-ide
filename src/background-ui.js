@@ -14,6 +14,8 @@
  */
 import { applyProgress } from './reply-ui.js';
 import { queueApproval } from './composer-ui.js';
+import { noteMeter } from './meter-ui.js';
+import { keepWaiting, sendWaiting, waitAgain } from './queue-ui.js';
 
 const MAX_BUFFERED = 4000;
 
@@ -36,7 +38,7 @@ export function adoptReply(app, info) {
   if (!app.tasks.some((task) => task.id === info.taskId) && info.kind === 'automation' && shell) {
     const time = Number.isFinite(info.startedAt) ? info.startedAt : Date.now();
     app.tasks.unshift({
-      id: shell.id, title: typeof shell.title === 'string' ? shell.title.slice(0, 200) : 'Scheduled task', messages: [], createdAt: time, updatedAt: time,
+      id: shell.id, title: typeof shell.title === 'string' ? shell.title.slice(0, 200) : 'Schedule', messages: [], createdAt: time, updatedAt: time,
       ...(typeof shell.automationId === 'string' ? { automationId: shell.automationId } : {}),
       ...(shell.folder && typeof shell.folder.path === 'string' ? { folder: { name: String(shell.folder.name || ''), path: shell.folder.path } } : {}),
       placeholder: true,
@@ -52,11 +54,13 @@ export function adoptReply(app, info) {
   reply.seen = 0;
   for (const event of Array.isArray(info.events) ? info.events : []) {
     if (!event || typeof event !== 'object') continue;
-    applyProgress(reply, event);
+    if (event.phase === 'meter') noteMeter(app, reply, event);
+    else applyProgress(reply, event);
     if (Number.isSafeInteger(event.seq)) reply.seen = Math.max(reply.seen, event.seq);
   }
   if (Number.isSafeInteger(info.seq)) reply.seen = Math.max(reply.seen, info.seq);
   app.updateTaskMood?.(reply);
+  waitAgain(app, info.taskId);
   if (info.taskId === app.currentTaskId) app.renderChat();
   return reply;
 }
@@ -73,6 +77,9 @@ export function finishAdopted(app, requestId) {
   reply.mainSaved = true;
   app.endReply(reply.taskId, requestId, { quiet: true });
   if (reply.taskId === app.currentTaskId) app.renderChat();
+  // (Its message came just before this.) What waited for its end goes on, as after any other reply.
+  const last = app.tasks.find((task) => task.id === reply.taskId)?.messages?.at(-1);
+  sendWaiting(app, { taskId: reply.taskId, ok: last?.role === 'assistant' && last.run === requestId && !last.interrupted });
   return true;
 }
 
@@ -113,6 +120,7 @@ export async function agreeToDetach(app, api, ask) {
     const reply = app.replyFor(id);
     if (reply) reply.detachEpoch = (reply.detachEpoch || 0) + 1;
   }
+  keepWaiting(app, ids.map((id) => app.replyFor(id)?.taskId).filter(Boolean));
   let answer = null;
   try {
     answer = await api.detached?.({ token: ask?.token, requestIds: ids });
@@ -157,7 +165,15 @@ export async function takeRepliesBack(app, api, requestIds = null) {
 
 export function bindBackgroundReplies(app) {
   const api = bridge();
-  if (!api?.attach) return Promise.resolve();
+  // Now a message without an answer is known to have none on its way (src/app.js renderUnanswered).
+  const known = () => {
+    app.repliesKnown = true;
+    app.renderChat();
+  };
+  if (!api?.attach) {
+    known();
+    return Promise.resolve();
+  }
   // Progress for replies this window does not know yet, while it attaches (applied afterwards).
   let attaching = true;
   const buffered = [];
@@ -171,7 +187,7 @@ export function bindBackgroundReplies(app) {
   api.onFinished?.((event) => finishAdopted(app, event?.requestId));
   api.onStarted?.((event) => adoptReply(app, { ...event, kind: 'automation', events: [], seq: 0 }));
   api.onFocus?.((event) => {
-    if (typeof event?.taskId === 'string' && app.tasks.some((task) => task.id === event.taskId)) app.selectTask(event.taskId);
+    if (typeof event?.taskId === 'string' && app.tasks.some((task) => task.id === event.taskId)) app.openTask(event.taskId);
   });
   return Promise.resolve(api.attach()).then((result) => {
     if (!result?.ok || !result.data) return;
@@ -183,9 +199,10 @@ export function bindBackgroundReplies(app) {
     if (shown.length) void Promise.resolve(api.shown?.({ requestIds: shown })).catch(() => {});
     for (const request of Array.isArray(result.data.approvals) ? result.data.approvals : []) queueApproval(request);
     const focus = result.data.focus;
-    if (typeof focus === 'string' && app.tasks.some((task) => task.id === focus)) app.selectTask(focus);
+    if (typeof focus === 'string' && app.tasks.some((task) => task.id === focus)) app.openTask(focus);
   }).catch(() => {}).finally(() => {
     attaching = false;
     for (const event of buffered.splice(0)) app.onReplyProgress(event);
+    known();
   });
 }

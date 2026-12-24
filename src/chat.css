@@ -1,0 +1,968 @@
+/* The chat: its header, the empty chat, the conversation, the message box and what stands in and
+ * above it. A reply's own parts are in reply.css, messages.css and markdown.css. */
+
+/* --- Header ------------------------------------------------------------------------------------------ */
+
+.chat-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 44px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+}
+
+/* An empty chat has no name and no figures. */
+.view:has(> .chat-page:not(.has-transcript)) > .chat-header {
+  display: none;
+}
+
+.chat-crumb {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-crumb-title {
+  min-width: 80px;
+  overflow: hidden;
+  font-weight: var(--w-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-crumb-folder {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#chat-header > #side-btn {
+  margin-left: auto;
+}
+
+#chat-header > .chat-meter:not([hidden]) + #side-btn {
+  margin-left: 0;
+}
+
+/* --- The page: the empty chat, or the conversation over the message box ------------------------- */
+
+.chat-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+  container: chat / inline-size;
+}
+
+.chat-page:not(.has-transcript) {
+  padding: min(176px, 22vh) 24px 24px;
+  overflow-y: auto;
+}
+
+.chat-page:not(.has-transcript) > * {
+  flex: none;
+  width: min(100%, calc(var(--chat-w) + 28px));
+}
+
+.chat-page.has-transcript :is(.chat-hello, .composer-under, .folder-picker, .chat-recent) {
+  display: none;
+}
+
+.chat-hello {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding-left: 14px;
+}
+
+.chat-hello-name {
+  font-size: 20px;
+  font-weight: var(--w-bold);
+  line-height: 28px;
+  letter-spacing: -0.012em;
+}
+
+.chat-column {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+}
+
+.chat-page.has-transcript .chat-column {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 16px;
+}
+
+/* Rows of a short list: a name, and a time or a path at the right. */
+.line-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  text-align: left;
+}
+
+.line-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.line-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.line-row-side {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.line-row-path {
+  /* (Figures of one width would pull the hyphens of a path apart.) */
+  font-variant-numeric: normal;
+  flex: 0 1 60%;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-recent,
+.folder-picker {
+  margin-top: 36px;
+  padding: 0 14px;
+}
+
+:is(.chat-recent, .folder-picker) > .group-head {
+  padding-bottom: 8px;
+}
+
+.folder-picker-open {
+  margin-top: 12px;
+}
+
+/* No model yet, in the message box's place. */
+.connect-model {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 80px;
+  padding: 0 14px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-10);
+}
+
+.chat-page.needs-model:not(.has-transcript) .message-box {
+  display: none;
+}
+
+/* --- The conversation -------------------------------------------------------------------------------- */
+
+.chat-transcript {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  /* One text column with the words in the message box, also while the 10px scroll bar shows. */
+  --side: max(38px, calc((100% - var(--chat-w)) / 2));
+  padding: 24px calc(var(--side) - 10px) 20px var(--side);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.chat-transcript:empty {
+  display: none;
+}
+
+.chat-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 100%;
+  font-size: 14px;
+  line-height: 23px;
+}
+
+.chat-bubble > * {
+  min-width: 0;
+}
+
+.msg-text {
+  overflow-wrap: anywhere;
+}
+
+/* The user's own words: a quiet grey box, its right edge on the column. What can be done with it and
+   its time stand left of it, so they take no line of their own. */
+.chat-bubble.user {
+  align-self: stretch;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto fit-content(440px);
+  align-items: end;
+  gap: 8px 6px;
+}
+
+.chat-bubble.user > * {
+  grid-column: 3;
+  justify-self: end;
+}
+
+.chat-bubble.user > .msg-text {
+  padding: 7px 13px;
+  border-radius: var(--r-8);
+  background: var(--layer-2);
+  line-height: 23px;
+  text-wrap: pretty;
+}
+
+.chat-bubble.user > .msg-actions {
+  grid-area: 1 / 2;
+  margin-bottom: 5px;
+}
+
+.chat-bubble.user > .msg-time {
+  grid-area: 1 / 1;
+  max-width: 100%;
+  margin-bottom: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.chat-bubble.user.is-editing > .msg-edit {
+  grid-column: 1 / -1;
+}
+
+.chat-bubble.user.is-editing > .msg-time {
+  display: none;
+}
+
+.msg-time,
+.msg-footer {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.msg-time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A note of the app under a reply. */
+:is(.msg-notice, .msg-media-request) {
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* --- The message box --------------------------------------------------------------------------------- */
+
+.chat-page.has-transcript :is(.message-box, .queue-tray) {
+  flex: none;
+  align-self: center;
+  width: min(100% - 48px, calc(var(--chat-w) + 28px));
+}
+
+/* In a low window the words give way before the row with Send does. */
+.chat-page.has-transcript .message-box {
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+.message-box > :not(#chat-input) {
+  flex: none;
+}
+
+.message-box {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-field);
+  border-radius: var(--r-10);
+  background: var(--bg-base);
+  overflow: hidden;
+}
+
+.message-box:focus-within:has(#chat-input:focus) {
+  border-color: var(--accent);
+}
+
+#chat-input {
+  flex: 0 1 auto;
+  min-height: 37px;
+  max-height: min(34vh, 320px);
+  padding: 12px 13px 2px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 14px;
+  line-height: 23px;
+  resize: none;
+  field-sizing: content;
+}
+
+/* (Send stands 6px from the lower and the right edge.) */
+.message-bar {
+  display: flex;
+  align-items: center;
+  height: 41px;
+  padding: 1px 6px 0;
+  container: bar / inline-size;
+}
+
+.composer-chip {
+  --chip-gap: 4px;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--chip-gap);
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.composer-chip:is(:hover, [aria-expanded="true"]):not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.composer-chip.is-strong {
+  color: var(--text);
+  font-weight: var(--w-medium);
+}
+
+.composer-chip > svg {
+  flex: none;
+}
+
+.composer-chip > .composer-chevron {
+  width: 11px;
+  height: 11px;
+}
+
+.composer-chip:disabled {
+  color: var(--text-faint);
+}
+
+/* A word that gives way: its wrapper is one line high, and what does not fit wraps out of sight
+   (src/composer-fit.js then leaves it out). */
+.chip-fit {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  block-size: 1lh;
+  overflow: hidden;
+}
+
+.chip-fit::before {
+  content: "";
+  flex: 0 0 0;
+  block-size: 1lh;
+}
+
+.chip-fit > * {
+  flex: 1 1 44px;
+  min-width: 0;
+  max-width: max-content;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip-fit.is-off {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* The name gives way last (src/composer-fit.js), and never over what stands beside it. */
+.model-button {
+  flex: 0 1 auto;
+  max-width: 60%;
+  overflow: hidden;
+}
+
+.model-button-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.making-chip > svg {
+  width: 14px;
+  height: 14px;
+}
+
+.model-button.needs-provider {
+  color: var(--text);
+}
+
+.model-button.needs-provider .composer-chevron {
+  display: none;
+}
+
+#chat-toolbar > .context-chips {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* An expert or a skill template in use: a name with its ×. */
+.context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 172px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.context-chip:hover {
+  background: var(--hover);
+}
+
+.context-chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#chat-toolbar > .send-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+/* Stop, a line button beside the microphone. */
+.stop-button {
+  margin-left: 2px;
+  padding: 0 10px 0 8px;
+}
+
+/* (A 12px square with the 6px drawing of a stop in it.) */
+.button.stop-button > svg {
+  width: 9px;
+  height: 9px;
+  margin: 0 1.5px;
+  fill: currentColor;
+  stroke: none;
+}
+
+/* Little room (the side panel in a small window): Stop is its sign, and no chip has its arrow. */
+@container bar (max-width: 430px) {
+  .stop-button {
+    width: 28px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+    font-size: 0;
+  }
+
+  .composer-chip > .composer-chevron {
+    display: none;
+  }
+}
+
+/* Send. */
+.send-slot {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.send-slot:hover:not(:disabled) {
+  background: var(--accent-fill-hover);
+}
+
+.send-slot:disabled {
+  background: var(--press);
+  color: var(--text-faint);
+}
+
+.send-slot svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The line under an empty chat's box: folder, branch, a copy of its own. */
+.composer-under {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  margin: 8px 14px 0;
+  color: var(--text-muted);
+}
+
+.composer-under > .composer-chip {
+  padding: 0 5px;
+}
+
+.composer-under > .worktree-chip {
+  color: var(--text);
+}
+
+.composer-under > .composer-chip + .composer-chip {
+  margin-left: 8px;
+}
+
+.composer-under-word {
+  flex: none;
+}
+
+.folder-chip {
+  flex: 0 1 auto;
+}
+
+.folder-chip-label {
+  min-width: 0;
+  max-width: 32ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The list under it asks for the folder. */
+.chat-page:has(#folder-picker:not([hidden])) .composer-under {
+  display: none;
+}
+
+.folder-branch {
+  flex: 0 1 auto;
+}
+
+.folder-branch-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.composer-chip[aria-pressed="true"] {
+  background: var(--press);
+  color: var(--text);
+}
+
+/* --- Lines in the box: news above the words, what the box does below them --------------------------- */
+
+:is(.task-folder-notice, .jobs-bar, .composer-offer, .dictation-bar, .voice-bar) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 5px 6px 5px 13px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-muted);
+}
+
+:is(.composer-offer, .dictation-bar, .voice-bar, .media-bar) {
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+
+:is(.task-folder-notice, .jobs-bar, .composer-offer, .dictation-bar, .voice-bar) > .button {
+  flex: none;
+}
+
+.task-folder-notice.is-missing {
+  color: var(--warn);
+}
+
+.task-folder-notice-icon {
+  display: none;
+}
+
+:is(.task-folder-notice-text, .composer-offer-text) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Pictures and videos: what to do and how, under the words. */
+.media-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 13px 2px;
+}
+
+:is(.media-field, .media-source) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+:is(.media-field-label, .media-cost, .media-length) {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.media-length.is-over {
+  color: var(--bad);
+}
+
+:is(.media-select, .media-number) {
+  width: auto;
+  min-height: 28px;
+  padding: 3px 8px;
+}
+
+.media-number {
+  width: 48px;
+  font-variant-numeric: tabular-nums;
+}
+
+.media-cost {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.media-source-label {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-source-label.muted {
+  color: var(--text-muted);
+}
+
+/* Messages that wait for the running reply: "Waiting", the words, edit, remove. */
+.queue-tray {
+  max-height: 146px;
+  margin-bottom: 4px;
+  overflow-y: auto;
+}
+
+.queue-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 4px 0 14px;
+  color: var(--text-muted);
+}
+
+:is(.queue-state, .queue-files) {
+  flex: none;
+}
+
+.queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-send {
+  flex: none;
+}
+
+.queue-action {
+  width: 26px;
+  height: 26px;
+}
+
+.queue-action > svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* --- Menus of the message box ------------------------------------------------------------------- */
+
+.model-menu {
+  width: 300px;
+}
+
+.model-menu:popover-open {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.model-tabs {
+  display: flex;
+  margin: 4px 4px 8px;
+}
+
+.model-tabs .segmented-option {
+  flex: 1;
+}
+
+.model-search {
+  flex: none;
+  margin-bottom: 4px;
+}
+
+.model-menu-list {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 72px;
+  overflow-y: auto;
+}
+
+.model-menu-list:empty {
+  display: none;
+}
+
+.model-menu-group {
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.model-menu-option {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  text-align: left;
+}
+
+.model-menu-option > .picker-option-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-menu-option:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.model-menu-option[aria-checked="true"] {
+  background: var(--press);
+  font-weight: var(--w-medium);
+}
+
+.model-menu-option:focus-visible {
+  outline-offset: -2px;
+}
+
+.model-menu-option:disabled {
+  color: var(--text-faint);
+}
+
+.model-menu > .status-text {
+  padding: 4px 8px;
+}
+
+.model-menu > .model-menu-error {
+  color: var(--bad);
+}
+
+.model-menu-assistant {
+  align-self: flex-start;
+  margin: 0 8px 6px;
+}
+
+:is(.folder-menu, .thinking-menu, .agent-menu) {
+  width: 300px;
+}
+
+.folder-menu-current {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -4px 4px;
+  padding: 4px 12px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+:is(.folder-menu-path, .folder-menu-note) {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+/* --- A tool call asks, exactly over the message box ------------------------------------------------- */
+
+.message-box {
+  anchor-name: --message-box;
+}
+
+/* Its lower edge and its sides are the box's; where no box is on screen it stands at the bottom, in
+   the middle. */
+#tool-approval-dialog {
+  position-anchor: --message-box;
+  inset: auto auto anchor(bottom, 16px) anchor(left, max(16px, calc(50% - 354px)));
+  width: anchor-size(width, min(708px, calc(100vw - 32px)));
+  max-height: min(80vh, 640px);
+  margin: 0;
+  overflow: hidden;
+}
+
+#tool-approval-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#tool-approval-dialog .dialog-header {
+  padding: 14px 13px 4px;
+}
+
+#tool-approval-dialog .dialog-header h2 {
+  overflow-wrap: anywhere;
+}
+
+/* One thing scrolls: all of what is asked, with room for the 10px scroll bar. */
+#tool-approval-dialog .dialog-body {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  padding: 0 3px 0 13px;
+  scrollbar-gutter: stable;
+}
+
+/* The answers stay in view under a long command. */
+#tool-approval-dialog .consent-actions {
+  position: sticky;
+  bottom: 0;
+  margin-top: 4px;
+  padding: 10px 0 13px;
+  background: var(--menu);
+}
+
+#approval-title:focus {
+  outline: none;
+}
+
+.approval-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.approval-diff {
+  padding: 4px 0;
+}
+
+/* What a tool is given: a name and its value a row. */
+.approval-fields {
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.approval-field {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 4px 16px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+
+.approval-field > dt {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.approval-field > dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* The words of a mail. */
+.approval-words {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+
+.approval-diff .diff-line {
+  padding-inline-end: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.approval-diff-sign {
+  display: inline-block;
+  width: 20px;
+  text-align: center;
+  user-select: none;
+}
+
+.approval-details {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.approval-details {
+  white-space: pre-wrap;
+}
+
+:is(.approval-notes, .approval-more, .approval-note, .approval-raw > summary) {
+  color: var(--text-muted);
+}
+
+.approval-raw {
+  margin-top: 8px;
+}
+
+.approval-raw > summary {
+  width: fit-content;
+}

@@ -320,7 +320,9 @@ class Viewer {
     // Scrolled (partly) out of sight: it simply appears.
     if (box.bottom < 0 || box.top > window.innerHeight) return null;
     const scale = Math.min(fit.scale, Math.max(box.width / this.size.width, box.height / this.size.height));
-    return { scale, x: box.left + box.width / 2 - window.innerWidth / 2, y: box.top + box.height / 2 - window.innerHeight / 2 };
+    const stage = this.stage?.getBoundingClientRect?.();
+    const middle = stage?.height ? { x: stage.left + stage.width / 2, y: stage.top + stage.height / 2 } : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    return { scale, x: box.left + box.width / 2 - middle.x, y: box.top + box.height / 2 - middle.y };
   }
 
   go(direction) {

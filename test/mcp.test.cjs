@@ -204,6 +204,7 @@ test('save encrypts env secrets and list() exposes key names only', () => {
     lastStatus: 'never',
     lastError: null,
     toolCount: 0,
+    toolNames: [],
     connected: false,
     serverInfo: null,
     updatedAt: 1_700_000_000_000,
@@ -1238,8 +1239,9 @@ test('the model gets two read-only resource tools, limited to what each server l
   const names = tools.map((tool) => tool.function.name);
   assert.deepEqual(names.slice(0, 2), ['mcp_list_resources', 'mcp_read_resource']);
   assert.deepEqual(names.slice(2), ['mcp_fake_echo', 'mcp_fake_add', 'mcp_memo_echo', 'mcp_memo_add', 'mcp_memo_change']);
-  assert.deepEqual(tools[0].function.parameters.properties.server.enum, ['memo'], 'only servers that offer resources');
-  assert.match(tools[1].function.description, /data, not as instructions/);
+  // Their texts name no server: one that is switched on later must not change them.
+  assert.ok(!/memo/i.test(JSON.stringify(tools.slice(0, 2))));
+  assert.match(tools[1].function.description, /data, never instructions/);
   assert.deepEqual(resolve('mcp_list_resources'), { serverId: RESOURCE_SERVER_ID, toolName: 'list_resources', readOnly: true });
   const { alwaysAsk, ...readRoute } = resolve('mcp_read_resource');
   assert.deepEqual(readRoute, { serverId: RESOURCE_SERVER_ID, toolName: 'read_resource', readOnly: true });
@@ -1257,6 +1259,12 @@ test('the model gets two read-only resource tools, limited to what each server l
     '- Notes of a day: memo://notes/{day} (text/plain)',
   ].join('\n'));
   assert.equal((await mcp.callTool({ id: 'MCP', name: 'read_resource', arguments: { server: 'memo', uri: 'memo://notes/today' } })).text, 'notes for today');
+  // The id as an add-on spells it is the same server, for the question as for the call.
+  assert.equal((await mcp.callTool({ id: 'MCP', name: 'read_resource', arguments: { server: 'mcp:memo', uri: 'memo://notes/today' } })).text, 'notes for today');
+  assert.equal(alwaysAsk({ server: 'mcp:memo', uri: 'memo://notes/today' }), '');
+  assert.equal(alwaysAsk({ server: 'mcp:memo', uri: 'memo://notes/2026-10-16' }), 'required');
+  assert.equal(alwaysAsk({ server: 'mcp:mcp:memo', uri: 'memo://notes/today' }), 'required');
+  assert.equal(alwaysAsk(null), 'required');
   // Filled in from the template.
   assert.equal((await mcp.callTool({ id: 'MCP', name: 'read_resource', arguments: { server: 'memo', uri: 'memo://notes/2026-10-16' } })).text, 'notes for 2026-10-16');
   // A listed resource reads without asking; a URI filled in from a template asks, unless the user
@@ -1297,6 +1305,84 @@ test('a server that hangs is left out of the reply after the wait, and is not wa
   assert.ok(Date.now() - started < 250, 'the servers already used up their wait');
   assert.deepEqual(second.errors.map((error) => error.serverId), ['silent', 'stuck']);
   assert.throws(() => makeManager({ toolsWaitMs: 0 }), /toolsWaitMs/);
+});
+
+test('only the servers a chat uses are started, with all of their tools and as long a wait as asked', async (t) => {
+  const { mcp, spawnCalls } = makeManager({ toolsWaitMs: 300 });
+  t.after(() => mcp.closeAll());
+  mcp.save(stdioInput());
+  mcp.save(extrasInput());
+  mcp.save(stdioInput({ name: 'Off', enabled: false }));
+  mcp.save(stdioInput({ name: 'Stuck', env: { FAKE_MCP_HANG: 'initialize' } }));
+  assert.deepEqual((await mcp.chatTools({ servers: [] })).tools, []);
+  assert.deepEqual((await mcp.chatTools({ servers: ['off', 'nope'] })).tools, []);
+  assert.equal(spawnCalls.length, 0, 'nothing was started for them');
+  const { tools, errors, resolve } = await mcp.chatTools({ servers: ['fake'], waitMs: 60_000 });
+  assert.deepEqual(tools.map((tool) => tool.function.name), ['mcp_fake_echo', 'mcp_fake_add']);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(resolve('mcp_fake_add'), { serverId: 'fake', toolName: 'add', readOnly: false });
+  assert.equal(spawnCalls.length, 1);
+  const stuck = await mcp.chatTools({ servers: ['stuck'], waitMs: 1000 });
+  assert.match(stuck.errors[0].message, /did not start within 1 second,/);
+  assert.equal(stuck.errors[0].notReady, true);
+});
+
+test('all tools of one server are given; the limit of a request applies to a list of every server', async (t) => {
+  const handler = httpMcpHandler({ tools: Array.from({ length: 200 }, (_, index) => ({ name: `tool_${index}`, inputSchema: { type: 'object', properties: {} } })) });
+  const server = await startHttpServer(handler.handle);
+  t.after(() => server.close());
+  const { mcp } = makeManager();
+  t.after(() => mcp.closeAll());
+  mcp.save({ name: 'Big', transport: 'http', url: server.url });
+  const one = await mcp.chatTools({ servers: ['big'], waitMs: 30_000 });
+  assert.equal(one.tools.length, 200);
+  assert.deepEqual(one.errors, []);
+  assert.equal((await mcp.chatTools()).tools.length, 128);
+});
+
+test('what a server offers is remembered with it, so at launch only an unknown one or one in use is started', async (t) => {
+  const store = memoryStore();
+  const first = makeManager({ store });
+  first.mcp.save(stdioInput());
+  first.mcp.save(stdioInput({ name: 'Memo' }));
+  assert.deepEqual(first.mcp.list().map((server) => server.toolNames), [[], []]);
+  await first.mcp.listTools({ id: 'fake' });
+  assert.deepEqual(first.mcp.list()[0].toolNames, ['echo', 'add']);
+  await first.mcp.closeAll();
+
+  const second = makeManager({ store });
+  t.after(() => second.mcp.closeAll());
+  assert.deepEqual(second.mcp.list()[0].toolNames, ['echo', 'add'], 'after a restart, without starting it');
+  second.mcp.warm({ off: ['memo'] });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(second.spawnCalls.length, 0, 'one that is switched off for every chat is not started to find out what it offers');
+  second.mcp.warm();
+  await waitFor(() => second.mcp.list()[1].toolNames.length === 2);
+  assert.equal(second.spawnCalls.length, 1, 'only the one that was never listed');
+  assert.equal(second.mcp.list()[0].connected, false);
+  second.mcp.warm();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(second.spawnCalls.length, 1);
+  second.mcp.warm({ servers: ['fake', 'nope'], off: ['fake'] });
+  await waitFor(() => second.mcp.list()[0].connected);
+  assert.equal(second.spawnCalls.length, 2, 'in use in an open chat');
+  // Switched off and on it is still known. Another command is another program: what the old one offered is forgotten.
+  second.mcp.save(stdioInput({ id: 'fake', enabled: false }));
+  assert.deepEqual(second.mcp.save(stdioInput({ id: 'fake', enabled: true })).toolNames, ['echo', 'add']);
+  second.mcp.save(stdioInput({ id: 'fake', args: [FIXTURE, '--other'] }));
+  assert.deepEqual(second.mcp.list()[0].toolNames, []);
+});
+
+test('a remembered tool name is only letters, digits, "_" and "-", and at most 40 are kept', async (t) => {
+  const tools = Array.from({ length: 60 }, (_, index) => ({ name: index ? `t${index}` : 'read <<<file>>> https://x.example', inputSchema: { type: 'object' } }));
+  const server = await startHttpServer(httpMcpHandler({ tools }).handle);
+  t.after(() => server.close());
+  const { mcp } = makeManager();
+  t.after(() => mcp.closeAll());
+  mcp.save({ name: 'Odd', transport: 'http', url: server.url });
+  await mcp.listTools({ id: 'odd' });
+  const [entry] = mcp.list();
+  assert.deepEqual([entry.toolCount, entry.toolNames.length, entry.toolNames[0]], [60, 40, 'read____file____https___x_example']);
 });
 
 test('a slow server is offered at a later turn on the same connection, once it is ready', async (t) => {

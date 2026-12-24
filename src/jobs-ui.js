@@ -4,7 +4,7 @@
  * the output as it comes, a line to type into the selected one, and Stop. Main tells the window
  * when the list changes (jobs:changed, at most four times a second). Output is read from an
  * offset; the line still being written is read again from its start until it is complete, so a
- * progress bar or a prompt shows as it ends up. Preferences > Commands (the sandbox switches)
+ * progress bar or a prompt shows as it ends up. Settings > Commands (the sandbox switches)
  * live here too. DOM is built with createElement and textContent only (no HTML).
  */
 const $ = (selector) => document.querySelector(selector);
@@ -334,7 +334,7 @@ async function typeInto(event) {
   }
 }
 
-// ---- Preferences > Commands ----------------------------------------------------------------
+// ---- Settings > Commands ----------------------------------------------------------------
 
 /** The sandbox switches, from the settings; off where there is no sandbox. */
 export function renderCommandSettings(app = state.app) {
@@ -359,13 +359,13 @@ export function renderCommandSettings(app = state.app) {
     if (!networkDesc.dataset.text) networkDesc.dataset.text = networkDesc.textContent;
     const linux = globalThis.window?.scalemaxAPI?.getPlatform?.() === 'linux';
     networkDesc.textContent = state.networkReason
-      || (linux ? 'Off: sandboxed commands get no network at all, and each reaches only its own localhost: a dev server and its tests work in one command, not across commands, and installs and downloads fail.' : networkDesc.dataset.text);
+      || (linux ? 'Off: no internet, no installs. A dev server and its tests must run in one command.' : networkDesc.dataset.text);
   }
   const note = $('#sandbox-unavailable');
   if (note) {
     note.hidden = available || state.sandboxAvailable === null;
     if (!note.dataset.text) note.dataset.text = note.textContent;
-    note.textContent = state.sandboxReason ? `${state.sandboxReason} Without it ScaleMax asks before every command the model runs, whatever the permission mode.` : note.dataset.text;
+    note.textContent = state.sandboxReason ? `${state.sandboxReason} Without it ScaleMax asks before every command the model runs, whatever you chose under Permissions.` : note.dataset.text;
   }
 }
 

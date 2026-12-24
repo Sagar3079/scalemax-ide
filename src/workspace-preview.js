@@ -62,7 +62,7 @@ function actionsHost() {
 }
 
 /** The menu of a file that is open (or any file of the open folder). */
-export function fileMenuItems(app, path, { opens = true } = {}) {
+export function fileMenuItems(app, path, { opens = true, close = null } = {}) {
   const page = fileKind(path).kind === 'page';
   return [
     opens ? { label: page ? 'Open in browser' : 'Open in its app', icon: page ? 'page' : 'open', run: () => void openOutside(app, null, path) } : null,
@@ -71,10 +71,11 @@ export function fileMenuItems(app, path, { opens = true } = {}) {
     null,
     { label: 'Copy path', icon: 'copy', run: () => void copyWords(app, fullPath(app.workspace.root, path), 'Path copied') },
     { label: 'Copy relative path', icon: 'copy', run: () => void copyWords(app, path, 'Path copied') },
+    ...(close ? [null, { label: 'Close the file', icon: 'undo', run: close }] : []),
   ].filter((item, index) => item || index > 1);
 }
 
-function renderActions(app, tab, redraw) {
+function renderActions(app, tab, redraw, close) {
   const host = actionsHost();
   if (!host) return;
   if (!tab || !bridge()) {
@@ -93,12 +94,7 @@ function renderActions(app, tab, redraw) {
     });
     buttons.push(toggle);
   }
-  if (!tab.preview && fileKind(tab.path).kind === 'page') {
-    const browse = element('button', 'button secondary compact', 'Open in browser');
-    browse.addEventListener('click', () => void openOutside(app, null, tab.path));
-    buttons.push(browse);
-  }
-  const more = iconButton('more', 'More', 'ws-icon-button', (_event, button) => openMenu({ anchor: button, items: fileMenuItems(app, tab.path), label: tab.name }), { iconOnly: true, hint: 'More' });
+  const more = iconButton('more', 'More', 'icon-button', (_event, button) => openMenu({ anchor: button, items: fileMenuItems(app, tab.path, { close }), label: tab.name }), { iconOnly: true, hint: 'More' });
   more.setAttribute('aria-haspopup', 'menu');
   buttons.push(more);
   host.replaceChildren(...buttons);
@@ -168,8 +164,8 @@ function pane() {
  * Draws what the active tab shows besides its text: nothing for a plain text tab. `text()` is the
  * tab's text with unsaved edits, `redraw()` draws the tab again (Preview / Edit was pressed).
  */
-export function renderPreview(app, tab, { text = () => '', redraw = () => {} } = {}) {
-  renderActions(app, tab, redraw);
+export function renderPreview(app, tab, { text = () => '', redraw = () => {}, close = null } = {}) {
+  renderActions(app, tab, redraw, close);
   const host = pane();
   if (!host) return;
   const token = (drawn += 1);
@@ -279,7 +275,7 @@ function card(app, tab, info) {
   if (!gone) {
     const row = element('div', 'ws-file-acts');
     if (!info?.runs) {
-      const open = element('button', 'button primary', 'Open');
+      const open = element('button', 'button secondary', 'Open');
       open.addEventListener('click', () => void openOutside(app, null, tab.path));
       row.append(open);
     }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   startScheduler, mergeAutomations, mergeRun, automationContext, automationStatusLabel, automationHistoryLine,
-  automationPermissionHint, automationFolderChoices, automationStatusLine,
+  automationFolderChoices, automationStatusLine,
 } from '../src/scheduler.js';
 import { normalizeAutomations } from '../src/domain.mjs';
 
@@ -63,20 +63,19 @@ function withBridge(t, bridge) {
   t.after(() => { delete globalThis.window; });
 }
 
-test('the instructions for runs are the chat\'s, for both modes, without a temperature unless it is on', () => {
+test('the instructions for runs are the chat\'s, without a temperature unless it is on', () => {
   const app = fakeApp({ settings: { systemPrompt: 'Be brief.' } });
   const context = automationContext(app);
-  assert.match(context.systemPrompts.working, /ScaleMax Cowork:/);
-  assert.match(context.systemPrompts.coding, /ScaleMax Code:/);
-  assert.match(context.systemPrompts.coding, /User system instructions:\nBe brief\./);
+  assert.equal(Object.hasOwn(context, 'systemPrompts'), false, 'one text: there is one agent');
+  assert.match(context.systemPrompt, /User system instructions:\nBe brief\./);
   assert.deepEqual(context.reasoning, { thinking: true, effort: 'medium' });
   assert.equal(Object.hasOwn(context, 'temperature'), false);
   app.settings.temperatureEnabled = true;
   app.settings.temperature = 0.3;
   assert.equal(automationContext(app).temperature, 0.3);
   // The window's own builder (with the custom catalogs) is used when there is one.
-  app.buildSystemPrompt = (settings) => `custom ${settings.mode}`;
-  assert.deepEqual(automationContext(app).systemPrompts, { working: 'custom working', coding: 'custom coding' });
+  app.buildSystemPrompt = (settings) => `custom ${settings.systemPrompt}`;
+  assert.equal(automationContext(app).systemPrompt, 'custom Be brief.');
 });
 
 test('main\'s copy of an automation replaces the window\'s unless the window changed it since', () => {
@@ -142,9 +141,9 @@ test('what main says after a run reaches the lists, the task and a toast', async
   assert.equal(app.tasks[0].id, 'task-1');
   assert.deepEqual(app.persisted, ['tasks'], 'saved at once, so main stops adding the run');
   assert.equal(app.unreadTasks.has('task-1'), true);
-  assert.deepEqual(app.toasts, ['Scheduled task finished: Digest']);
+  assert.deepEqual(app.toasts, ['Schedule finished: Digest']);
   bridge.emit({ automations: [], running: [], finished: { id: 'a1', name: 'Digest', status: 'error', message: 'Rate limited', manual: false } });
-  assert.equal(app.toasts.at(-1), 'Scheduled task failed: Digest — Rate limited');
+  assert.equal(app.toasts.at(-1), 'Schedule failed: Digest — Rate limited');
   bridge.emit({ running: [], finished: { id: 'a1', name: 'Digest', status: 'error', code: 'PROVIDER_NOT_CONFIGURED', manual: true } });
   assert.equal(app.toasts.length, 2, 'Run now says that one itself');
   assert.ok(app.rendered >= 3);
@@ -181,7 +180,7 @@ test('run now goes through main, after the window\'s queued saves', async (t) =>
   assert.deepEqual(bridge.calls.runNow, [{ id: 'a1' }]);
   bridge.api.runNow = async () => ({ ok: true, data: { status: 'error', code: 'PROVIDER_NOT_CONFIGURED' } });
   assert.equal(await scheduler.runNow('a1'), 'error');
-  assert.equal(app.toasts.at(-1), 'Connect a model in Assistant first');
+  assert.equal(app.toasts.at(-1), 'Connect a model in Settings first');
   bridge.api.runNow = async () => ({ ok: false, error: { message: 'That automation no longer exists.' } });
   assert.equal(await scheduler.runNow('a1'), 'error');
   assert.equal(app.toasts.at(-1), 'That automation no longer exists.');
@@ -198,7 +197,7 @@ test('the instructions are sent again only when they change', async (t) => {
   app.settings.systemPrompt = 'Answer in French.';
   scheduler.pushContext();
   assert.equal(bridge.calls.setContext.length, 2);
-  assert.match(bridge.calls.setContext[1].systemPrompts.working, /Answer in French\./);
+  assert.match(bridge.calls.setContext[1].systemPrompt, /Answer in French\./);
 });
 
 test('without the desktop app Run now says so and nothing else runs', async (t) => {
@@ -209,7 +208,7 @@ test('without the desktop app Run now says so and nothing else runs', async (t) 
   t.after(() => scheduler.stop());
   await scheduler.ready;
   assert.equal(await scheduler.runNow('a1'), 'error');
-  assert.deepEqual(app.toasts, ['Scheduled tasks need the desktop app']);
+  assert.deepEqual(app.toasts, ['Schedules need the desktop app']);
 });
 
 test('the folder, the mode and when it was last edited survive a reload', () => {
@@ -234,8 +233,11 @@ test('a run whose tool calls were denied says it needs approval; a run stopped b
   t.after(() => scheduler.stop());
   await scheduler.ready;
   bridge.emit({ running: [], finished: { id: 'a1', name: 'Digest', status: 'denied', manual: false, note: '1 tool call denied: by you' } });
-  assert.deepEqual(app.toasts, ['Scheduled task needs approval: Digest — 1 tool call denied: by you']);
-  bridge.emit({ running: [], finished: { id: 'a1', name: 'Digest', status: 'error', code: 'CANCELLED', message: 'Stopped: the scheduled task was deleted.' } });
+  assert.deepEqual(app.toasts, ['Schedule finished: Digest. You did not allow 1 step.'], 'nothing waits for an answer any more');
+  app.toasts.length = 0;
+  bridge.emit({ running: [], finished: { id: 'a1', name: 'Digest', status: 'denied', manual: false, note: '3 tool calls denied: 2 by you, 1 no window was open' } });
+  assert.deepEqual(app.toasts, ['Schedule needs your answer: Digest — 3 tool calls denied: 2 by you, 1 no window was open']);
+  bridge.emit({ running: [], finished: { id: 'a1', name: 'Digest', status: 'error', code: 'CANCELLED', message: 'Stopped: the schedule was deleted.' } });
   assert.equal(app.toasts.length, 1, 'the window said "Stopped and deleted" itself');
 });
 
@@ -251,15 +253,15 @@ test('the status line can be redrawn on its own, and the window knows which auto
   t.after(() => scheduler.stop());
   await scheduler.ready;
   const rendered = app.rendered;
-  assert.equal(node.textContent, 'Connect a model in Assistant to run schedules.');
-  // A provider connected in Assistant: the line follows without a scheduler event.
+  assert.equal(node.textContent, 'Connect a model in Settings to run schedules.');
+  // A provider connected in Settings: the line follows without a scheduler event.
   app.provider = { configured: true };
   scheduler.refreshStatus();
-  assert.match(node.textContent, /^Next run: Digest at /);
+  assert.match(node.textContent, /^Next run: Digest on /);
   // Paused in the window: no stale "Next run".
   app.automations[0].active = false;
   scheduler.refreshStatus();
-  assert.equal(node.textContent, 'No schedules enabled.');
+  assert.equal(node.textContent, 'All schedules are paused.');
   assert.equal(app.rendered, rendered, 'refreshStatus never redraws the list (renderAutomations calls it)');
   assert.equal(scheduler.isRunning('a1'), false);
   bridge.emit({ running: ['a1'] });
@@ -270,15 +272,15 @@ test('the status line can be redrawn on its own, and the window knows which auto
 
 test('the Automation view names statuses, history lines, permissions and folder choices', () => {
   assert.equal(automationStatusLabel('denied'), 'Needs approval');
-  assert.equal(automationStatusLabel('success'), 'success');
-  assert.equal(automationStatusLabel(undefined), 'idle');
+  assert.equal(automationStatusLabel('success'), 'Done');
+  assert.equal(automationStatusLabel('error'), 'Failed');
+  assert.equal(automationStatusLabel(undefined), 'Not run yet');
   const time = () => 'T';
   assert.equal(automationHistoryLine({ time: 1, status: 'denied', preview: 'Nothing changed.', note: '1 tool call denied: by you' }, time),
-    'T · needs approval (1 tool call denied: by you) — Nothing changed.');
-  assert.equal(automationHistoryLine({ time: 1, status: 'success', preview: 'Done.' }, time), 'T · success — Done.');
-  assert.match(automationPermissionHint('bypass'), /without asking, also while no window is open/);
-  assert.match(automationPermissionHint('basic'), /While no window is open, they are denied/);
-  assert.equal(automationPermissionHint('nonsense'), automationPermissionHint('basic'));
+    'T · Done, 1 step not allowed: Nothing changed.');
+  assert.equal(automationHistoryLine({ time: 1, status: 'denied', preview: 'Nothing changed.', note: '1 tool call denied: no window was open' }, time),
+    'T · Needs approval (1 tool call denied: no window was open): Nothing changed.');
+  assert.equal(automationHistoryLine({ time: 1, status: 'success', preview: 'Done.' }, time), 'T · Done: Done.');
   const choices = automationFolderChoices({
     current: { name: 'api', path: '/p/api' },
     recent: [{ name: 'api', path: '/p/api' }, { name: 'web', path: '/p/web' }, { path: '/p/docs' }, null],
@@ -306,10 +308,10 @@ test('a slot main is about to fire is shown as main has it, never moved on by th
 test('a row shows a run in progress as a state tag: running, or waiting for approval', async (t) => {
   const time = () => 'T';
   const row = automation({ lastStatus: 'success', lastRun: 1, nextRun: 2 });
-  assert.deepEqual(automationStatusLine(row, null, time), { tag: null, text: 'success · Last: T · Next: T' });
-  assert.deepEqual(automationStatusLine(row, 'running', time), { tag: { state: 'working', text: 'Running…' }, text: 'Last: T · Next: T' });
-  assert.deepEqual(automationStatusLine(row, 'waiting', time), { tag: { state: 'waiting', text: 'Waiting for approval' }, text: 'Last: T · Next: T' });
-  assert.equal(automationStatusLine(automation({ active: false }), null, time).text, 'idle · Next: paused');
+  assert.deepEqual(automationStatusLine(row, null, time), { tag: null, text: 'Done T · Next T' });
+  assert.deepEqual(automationStatusLine(row, 'running', time), { tag: { state: 'working', text: 'Running…' }, text: 'Next T' });
+  assert.deepEqual(automationStatusLine(row, 'waiting', time), { tag: { state: 'waiting', text: 'Waiting for approval' }, text: 'Next T' });
+  assert.equal(automationStatusLine(automation({ active: false }), null, time).text, 'Not run yet · Paused');
   // What main says about the run in progress.
   const bridge = fakeBridge();
   withBridge(t, bridge);
@@ -332,11 +334,11 @@ test('a row shows a run in progress as a state tag: running, or waiting for appr
 });
 
 // Final review F3 M3: "keeps running in the Dock" was shown on every platform.
-test('Preferences > Scheduled tasks says what happens with no window on each platform', async () => {
+test('the Schedule page says what happens with no window on each platform', async () => {
   const { scheduledTasksBackgroundText } = await import('../src/scheduler.js');
   assert.match(scheduledTasksBackgroundText('darwin'), /Dock/);
   for (const platform of ['win32', 'linux']) {
     assert.doesNotMatch(scheduledTasksBackgroundText(platform), /Dock/);
-    assert.match(scheduledTasksBackgroundText(platform), /quits when you close its window/);
+    assert.equal(scheduledTasksBackgroundText(platform), 'Schedules run while ScaleMax is open. One that comes due while it is closed runs when you open it again.');
   }
 });

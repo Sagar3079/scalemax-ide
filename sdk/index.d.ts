@@ -1,5 +1,6 @@
 // Types for @scalemax/ide-sdk (hand-written; the package has no build step).
 
+/** Only for scripts from before ScaleMax Code was one agent. */
 export type Product = 'code' | 'cowork';
 export type Permission = 'plan' | 'basic' | 'bypass';
 export type ApprovalDecision = 'once' | 'request' | 'deny';
@@ -16,6 +17,8 @@ export interface Cost {
   status: 'priced' | 'unpriced' | 'incomplete' | 'unreported';
   usd?: number;
   nanoUsd?: number;
+  /** What the same tokens cost at the model maker's own API price, when that is known. */
+  officialUsd?: number;
   currency?: string;
 }
 
@@ -35,7 +38,7 @@ export interface SystemMessage {
   session: string;
   cwd: string;
   product: Product;
-  /** The internal mode id: 'coding' (ScaleMax Code) or 'working' (ScaleMax Cowork). */
+  /** Only for older scripts: 'coding' for product 'code', 'working' for 'cowork'. */
   mode: 'coding' | 'working';
   permission: Permission;
   model: string;
@@ -126,7 +129,7 @@ export interface QueryOptions {
   prompt: string | Iterable<string | { text: string }> | AsyncIterable<string | { text: string }>;
   /** The project folder. Default: process.cwd(). */
   cwd?: string;
-  /** Default 'code'. */
+  /** Default 'code'. Only for older scripts; 'cowork' also offers the clipboard and opening files in other apps. */
   product?: Product;
   /** Default 'basic'. */
   permission?: Permission;

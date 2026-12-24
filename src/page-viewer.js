@@ -10,6 +10,7 @@
  *
  * Look: src/page-viewer.css. DOM by createElement and textContent only.
  */
+import { closeButton } from './dialog-close.js';
 import { baseName, fileKind, sizeText, viewerKind } from './file-kinds.mjs';
 import { downloadFiles, inTask, openOutside } from './file-bridge.js';
 import { element, fileIcon, iconButton } from './file-menu.js';
@@ -241,10 +242,7 @@ export async function openPageViewer({ icon, name, meta = '', kind, load, button
   const acts = element('div', 'page-viewer-acts');
   if (frame.tools) acts.append(frame.tools);
   acts.append(...buttons(close));
-  const shut = element('button', 'changes-close', '×');
-  shut.setAttribute('aria-label', 'Close');
-  shut.addEventListener('click', close);
-  head.append(tile, words, acts, shut);
+  head.append(tile, words, acts, closeButton(close));
   dialog.append(head, frame.node);
   // A click beside the sheet closes it.
   dialog.addEventListener('click', (event) => { if (event.target === dialog) close(); });

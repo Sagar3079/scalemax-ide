@@ -280,6 +280,7 @@ test('the four questions say what happens, in plain words', () => {
   assert.deepEqual([keep.kind, keep.confirmLabel, keep.otherLabel, keep.cancelLabel, keep.danger], ['keep-working', 'Keep working', 'Stop and close', 'Cancel', false]);
   assert.match(keep.message, /^2 replies are still running\./);
   assert.match(keepWorkingQuestion(1).message, /^A reply is still running\./);
+  assert.match(keep.note, /Waiting messages are not sent until then/);
   assert.equal(keep.defaultChoice, 'confirm');
 
   const save = downloadQuestion({ fileName: 'report.pdf', size: 1536 * 1024, host: 'example.com' });

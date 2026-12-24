@@ -1,5 +1,5 @@
-/** What is left on the ScaleMax key, in the rail beside Top up (lib/balance.cjs asks for it, seldom). */
-import { balanceText, balanceTone } from './balance.mjs';
+/** What is left on the ScaleMax key: Home's "Balance" row, over Add credit (lib/balance.cjs asks for it, seldom). */
+import { balanceAmount, balanceText, balanceTone } from './balance.mjs';
 
 const LOOK_EVERY_MS = 60_000;
 
@@ -7,7 +7,6 @@ export function bindBalance(app) {
   const api = window.scalemaxAPI?.account;
   const line = document.getElementById('user-balance');
   if (!line || typeof api?.balance !== 'function') return;
-  const model = document.getElementById('user-email');
   const topUp = document.getElementById('topup-btn');
   let toppedUp = false;
 
@@ -19,11 +18,17 @@ export function bindBalance(app) {
     } catch { /* not known */ }
     const text = balanceText(balance);
     const tone = balanceTone(balance);
-    if (line.textContent !== text) line.textContent = text;
+    const amount = balanceAmount(balance);
+    if (line.lastElementChild?.textContent !== amount) {
+      line.replaceChildren(...(amount ? ['Balance', amount].map((words, index) => {
+        const span = document.createElement('span');
+        span.className = index ? 'place-line-side' : '';
+        span.textContent = words;
+        return span;
+      }) : []));
+    }
+    line.title = text;
     line.hidden = !text;
-    // The model is named by the message box; here the one line goes to what is left.
-    // (Unless it offers to connect one.)
-    if (model) model.hidden = Boolean(text) && !model.querySelector('.sidebar-connect-link');
     line.dataset.tone = tone;
     if (topUp) topUp.dataset.tone = tone;
   }

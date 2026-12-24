@@ -1,30 +1,25 @@
 /*
  * Which words the message box's one row shows.
  *
- * The toolbar under the message is one row (styles.css .sm-home-composer__toolbar). CSS alone
+ * The toolbar under the message is one row (chat.css .message-bar). CSS alone
  * keeps it one row by squeezing the words that can give way, but CSS cannot make a word "all or
  * nothing" against the room that happens to be left: a chip whose word does not quite fit would
  * sit there as a wide, empty pill. So each time the row or what is in it changes, this picks the
- * words that show. The names always come first (the model, the folder, an expert or skill): no
+ * words that show. The names always come first (the model, an expert or skill): no
  * word is put back if a name would lose a letter for it. Then each word, in order of importance,
  * is put back if it fits whole. A word that is left out keeps its place for a screen reader and
- * for the chip's own name (the .is-off rule in styles.css); the chip's tooltip still says it.
+ * for the chip's own name (the .is-off rule in chat.css); the chip's tooltip still says it.
  *
  * Without this file the row still works: the CSS squeeze is the fallback.
  */
 
 /* The words that give way, most important first: [what takes "is-off", the words inside it]. */
-const PARTS = [
-  ['#model-button > .chip-fit', '#model-button-reasoning'], // "Thinking · High", "Image"
-  ['#context-meter-label', '.context-meter-words'], //         " of context" after the figure
-  [':scope > .chip-fit', '#active-settings-indicator'], //     "Active: custom prompt"
-  ['#mode-chip > .chip-fit', '#mode-chip-label'], //           the product
-  ['#worktree-chip > .chip-fit', '#worktree-chip-label'], //   "Separate worktree"
-  ['#specs-open > .chip-fit', '#specs-open-label'], //         "Specs"
+export const PARTS = [
+  ['#thinking-button > .chip-fit', '#thinking-button-word'], // "Thinking:" before its level
 ];
 
 /* What is never cut to make room for a word. */
-const NAMES = '#model-button-name, #folder-chip-label, .context-chip-label';
+const NAMES = '#model-button-name, .context-chip-label';
 
 /**
  * Goes through `count` words in order and keeps each one that fits with those kept before it.
@@ -61,11 +56,11 @@ function namesCut(toolbar) {
 }
 
 /** Picks the words `toolbar` shows now. Does nothing while the toolbar is not on screen. */
-export function fitRow(toolbar) {
+export function fitRow(toolbar, words = PARTS) {
   if (!toolbar || !toolbar.clientWidth) return [];
-  const parts = PARTS.map(([host, words]) => {
+  const parts = words.map(([host, inside]) => {
     const element = toolbar.querySelector(host);
-    return { element, words: element?.querySelector(words) || null };
+    return { element, words: element?.querySelector(inside) || null };
   });
   const set = (index, on) => parts[index].element?.classList.toggle('is-off', !on);
   // With every word out: how short the names are anyway, and how tall the row is.
@@ -91,8 +86,8 @@ function signature(toolbar, page) {
  */
 export function bindComposerFit(toolbar = globalThis.document?.querySelector?.('#chat-toolbar')) {
   if (!toolbar || typeof ResizeObserver !== 'function' || typeof MutationObserver !== 'function') return () => {};
-  // An empty task and a running one differ in what the row holds (styles.css, theme.css).
-  const page = toolbar.closest('.sm-home-page');
+  // An empty chat and one with messages differ in what the row holds.
+  const page = toolbar.closest('.chat-page');
   const inRow = { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'class', 'data-mode', 'aria-pressed'] };
   let last = '';
   let changes = null;

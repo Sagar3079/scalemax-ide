@@ -81,6 +81,12 @@ function featureReply(messages, tools) {
     if (limit) return answer(`limit note: ${limit[1]}`);
     return calls(call(`call_smoke_round_${results.length}`, 'workspace_list', {}));
   }
+  // An add-on switched off for every chat: not named in use_addon, and a call to one of its tools runs nothing.
+  if (asked('add-on-off')) {
+    if (!results.length) return calls(call('call_smoke_off', 'document_write_docx', { path: 'one.docx', blocks: [{ type: 'paragraph', text: 'x' }] }));
+    const ids = tools.find((tool) => tool?.function?.name === 'use_addon')?.function.parameters.properties.id.enum || [];
+    return answer(`add-on off: named=${ids.includes('documents')}, ${short(results[0])}`);
+  }
   // Documents: write the four kinds in one round, read them back in the next.
   if (asked('documents')) {
     const names = ['document_write_docx', 'document_write_xlsx', 'document_write_pptx', 'document_write_pdf', 'document_read'];
@@ -129,8 +135,22 @@ function featureReply(messages, tools) {
 // With tools offered and a "use echo" request it answers with a tool call,
 // then turns the tool result into the final reply (exercises the tool loop).
 const SLOW_TEXT = 'This is a slow streamed reply that arrives in many small pieces.';
+// What a check needs from an add-on (lib/add-ons.cjs): the model switches it on first, in a round
+// of its own, unless the user's words already did. The scripts below do not see that round.
+const STUB_ADD_ONS = [
+  ['[smoke:documents]', 'documents'], ['[smoke:browser]', 'browser'], ['write the offline sync spec', 'specs'],
+  ['read my clipboard', 'computer'], ['use echo', 'mcp:smoke-tools'],
+];
 function stubReply(body) {
-  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  const all = Array.isArray(body?.messages) ? body.messages : [];
+  const switched = new Set(all.flatMap((message) => (message.tool_calls || []).filter((call) => call.function?.name === 'use_addon').map((call) => call.id)));
+  const asked = [...all].reverse().find((message) => message.role === 'user' && typeof message.content === 'string');
+  const want = STUB_ADD_ONS.find(([words]) => asked?.content.includes(words));
+  const add = (Array.isArray(body?.tools) ? body.tools : []).find((tool) => tool?.function?.name === 'use_addon');
+  if (want && !switched.size && add?.function.parameters.properties.id.enum?.includes(want[1])) {
+    return { role: 'assistant', content: null, tool_calls: [{ id: 'call_smoke_add_on', type: 'function', function: { name: 'use_addon', arguments: JSON.stringify({ id: want[1] }) } }] };
+  }
+  const messages = all.filter((message) => !switched.has(message.tool_call_id) && !(message.tool_calls || []).some((call) => switched.has(call.id)));
   const last = messages[messages.length - 1] || {};
   const tools = Array.isArray(body?.tools) ? body.tools : [];
   const echo = tools.find((tool) => /_echo$/.test(tool?.function?.name || ''));
@@ -292,8 +312,9 @@ function stubReply(body) {
     };
   }
   if (typeof last.content === 'string' && last.content.includes('which folder')) {
-    const system = messages.find((message) => message.role === 'system');
-    const folder = /project folder "([^"]+)"/.exec(system?.content || '');
+    // The newest <scalemax> block that names the folder: said once in a chat (lib/project-notes.cjs).
+    const said = messages.map((message) => (message.role === 'user' ? /^Folder: "([^"]+)";/m.exec(message.content) : null)).filter(Boolean);
+    const folder = said[said.length - 1];
     return { role: 'assistant', content: `folder: ${folder ? folder[1] : 'none'}` };
   }
   if (typeof last.content === 'string' && (last.content.includes('slow stream') || last.content.includes('hold stream'))) {
@@ -468,9 +489,9 @@ function removeStaleProfiles() {
   }
 }
 
-// The features merged on feat/code-cowork (2026-11-29), each in a small section of its own: a
+// The larger features, each in a small section of its own: a
 // section that throws records where in `sections`, and the others still run. It talks to the stub
-// model on `port`, in throwaway folders, and leaves Basic permission and Cowork as it found them.
+// model on `port`, in throwaway folders, and leaves the permission as it found it.
 // One main-process stand-in, for this run only: the plugin folder picker answers with the
 // fixture. Electron's own process list is watched meanwhile (a document read must run in the
 // helper process main starts for it, lib/documents/isolate.cjs).
@@ -576,7 +597,7 @@ async function runFeatureChecks(win, port) {
       // The permission for one section, then back to what it was.
       const withPermission = async (permission, run) => {
         const before = await api.store.get('settings');
-        await api.store.set('settings', { ...(before || {}), permission, ...(permission === 'bypass' ? { bypassConsent: true } : {}) });
+        await api.store.set('settings', { ...(before || {}), permission, startInPlan: false, ...(permission === 'bypass' ? { bypassConsent: true } : {}) });
         try { return await run(); } finally { await api.store.set('settings', before || {}); }
       };
       // A prompt no section expects is allowed once, as a user would, and its title is kept.
@@ -594,43 +615,75 @@ async function runFeatureChecks(win, port) {
           return { saved: Boolean(saved && saved.ok) };
         });
 
-        // The two products: the pills, the chip and the status bar; the task's own product on its
-        // request; a started task keeps it.
+        // One agent: the window names no other one and offers no choice between two. A new chat stores
+        // none; a chat of an earlier version keeps the product it was started in, and its request says so.
         await section('products', async () => {
           await app.openWorkspaceAt(DIR.product);
-          app.newTask({ folder: app.rootFolder() });
-          const task = app.currentTask();
-          const pill = (mode) => document.querySelector('.mode-btn[data-mode="' + mode + '"]');
-          pill('coding').click();
-          await until(() => pill('coding').getAttribute('aria-pressed') === 'true', 3000);
-          // A product card is a picture, a title, a line of text and the product's name: the name is the tag.
-          const pills = [...document.querySelectorAll('.mode-btn')].map((node) => (node.querySelector('.mode-card-tag')?.textContent || '').trim() + ':' + node.getAttribute('aria-pressed')).join(',');
-          const chip = document.querySelector('#mode-chip-label')?.textContent || '';
-          const status = document.querySelector('#statusbar-mode')?.textContent || '';
-          const examples = document.querySelectorAll('#tag-row > *').length;
-          setValue('#chat-input', '[smoke:product] Which product is this?');
-          await until(() => !document.querySelector('#send-btn').disabled, 3000);
-          document.querySelector('#send-btn').click();
-          await until(() => lastAssistant(task).startsWith('product:'), 12000);
-          const reply = lastAssistant(task);
-          const stored = task.mode || '';
-          const mark = document.querySelector('.task-item[data-task-id="' + task.id + '"] .task-product-tag')?.textContent || '';
-          // A task with messages keeps its product: the pills are disabled (a click on them does
-          // nothing), and the setter the pills, the chip's menu and /mode share refuses with a toast.
-          const pillLocked = await until(() => pill('working').disabled === true, 3000);
-          pill('working').click();
-          const storedAfterClick = task.mode || '';
-          const { setMode } = await import('./composer-ui.js');
-          const setTo = await setMode(app, 'working');
-          const refused = await until(() => /stays in ScaleMax Code/.test(document.querySelector('#toast')?.textContent || ''), 3000);
-          const toast = document.querySelector('#toast')?.textContent || '';
-          const storedAfter = task.mode || '';
-          // The rest of the run is in Cowork again, from an empty task.
-          app.newTask({ folder: app.rootFolder() });
-          await until(() => pill('working').disabled === false, 3000);
-          pill('working').click();
-          await until(() => app.settings.mode === 'working', 3000);
-          return { pills, chip, status, examples, reply, stored, mark, pillLocked, storedAfterClick, setTo, refused, toast, storedAfter, backToCowork: app.settings.mode };
+          app.newChat({ folder: app.rootFolder() });
+          const name = document.querySelector('#welcome-title')?.textContent || '';
+          const choices = document.querySelectorAll('.mode-btn, .product-btn, #mode-chip, #statusbar-mode, #tag-row, .task-product-tag').length;
+          const ask = async (task, before) => {
+            setValue('#chat-input', '[smoke:product] Which product is this?');
+            await until(() => !document.querySelector('#send-btn').disabled, 3000);
+            document.querySelector('#send-btn').click();
+            await until(() => task.messages.length > before + 1 && lastAssistant(task).startsWith('product:') && !app.replies.has(task.id), 12000);
+            return lastAssistant(task);
+          };
+          const fresh = app.currentTask();
+          const freshReply = await ask(fresh, 0);
+          const freshStored = fresh.mode || '';
+          // The same chat as beta 12 would have saved it in Code.
+          fresh.mode = 'coding';
+          const oldReply = await ask(fresh, 2);
+          return { name, choices, freshReply, freshStored, oldReply, oldStored: fresh.mode || '' };
+        });
+
+        // The window's frame: tabs, Home, one section of Settings at a time, the Add-ons tabs and
+        // the side panel, by the controls a user has.
+        await section('shell', async () => {
+          const visible = (selector) => Boolean(document.querySelector(selector)?.getClientRects().length);
+          const titles = () => [...document.querySelectorAll('#tabs .tab')].map((tab) => tab.dataset.taskId);
+          const kept = app.currentTask();
+          app.newChat({ folder: app.rootFolder() });
+          const draft = app.currentTask();
+          document.querySelector('#new-task-btn').click();
+          const oneDraft = app.currentTask() === draft && titles().filter((id) => id === draft.id).length === 1;
+          const twoTabs = titles().includes(kept.id) && document.querySelector('.tab.is-front')?.dataset.taskId === draft.id;
+          // Closing the tab of a chat leaves the chat on Home, and a click there opens it again.
+          document.querySelector('.tab[data-task-id="' + kept.id + '"] .tab-close').click();
+          const closed = !titles().includes(kept.id) && app.tasks.includes(kept);
+          document.querySelector('#home-btn').click();
+          const home = visible('#view-home') && !visible('#view-chat') && !visible('#side-panel');
+          const row = document.querySelector('#tasks-list .task-item[data-task-id="' + kept.id + '"]');
+          const listed = Boolean(row?.getClientRects().length);
+          row?.click();
+          const reopened = document.querySelector('.tab.is-front')?.dataset.taskId === kept.id && visible('#view-chat');
+          // Settings shows the section that was picked, under its name, and no other.
+          document.querySelector('#home-btn').click();
+          document.querySelector('.sidebar-item[data-view="settings"]').click();
+          document.querySelector('[data-settings-link="long-chats"]').click();
+          const sections = [...document.querySelectorAll('[data-settings]')].filter((node) => node.getClientRects().length).map((node) => node.dataset.settings).join(',');
+          const settingsTitle = document.querySelector('#more-title').textContent;
+          document.querySelector('.settings-home').click();
+          const backHome = visible('#view-home');
+          document.querySelector('.sidebar-item[data-view="add-ons"]').click();
+          const panels = [];
+          for (const tab of document.querySelectorAll('[data-addons-tab]')) {
+            tab.click();
+            panels.push([...document.querySelectorAll('[data-addons-panel]')].filter((node) => node.getClientRects().length).map((node) => node.dataset.addonsPanel).join('+'));
+          }
+          // The side panel stands beside the chat, one tab at a time, and its button closes it.
+          app.openTask(kept.id);
+          document.querySelector('#side-btn').click();
+          const side = [];
+          for (const tab of document.querySelectorAll('.side-tabs [data-side]')) {
+            tab.click();
+            side.push([...document.querySelectorAll('.side-view')].filter((node) => node.getClientRects().length).map((node) => node.dataset.sideView).join('+'));
+          }
+          const beside = visible('#view-chat');
+          document.querySelector('#side-btn').click();
+          const sideClosed = !visible('#side-panel');
+          return { oneDraft, twoTabs, closed, home, listed, reopened, sections, settingsTitle, backHome, panels: panels.join(','), side: side.join(','), beside, sideClosed };
         });
 
         // Google: nothing is connected, and the shipped sign-in slot is empty.
@@ -640,7 +693,27 @@ async function runFeatureChecks(win, port) {
             counts: status && status.ok ? JSON.stringify(status.data.toolCounts) : '', raw: JSON.stringify(status).slice(0, 300) };
         });
 
-        // A project skill: in Preferences, as /smoke-skill, in the instructions and loaded by the model.
+        // Add-ons: the list, one switched off for every chat and on again, and nothing else let in.
+        await section('addOns', async () => {
+          const row = async () => ((await api.addOns.list()).data || []).find((item) => item.id === 'documents') || {};
+          let told = 0;
+          const off = api.addOns.onChanged(() => { told += 1; });
+          const ids = ((await api.addOns.list()).data || []).map((item) => item.id).join();
+          const before = await row();
+          await api.addOns.set({ id: 'documents', on: false });
+          const during = await row();
+          const refusedText = textOf(await send('smoke-add-on-off', DIR.product, '[smoke:add-on-off] write one.docx'));
+          await api.addOns.set({ id: 'documents', on: true });
+          const after = await row();
+          const bad = await api.addOns.set({ id: '../x', on: true });
+          const empty = await api.addOns.set({ id: 'documents' });
+          const direct = await api.store.set('addOnSettings', { off: [], always: [] });
+          await sleep(100);
+          off();
+          return { ids, on: [before.on, during.on, after.on].join(), tokens: before.tokens, refused: bad?.error?.code + ',' + empty?.error?.code, direct, told, refusedText };
+        });
+
+        // A project skill: in Settings, as /smoke-skill, in the instructions and loaded by the model.
         await section('skill', async () => {
           await app.openWorkspaceAt(DIR.skill);
           const listed = await api.skills.list({ folder: DIR.skill });
@@ -775,16 +848,56 @@ async function runFeatureChecks(win, port) {
           }
         });
 
-        // "Schedule" in the rail and "Scheduled tasks" in Settings, wherever automations show.
+        // "Schedule" on Home and on its page, wherever automations show.
         await section('wording', async () => {
           const texts = {
             sidebar: (document.querySelector('.sidebar-item[data-view="automation"]')?.textContent || '').trim(),
             prefs: document.querySelector('#automations-pref-title')?.textContent || '',
             background: document.querySelector('#automations-background-label')?.textContent || '',
-            schedule: document.querySelector('#home-schedule-task')?.textContent || '',
+            page: document.querySelector('#automation-title')?.textContent || '',
           };
           const view = document.querySelector('#view-automation')?.textContent || '';
           return { ...texts, oldWord: /\\bAutomations?\\b/.test([...Object.values(texts), view].join(' ')) };
+        });
+
+        // Settings: the choices drawn by a script reach the saved settings, and the search opens a setting.
+        await section('settingsPages', async () => {
+          const before = await api.store.get('settings') || {};
+          const saved = async () => { await app.saveQueue; return await api.store.get('settings') || {}; };
+          // A change is saved a moment after the click: read until it is there.
+          const savedAs = async (test) => {
+            for (let left = 100; ; left -= 1) {
+              const now = await saved();
+              if (test(now) || !left) return now;
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+          };
+          app.showView('settings', 'long-chats');
+          document.querySelector('#compact-tokens [data-value="200000"]').click();
+          const tokens = (await savedAs((now) => now.compactTokens === 200000)).compactTokens;
+          document.querySelector('#auto-compact-toggle').click();
+          const waits = [...document.querySelectorAll('#compact-tokens button')].every((node) => node.disabled);
+          document.querySelector('#auto-compact-toggle').click();
+          document.querySelector('#compact-tokens [data-value="400000"]').click();
+          document.querySelector('#start-in-plan-toggle').click();
+          await savedAs((now) => now.newChatsInPlan === true && now.compactTokens === 400000);
+          document.querySelector('#permission-choice [data-value="manual"]').click();
+          const both = await savedAs((now) => now.permission === 'manual' && now.newChatsInPlan === true);
+          document.querySelector('#permission-choice [data-value="basic"]').click();
+          await savedAs((now) => now.permission === 'basic' && now.newChatsInPlan === true);
+          document.querySelector('#start-in-plan-toggle').click();
+          const back = await savedAs((now) => now.newChatsInPlan !== true);
+          app.toggleSearch(true);
+          const field = document.querySelector('#search-input');
+          field.value = 'compaction';
+          app.renderSearch();
+          const hit = document.querySelector('#search-results [data-resource-kind="setting"]');
+          const id = hit?.dataset.resourceId || '';
+          app.openSearchResult(hit);
+          const opened = document.querySelector('#more-title').textContent;
+          await api.store.set('settings', { ...(await saved()), permission: before.permission || 'basic' });
+          app.switchView('chat');
+          return { tokens, waits, both: both.permission + ',' + both.newChatsInPlan, back: back.permission + ',' + back.newChatsInPlan + ',' + back.compactTokens, id, opened };
         });
 
         // Updates: the card, and a view that says how Update now would install (nothing found yet).
@@ -863,10 +976,10 @@ async function runFeatureChecks(win, port) {
   // never stops is cut off there with the limit note, the reply's limit and Continue under it.
   // Continue sends the follow-up, which runs to the same limit again.
   const modes = require('../lib/modes.cjs');
-  out.roundsDefault = modes.MODE_IDS.map((id) => `${id}:${modes.modeMaxRounds(id)}`).join(',');
-  const savedRounds = modes.MODE_IDS.map((id) => [id, modes.MODES[id].maxRounds]);
+  out.roundsDefault = String(modes.MAX_ROUNDS);
+  const savedRounds = modes.AGENT.maxRounds;
   try {
-    for (const id of modes.MODE_IDS) modes.MODES[id].maxRounds = SMOKE_ROUNDS;
+    modes.AGENT.maxRounds = SMOKE_ROUNDS;
     out.rounds = await win.webContents.executeJavaScript(`(async () => {
       const api = window.scalemaxAPI;
       const { default: app } = await import('./app.js');
@@ -910,7 +1023,7 @@ async function runFeatureChecks(win, port) {
   } catch (error) {
     out.roundsError = String((error && error.stack) || error).slice(0, 600);
   } finally {
-    for (const [id, value] of savedRounds) modes.MODES[id].maxRounds = value;
+    modes.AGENT.maxRounds = savedRounds;
   }
   // What the documents look like on disk: a zip for the three Office files, a PDF header.
   for (const kind of ['docx', 'xlsx', 'pptx', 'pdf']) {
@@ -1112,14 +1225,14 @@ async function run(win) {
         slashMethods: ['list','expand'].filter((m) => typeof api.slash?.[m] === 'function'),
         hookMethods: ['list','approve','setEnabled'].filter((m) => typeof api.hooks?.[m] === 'function'),
         mentionMethods: ['resolve'].filter((m) => typeof api.mentions?.[m] === 'function'),
-        slashControls: ['#slash-menu[hidden]', '#hooks-dialog', '#hooks-panel', '#hooks-refresh'].every((selector) => Boolean(document.querySelector(selector))),
+        slashControls: ['#slash-menu[hidden]', '#hooks-dialog', '#hooks-panel'].every((selector) => Boolean(document.querySelector(selector))),
         // The specs chip stays hidden until a folder is open; Plan is the first permission offered.
         specsControls: ['#specs-dialog', '#specs-open[hidden]', '#specs-list', '#specs-tabs', '#specs-doc', '#specs-new', '#specs-work',
-          '#permission-menu [data-permission="plan"]'].every((selector) => Boolean(document.querySelector(selector))),
+          '#agent-menu[popover]'].every((selector) => Boolean(document.querySelector(selector))),
         conversationSettings: document.querySelector('#auto-compact-toggle')?.getAttribute('aria-checked') === 'true',
-        composerControls: ['#attach-btn svg', '#compact-btn', '#permission-button', '#model-button', '#model-menu[popover]', '#permission-menu[popover]', '#bypass-dialog', '#tool-approval-dialog']
+        composerControls: ['#attach-btn svg', '#compact-btn', '#permission-button', '#model-button', '#model-menu[popover]', '#agent-menu[popover]', '#bypass-dialog', '#tool-approval-dialog']
           .every((selector) => Boolean(document.querySelector(selector))),
-        attachIsIcon: (document.querySelector('#attach-btn')?.textContent || '').trim() === '' && document.querySelector('#attach-btn')?.getAttribute('aria-label') === 'Attach files, folders or pictures',
+        attachIsIcon: (document.querySelector('#attach-btn')?.textContent || '').trim() === '' && document.querySelector('#attach-btn')?.getAttribute('aria-label') === 'Add',
         permissionLabel: document.querySelector('#permission-label')?.textContent || '',
         mcpMethods: ['list','save','remove','test','tools','signIn','cancelSignIn','signInStatus','resources','prompts','getPrompt'].filter((m) => typeof api.mcp?.[m] === 'function'),
         // Automations run in main (lib/automations.cjs); the window asks for Run now and hears about runs.
@@ -1133,7 +1246,7 @@ async function run(win) {
         pluginsMethods: ['list','install','update','remove','setEnabled','approveHooks','addMcp','addMarketplace','removeMarketplace','browse'].filter((m) => typeof api.plugins?.[m] === 'function'),
         browserMethods: ['get','show','setEnabled','clearData','onChanged'].filter((m) => typeof api.browser?.[m] === 'function'),
         backgroundMethods: ['attach','detached','shown','retaken','onDetach','onUndetach','onFinished','onStarted','onFocus'].filter((m) => typeof api.background?.[m] === 'function'),
-        // Cowork's virtual machine (merged after the checks above were written): presence only.
+        // The virtual machine: presence only.
         vmMethods: ['status','setEnabled','setup','cancel','stop','remove','onChanged','onNeeded'].filter((m) => typeof api.vm?.[m] === 'function'),
         vmSize: Object.keys(api.vm || {}).length,
         vmControls: ['#vm-card', '#vm-enabled-toggle', '#vm-enabled-desc', '#vm-state', '#vm-setup-btn', '#vm-stop-btn', '#vm-remove-btn'].every((selector) => Boolean(document.querySelector(selector))),
@@ -1141,20 +1254,20 @@ async function run(win) {
         // its parts, with the connectors of this computer under it. Nothing is asked of ScaleMax.
         hubMethods: ['status','list','connect','cancel','saveToken','setEnabled','disconnect','addCustom','removeCustom','onChanged'].filter((m) => typeof api.hub?.[m] === 'function'),
         // The window's own bridge, the task rows' menu button, what is left on the key, and Copy chat.
-        windowMethods: ['state','badge','onEvent'].filter((m) => typeof api.appWindow?.[m] === 'function').length === Object.keys(api.appWindow || {}).length
+        windowMethods: ['state','menu','badge','onEvent'].filter((m) => typeof api.appWindow?.[m] === 'function').length === Object.keys(api.appWindow || {}).length
           ? Object.keys(api.appWindow || {}).length : -1,
         windowState: await api.appWindow.state(),
         windowControls: ['#copy-chat-btn', '#user-balance[hidden]', '#shortcuts-card'].every((selector) => Boolean(document.querySelector(selector))),
         noBalance: await api.account.balance({}),
         hubSize: Object.keys(api.hub || {}).length,
-        hubControls: ['#view-connectors', '.sidebar-item[data-view="connectors"]', '#hub-notice', '#hub-search', '#hub-chips', '#hub-mine', '#hub-list', '#hub-refresh', '#hub-add-custom',
-          '#hub-dialog', '#hub-token-form', '#hub-custom-form', '#view-connectors #connectors-list'].every((selector) => Boolean(document.querySelector(selector))),
-        hubLocalCards: document.querySelectorAll('#view-connectors #connectors-list .connector-card').length,
+        hubControls: ['#view-connectors', '.sidebar-item[data-view="add-ons"]', '#hub-notice', '#hub-search', '#hub-mine', '#hub-list', '#hub-add-custom', '#hub-more[hidden]',
+          '#hub-dialog', '#hub-token-form', '#hub-custom-form'].every((selector) => Boolean(document.querySelector(selector))),
+        hubLocalCards: document.querySelectorAll('#hub-list [data-row^="local:"]').length,
         // Each of them shows the brand's logo, a file of the app that loaded.
-        hubLocalLogos: [...document.querySelectorAll('#view-connectors #connectors-list .connector-card .hub-logo')].filter((picture) => picture.complete && picture.naturalWidth > 0).length,
+        hubLocalLogos: [...document.querySelectorAll('#hub-list [data-row^="local:"] .hub-logo')].filter((picture) => picture.complete && picture.naturalWidth > 0).length,
         // Each namespace has exactly these: a method added without a check here shows up.
         newNamespaceSizes: ['updates','google','sandboxGuard','skills','plugins','browser','background'].map((name) => name + ':' + Object.keys(api[name] || {}).length).join(','),
-        extensionControls: ['#skills-prefs-panel', '#skills-prefs-refresh', '#plugins-panel', '#plugins-add-folder', '#plugins-git-form', '#plugins-market-form', '#plugins-market']
+        extensionControls: ['#skills-prefs-panel', '#catalog-search', '#plugins-panel', '#plugins-add-folder', '#plugins-git-form', '#plugins-market-form', '#plugins-market']
           .every((selector) => Boolean(document.querySelector(selector))),
         browserControls: ['#browser-btn', '#browser-enabled-toggle', '#browser-clear-btn'].every((selector) => Boolean(document.querySelector(selector))),
         longTaskControls: ['#long-task-hours', '#replies-background-toggle', '#reply-notifications-toggle', '#prevent-sleep-toggle'].every((selector) => Boolean(document.querySelector(selector))),
@@ -1170,9 +1283,8 @@ async function run(win) {
         chatInputDisabled: Boolean(document.querySelector('#chat-input')?.disabled),
         sendDisabledAfterTyping: Boolean(document.querySelector('#send-btn')?.disabled),
         folderPickerShown: Boolean(document.querySelector('#folder-picker') && !document.querySelector('#folder-picker').hidden),
-        viewCount: document.querySelectorAll('.view').length,
+        views: [...document.querySelectorAll('.view')].map((node) => node.id).join(','),
         communityCards: document.querySelectorAll('#community-list .expert-card').length,
-        catalogCategories: document.querySelectorAll('#catalog-category option').length,
         schedulerStatus: document.querySelector('#scheduler-status')?.textContent || '',
         theme: document.documentElement.dataset.theme || '',
       };
@@ -1254,13 +1366,13 @@ async function run(win) {
       const finishedTexts = () => [...document.querySelectorAll('#chat-messages .chat-bubble.assistant:not(.live-reply) .msg-text')].map((node) => node.textContent);
       for (let i = 0; i < 150 && !finishedTexts().includes('pong'); i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
       const replies = finishedTexts();
-      // The first message binds the task to the folder: notes created, chip locked, task listed under the folder.
+      // The first message binds the task to the folder: notes created, chip locked, the chat on Home with its folder, and the folder beside it.
       const uiNotice = [...document.querySelectorAll('#chat-messages .msg-notice')].map((node) => node.textContent).join(' ');
       const uiTask = app.tasks.find((task) => task.id === app.currentTaskId);
       const uiTaskFolder = uiTask && uiTask.folder ? uiTask.folder.path : null;
       const uiChipLocked = Boolean(document.querySelector('#folder-chip')?.classList.contains('is-locked'));
-      const uiGroupHasTask = [...document.querySelectorAll('#tasks-list .task-group')].some((group) => group.dataset.folderPath === ${JSON.stringify(wsToolsDir)}
-        && Boolean(group.querySelector('.task-item[data-task-id="' + (uiTask ? uiTask.id : '') + '"]')));
+      const uiGroupHasTask = Boolean(document.querySelector('#projects-list .project[data-folder-path=' + JSON.stringify(${JSON.stringify(wsToolsDir)}) + ']'))
+        && document.querySelector('#tasks-list .task-item[data-task-id="' + (uiTask ? uiTask.id : '') + '"]')?.dataset.folderPath === ${JSON.stringify(wsToolsDir)};
 
       // MCP: a real stdio server (the test fixture run by this Electron binary as Node).
       const mcpSaved = await api.mcp.save({
@@ -1613,23 +1725,28 @@ async function run(win) {
       const automaticText = automaticCompactTask.messages[automaticCompactTask.messages.length - 1]?.text || '';
       const replyMetric = automaticCompactTask.messages[automaticCompactTask.messages.length - 1]?.metrics || null;
       const metricsUi = document.querySelector('#chat-messages .msg-metrics')?.textContent || '';
-      const crumbMetrics = document.querySelector('#chat-crumb .chat-crumb-metrics')?.textContent || '';
-      const compactContextPill = document.querySelector('#chat-crumb .chat-crumb-context')?.textContent || '';
-      // A context that cannot fit even after a summary must leave the exact typed draft alone;
-      // the user must never have an unsent instruction silently persisted for a later request.
+      const headerContext = document.querySelector('#context-meter')?.textContent || '';
+      const headerPriceHidden = document.querySelector('#price-meter')?.hidden === true;
+      document.querySelector('#chat-meter').click();
+      const usageText = document.querySelector('#usage-tab')?.textContent || '';
+      app.closeSide();
+      // A chat far over the limit never holds a message back: it goes out once, as typed, and is
+      // answered (a reply makes room itself, lib/tool-loop.cjs).
       app.newTask({ folder: app.rootFolder() });
-      const impossibleCompactTask = app.currentTask();
-      impossibleCompactTask.messages = Array.from({ length: 12 }, (_item, index) => ({
+      const overLimitTask = app.currentTask();
+      overLimitTask.messages = Array.from({ length: 12 }, (_item, index) => ({
         role: index % 2 ? 'assistant' : 'user', text: 'too-old-' + index + ' ' + 'x'.repeat(3000), time: Date.now() + index,
       }));
       app.providerCatalog = app.providerCatalog.map((model) => model.id === 'smoke-model'
         ? { ...model, contextWindow: 3000, maxOutputTokens: 256 } : model);
-      const unsentDraft = 'keep this exact draft unsent';
-      setValue('#chat-input', unsentDraft);
+      const overLimitText = 'send this all the same';
+      setValue('#chat-input', overLimitText);
       document.querySelector('#send-btn').click();
-      await sleep(100);
-      const failedAutoDraftKept = document.querySelector('#chat-input').value === unsentDraft
-        && !impossibleCompactTask.messages.some((message) => message.text === unsentDraft);
+      const overLimitSent = await until(() => {
+        const last = overLimitTask.messages[overLimitTask.messages.length - 1];
+        return last && last.role === 'assistant' && !last.interrupted && last.text && !last.text.startsWith('too-old');
+      }, 8000) && overLimitTask.messages.filter((message) => message.text === overLimitText).length === 1
+        && document.querySelector('#chat-input').value === '';
 
       // Feature specs: the model writes the three documents as ordinary project files, so they
       // land in the reply's changes; the window lists them and the user ticks one off.
@@ -1701,14 +1818,16 @@ async function run(win) {
       // Plan permission: read-only. A changing tool is refused outright, never offered for
       // approval, and the reply carries the card that runs the plan. An untouched folder shows
       // that a plan leaves the project completely alone, project notes included.
-      document.querySelector('#permission-button').click();
-      document.querySelector('#permission-menu [data-permission="plan"]').click();
-      const planLabel = await until(() => (document.querySelector('#permission-label')?.textContent || '') === 'Plan', 4000)
-        ? 'Plan' : (document.querySelector('#permission-label')?.textContent || '');
-      const planStored = await api.store.get('settings');
+      // Plan belongs to the chat; Build asks before the write again (the specs ran without asking).
+      await api.store.set('settings', specSettings || {});
       await app.openWorkspaceAt(${JSON.stringify(planDir)});
       app.newTask({ folder: app.rootFolder() });
       const planTask = app.currentTask();
+      document.querySelector('#permission-button').click();
+      document.querySelector('#agent-menu [data-agent="plan"]').click();
+      const planLabel = await until(() => (document.querySelector('#permission-label')?.textContent || '') === 'Plan', 4000)
+        ? 'Plan' : (document.querySelector('#permission-label')?.textContent || '');
+      const planOfChat = planTask.plan === true;
       let planEverAsked = false;
       const planWatch = window.setInterval(() => {
         if (document.querySelector('#tool-approval-dialog')?.open) planEverAsked = true;
@@ -1730,7 +1849,7 @@ async function run(win) {
       const planCardTitle = document.querySelector('#chat-messages .plan-card .plan-title')?.textContent || '';
       // "Run this plan": the permission goes back to what it was before planning, so Basic asks
       // before the write; approving it once carries the plan out.
-      document.querySelector('#chat-messages .plan-card button.primary').click();
+      document.querySelector('#chat-messages .plan-card .plan-run').click();
       const planRunAsked = await until(() => Boolean(document.querySelector('#tool-approval-dialog')?.open), 12000);
       const planRunPermission = document.querySelector('#permission-label')?.textContent || '';
       document.querySelector('#approval-once')?.click();
@@ -1980,9 +2099,10 @@ async function run(win) {
         automaticText,
         replyMetric,
         metricsUi,
-        crumbMetrics,
-        compactContextPill,
-        failedAutoDraftKept,
+        headerContext,
+        headerPriceHidden,
+        usageText,
+        overLimitSent,
         untrustedAsked,
         untrustedSummary,
         untrustedText: untrustedReply && untrustedReply.ok ? untrustedReply.data.text : (untrustedReply?.error?.message || null),
@@ -2020,7 +2140,7 @@ async function run(win) {
         specWorkDraft,
         specDialogClosed,
         planLabel,
-        planStoredPermission: planStored && typeof planStored === 'object' ? String(planStored.permission || '') : '',
+        planOfChat,
         planAnswered,
         planEverAsked,
         planFlag,
@@ -2121,7 +2241,7 @@ async function run(win) {
   })();
   const plannedOnDisk = fs.existsSync(path.join(planDir, 'planned.md'));
   for (const dir of [wsToolsDir, parDirA, parDirB, jobsDir, specsDir, planDir]) removeDir(dir);
-  // The features merged on feat/code-cowork, against the same stub model.
+  // The larger features, against the same stub model.
   let features = null;
   try {
     features = await runFeatureChecks(win, port);
@@ -2309,7 +2429,7 @@ async function run(win) {
       const info = await window.scalemaxAPI.report.get();
       const card = document.querySelector('#report-card');
       const cardShown = await until(() => !card.hidden, 3000);
-      const cardText = document.querySelector('#report-desc').textContent;
+      const cardText = document.querySelector('#report-dialog-desc').textContent;
       document.querySelector('#report-open').click();
       const dialog = document.querySelector('#report-dialog');
       const opened = dialog.open;
@@ -2333,8 +2453,11 @@ async function run(win) {
       send.click();
       const toasted = await until(() => /^Report sent\\. Thank you\\. You can send 2 more today\\.$/.test(document.querySelector('#toast')?.textContent || ''), 4000);
       const closed = !dialog.open;
-      // Search: "bug" lists Report a bug, which opens the dialog.
-      document.querySelector('#search-btn').click();
+      // Search, by its keys: "bug" lists Report a bug, which opens the dialog.
+      const { default: app } = await import('./app.js');
+      app.switchView('chat');
+      const mac = document.documentElement.dataset.platform === 'mac';
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
       const search = document.querySelector('#search-input');
       search.value = 'bug';
       search.dispatchEvent(new Event('input', { bubbles: true }));
@@ -2345,7 +2468,6 @@ async function run(win) {
       // /bug with words: the dialog opens with them in its box, and nothing goes to the model.
       // Sent with Enter, as the @-mention flow does: Enter calls handleSend whether or not Send
       // is enabled, so this does not depend on which folder and model the run has left open.
-      const { default: app } = await import('./app.js');
       const chatTask = app.currentTask();
       const messagesBefore = chatTask.messages.length;
       const chat = document.querySelector('#chat-input');
@@ -2368,13 +2490,14 @@ async function run(win) {
 
   // The feature checks' values (runFeatureChecks): one object per section.
   const feature = (name) => (features && features.values && features.values[name]) || {};
+  // The calls of a reply after the one that switched the add-on on (STUB_ADD_ONS).
+  const afterAddOn = (list) => (list[0]?.tool === 'use_addon' && list[0].ok ? list.slice(1) : []);
   const workingTools = typeof e2e?.modeTools?.working === 'string' && e2e.modeTools.working.startsWith('tools: ') ? e2e.modeTools.working.slice(7).split(',') : [];
-  const codingTools = typeof e2e?.modeTools?.coding === 'string' && e2e.modeTools.coding.startsWith('tools: ') ? e2e.modeTools.coding.slice(7).split(',') : [];
   const checks = probe ? {
     hasBridge: probe.hasBridge,
     // Report a bug: card, dialog and a send through main's stub (src/report-ui.js, lib/bug-report.cjs).
     bugReport: Boolean(report && report.info && report.info.available === true && report.cardShown
-      && /^Something not working\? Tell the developer\. ScaleMax sends your message, the app's version and your system \(.+\), nothing else: no files, chats or keys\. Up to 3 reports a day\.$/.test(report.cardText)
+      && /^Goes to the developer with the app's version and your system \(.+\)\. No files, chats or keys\. Up to 3 a day\.$/.test(report.cardText)
       && report.refusedShown && /^You've sent 3 reports today\. You can send another (tomorrow )?after .+\.$/.test(report.refusedText) && report.textKept
       && report.opened && report.shortDisabled && report.longEnabled && report.count === '28 / 2,000' && report.toasted && report.closed
       && report.found && report.fromSearch && report.fromSlash
@@ -2387,7 +2510,7 @@ async function run(win) {
     jobsApi: probe.jobMethods.length === 6 && probe.commandSettings === true,
     conversationSettings: probe.conversationSettings === true,
     composerControls: probe.composerControls === true && probe.attachIsIcon === true,
-    permissionDefaultBasic: probe.permissionLabel === 'Basic',
+    permissionDefaultBasic: probe.permissionLabel === 'Build',
     workspaceApi: probe.workspaceMethods.length === 10,
     dialogApi: probe.dialogMethods.length === 2,
     connectorApi: probe.connectorMethods.length === 15,
@@ -2402,9 +2525,8 @@ async function run(win) {
     chatInputEnabled: probe.chatInputDisabled === false,
     // No chat without a folder: Send stays off and the folder picker is shown.
     sendNeedsFolder: probe.sendDisabledAfterTyping === true && probe.folderPickerShown === true,
-    views: probe.viewCount === 7,
+    views: probe.views === 'view-home,view-chat,view-connectors,view-automation,view-more',
     communityCards: probe.communityCards === 7,
-    catalogCategories: probe.catalogCategories > 1,
     schedulerStatusText: typeof probe.schedulerStatus === 'string' && probe.schedulerStatus.length > 0,
     themeApplied: probe.theme === 'light' || probe.theme === 'dark',
     e2eSaveConfigured: Boolean(e2e && e2e.saveConfigured),
@@ -2418,9 +2540,9 @@ async function run(win) {
     mcpStdioTools: Boolean(e2e && Array.isArray(e2e.mcpTools) && e2e.mcpTools.includes('echo') && e2e.mcpTools.includes('add')),
     mcpSecretHidden: Boolean(e2e && e2e.mcpSecretHidden),
     toolLoopReply: Boolean(e2e && e2e.toolChatText === 'tool said: smoke-echo'
-      && Array.isArray(e2e.toolChatCalls) && e2e.toolChatCalls.length === 1 && e2e.toolChatCalls[0].ok === true),
+      && Array.isArray(e2e.toolChatCalls) && afterAddOn(e2e.toolChatCalls).length === 1 && afterAddOn(e2e.toolChatCalls)[0].ok === true),
     manualApprovalAllow: Boolean(e2e && e2e.approvalShown && /echo on Smoke tools/.test(e2e.approvalTitle)
-      && Array.isArray(e2e.approvedCalls) && e2e.approvedCalls.length === 1 && e2e.approvedCalls[0].ok === true
+      && Array.isArray(e2e.approvedCalls) && afterAddOn(e2e.approvedCalls).length === 1 && afterAddOn(e2e.approvedCalls)[0].ok === true
       && e2e.approvedText === 'tool said: smoke-echo'),
     workspaceFolderPrompt: Boolean(e2e && e2e.wsNoFolderText === 'folder: none' && e2e.wsSelected
       && e2e.wsFolderText === `folder: ${path.basename(wsToolsDir)}`),
@@ -2429,10 +2551,8 @@ async function run(win) {
       && e2e.wsToolCalls[0].server === 'Workspace' && e2e.wsToolCalls[0].tool === 'list_files' && e2e.wsToolCalls[0].ok === true),
     failedToolUsageRetained: Boolean(e2e && e2e.failedUsage && e2e.failedUsage.costStatus === 'incomplete'
       && e2e.failedUsage.usage && e2e.failedUsage.usage.totalTokens === 18 && e2e.failedUsage.costMicroUsd === 24),
-    // The first message in the folder (sent from the window) created the notes; later ones do not.
-    projectNotesCreated: Boolean(e2e && typeof e2e.uiNotice === 'string' && e2e.uiNotice.includes('Created .scalemax/SCALEMAX.md')
-      && e2e.wsNotesFirst === null && e2e.wsNotesSecond === null
-      && typeof wsNotesOnDisk === 'string' && wsNotesOnDisk.startsWith(`# ${path.basename(wsToolsDir)}\n`)),
+    // Nothing is written into the folder by itself: only /init makes the notes.
+    noNotesByItself: Boolean(e2e && e2e.uiNotice === '' && e2e.wsNotesFirst === null && e2e.wsNotesSecond === null && wsNotesOnDisk === null),
     uiNeedsFolder: Boolean(e2e && e2e.uiSendBlockedNoFolder === true),
     taskFolderLocked: Boolean(e2e && e2e.uiTaskFolder === wsToolsDir && e2e.uiChipLocked === true && e2e.uiGroupHasTask === true),
     folderNotOpenedRefused: Boolean(e2e && e2e.mismatchCode === 'FOLDER_NOT_OPENED' && e2e.matchedText === 'pong'),
@@ -2447,7 +2567,7 @@ async function run(win) {
     // A command's output shows while it runs; the answer keeps its steps and the output.
     liveToolSteps: Boolean(e2e && e2e.uiLiveOutput && typeof e2e.uiRunText === 'string' && e2e.uiRunText.includes('smoke-run-asmoke-run-b')
       && e2e.uiApprovalSummary.includes(`the folder "${path.basename(parDirB)}"`)
-      && e2e.uiStepsSummary.startsWith('1 step · Ran a command') && e2e.uiStepOutput.includes('smoke-run-b')),
+      && /^(Thought \d+ s, r|R)an a command/.test(e2e.uiStepsSummary) && e2e.uiStepOutput.includes('smoke-run-b')),
     // Stop keeps the text written so far, marked as stopped.
     stopKeepsPartial: Boolean(e2e && typeof e2e.stoppedText === 'string' && e2e.stoppedText.length > 0
       && e2e.stoppedText.length < SLOW_TEXT.length && SLOW_TEXT.startsWith(e2e.stoppedText) && /Stopped/.test(e2e.stoppedNotice)
@@ -2466,7 +2586,7 @@ async function run(win) {
     changesKept: Boolean(e2e && e2e.storedChanges === 'made/new.md:kept,b-note.txt:undone'),
     undoWaitsForReplies: Boolean(e2e && e2e.busyUndoCode === 'FOLDER_BUSY'),
     // A reply that fails part way keeps its text, with the provider's reason under it.
-    failedKeepsPartial: Boolean(e2e && e2e.failedText === 'Partial answer before the failure.' && /stub overloaded/.test(e2e.failedNotice)),
+    failedKeepsPartial: Boolean(e2e && e2e.failedText === 'Partial answer before the failure.' && /The model is busy right now/.test(e2e.failedNotice)),
     // Stop that reaches main before the tool loop started still stops the reply.
     earlyStop: Boolean(e2e && e2e.earlyCancel && e2e.earlyCancel.ok && e2e.earlyCancel.data === true && e2e.earlyCode === 'CANCELLED'),
     // Deleting a working task stops its reply in main and posts nothing afterwards.
@@ -2488,15 +2608,15 @@ async function run(win) {
         && /sandbox: false/.test(e2e.refusalText) && !fs.existsSync(SMOKE_REFUSED)),
       // Leaving the sandbox asks even in Bypass, one call at a time, and then works.
       unsandboxedAsks: Boolean(e2e && e2e.outsideAsked && e2e.outsideTitle === 'Run this command outside the sandbox?'
-        && /outside the sandbox/.test(e2e.outsideSummary) && e2e.outsideAllHidden && /outside-ok/.test(e2e.outsideText)),
+        && /outside the sandbox/i.test(e2e.outsideSummary) && e2e.outsideAllHidden && /outside-ok/.test(e2e.outsideText)),
     } : {}),
     // Usage/provider cost persist on a reply; exact /compact never becomes a user/model prompt,
     // and automatic compaction uses the published context limit before a normal send.
     usageAndCompaction: Boolean(e2e && e2e.manualCompacted && e2e.slashNotSaved && /^Stub summary:/.test(e2e.manualSummary)
       && e2e.manualMetric && e2e.manualMetric.costStatus === 'priced' && e2e.automaticCompacted
       && e2e.automaticText === 'compact context: true:false' && e2e.replyMetric && e2e.replyMetric.costStatus === 'priced'
-      && /12 in · 6 out · <\$0\.01/.test(e2e.metricsUi) && /tokens · <?\$/.test(e2e.crumbMetrics)
-      && e2e.compactContextPill === 'Context compacted' && e2e.failedAutoDraftKept === true),
+      && /^12 in · 6 out/.test(e2e.metricsUi) && !/\$/.test(e2e.metricsUi + e2e.usageText) && e2e.headerContext === '18 of 6.8k context'
+      && e2e.headerPriceHidden && /Older messages were summarised\. Next time at 6\.8k\./.test(e2e.usageText) && e2e.overLimitSent === true),
     specApi: probe.specMethods.length === 3 && probe.specsControls === true,
     gitFlowApi: probe.gitMethods.length === 10 && probe.worktreeMethods.length === 5 && probe.sessionMethods.length === 1 && probe.gitFlowControls === true,
     filesApi: probe.filesMethods.length === 16,
@@ -2521,7 +2641,7 @@ async function run(win) {
       && foreign.storeWritten === false),
     // The model writes requirements, design and tasks as project files and ticks a task off; the
     // documents land in the reply's changes like any other edit.
-    specWriting: Boolean(e2e && e2e.specAnswered && e2e.specToolCalls === 'spec_write:ok,spec_write:ok,spec_write:ok,spec_task:ok'
+    specWriting: Boolean(e2e && e2e.specAnswered && e2e.specToolCalls === 'use_addon:ok,spec_write:ok,spec_write:ok,spec_write:ok,spec_task:ok'
       && e2e.specReplyChanges === '.scalemax/specs/offline-sync/design.md,.scalemax/specs/offline-sync/requirements.md,.scalemax/specs/offline-sync/tasks.md'
       && typeof specDocsOnDisk === 'string' && specDocsOnDisk === 'design.md,requirements.md,tasks.md'
       && typeof specTasksOnDisk === 'string' && specTasksOnDisk.includes('- [x] Add the queue')),
@@ -2536,24 +2656,23 @@ async function run(win) {
       && e2e.specDialogClosed && e2e.specDraftKept === true && e2e.specReopened === true
       && /Work through the open tasks of the "offline-sync" spec/.test(e2e.specWorkDraft)),
     // Plan permission changes nothing and never asks: the write is refused outright, not offered.
-    planRefusesChanges: Boolean(e2e && e2e.planLabel === 'Plan' && e2e.planStoredPermission === 'plan'
+    planRefusesChanges: Boolean(e2e && e2e.planLabel === 'Plan' && e2e.planOfChat
       && e2e.planAnswered && e2e.planEverAsked === false && e2e.planToolCalls === 'write_file:failed'
       && e2e.planReplyChanged === false && e2e.planFileMissingBefore === true && e2e.planFlag === true
       && /Plan only/.test(e2e.planCardTitle)),
-    // A plan leaves the folder completely alone: not even the project notes are written, and the
-    // first request that may change something writes them.
+    // Neither a plan nor carrying it out writes project notes.
     planWritesNoNotes: Boolean(e2e && e2e.planNoNotesWhilePlanning === true && e2e.planNoticeAfterPlan === ''
-      && e2e.planNotesAfterRun === true),
+      && e2e.planNotesAfterRun === false),
     // "Run this plan" puts the permission back where it was before planning, so Basic asks once,
     // and then the plan is really carried out.
-    planRunsAfterwards: Boolean(e2e && e2e.planRunAsked && e2e.planRunPermission === 'Basic' && e2e.planRan
+    planRunsAfterwards: Boolean(e2e && e2e.planRunAsked && e2e.planRunPermission === 'Build' && e2e.planRan
       && e2e.planFileAfter === 'planned line\n' && plannedOnDisk === true),
     // An overloaded first try (503) is tried again once, and the user just gets the answer.
     retriesOverload: Boolean(e2e && e2e.retryText === 'pong' && stubCounters.failOnce === 2),
     // An answer cut off at the output limit is continued, and the two parts are one answer.
     continuesCutAnswer: Boolean(e2e && e2e.continuedText === 'First half, second half.'),
     // The model's to-do list is kept with the reply and shown under it.
-    todoList: Boolean(e2e && e2e.todoText === 'Listed.' && e2e.todoCount === 3 && e2e.todoUi === 'To-do · 1/3 done'
+    todoList: Boolean(e2e && e2e.todoText === 'Listed.' && e2e.todoCount === 3 && e2e.todoUi === 'To do, 1 of 3 done'
       && e2e.todoRows === 3),
     // A pasted picture waits in the message box, goes to the model as an image part, and stays
     // with the sent message.
@@ -2566,7 +2685,7 @@ async function run(win) {
     bigPicture: Boolean(e2e && e2e.bigPictureBytes > 4 * 1024 * 1024 && e2e.bigSendHeld
       && e2e.bigPictureText === 'big picture: image/jpeg, small: true, request under 4 MB: true'),
     // A model that cannot read pictures: said clearly, and the task goes on without them.
-    pictureRefusal: Boolean(e2e && e2e.refusalToastShown && /can't read images/.test(e2e.refusalToast) && e2e.refusalRemembered
+    pictureRefusal: Boolean(e2e && e2e.refusalToastShown && /This model cannot read pictures/.test(e2e.refusalToast) && e2e.refusalRemembered
       && e2e.goOn === 'without pictures: true, noted: true' && e2e.repasteRefused),
     // "@" offers the folder's files; the one picked goes to the model as its contents, while the
     // saved message keeps just what the user typed.
@@ -2579,21 +2698,21 @@ async function run(win) {
       const working = names(sets.working);
       const coding = names(sets.coding);
       const fallback = names(sets.nonsense);
-      return working.includes('web_search') && working.includes('web_open') && working.includes('computer_clipboard_read')
-        && working.includes('workspace_read') && coding.includes('web_search') && coding.includes('workspace_edit')
-        && !coding.some((name) => name.startsWith('computer_')) && fallback.join(',') === working.join(',');
+      // One agent: the product words of older chats change nothing.
+      return working.includes('web_search') && working.includes('workspace_edit') && working.includes('workspace_read')
+        && coding.join(',') === working.join(',') && fallback.join(',') === working.join(',');
     })(),
     workspaceRemembered: Boolean(e2e && e2e.wsCurrent && e2e.wsCurrent.ok && e2e.wsCurrent.data.root === wsToolsDir
       && e2e.wsCurrent.data.recent.some((item) => item.path === wsToolsDir)),
-    manualApprovalDeny: Boolean(e2e && Array.isArray(e2e.deniedCalls) && e2e.deniedCalls.length === 1
-      && e2e.deniedCalls[0].ok === false && /denied/.test(e2e.deniedCalls[0].preview) && e2e.approvalClosed),
+    manualApprovalDeny: Boolean(e2e && Array.isArray(e2e.deniedCalls) && afterAddOn(e2e.deniedCalls).length === 1
+      && afterAddOn(e2e.deniedCalls)[0].ok === false && /denied/.test(afterAddOn(e2e.deniedCalls)[0].preview) && e2e.approvalClosed),
     oauthSupported: Boolean(e2e && e2e.oauthSupported),
     oauthSecretHidden: Boolean(e2e && e2e.oauthSecretHidden),
     oauthNoLoopbackRefused: Boolean(e2e && e2e.oauthNoLoopbackRefused),
     oauthForgotten: Boolean(e2e && e2e.oauthForgotten),
     automationCreated: Boolean(automation && automation.count >= 1 && automation.schedule === 'weekly'
       && automation.dayOfWeek === 3 && automation.schemaVersion === 2 && automation.hasNextRun && automation.rendered >= 1),
-    // --- Added on 2026-11-29 for feat/code-cowork (runFeatureChecks). ---
+    // --- The larger features (runFeatureChecks). ---
     // The bridge namespaces that work added (and updates), each with exactly its methods.
     repliesApi: probe.replyMethods === 'picture' && probe.pictureRefused === true && probe.latestButton === true,
     updatesApi: probe.updatesMethods.length === 5 && probe.updatesControls === true,
@@ -2604,41 +2723,43 @@ async function run(win) {
     browserApi: probe.browserMethods.length === 5 && probe.browserControls === true,
     backgroundApi: probe.backgroundMethods.length === 9 && probe.longTaskControls === true,
     newNamespacesExact: probe.newNamespaceSizes === 'updates:5,google:1,sandboxGuard:6,skills:2,plugins:10,browser:5,background:9',
-    // Present only: the Cowork virtual machine's bridge namespace (exactly its 8 methods) and its
-    // Preferences section exist. Nothing here starts, sets up or uses a machine.
+    // Present only: the virtual machine's bridge namespace (exactly its 8 methods) and its
+    // Settings section exist. Nothing here starts, sets up or uses a machine.
     vmPresent: probe.vmMethods.length === 8 && probe.vmSize === 8 && probe.vmControls === true,
     // The Connectors page and its bridge (exactly its 10 methods); the 40 connectors of this
     // computer are drawn under it.
-    hubPresent: probe.hubMethods.length === 10 && probe.hubSize === 10 && probe.hubControls === true && probe.hubLocalCards === 40,
-    // The window's own parts: its bridge (exactly 3 methods), its state, a right-click menu on its
+    hubPresent: probe.hubMethods.length === 10 && probe.hubSize === 10 && probe.hubControls === true && probe.hubLocalCards === 18,
+    // The window's own parts: its bridge (exactly 4 methods), its state, a right-click menu on its
     // page, and no balance asked for without a ScaleMax key.
-    windowPresent: probe.windowMethods === 3 && probe.windowState?.ok === true && probe.windowState.data.zoom === 1 && probe.windowState.data.fullScreen === false
+    windowPresent: probe.windowMethods === 4 && probe.windowState?.ok === true && probe.windowState.data.zoom === 1 && probe.windowState.data.fullScreen === false
       && probe.windowControls === true && probe.noBalance?.ok === true && probe.noBalance.data === null && win.webContents.listenerCount('context-menu') >= 1,
-    // The logo files are in the package and load: one on each of the 40 cards.
-    hubLogos: probe.hubLocalLogos === 40,
+    // The logo files are in the package and load: one in each of the 18 rows.
+    hubLogos: probe.hubLocalLogos === 18,
     // Every feature section ran to its end (a section that threw is named in features.values.sections).
+    // Add-ons (lib/add-ons.cjs): off for every chat is off, and the choice is main's to keep.
+    addOnsApi: Boolean(feature('addOns').ids?.startsWith('documents,browser,computer') && feature('addOns').on === 'true,false,true'
+      && feature('addOns').tokens > 500 && feature('addOns').refused === 'INVALID_ADD_ON,INVALID_ADD_ON' && feature('addOns').direct === false && feature('addOns').told === 2
+      && /^add-on off: named=false, Error: .*Documents is switched off/.test(feature('addOns').refusedText)),
     featureSectionsRan: Boolean(features && !features.error && features.values && Object.keys(features.values.sections || {}).length === 0),
-    // The two products: Code picked on an empty task shows on the pills, the chip and the status bar.
-    productPills: Boolean(feature('products').pills === 'ScaleMax Cowork:false,ScaleMax Code:true' && feature('products').chip === 'Code'
-      && feature('products').status === 'ScaleMax Code' && feature('products').examples === 3),
-    // The task's request carries its product: Code's working agreement and no computer tools; the
-    // task stores it and its sidebar row says so.
-    productOnRequest: Boolean(feature('products').reply === 'product: Code, computer: false' && feature('products').stored === 'coding'
-      && feature('products').mark === 'Code'),
-    // A started task keeps its product: its pills are disabled, and the shared setter (pills, the
-    // chip's menu, /mode) refuses with the toast; the window goes back to Cowork from an empty task.
-    productStaysWithTask: Boolean(feature('products').pillLocked && feature('products').storedAfterClick === 'coding'
-      && feature('products').setTo === 'coding' && feature('products').refused && feature('products').storedAfter === 'coding'
-      && feature('products').backToCowork === 'working'),
-    // No Google tools in Cowork while nothing is connected (Cowork has the google family; Code has
-    // none, so only Cowork's list can show this). The list is Cowork's: it has the computer tools.
-    googleAbsentUnconnected: Boolean(workingTools.some((name) => /^computer_/.test(name))
-      && !workingTools.some((name) => /^(gmail|drive|calendar)_/.test(name))),
+    // One agent: the empty chat names it, and nothing in the window offers another one.
+    productPills: Boolean(feature('products').name === 'ScaleMax Code' && feature('products').choices === 0),
+    // A new chat's request is answered and stores no product.
+    productOnRequest: Boolean(/^product: \w+, computer: (true|false)$/.test(feature('products').freshReply || '') && feature('products').freshStored === ''),
+    // A chat an earlier version started in Code keeps that, and its request carries Code's working
+    // agreement and no computer tools.
+    productStaysWithTask: Boolean(feature('products').oldReply === 'product: Code, computer: false' && feature('products').oldStored === 'coding'),
+    // Tabs open and close without touching the chat; every page and panel shows alone.
+    shellWorks: Boolean(['oneDraft', 'twoTabs', 'closed', 'home', 'listed', 'reopened', 'backHome', 'beside', 'sideClosed'].every((name) => feature('shell')[name] === true)
+      && feature('shell').sections === 'long-chats' && feature('shell').settingsTitle === 'Long chats'
+      && feature('shell').panels === 'apps,tools,skills,advanced' && feature('shell').side === 'files,changes,terminal,usage'),
+    // A request starts with the everyday tools and use_addon; everything else is an add-on.
+    googleAbsentUnconnected: Boolean(workingTools.length === 18 && workingTools.at(-1) === 'use_addon'
+      && !workingTools.some((name) => /^(gmail|drive|calendar|computer|browser|spec|mcp|document_write)_/.test(name))),
     // Presence only: the Google status channel answers with each service's tool count and no
     // client id (the shipped build has none, so it cannot say more here).
     googleStatusPresent: Boolean(feature('google').ok && feature('google').hosted === false
       && feature('google').counts === '{"gmail":4,"google-drive":3,"google-calendar":3}' && !/googleusercontent/.test(feature('google').raw || '')),
-    // A project skill: in Preferences, as /smoke-skill, listed in the instructions and loaded by the model.
+    // A project skill: in Settings, as /smoke-skill, listed in the instructions and loaded by the model.
     skillInPreferences: Boolean(feature('skill').inPreferences && feature('skill').slashSkill),
     skillLoaded: Boolean(/^skill: listed=true, loaded=true/.test(feature('skill').text || '') && /Skills\.skill:true/.test(feature('skill').calls || '')),
     // Project hooks wait for approval; allowed, SessionStart's words reach the request and a failed
@@ -2656,9 +2777,9 @@ async function run(win) {
       && feature('plugin').runningText === 'plugin hook: true' && feature('plugin').removed),
     // The round budget: 400 in both products where main reads it; a budget set there reaches the
     // tool loop, which ends the reply with the limit note, and Continue under it goes on.
-    roundBudget: Boolean(features && features.roundsDefault === 'working:400,coding:400' && features.rounds && !features.roundsError
+    roundBudget: Boolean(features && features.roundsDefault === '400' && features.rounds && !features.roundsError
       && features.rounds.text === `limit note: ${SMOKE_ROUNDS}` && features.rounds.limit === `{"reason":"rounds","rounds":${SMOKE_ROUNDS}}`
-      && features.rounds.note.includes(`limit of ${SMOKE_ROUNDS} tool rounds`) && features.rounds.continueShown
+      && features.rounds.note.includes(`after ${SMOKE_ROUNDS} steps`) && features.rounds.continueShown
       && features.rounds.continued && features.rounds.followUp && features.rounds.secondText === `limit note: ${SMOKE_ROUNDS}`
       && features.rounds.hoursValue === '8'),
     // Word, Excel and PowerPoint written through the document tools and read back.
@@ -2677,8 +2798,7 @@ async function run(win) {
       && features && !features.disk.profileLink && features.disk.stateFileThere === true && features.disk.tmpNotesWritten === false),
     // The browser family in both products; a loopback page opens and its snapshot reads it; off
     // closes its tabs and its window.
-    browserLoopbackPage: Boolean(workingTools.includes('browser_navigate') && codingTools.includes('browser_navigate')
-      && /^browser: opened=true, heading=true/.test(feature('browser').text || '') && feature('browser').state && feature('browser').state.tabs >= 1
+    browserLoopbackPage: Boolean(/^browser: opened=true, heading=true/.test(feature('browser').text || '') && feature('browser').state && feature('browser').state.tabs >= 1
       && feature('browser').closed === true),
     // A private address is refused by the browser.
     browserPrivateRefused: Boolean(/\| private: .*private network/.test(feature('browser').text || '')),
@@ -2689,9 +2809,11 @@ async function run(win) {
       && feature('background').letGo === '{"accepted":true,"detached":["smoke-background-let-go"]}'
       && feature('background').savedByMain && feature('background').text === SLOW_TEXT
       && (feature('background').finished || '').split(',').includes('smoke-background-let-go')),
-    // "Scheduled tasks" in the sidebar, Preferences and the empty Cowork task; no "Automation" left.
-    scheduledTaskWording: Boolean(feature('wording').sidebar === 'Schedule' && feature('wording').prefs === 'Scheduled tasks'
-      && /scheduled tasks/.test(feature('wording').background || '') && feature('wording').schedule === 'Schedule a task' && feature('wording').oldWord === false),
+    // "Schedule" on Home and as the page's title, its switch in plain words; no "Automation" left.
+    scheduledTaskWording: Boolean(feature('wording').sidebar === 'Schedule' && feature('wording').page === 'Schedule' && feature('wording').prefs === 'Background'
+      && /schedules/.test(feature('wording').background || '') && feature('wording').oldWord === false),
+    settingsPagesWork: Boolean(feature('settingsPages').tokens === 200000 && feature('settingsPages').waits === true && feature('settingsPages').both === 'manual,true'
+      && feature('settingsPages').back === 'basic,false,400000' && feature('settingsPages').id === 'auto-compact-toggle' && feature('settingsPages').opened === 'Long chats'),
     // Presence only: the updates view answers with its method field (null, since the smoke run
     // never checks for updates, main.js scheduleUpdateChecks) and the package version.
     updatesViewPresent: Boolean(feature('updates').ok && feature('updates').hasMethod && feature('updates').method === null
@@ -2706,7 +2828,7 @@ async function run(win) {
         && features.guardNotice.shown.text === '.git/hooks in "smoke-guard-folder" appeared or changed while a smoke command ran. It could run code outside the sandbox, so ScaleMax runs no Git or hooks there until you choose.'
         && features.guardNotice.shown.buttons === 'Trust it:on,Set aside:off'
         && features.guardNotice.cleared && features.guardNotice.cleared.hidden === true))),
-    // Linux without bubblewrap: Preferences gets the reason there is no sandbox.
+    // Linux without bubblewrap: Settings gets the reason there is no sandbox.
     ...(process.platform === 'linux' && !SANDBOXED ? { linuxSandboxReason: Boolean((feature('guard').sandboxReason || '').length > 0) } : {}),
     // macOS: a sandboxed command cannot reach a tmux socket; the project's own socket still works.
     ...(process.platform === 'darwin' && SANDBOXED ? { macUserSocketsClosed: Boolean(/tmux=[1-9]/.test(feature('sockets').text || '') && /project=0/.test(feature('sockets').text || '')) } : {}),

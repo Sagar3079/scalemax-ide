@@ -171,6 +171,6 @@ test('words are written down by ScaleMax Transcribe, and by the older id where a
 test('out of transcription minutes or voice credits offers Top up', () => {
   const minutes = refusal(402, { code: 'insufficient_transcription_minutes' });
   assert.equal(minutes.code, 'NO_MINUTES');
-  assert.match(minutes.message, /Top up/);
-  assert.match(refusal(402, { code: 'insufficient_voice_credits' }).message, /Top up/);
+  assert.match(minutes.message, /Add credit/);
+  assert.match(refusal(402, { code: 'insufficient_voice_credits' }).message, /Add credit/);
 });

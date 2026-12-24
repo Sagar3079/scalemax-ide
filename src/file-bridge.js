@@ -10,8 +10,9 @@ import { baseName } from './file-kinds.mjs';
 export const bridge = () => globalThis.window?.scalemaxAPI?.files || null;
 export const taskOf = (app, taskId) => app?.tasks?.find((item) => item.id === taskId) || null;
 
+/** A changed table or page is a source file, unless the chat is an old one for everyday work (file-kinds.mjs wantedFile). */
 export function isCoding(app, taskId) {
-  return (taskOf(app, taskId)?.mode || app?.settings?.mode) === 'coding';
+  return taskOf(app, taskId)?.mode !== 'working';
 }
 // Main looks a path up in the open folder; the task says which folder only when it is another one.
 export function inTask(app, taskId) {

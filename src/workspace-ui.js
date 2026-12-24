@@ -4,8 +4,8 @@
  * Tabbed code editor (CodeMirror 6, set up in src/editor.js: each tab keeps its own editor
  * state, so switching tabs keeps its undo history, selection and scroll position), dirty state
  * from the text itself, revision-checked saves, the review of a reply's changes inside the
- * editor (Keep / Undo per change), ARIA file tree with filtering and Git decorations, resizable
- * explorer and bottom panel, panel tabs and keyboard shortcuts.
+ * editor (Keep / Undo per change), ARIA file tree with filtering and Git decorations, a resizable
+ * explorer and keyboard shortcuts. It lives in the side panel's Files (src/side-panel-ui.js).
  *
  * app.workspace.openPath / revision / dirty always describe the active tab,
  * so attachFile(), runSkill() and saveFile() keep their meaning.
@@ -17,14 +17,14 @@
 import { showTerminalFolder } from './terminal.js';
 import { askConfirm } from './confirm-dialog.js';
 import { fileKind } from './file-kinds.mjs';
+import { iconButton, openMenu } from './file-menu.js';
 import { previewReason, previewsOnly, renderPreview } from './workspace-preview.js';
+import { showGitFiles } from './changes-panel-ui.js';
 
 const LAYOUT_KEY = 'scalemax-workspace-layout';
 const MAX_TABS = 12;
 const EXPLORER_MIN = 160;
 const EXPLORER_MAX = 480;
-const PANEL_MIN = 96;
-const EDITOR_MIN = 140;
 const KEY_STEP = 16;
 
 // ---------------------------------------------------------------------------
@@ -305,8 +305,6 @@ const state = {
   focusedPath: null,
   query: '',
   git: new Map(),
-  branch: null,
-  panel: 'terminal',
   // The tab whose text the editor holds: the active one, once it is drawn.
   shown: null,
 };
@@ -322,6 +320,14 @@ function element(tag, className, text) {
 function setText(selector, text) {
   const node = $(selector);
   if (node) node.textContent = text;
+}
+
+// The editor's own line. "Ready." and the like are for a screen reader; what matters stands there
+// for everyone (workspace.css .is-quiet).
+const QUIET = new Set(['Ready.', 'Loaded.', 'Choose a file before editing or saving.']);
+function setStatus(text) {
+  setText('#editor-status', text);
+  $('#editor-status')?.classList?.toggle('is-quiet', QUIET.has(text));
 }
 
 function readLayout() {
@@ -349,26 +355,22 @@ export function activeTabContent() {
   return tab && !tab.preview ? tabText(tab) : null;
 }
 
-/** Toolbar breadcrumb: folder name first, parent path dimmed (ellipsized at the start). */
+/** Names the open folder in the search field over its files; its path is the field's hint. */
 export function renderCrumb(root, label = '') {
   // The Terminal shows the runs and ↑ / ↓ history of the folder now open.
   showTerminalFolder(root || '');
-  const node = $('#workspace-path');
-  if (!node) return;
-  node.title = root || '';
-  if (!root) {
-    node.textContent = 'No folder selected';
-    return;
+  // A task worktree goes by its task's name ("app (fix-login)"), not its generated folder name.
+  const name = label || root.split(/[\\/]/).filter(Boolean).pop() || root;
+  setText('#workspace-path', root || 'No folder is open');
+  const filter = $('#workspace-filter');
+  if (filter) {
+    filter.placeholder = root ? `Search in ${name}` : 'Search files';
+    filter.title = root || '';
+    filter.setAttribute?.('aria-label', filter.placeholder);
+    filter.disabled = !root;
   }
-  const separator = root.includes('\\') ? '\\' : '/';
-  const parts = root.split(separator).filter(Boolean);
-  const own = parts.pop() || root;
-  // A task worktree shows its task's name ("app (fix-login)"), not its generated folder name.
-  const name = label || own;
-  const parent = element('span', 'ws-crumb-parent');
-  // The isolate keeps the path left-to-right inside the right-to-left overflow box.
-  parent.append(element('bdi', '', separator === '/' ? `/${parts.join('/')}` : parts.join(separator)));
-  node.replaceChildren(element('span', 'ws-crumb-name', name), parent);
+  const command = $('#terminal-command');
+  if (command) command.placeholder = root ? `Run a command in ${name}` : 'Open a folder to run commands';
 }
 
 // ---- Filter crawl ------------------------------------------------------------
@@ -449,20 +451,10 @@ function gitClass(status) {
   return '';
 }
 
-function gitLetter(status) {
-  if (!status) return '';
-  if (status === '??') return 'U';
-  return status.trim().charAt(0);
-}
-
-function fileIcon(name, directory) {
-  const icon = element('span', directory ? 'tree-icon is-folder' : 'tree-icon is-file');
-  icon.setAttribute('aria-hidden', 'true');
-  if (!directory) {
-    const ext = extOf(name);
-    if (ext) icon.dataset.ext = ext;
-  }
-  return icon;
+// Git's letters in a word: "new" is a file it does not know yet, or one just added.
+function gitWord(status) {
+  if (status === '??') return 'new';
+  return { A: 'new', D: 'deleted', U: 'conflict' }[status.trim().charAt(0)] || 'changed';
 }
 
 // Name with the filter match wrapped in <mark>, built from text nodes.
@@ -493,7 +485,7 @@ export function renderTree(app) {
   if (!tree) return;
   const files = app.workspace.files || [];
   if (!app.workspace.root) {
-    tree.replaceChildren(element('p', 'tree-message', 'No folder open.'));
+    tree.replaceChildren(element('p', 'tree-message', 'No folder is open.'));
     return;
   }
   if (!files.length) {
@@ -507,7 +499,7 @@ export function renderTree(app) {
   });
   const searching = Boolean(state.query.trim()) && crawl?.root === app.workspace.root && crawl.running;
   if (!rows.length) {
-    tree.replaceChildren(element('p', 'tree-message', searching ? 'Searching folders…' : 'No matching files.'));
+    tree.replaceChildren(element('p', 'tree-message', searching ? 'Searching folders…' : 'No file has that in its name.'));
     return;
   }
   const paths = rows.filter((row) => row.kind === 'entry').map((row) => row.entry.path);
@@ -540,14 +532,13 @@ export function renderTree(app) {
     if (selected) item.classList.add('active');
     const chevron = element('span', directory ? 'tree-chevron' : 'tree-chevron is-leaf');
     chevron.setAttribute('aria-hidden', 'true');
-    item.append(chevron, fileIcon(entry.name, directory), nameNode(entry.name));
+    item.append(chevron, nameNode(entry.name));
     const status = state.git.get(entry.path);
     if (status) {
-      const badge = element('span', `tree-git ${gitClass(status)}`, gitLetter(status));
-      badge.title = status === '??' ? 'Untracked' : `Git status ${status.trim()}`;
-      item.append(badge);
+      item.append(element('span', `tree-git ${gitClass(status)}`, gitWord(status)));
     }
-    item.title = entry.path;
+    // (Its name alone needs no hint; where it is does.)
+    if (state.query.trim() && entry.path !== entry.name) item.title = entry.path;
     const button = rowButton?.(entry, item);
     if (button) item.append(button);
     return item;
@@ -735,7 +726,7 @@ function onEditorUpdate(app, update) {
       tab.dirty = dirty;
       renderTabs(app);
     }
-    setText('#editor-status', dirty ? 'Unsaved changes.' : 'Ready.');
+    setStatus(dirty ? 'Unsaved changes.' : 'Ready.');
     // An undone change of a reply is saved straight away (after this update).
     const reverts = update.transactions.filter((transaction) => transaction.isUserEvent('revert'));
     noteEditorUndos(tab, update.transactions, reverts, wasDirty);
@@ -753,7 +744,7 @@ function updateLocation() {
   const node = $('#editor-location');
   if (!node) return;
   const tab = activeTab();
-  node.hidden = Boolean(tab?.preview);
+  node.hidden = Boolean(tab?.preview || tab?.previewing);
   if (!tab || tab.path !== state.shown) { node.textContent = locationText(); return; }
   if (codemirror) {
     node.textContent = locationText(codemirror.module.location(codemirror.editor.view.state));
@@ -770,10 +761,10 @@ function renderEmptyState(app) {
   if (!empty) return;
   const hasRoot = Boolean(app.workspace.root);
   empty.hidden = Boolean(activeTab());
-  setText('#workspace-empty-title', hasRoot ? 'Select a file' : 'Open a project folder');
-  setText('#workspace-empty-text', hasRoot
-    ? 'Choose a file in the explorer. Files open in tabs and keep unsaved edits while you switch.'
-    : 'Browse files, edit with tabs, review Git changes and run commands, all on this computer.');
+  // One sentence says it; the title would say it again.
+  const title = $('#workspace-empty-title');
+  if (title) title.hidden = true;
+  setText('#workspace-empty-text', hasRoot ? 'Choose a file from the list.' : 'Open a folder to see its files here.');
   const open = $('#workspace-open-empty');
   if (open) open.hidden = hasRoot;
 }
@@ -788,30 +779,41 @@ function renderTabs(app) {
     button.setAttribute('aria-selected', String(active));
     button.tabIndex = active ? 0 : -1;
     button.dataset.tabPath = tab.path;
-    button.title = tab.path;
+    button.title = tab.path === tab.name ? '' : tab.path;
     const label = element('span', 'ws-tab-name', tab.name);
     const close = element('button', 'ws-tab-close');
     close.dataset.tabClose = tab.path;
     close.setAttribute('aria-label', `Close ${tab.name}${tab.dirty ? ' (unsaved changes)' : ''}`);
     close.tabIndex = -1;
     close.append(element('span', 'ws-tab-x', '×'));
-    button.append(fileIcon(tab.name, false), label, close);
+    button.append(label, close);
     button.setAttribute('aria-label', `${tab.name}${tab.dirty ? ', unsaved changes' : ''}`);
     return button;
   }));
   host.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  fadeTabs(host);
+  const save = $('#editor-save');
+  if (save) save.hidden = !activeTab()?.dirty || Boolean(activeTab()?.preview);
   syncApp(app);
+}
+
+// The open files go on past an end: they fade out there (shell.css).
+function fadeTabs(host) {
+  host.classList?.toggle('has-before', host.scrollLeft > 1);
+  host.classList?.toggle('has-after', host.scrollLeft + host.clientWidth < host.scrollWidth - 1);
 }
 
 function renderEditorChrome(app) {
   const tab = activeTab();
   setText('#editor-title', tab ? tab.name : 'Editor');
-  setText('#editor-path', tab ? tab.path : (app.workspace.root ? 'No file open' : 'No file selected'));
+  // The folder it is in, behind the name.
+  setText('#editor-path', tab && tab.path.includes('/') ? tab.path.slice(0, tab.path.lastIndexOf('/')) : '');
   setText('#editor-language', tab?.preview ? fileKind(tab.path).label : tab ? languageLabel(languageFor(tab.path)) : 'Plain text');
   const save = $('#editor-save');
   if (save) {
+    // There while there is something to save.
     save.disabled = !tab || Boolean(tab.preview);
-    save.hidden = Boolean(tab?.preview);
+    save.hidden = !tab?.dirty || Boolean(tab.preview);
   }
   const input = $('#editor-input');
   if (input) input.readOnly = !tab || Boolean(tab.preview);
@@ -823,7 +825,9 @@ function renderEditorChrome(app) {
 // The active tab's preview, over the editor (src/workspace-preview.js).
 function drawPreview(app) {
   const tab = activeTab();
-  renderPreview(app, tab, { text: () => (tab ? tabText(tab) : ''), redraw: () => { drawPreview(app); if (!tab?.previewing) focusEditor(); } });
+  const place = $('#editor-location');
+  if (place) place.hidden = Boolean(tab?.preview || tab?.previewing);
+  renderPreview(app, tab, { text: () => (tab ? tabText(tab) : ''), redraw: () => { drawPreview(app); if (!tab?.previewing) focusEditor(); }, close: tab ? () => void closeTab(app, tab.path) : null });
 }
 
 // The cursor at a line of the open file ("src/app.js:12" in a reply).
@@ -849,6 +853,8 @@ function loadActive(app) {
   renderEditorChrome(app);
   renderReview(app);
   renderTree(app);
+  // The last file closed: the tree again.
+  if (!state.tabs.length) showEditor(app, false);
 }
 
 function activate(app, path) {
@@ -858,7 +864,8 @@ function activate(app, path) {
   const tab = activeTab();
   if (tab) tab.usedAt = Date.now();
   loadActive(app);
-  setText('#editor-status', tab ? (tab.dirty ? 'Unsaved changes.' : 'Ready.') : 'Choose a file before editing or saving.');
+  if (tab) showEditor(app, true);
+  setStatus(tab ? (tab.dirty ? 'Unsaved changes.' : 'Ready.') : 'Choose a file before editing or saving.');
 }
 
 /**
@@ -873,6 +880,7 @@ export async function openFileInTab(app, path, { line = 0, column = 0 } = {}) {
   const open = state.tabs.find((tab) => tab.path === path);
   if (open) {
     activate(app, path);
+    showEditor(app, true);
     if (line > 0 && open.previewing) {
       open.previewing = false;
       drawPreview(app);
@@ -900,7 +908,7 @@ export async function openFileInTab(app, path, { line = 0, column = 0 } = {}) {
   if (reason) {
     if (!state.tabs.some((tab) => tab.path === path)) state.tabs.push({ ...blankTab(path), preview: true, reason });
     activate(app, path);
-    setText('#editor-status', 'Ready.');
+    setStatus('Ready.');
     focusEditor();
     return true;
   }
@@ -909,7 +917,7 @@ export async function openFileInTab(app, path, { line = 0, column = 0 } = {}) {
     state.tabs.push({ ...blankTab(result.data.path), content: result.data.content, saved: result.data.content, revision: result.data.revision });
   }
   activate(app, result.data.path);
-  setText('#editor-status', 'Loaded.');
+  setStatus('Loaded.');
   goTo({ line, column });
   // Keyboard focus goes to the file's text, as for a tab already open: the tree is drawn again
   // when a file opens, so focus would otherwise be nowhere and the next Tab would indent line 1.
@@ -957,6 +965,12 @@ export function moveTabs(app, from, to) {
 /** The open tabs with unsaved edits in a file or folder. */
 export function unsavedIn(path) {
   return state.tabs.filter((tab) => tab.dirty && (tab.path === path || tab.path.startsWith(`${path}/`))).map((tab) => tab.path);
+}
+
+/** Closes every folder of the tree. */
+export function collapseTree(app) {
+  app.workspace.expanded = new Set();
+  renderTree(app);
 }
 
 /** Puts the keyboard on a row of the file tree. */
@@ -1035,7 +1049,7 @@ export async function closeTab(app, path) {
       next.usedAt = Date.now();
     }
     loadActive(app);
-    setText('#editor-status', state.active ? 'Ready.' : 'Choose a file before editing or saving.');
+    setStatus(state.active ? 'Ready.' : 'Choose a file before editing or saving.');
   } else {
     renderTabs(app);
   }
@@ -1068,7 +1082,7 @@ async function writeTab(app, bridge, tab, root) {
   const result = await bridge.write({ path: tab.path, content, revision: from });
   if (!result?.ok) {
     app.showToast(result?.error?.message || 'Could not save that file');
-    setText('#editor-status', result?.error?.message || 'Save failed.');
+    setStatus(result?.error?.message || 'Save failed.');
     return false;
   }
   tab.revision = result.data.revision;
@@ -1077,7 +1091,7 @@ async function writeTab(app, bridge, tab, root) {
   // another tab meanwhile: what the tab holds now is compared with what was written.
   tab.dirty = isDirty(tab);
   renderTabs(app);
-  setText('#editor-status', 'Saved.');
+  setStatus('Saved.');
   app.showToast('File saved');
   if (typeof app.refreshGit === 'function') void app.refreshGit({ quiet: true });
   // The reply's changes card, its review and the note to the model learn what was undone. Waited
@@ -1156,30 +1170,20 @@ export function resetTabs(app) {
   state.focusedPath = null;
   resetCrawl();
   state.git = new Map();
-  state.branch = null;
-  setText('#editor-branch', 'No branch');
-  setText('#editor-status', 'Choose a file before editing or saving.');
-  const count = $('#ws-git-count');
-  if (count) count.hidden = true;
+  setStatus('Choose a file before editing or saving.');
   loadActive(app);
 }
 
-/** Records Git status for tree decorations, the branch label and the tab badge. */
-export function setGitDecorations(app, files, branch, isRepo) {
+/** What Git says about the open folder: the marks in the tree and the side panel's Changes. */
+export function setGitDecorations(app, files, branch, isRepo, error = '') {
   state.git = new Map();
   for (const file of Array.isArray(files) ? files : []) {
     const path = typeof file === 'string' ? file : file?.path;
     const status = typeof file === 'string' ? 'M' : (file?.status || '');
     if (path) state.git.set(path, status);
   }
-  state.branch = isRepo ? (branch || 'HEAD') : null;
-  setText('#editor-branch', state.branch || 'No branch');
-  const count = $('#ws-git-count');
-  if (count) {
-    count.hidden = !state.git.size;
-    count.textContent = String(state.git.size);
-  }
   renderTree(app);
+  showGitFiles(app, { files: [...state.git].map(([path, status]) => ({ path, status })), isRepo, branch, error });
 }
 
 // ---- Review of a reply's changes ----------------------------------------------
@@ -1305,7 +1309,7 @@ export async function reviewAction(app, action) {
   } else if (action === 'keep' || action === 'undo') {
     const spec = action === 'keep' ? module.keepChangeSpec(current) : module.undoChangeSpec(current);
     if (!spec) {
-      setText('#editor-status', 'Put the cursor in a change first (Next change).');
+      setStatus('Put the cursor in a change first (Next change).');
       return;
     }
     editor.dispatch(spec);
@@ -1331,48 +1335,20 @@ export async function reviewAction(app, action) {
 async function openFullReview(app, tab) {
   const id = tab.review?.id;
   const task = (app.tasks || []).find((item) => item.messages?.some((message) => message.changes?.id === id));
-  if (!task) { app.showToast('That reply is no longer in a task.'); return; }
+  if (!task) { app.showToast('That reply is no longer in a chat.'); return; }
   const { openReview } = await import('./changes-ui.js');
-  await openReview(app, task.id, id, tab.path, $('#editor-review-open'));
+  await openReview(app, task.id, id, tab.path, $('#editor-review-more'));
 }
 
-// ---- Panel tabs ------------------------------------------------------------
+// ---- The tree or the editor ----------------------------------------------------
+// A narrow side panel shows one of the two: the tree, or the file opened from it (workspace.css
+// shows both where there is room). Without a folder the editor's place says how to open one.
 
-export function showPanel(name, { focus = false } = {}) {
-  const tabs = [...document.querySelectorAll('.ws-panel-tab[data-panel]')];
-  if (!tabs.some((tab) => tab.dataset.panel === name)) return;
-  state.panel = name;
-  for (const tab of tabs) {
-    const selected = tab.dataset.panel === name;
-    tab.setAttribute('aria-selected', String(selected));
-    tab.tabIndex = selected ? 0 : -1;
-    if (selected && focus) tab.focus();
-  }
-  for (const view of document.querySelectorAll('.ws-panel-view[data-panel-view]')) {
-    view.hidden = view.dataset.panelView !== name;
-  }
-  writeLayout({ panelTab: name });
-}
-
-function bindPanelTabs() {
-  const list = $('.ws-panel-tablist');
-  if (!list) return;
-  list.addEventListener('click', (event) => {
-    const tab = event.target.closest('.ws-panel-tab[data-panel]');
-    if (tab) showPanel(tab.dataset.panel);
-  });
-  list.addEventListener('keydown', (event) => {
-    const tabs = [...list.querySelectorAll('.ws-panel-tab[data-panel]')];
-    const index = tabs.findIndex((tab) => tab.dataset.panel === state.panel);
-    let next = -1;
-    if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
-    else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
-    else if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = tabs.length - 1;
-    if (next === -1) return;
-    event.preventDefault();
-    showPanel(tabs[next].dataset.panel, { focus: true });
-  });
+function showEditor(app, on) {
+  const files = $('#side-files');
+  if (files) files.dataset.files = on || !app.workspace.root ? 'editor' : 'tree';
+  const back = $('#files-back');
+  if (back) back.hidden = !app.workspace.root;
 }
 
 // ---- Splitters ---------------------------------------------------------------
@@ -1384,12 +1360,9 @@ function clamp(value, min, max) {
 function bindSplitters() {
   const root = $('.ws');
   const explorerSplitter = $('#ws-splitter-explorer');
-  const panelSplitter = $('#ws-splitter-panel');
   if (!root) return;
   const explorer = () => $('.ws-explorer');
-  const panel = () => $('#ws-panel');
-  const explorerMax = () => Math.min(EXPLORER_MAX, ($('.ws-body')?.clientWidth || 1200) - 360);
-  const panelMax = () => ($('.ws-center')?.clientHeight || 700) - EDITOR_MIN;
+  const explorerMax = () => Math.min(EXPLORER_MAX, ($('.ws-body')?.clientWidth || 1200) - 240);
 
   const setExplorer = (width, persist = false) => {
     const next = Math.round(clamp(width, EXPLORER_MIN, explorerMax()));
@@ -1397,22 +1370,12 @@ function bindSplitters() {
     explorerSplitter?.setAttribute('aria-valuenow', String(next));
     if (persist) writeLayout({ explorer: next });
   };
-  const setPanel = (height, persist = false) => {
-    const next = Math.round(clamp(height, PANEL_MIN, panelMax()));
-    root.style.setProperty('--ws-panel-height', `${next}px`);
-    panelSplitter?.setAttribute('aria-valuenow', String(next));
-    if (persist) writeLayout({ panel: next });
-  };
-
   const layout = readLayout();
   explorerSplitter?.setAttribute('aria-valuemin', String(EXPLORER_MIN));
   explorerSplitter?.setAttribute('aria-valuemax', String(EXPLORER_MAX));
-  panelSplitter?.setAttribute('aria-valuemin', String(PANEL_MIN));
   if (Number.isFinite(layout.explorer)) root.style.setProperty('--ws-explorer-width', `${Math.round(clamp(layout.explorer, EXPLORER_MIN, EXPLORER_MAX))}px`);
-  if (Number.isFinite(layout.panel)) root.style.setProperty('--ws-panel-height', `${Math.round(Math.max(PANEL_MIN, layout.panel))}px`);
   explorerSplitter?.setAttribute('aria-valuenow', String(Math.round(explorer()?.getBoundingClientRect().width || 0)
     || parseInt(getComputedStyle(root).getPropertyValue('--ws-explorer-width'), 10) || 260));
-  panelSplitter?.setAttribute('aria-valuenow', String(parseInt(getComputedStyle(root).getPropertyValue('--ws-panel-height'), 10) || 220));
 
   const drag = (splitter, onMove, onDone) => {
     splitter?.addEventListener('pointerdown', (event) => {
@@ -1442,10 +1405,6 @@ function bindSplitters() {
   explorerSplitter?.addEventListener('pointerdown', () => { explorerStart = explorer()?.getBoundingClientRect().width || 260; });
   drag(explorerSplitter, (event, start) => setExplorer(explorerStart + (event.clientX - start.x)),
     () => setExplorer(explorer()?.getBoundingClientRect().width || 260, true));
-  let panelStart = 0;
-  panelSplitter?.addEventListener('pointerdown', () => { panelStart = panel()?.getBoundingClientRect().height || 220; });
-  drag(panelSplitter, (event, start) => setPanel(panelStart - (event.clientY - start.y)),
-    () => setPanel(panel()?.getBoundingClientRect().height || 220, true));
 
   explorerSplitter?.addEventListener('keydown', (event) => {
     const width = explorer()?.getBoundingClientRect().width || 260;
@@ -1455,20 +1414,6 @@ function bindSplitters() {
     else if (event.key === 'End') setExplorer(EXPLORER_MAX, true);
     else return;
     event.preventDefault();
-  });
-  panelSplitter?.addEventListener('keydown', (event) => {
-    const height = panel()?.getBoundingClientRect().height || 220;
-    if (event.key === 'ArrowUp') setPanel(height + KEY_STEP, true);
-    else if (event.key === 'ArrowDown') setPanel(height - KEY_STEP, true);
-    else if (event.key === 'Home') setPanel(PANEL_MIN, true);
-    else if (event.key === 'End') setPanel(panelMax(), true);
-    else return;
-    event.preventDefault();
-  });
-  // Keep the panel inside the view when the window shrinks.
-  window.addEventListener('resize', () => {
-    const height = panel()?.getBoundingClientRect().height;
-    if (height && height > panelMax()) setPanel(panelMax());
   });
 }
 
@@ -1554,24 +1499,40 @@ function bindTree(app) {
       focusRow(treeRows()[0]);
     }
   });
-  $('#workspace-collapse')?.addEventListener('click', () => {
-    app.workspace.expanded = new Set();
-    renderTree(app);
+  $('#files-back')?.addEventListener('click', () => {
+    showEditor(app, false);
+    focusRow(treeRows().find((row) => row.dataset.filePath === state.active) || treeRows()[0]);
   });
 }
 
 // ---- Editor interaction ----------------------------------------------------
 
-// The review bar's controls (#editor-review), built once; renderReview() shows the bar.
+// The review bar's controls (#editor-review), built once; renderReview() shows the bar. Each change
+// has its own Keep and Undo in the text; for the keyboard "⋯" has them for the one at the cursor.
 const REVIEW_ACTIONS = [
-  ['previous', 'Previous', 'Previous change (Shift+F7)'],
-  ['next', 'Next', 'Next change (F7)'],
-  ['keep', 'Keep', 'Keep the change at the cursor'],
-  ['undo', 'Undo', 'Undo the change at the cursor and save'],
-  ['keep-all', 'Keep all', 'Keep all changes and close the review'],
-  ['undo-all', 'Undo all', 'Undo all changes in this file and save'],
-  ['open', 'Open full review', 'Open full review of this reply\'s changes'],
+  ['previous', 'M4 10l4-4 4 4', 'Previous change (Shift+F7)'],
+  ['next', 'M4 6l4 4 4-4', 'Next change (F7)'],
+  ['undo-all', '', 'Undo all changes in this file and save', 'Undo all'],
+  ['keep-all', '', 'Keep all changes and close the review', 'Keep all'],
 ];
+const REVIEW_MORE = [
+  ['keep', 'Keep the change at the cursor'],
+  ['undo', 'Undo the change at the cursor'],
+  null,
+  ['open', 'Compare in a window…'],
+];
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function arrow(d) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', d);
+  svg.append(path);
+  return svg;
+}
 
 function bindReviewBar(app) {
   const bar = $('#editor-review');
@@ -1579,14 +1540,20 @@ function bindReviewBar(app) {
   const label = element('span', 'ws-review-label');
   label.id = 'editor-review-label';
   const actions = element('div', 'ws-review-actions');
-  for (const [action, text, title] of REVIEW_ACTIONS) {
-    const button = element('button', 'button secondary compact', text);
+  for (const [action, d, title, text] of REVIEW_ACTIONS) {
+    const button = element('button', d ? 'icon-button' : 'button', text);
+    if (d) button.append(arrow(d));
     button.dataset.reviewAction = action;
     button.title = title;
     button.setAttribute('aria-label', title);
-    if (action === 'open') button.id = 'editor-review-open';
     actions.append(button);
   }
+  const more = iconButton('more', 'More', 'icon-button', (_event, button) => openMenu({
+    anchor: button, label: 'This review', items: REVIEW_MORE.map((item) => item && { label: item[1], run: () => void reviewAction(app, item[0]) }),
+  }), { iconOnly: true });
+  more.id = 'editor-review-more';
+  more.setAttribute('aria-haspopup', 'menu');
+  actions.append(more);
   bar.replaceChildren(label, actions);
   bar.addEventListener('click', (event) => {
     const button = event.target.closest('[data-review-action]');
@@ -1605,7 +1572,7 @@ function bindEditor(app) {
       tab.dirty = dirty;
       renderTabs(app);
     }
-    setText('#editor-status', dirty ? 'Unsaved changes.' : 'Ready.');
+    setStatus(dirty ? 'Unsaved changes.' : 'Ready.');
     updateLocation();
   });
   for (const type of ['click', 'keyup', 'select', 'focus']) input?.addEventListener(type, updateLocation);
@@ -1635,6 +1602,7 @@ function bindEditor(app) {
     const tab = event.target.closest('.ws-tab[data-tab-path]');
     if (tab) activate(app, tab.dataset.tabPath);
   });
+  tabs?.addEventListener('scroll', () => fadeTabs(tabs), { passive: true });
   // Middle-click closes a tab, like most editors.
   tabs?.addEventListener('auxclick', (event) => {
     const tab = event.target.closest('.ws-tab[data-tab-path]');
@@ -1657,24 +1625,22 @@ function bindEditor(app) {
     tabs.querySelector('.ws-tab[aria-selected="true"]')?.focus();
   });
 
-  // Cmd/Ctrl+S saves while the Workspace view is showing.
+  // Cmd/Ctrl+S saves while the side panel shows the files.
   document.addEventListener('keydown', (event) => {
     if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 's') return;
-    if (!$('#view-workspace')?.classList.contains('active')) return;
+    const files = $('#side-files');
+    if (!files || files.hidden || $('#side-panel')?.hidden || !$('#view-chat')?.classList.contains('active')) return;
     event.preventDefault();
     void saveActiveTab(app);
   });
 }
 
 export function bindWorkspaceUi(app) {
-  if (!$('#view-workspace')) return;
-  bindPanelTabs();
+  if (!$('#side-files')) return;
   bindSplitters();
   bindTree(app);
   bindEditor(app);
   $('#workspace-open-empty')?.addEventListener('click', () => void app.openWorkspace());
-  const layout = readLayout();
-  showPanel(['terminal', 'git', 'diff'].includes(layout.panelTab) ? layout.panelTab : 'terminal');
   loadActive(app);
   // CodeMirror loads in the background; the first file opened waits for it (openFileInTab).
   void loadCodeMirror(app);

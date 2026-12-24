@@ -6,10 +6,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createStore } = require('../lib/state.cjs');
-const { createAutomations, nextRunAt, mergeAutomations, deniedSummary, runPermission } = require('../lib/automations.cjs');
+const { createAutomations, nextRunAt, mergeAutomations, normalizeContext, deniedSummary, runPermission } = require('../lib/automations.cjs');
 
 const CONTEXT = {
-  systemPrompts: { working: 'You are ScaleMax. Working mode.', coding: 'You are ScaleMax. Coding mode.' },
+  systemPrompt: 'User system instructions: be brief.',
   temperature: 0.3,
   reasoning: { thinking: true, effort: 'high' },
 };
@@ -115,7 +115,7 @@ test('run now goes through the chat path once, records history and appends to th
     // The prompt is the user's own writing (signed-in pages, lib/tool-loop.cjs).
     typed: ['Summarize'],
     mode: 'coding',
-    systemPrompt: CONTEXT.systemPrompts.coding,
+    systemPrompt: CONTEXT.systemPrompt,
     temperature: 0.3,
     reasoning: { thinking: true, effort: 'high' },
   });
@@ -125,7 +125,7 @@ test('run now goes through the chat path once, records history and appends to th
   assert.equal(record().lastStatus, 'success');
   assert.equal(record().nextRun, before, 'a manual run leaves the schedule alone');
   const [task] = saved().tasks;
-  assert.equal(task.title, 'Scheduled task · Digest');
+  assert.equal(task.title, 'Schedule · Digest');
   assert.equal(task.automationId, 'a1');
   assert.equal(task.folder, undefined, 'made without a folder: not tied to the open one');
   assert.deepEqual(task.messages.map((message) => [message.role, message.text, message.run]), [
@@ -146,7 +146,7 @@ test('run now goes through the chat path once, records history and appends to th
 });
 
 test('the temperature is left out when the window sends none', async (t) => {
-  const { scheduler, sent } = setup(t, { context: { systemPrompts: CONTEXT.systemPrompts } });
+  const { scheduler, sent } = setup(t, { context: { systemPrompt: CONTEXT.systemPrompt } });
   await scheduler.runNow('a1');
   assert.equal(Object.hasOwn(sent[0], 'temperature'), false);
   assert.equal(Object.hasOwn(sent[0], 'reasoning'), false);
@@ -228,7 +228,7 @@ test('a run works in the folder and mode it was made in, never in whatever is op
   await scheduler.runNow('a3');
   assert.equal(sent[0].folder, '/Users/you/reports');
   assert.equal(sent[0].mode, 'coding', 'its own mode, not the one on screen');
-  assert.equal(sent[0].systemPrompt, CONTEXT.systemPrompts.coding);
+  assert.equal(sent[0].systemPrompt, CONTEXT.systemPrompt);
   assert.equal(sent[1].folder, null, 'made without a folder: no file tools at all');
   assert.equal(sent[1].mode, 'working');
   assert.equal(Object.hasOwn(sent[2], 'folder'), false, 'made before folders were remembered: main uses the open one');
@@ -430,23 +430,42 @@ test('the start-up catch-up skips an automation a check already ran since', asyn
   assert.equal(sent.filter((input) => input.requestId.startsWith('automation-a1-')).length, 1);
 });
 
+test('instructions and schedules stored by an earlier version keep working', async (t) => {
+  const old = { systemPrompts: { working: 'Old everyday text', coding: 'Old coding text' }, temperature: 0.3 };
+  const { scheduler, sent } = setup(t, {
+    context: old,
+    automations: [automation({ mode: 'coding' }), automation({ id: 'a2', mode: 'working' }), automation({ id: 'a3', mode: null }), automation({ id: 'a4' })],
+    settings: { mode: 'coding' },
+  });
+  for (const id of ['a1', 'a2', 'a3', 'a4']) await scheduler.runNow(id);
+  assert.deepEqual(sent.map((input) => input.systemPrompt), Array(4).fill('Old coding text'), 'one text for all, until the window sends the new one');
+  // What they were made for still goes along: a schedule for coding never gets more than it had.
+  assert.deepEqual(sent.map((input) => input.mode), ['coding', 'working', 'coding', 'coding']);
+  assert.deepEqual(normalizeContext({ systemPrompts: { working: 'only this' } }), { systemPrompt: 'only this' });
+  assert.equal(normalizeContext({ systemPrompts: { working: 'x', coding: 'y'.repeat(300 * 1024) } }), null, 'a text that is too long is never swapped for the other one');
+  // A schedule made now says nothing about products.
+  const fresh = setup(t, { automations: [automation({})] });
+  await fresh.scheduler.runNow('a1');
+  assert.equal(Object.hasOwn(fresh.sent[0], 'mode'), false);
+});
+
 test('nothing fires before the window has sent its instructions once; they are kept for later starts', async (t) => {
   const { scheduler, sent, store } = setup(t, { context: null, automations: [automation({ nextRun: Date.now() - 1000 })] });
   await scheduler.check();
   assert.equal(sent.length, 0);
-  assert.throws(() => scheduler.setContext({ systemPrompts: { working: 'x' } }), (error) => error.code === 'INVALID_CONTEXT');
-  assert.throws(() => scheduler.setContext({ systemPrompts: { working: 'x', coding: 'y'.repeat(300 * 1024) } }), (error) => error.code === 'INVALID_CONTEXT');
+  assert.throws(() => scheduler.setContext({ reasoning: {} }), (error) => error.code === 'INVALID_CONTEXT');
+  assert.throws(() => scheduler.setContext({ systemPrompt: 'y'.repeat(300 * 1024) }), (error) => error.code === 'INVALID_CONTEXT');
   assert.deepEqual(scheduler.setContext({ ...CONTEXT, temperature: 9, reasoning: { effort: 'max' } }), { saved: true });
   await scheduler.whenIdle();
   assert.equal(sent.length, 1, 'the instructions let the waiting run go');
   assert.equal(Object.hasOwn(sent[0], 'temperature'), false, 'an impossible temperature is dropped');
   assert.deepEqual(sent[0].reasoning, { thinking: true, effort: 'medium' });
-  assert.deepEqual(store.readAll().automationContext.systemPrompts, CONTEXT.systemPrompts);
+  assert.equal(store.readAll().automationContext.systemPrompt, CONTEXT.systemPrompt);
   // Never readable through the window's store bridge (not a public key).
   assert.throws(() => store.get('automationContext'), /not publicly accessible/);
 });
 
-test('with Preferences > Automations off, runs wait for a window and then run once', async (t) => {
+test('with the Schedule page off, runs wait for a window and then run once', async (t) => {
   const { scheduler, sent, state } = setup(t, {
     automations: [automation({ nextRun: Date.now() - 3 * 86400000 })],
     settings: { automationsInBackground: false },
@@ -546,7 +565,7 @@ test('a run knows its automation\'s name and the permission it works under', asy
   });
   await scheduler.runNow('a1');
   await scheduler.runNow('a2');
-  assert.deepEqual(seen, [{ name: 'Digest', permission: 'bypass' }, { name: 'Plain', permission: null }]);
+  assert.deepEqual(seen, [{ id: 'a1', name: 'Digest', permission: 'bypass' }, { id: 'a2', name: 'Plain', permission: null }]);
   assert.equal(scheduler.info('automation-a1-0'), null, 'nothing once the run ended');
   assert.equal(scheduler.info(undefined), null);
   // Bypass only with the consent the window recorded for this automation.
@@ -581,7 +600,7 @@ test('deleting an automation in the window while it runs stops its run, which re
     }),
   });
   const outcome = await scheduler.runNow('a1');
-  assert.deepEqual(outcome, { status: 'error', code: 'CANCELLED', message: 'Stopped: the scheduled task was deleted.' });
+  assert.deepEqual(outcome, { status: 'error', code: 'CANCELLED', message: 'Stopped: the schedule was deleted.' });
   assert.equal(cancelled.length, 1);
   assert.match(cancelled[0], /^automation-a1-\d+$/);
   assert.deepEqual(saved().automations, []);

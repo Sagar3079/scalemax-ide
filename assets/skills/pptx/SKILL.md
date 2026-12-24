@@ -1,6 +1,6 @@
 ---
 name: pptx
-description: Make a clear PowerPoint presentation (.pptx) with document_write_pptx, or read one with document_read. Use for decks, pitches, briefings, lesson slides and summaries for a meeting.
+description: "Make a clear PowerPoint presentation (.pptx), or read one: decks, pitches, briefings, lessons."
 ---
 # PowerPoint presentations (.pptx)
 

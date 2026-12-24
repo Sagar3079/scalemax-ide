@@ -17,7 +17,7 @@ export const RECIPES = Object.freeze([
   {
     name: 'summarize',
     description: 'Sum up a document: decisions, risks, next steps',
-    prompt: 'Summarize the attached or pasted material. Separate: executive summary, decisions, unresolved risks, owners, and next actions. Do not invent missing details.\n\nMaterial:\n',
+    prompt: 'Summarise the attached or pasted material. Separate: executive summary, decisions, unresolved risks, owners, and next actions. Do not invent missing details.\n\nMaterial:\n',
   },
   {
     name: 'compare',
@@ -27,7 +27,7 @@ export const RECIPES = Object.freeze([
   {
     name: 'api-test',
     description: 'Plan a small test for an API',
-    prompt: 'Design a minimal API test for the following endpoint or behavior. Include request, expected response, authentication assumptions, edge cases, and a safe verification command. Redact secrets.\n\nAPI behavior:\n',
+    prompt: 'Design a minimal API test for the following endpoint or behaviour. Include request, expected response, authentication assumptions, edge cases, and a safe verification command. Redact secrets.\n\nAPI behaviour:\n',
   },
 ].map((recipe) => Object.freeze({ ...recipe, argumentHint: '', source: 'recipe' })));
 

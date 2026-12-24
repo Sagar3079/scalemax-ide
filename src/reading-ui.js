@@ -24,7 +24,8 @@ function element(tag, className, text) {
 
 // ---- Following a reply, or not ----------------------------------------------------------------
 
-const reader = { thread: null, pill: null, away: false, top: 0, frame: 0 };
+const reader = { thread: null, pill: null, away: false, top: 0, size: '', height: 0, frame: 0 };
+const sizeOf = (node) => `${node.clientWidth} ${node.clientHeight}`;
 const gapOf = (node) => node.scrollHeight - node.scrollTop - node.clientHeight;
 
 function selecting(container) {
@@ -78,8 +79,11 @@ export function bindReading() {
   reader.pill = pill;
   thread.addEventListener('scroll', () => {
     if (gapOf(thread) <= END_PX) reader.away = false;
-    else if (thread.scrollTop < reader.top - 1) reader.away = true;
+    // (When the box changed or the text got shorter, it was the layout that moved the page.)
+    else if (thread.scrollTop < reader.top - 1 && reader.size === sizeOf(thread) && thread.scrollHeight >= reader.height) reader.away = true;
     reader.top = thread.scrollTop;
+    reader.size = sizeOf(thread);
+    reader.height = thread.scrollHeight;
     showPill();
   }, { passive: true });
   const soon = () => {
@@ -97,9 +101,11 @@ export function bindReading() {
 // ---- Drawing the chat again ---------------------------------------------------------------------
 
 const bubbles = new WeakMap();
-/** Which message a bubble shows. */
+/** Which message a bubble shows; a screen reader hears whose it is. */
 export function markBubble(bubble, message) {
   bubbles.set(bubble, message);
+  bubble.setAttribute?.('role', 'article');
+  bubble.setAttribute?.('aria-label', message?.role === 'user' ? 'You' : 'ScaleMax Code');
   return bubble;
 }
 /** The message the bubble around `node` shows, or null. */
@@ -232,21 +238,24 @@ export function withDays(messages, drawn, now = Date.now()) {
 
 // ---- Under a reply ----------------------------------------------------------------------------------
 
-/** A message's note; a reply that failed says why in plain words, with what helps. */
-export function renderNotice(app, message) {
+/**
+ * A message's note; a reply that failed says why in plain words, with what helps under the newest one
+ * (`last`): under an older one it is over.
+ */
+export function renderNotice(app, message, { last = true } = {}) {
   const failed = message.role === 'assistant' && message.interrupted === 'failed';
-  const { text, action: helps, detail } = failed ? friendlyFailure(message.notice) : { text: message.notice, action: '', detail: '' };
-  const action = helps || { credit: 'topup', key: 'assistant' }[failureHelp(message)] || '';
+  const { text, action: helps, detail } = failed ? friendlyFailure(message.notice, { began: Boolean(message.text || message.steps?.length) }) : { text: message.notice, action: '', detail: '' };
+  const action = !last ? '' : helps || { credit: 'topup', key: 'assistant' }[failureHelp(message)] || '';
   const notice = element('span', `msg-notice${failed ? ' is-failed' : ''}`, text);
   notice.setAttribute('role', 'note');
   const nodes = [notice];
-  // Top up is ScaleMax's; another provider's bill is paid elsewhere.
-  if (action === 'topup' && app.provider?.kind === 'scalemax') {
-    const button = element('button', 'button primary compact msg-help-btn', 'Top up');
+  // Credit is ScaleMax's; another provider's bill is paid elsewhere.
+  if (['topup', 'renew'].includes(action) && app.provider?.kind === 'scalemax') {
+    const button = element('button', 'button secondary compact msg-help-btn', action === 'renew' ? 'Renew' : 'Add credit');
     button.addEventListener('click', () => void app.topUp());
     nodes.push(button);
   } else if (action === 'assistant') {
-    const button = element('button', 'button secondary compact msg-help-btn', 'Open Assistant');
+    const button = element('button', 'button secondary compact msg-help-btn', 'Open Settings');
     button.addEventListener('click', () => app.openAssistant());
     nodes.push(button);
   }

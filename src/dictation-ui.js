@@ -1,7 +1,7 @@
 /**
  * Dictation: press the microphone in the message box, talk, press it again, and the words land
  * where the caret is, ready to change. Nothing is sent by itself unless the user turned on
- * "Send what I say at once" (Preferences > Voice) or voice mode is on (src/voice-ui.js, which also
+ * "Send what I say at once" (Settings > Voice) or voice mode is on (src/voice-ui.js, which also
  * starts and ends recordings from the push-to-talk keys through startDictation / finishDictation).
  *
  * The page records and turns the recording into a small WAV (16 kHz, one channel); main sends it
@@ -151,7 +151,7 @@ function icon(...paths) {
 
 const ACTIONS = {
   // Transcription minutes are sold on the Voice credits page, not the rail's token page.
-  topup: ['Top up', () => { void state.app?.topUp?.(VOICE_TOP_UP); }],
+  topup: ['Add credit', () => { void state.app?.topUp?.(VOICE_TOP_UP); }],
   credits: ['Get voice credits', () => open('credits')],
   settings: ['Open settings', () => open('settings')],
   retry: ['Try again', () => { void write(state.session); }],
@@ -208,7 +208,7 @@ function strip(phase, notice) {
     const time = element('span', 'dictation-time', '0:00');
     time.setAttribute('role', 'timer');
     time.setAttribute('aria-label', 'Recording time');
-    const done = button('button primary compact dictation-done', 'Done', () => { void finish(); });
+    const done = button('button secondary compact dictation-done', 'Done', () => { void finish(); });
     done.prepend(icon('m5 12.5 4.5 4.5L19 7.5'));
     done.title = 'Turn it into text (Enter)';
     return [element('span', 'dictation-dot'), time, wave, cancelButton(), done];
@@ -420,7 +420,7 @@ function put(text) {
     const draft = draftOf(state.taskId);
     draft.text = placeDictation(draft.text, null, null, text).value;
     noteDraft(state.taskId);
-    app.showToast?.(`Your words are in the message box of “${task.title || 'the other task'}”.`);
+    app.showToast?.(`Your words are in the message box of “${task.title || 'the other chat'}”.`);
     return false;
   }
   if (!input) return false;

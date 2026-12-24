@@ -263,6 +263,17 @@ test('discover reports an unauthorized ScaleMax key', async () => {
   );
 });
 
+test('discover says when a key expired, also when the second address only says "wrong address"', async () => {
+  const answer = (code, message) => new Response(JSON.stringify({ error: { message, type: 'permission_error', code } }), { status: 403, headers: { 'content-type': 'application/json' } });
+  const { provider } = makeProvider({
+    respond: (url) => (String(url).includes('/token/') ? answer('wrong_billing_surface', 'Use the other address.') : answer('key_expired', 'API key has expired on 2026-12-24 14:50 IST. Request renewal at https://example.com')),
+  });
+  await assert.rejects(
+    () => provider.discover({ kind: 'scalemax', apiKey: 'sm_live_old_key_000000000000' }),
+    { message: 'This key expired on 24 Dec 2026. Renew it at dashboard.scalemax.pro, then save it again.', code: 'UNAUTHORIZED' },
+  );
+});
+
 test('save persists the preset kind, enabled models and catalog', async () => {
   const { provider, store } = makeProvider();
   const meta = await provider.save({
@@ -384,6 +395,7 @@ test('complete sends tools with tool_choice auto and parses tool calls', async (
     ],
     model: 'test-model-2026',
     usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    officialNanoUsd: null,
     finishReason: 'tool_calls',
   });
   assert.equal(calls.length, 1);
@@ -675,7 +687,7 @@ test('media models keep their generation options and prices', async () => {
   assert.equal(byId['deepseek-v4-flash'].media, null);
   assert.deepEqual(byId['gpt-image-2'].media, {
     kind: 'image', sizes: ['1024x1024', '1536x864', '864x1536'], qualities: ['low', 'medium', 'high'],
-    maxImages: 1, edit: true, pricing: { min: 0.012, max: 0.422 },
+    maxImages: 1, maxPrompt: 31_900, edit: true, pricing: { min: 0.012, max: 0.422 },
   });
   // Unsafe option values are dropped; editing is only claimed where the API supports it.
   assert.deepEqual(byId['qwen-image-3.0-pro'].media.sizes, ['1024x1024']);
@@ -685,6 +697,20 @@ test('media models keep their generation options and prices', async () => {
     kind: 'video', aspectRatios: ['1:1', '16:9'], resolutions: ['480p', '720p'], textToVideo: true, imageToVideo: true,
     requiresImage: false, edit: true, extend: false, durationMin: 1, durationMax: 15, defaultDuration: 6,
     pricing: { perSecond: { '480p': 0.046667, '720p': 0.066667 }, discountPercent: 20 },
+  });
+});
+
+test('limits the list does not name are the real ones, and a value in the list wins', async () => {
+  const clip = (id, extra = {}) => ({ id, type: 'model', availability: 'available', capabilities: { video_generation: true, output_types: ['video'], aspect_ratios: ['16:9'], resolutions: ['720p'], ...extra }, pricing: { reference_duration_seconds: 6 } });
+  const { provider } = makeProvider({ respond: () => jsonResponse({ data: [
+    clip('seedance-2.0-mini'), clip('seedance-2.5'), clip('veo-3.1'), clip('grok-imagine-video'),
+    clip('veo-9', { min_duration_seconds: 2, max_duration_seconds: 12, default_duration_seconds: 3, max_prompt_chars: 500 }),
+  ] }) });
+  const { models } = await provider.discover({ kind: 'scalemax', apiKey: 'sm_live_test_key_1234567890' });
+  const limits = Object.fromEntries(models.map(({ id, media }) => [id, [media.durationMin, media.durationMax, media.defaultDuration, media.maxPrompt]]));
+  assert.deepEqual(limits, {
+    'seedance-2.0-mini': [4, 15, 5, 15_000], 'seedance-2.5': [4, 30, 5, 15_000], 'veo-3.1': [4, 8, 8, 15_000],
+    'grok-imagine-video': [1, 15, 6, undefined], 'veo-9': [2, 12, 3, 500],
   });
 });
 
@@ -795,6 +821,7 @@ test('complete streams text, reasoning and tool calls when a listener is given',
     model: 'test-model-2026',
     reasoning: 'Let me look.',
     usage: { prompt_tokens: 12, completion_tokens: 7, total_tokens: 19 },
+    officialNanoUsd: null,
     finishReason: 'tool_calls',
   });
   assert.deepEqual(deltas, [
@@ -803,7 +830,10 @@ test('complete streams text, reasoning and tool calls when a listener is given',
     { type: 'text', text: 'Checking ' },
     { type: 'text', text: 'the files — ünïcode ok.' },
     { type: 'tool', index: 0, name: 'mcp_fake_echo' },
+    { type: 'tool-args', index: 0, text: '{"text":' },
+    { type: 'tool-args', index: 0, text: '"hi"}' },
     { type: 'tool', index: 1, name: 'mcp_fake_add' },
+    { type: 'tool-args', index: 1, text: '{}' },
   ]);
   const body = JSON.parse(calls[0].options.body);
   assert.equal(body.stream, true);
@@ -1201,7 +1231,7 @@ test('an error event in the stream that names a passing failure is retried like 
   // A refusal in the stream keeps its code and type but is not asked again.
   const refusing = await configuredProvider(() => sseResponse([{ error: { type: 'invalid_request_error', code: 'context_length_exceeded', message: 'too long' } }]));
   await assert.rejects(() => refusing.provider.complete({ requestId: 'se-2', messages: [{ role: 'user', content: 'Hi' }] }, { onDelta: () => {} }),
-    (error) => error.code === 'PROVIDER_ERROR' && error.providerCode === 'context_length_exceeded' && error.status === undefined
+    (error) => error.code === 'CONTEXT_OVERFLOW' && error.providerCode === 'context_length_exceeded' && error.status === undefined
       && error.message === 'The provider stopped the reply: too long');
   assert.equal(refusing.calls.length, 1);
 });
@@ -1445,17 +1475,17 @@ test('a saved custom endpoint is named after its host, never "ScaleMax"; a name 
   assert.equal(provider.get().profileName, 'ScaleMax', 'the user chose this name, even if it reads like the default');
 });
 
-test('choosing a model of a provider that is not saved yet says to save it in Assistant', async () => {
+test('choosing a model of a provider that is not saved yet says to save it in Settings', async () => {
   const { provider } = profileProvider();
   await assert.rejects(() => provider.setModel({ model: 'stub-coder-large' }),
-    { message: 'Save "ScaleMax" in Assistant first, then choose its model here.' });
+    { message: 'Save "ScaleMax" in Settings first, then choose its model here.' });
   await provider.save({ kind: 'custom', baseUrl: 'http://127.0.0.1:47301/v1', model: 'stub-coder-large' });
   const savedId = provider.get().profileId;
   await provider.addProfile({});
   await provider.selectProfile({ id: savedId });
   const unsaved = provider.profiles().profiles.find((profile) => profile.id !== savedId);
   await assert.rejects(() => provider.selectProfile({ id: unsaved.id, model: 'anything' }),
-    { message: 'Save "Provider 2" in Assistant first, then choose its model here.' });
+    { message: 'Save "Provider 2" in Settings first, then choose its model here.' });
   // Once saved, the model menu's choice goes through.
   await provider.setModel({ model: 'stub-coder-mini' });
   assert.equal(provider.get().model, 'stub-coder-mini');
@@ -1467,4 +1497,288 @@ test('a custom endpoint saved under "ScaleMax" by an earlier version is listed b
   const { provider } = makeProvider({ store, respond: () => jsonResponse({}) });
   assert.equal(provider.get().profileName, '127.0.0.1:47301');
   assert.equal(provider.profiles().profiles[0].name, '127.0.0.1:47301');
+});
+
+// ---- Counting and price: every server's usage, the maker's price, the cache key ---------------
+
+/** A provider with one HTTPS endpoint of the user's own (or what `config` says). */
+async function pricedProvider(respond, config = {}) {
+  const made = makeProvider({ respond });
+  await made.provider.save({ kind: 'custom', baseUrl: 'https://api.example.com/v1', model: 'claude-opus-5-5', apiKey: 'sk-test-key-1234567890', ...config });
+  return made;
+}
+const hi = [{ role: 'user', content: 'Hi' }];
+const answered = (usage, extra = {}) => jsonResponse({ model: 'whatever', choices: [{ finish_reason: 'stop', message: { content: 'ok' } }], usage, ...extra });
+
+test('usage is read in every naming: cached, written and thinking tokens as parts of input and output', async () => {
+  const cases = [
+    ['OpenAI chat', { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050, prompt_tokens_details: { cached_tokens: 600, cache_write_tokens: 300 }, completion_tokens_details: { reasoning_tokens: 20 } },
+      { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050, cached_tokens: 600, cache_write_tokens: 300, reasoning_tokens: 20 }],
+    ['Responses naming', { input_tokens: 1000, output_tokens: 50, total_tokens: 1050, input_tokens_details: { cached_tokens: 600 }, output_tokens_details: { reasoning_tokens: 20 } },
+      { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050, cached_tokens: 600, reasoning_tokens: 20 }],
+    ['Messages naming: the cache stands beside the input', { input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 600, cache_creation_input_tokens: 300 },
+      { prompt_tokens: 1000, completion_tokens: 50, cached_tokens: 600, cache_write_tokens: 300 }],
+    ['a chat server that names the cache as Messages does', { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050, cache_read_input_tokens: 600, cache_creation_input_tokens: 300 },
+      { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050, cached_tokens: 600, cache_write_tokens: 300 }],
+    ['one whose total says the cache comes on top', { prompt_tokens: 100, completion_tokens: 50, total_tokens: 1050, cache_read_input_tokens: 600, cache_creation_input_tokens: 300 },
+      { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050, cached_tokens: 600, cache_write_tokens: 300 }],
+    ['one that has more cache than input and no word about it: the cache stands beside it', { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150, cache_read_input_tokens: 600 },
+      { prompt_tokens: 700, completion_tokens: 50, total_tokens: 150, cached_tokens: 600 }],
+    ['cache hits and misses', { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050, prompt_cache_hit_tokens: 600, prompt_cache_miss_tokens: 400 },
+      { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050, cached_tokens: 600 }],
+    ['cached_tokens beside the others', { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050, cached_tokens: 600 },
+      { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050, cached_tokens: 600 }],
+    ['thinking counted beside the answer', { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1250, completion_tokens_details: { reasoning_tokens: 200 } },
+      { prompt_tokens: 1000, completion_tokens: 250, total_tokens: 1250, reasoning_tokens: 200 }],
+    ['more cached and written than input', { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050, prompt_tokens_details: { cached_tokens: 900, cache_write_tokens: 200 } },
+      { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050 }],
+    ['the same cache named twice, and more of it than input', { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150, prompt_tokens_details: { cached_tokens: 600 }, cache_read_input_tokens: 600 },
+      { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 }],
+    ['more written than input, in the chat naming', { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150, prompt_tokens_details: { cache_write_tokens: 200 } },
+      { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 }],
+    ['nonsense', { prompt_tokens: -5, completion_tokens: '7', total_tokens: 1.5, cached_tokens: null }, undefined],
+  ];
+  let usage;
+  const { provider } = await pricedProvider(() => answered(usage));
+  for (const [name, sent, wanted] of cases) {
+    usage = sent;
+    assert.deepEqual((await provider.complete({ requestId: 'u-1', messages: hi })).usage, wanted, name);
+    assert.deepEqual((await provider.send({ requestId: 'u-2', messages: hi })).usage, wanted, `${name}, send()`);
+  }
+});
+
+test('usage in the last choice of a stream is found', async () => {
+  const { provider } = await pricedProvider(() => sseResponse([
+    chunk({ content: 'ok' }), chunk({}, { finish_reason: 'stop', usage: { prompt_tokens: 9, completion_tokens: 1, total_tokens: 10 } }), '[DONE]',
+  ]));
+  const result = await provider.complete({ requestId: 'u-3', messages: hi }, { onDelta: () => {} });
+  assert.deepEqual(result.usage, { prompt_tokens: 9, completion_tokens: 1, total_tokens: 10 });
+});
+
+test('a reply carries the maker\'s own price of the model asked for, or null', async () => {
+  const usage = { prompt_tokens: 300_000, completion_tokens: 1000, total_tokens: 301_000, prompt_tokens_details: { cached_tokens: 290_000 } };
+  const price = async (config) => {
+    const { provider } = await pricedProvider(() => answered(usage), config);
+    const whole = await provider.complete({ requestId: 'p-1', messages: hi });
+    assert.equal((await provider.send({ requestId: 'p-2', messages: hi })).officialNanoUsd, whole.officialNanoUsd);
+    return whole.officialNanoUsd;
+  };
+  assert.equal(await price({}), 118_000_000, '$0.118, not $1.525');
+  assert.equal(await price({ model: 'claude-opus-5-5[1m]' }), 118_000_000);
+  assert.equal(await price({ model: 'nobody-knows' }), null);
+  assert.equal(await price({ baseUrl: 'http://127.0.0.1:11434/v1', apiKey: '' }), null, 'this computer');
+  const scalemax = (model, official) => price({ kind: 'scalemax', baseUrl: 'https://api.scalemax.pro/v1', model, models: [{ id: model, chat: true, ...(official === undefined ? {} : { official }) }] });
+  assert.equal(await scalemax('claude-opus-5-5'), null, 'not confirmed for ScaleMax');
+  // 300,000 is above the step: 10,000 x $4 + 290,000 x $0.20 + 1,000 x $15.
+  assert.equal(await scalemax('gpt-6.2-sol'), 40_000_000 + 58_000_000 + 15_000_000);
+  assert.equal(await scalemax('gpt-6.2-sol', null), null, 'the gateway switched it off');
+  assert.equal(await scalemax('gpt-6.2-sol', { in: 1, out: 1 }), 301_000_000, 'the gateway\'s own figure wins');
+  // More cached tokens than input: what was input is not known, so neither is the price.
+  const odd = await pricedProvider(() => answered({ prompt_tokens: 100, completion_tokens: 5, total_tokens: 105, prompt_tokens_details: { cached_tokens: 600 } }));
+  assert.equal((await odd.provider.complete({ requestId: 'p-4', messages: hi })).officialNanoUsd, null);
+  // Beside the input it is: 100 x $4 + 600 x $0.20 + 5 x $20.
+  const beside = await pricedProvider(() => answered({ prompt_tokens: 100, completion_tokens: 5, cache_read_input_tokens: 600 }));
+  assert.equal((await beside.provider.complete({ requestId: 'p-5', messages: hi })).officialNanoUsd, 400_000 + 120_000 + 100_000);
+  // Nothing reported: nothing priced, and no zero.
+  const { provider } = await pricedProvider(() => answered(undefined));
+  assert.equal('officialNanoUsd' in await provider.complete({ requestId: 'p-3', messages: hi }), false);
+});
+
+test('two attempts of one answer are priced one by one, and the last one\'s size is told apart', async () => {
+  const usage = (output) => ({ prompt_tokens: 200_000, completion_tokens: output, total_tokens: 200_000 + output });
+  const answers = [
+    jsonResponse({ choices: [{ finish_reason: 'stop', message: { content: '', reasoning_content: 'Hmm.' } }], usage: usage(300) }),
+    answered(usage(40)),
+  ];
+  const { provider } = await pricedProvider(() => answers.shift(), { model: 'gpt-6.2-sol' });
+  const result = await provider.complete({ requestId: 'l-1', messages: hi });
+  assert.deepEqual(result.usage, { prompt_tokens: 400_000, completion_tokens: 340, total_tokens: 400_340 });
+  assert.deepEqual(result.lastUsage, usage(40));
+  // Never the price for long input (above 272,000), which their sum would reach.
+  assert.equal(result.officialNanoUsd, 2 * 400_000_000 + 340 * 10_000);
+  const empty = await pricedProvider(() => jsonResponse({ choices: [{ finish_reason: 'stop', message: { content: '', reasoning_content: 'Hmm.' } }], usage: usage(1) }), { model: 'gpt-6.2-sol' });
+  await assert.rejects(() => empty.provider.complete({ requestId: 'l-2', messages: hi }), (error) => error.code === 'EMPTY_REPLY'
+    && error.officialNanoUsd === 2 * 400_010_000 && error.usage.prompt_tokens === 400_000 && error.lastUsage.prompt_tokens === 200_000);
+  assert.equal('lastUsage' in await (await pricedProvider(() => answered(usage(1)))).provider.complete({ requestId: 'l-3', messages: hi }), false);
+});
+
+test('official_pricing of a model list is kept, null apart from absent, also after a restart', async () => {
+  const official = { as_of: '2026-12-24', currency: 'USD', unit: 'per_1m_tokens', input: 2, cached_input: 0.1, output: 10, long_context: { above: 272000, input: 4, output: 15 } };
+  const { provider, store } = makeProvider({ respond: () => jsonResponse({ data: [
+    { id: 'told', official_pricing: official, capabilities: { chat: true } }, { id: 'off', official_pricing: null, capabilities: { chat: true } }, { id: 'silent', capabilities: { chat: true } },
+  ] }) });
+  const found = await provider.discover({ kind: 'scalemax', apiKey: 'sm_live_first_key_1234567890' });
+  await provider.save({ kind: 'scalemax', baseUrl: found.baseUrl, model: 'told', apiKey: 'sm_live_first_key_1234567890', models: found.models });
+  for (const models of [found.models, makeProvider({ store, respond: () => null }).provider.get().models]) {
+    assert.deepEqual(models[0].official, { in: 2, cached: 0.1, out: 10, long: { above: 272_000, in: 4, out: 15 }, asOf: '2026-12-24' });
+    assert.equal(models[1].official, null);
+    assert.equal('official' in models[2], false);
+  }
+  assert.deepEqual(Object.keys(provider.get().officialPrices.models), ['told']);
+});
+
+test('the window gets today\'s prices of the models that have one, with their date', async () => {
+  const { provider } = await pricedProvider(() => null, { model: 'gpt-6.1-terra', models: [{ id: 'gpt-6.1-terra' }, { id: 'nobody-knows' }] });
+  const { officialPrices } = provider.get();
+  assert.match(officialPrices.asOf, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(Object.keys(officialPrices.models), ['gpt-6.1-terra']);
+  assert.equal(officialPrices.models['gpt-6.1-terra'].long.above, 272_000);
+  const typed = await pricedProvider(() => null, { model: 'claude-opus-5-5' });
+  assert.deepEqual(Object.keys(typed.provider.get().officialPrices.models), ['claude-opus-5-5'], 'a model typed by hand, without a list');
+});
+
+test('the arguments of a tool call are told as they are written, and count as heard', async () => {
+  const call = (fields, name) => chunk({ tool_calls: [{ index: 0, ...(name ? { id: 'a', type: 'function' } : {}), function: { ...(name ? { name } : {}), ...fields } }] });
+  const answers = [
+    [call({}, 'write'), call({ arguments: '{"text":' }), call({ arguments: '"h' })],
+    [call({}, 'write'), call({ arguments: '{"text":"hi"}' }), chunk({}, { finish_reason: 'tool_calls' }), '[DONE]'],
+  ];
+  const { provider } = await pricedProvider(() => sseResponse(answers.shift()));
+  const heard = [];
+  const result = await provider.complete({ requestId: 't-1', messages: hi }, { onDelta: (delta) => heard.push(delta) });
+  assert.equal(result.toolCalls[0].arguments, '{"text":"hi"}');
+  assert.deepEqual(heard.filter((delta) => delta.type !== 'retry'), [
+    { type: 'tool', index: 0, name: 'write' }, { type: 'tool-args', index: 0, text: '{"text":' }, { type: 'tool-args', index: 0, text: '"h' },
+    { type: 'tool', index: 0, name: 'write' }, { type: 'tool-args', index: 0, text: '{"text":"hi"}' },
+  ]);
+  assert.equal(heard.find((delta) => delta.type === 'retry').reset, true);
+});
+
+test('the cache key is a hash of the chat and goes to ScaleMax and OpenAI only', async () => {
+  const keyOf = async (config, chatId) => {
+    const { provider, calls } = await pricedProvider(() => answered(undefined), config);
+    await provider.complete({ requestId: 'c-1', messages: hi, chatId });
+    await provider.complete({ requestId: 'c-2', messages: hi, chatId }, { onDelta: () => {} });
+    await provider.send({ requestId: 'c-3', messages: hi, chatId });
+    const keys = calls.map((call) => JSON.parse(call.options.body).prompt_cache_key);
+    assert.equal(new Set(keys).size, 1, 'the same for every request of the chat');
+    assert.equal(calls.some((call) => call.options.body.includes(String(chatId))), false, 'never the id itself');
+    return keys[0];
+  };
+  const scalemax = { kind: 'scalemax', baseUrl: 'https://api.scalemax.pro/v1', model: 'gpt-6.2-sol', models: [{ id: 'gpt-6.2-sol', chat: true }] };
+  const key = await keyOf(scalemax, 'task-secret-name');
+  assert.match(key, /^[0-9a-f]{32}$/);
+  assert.equal(await keyOf({ baseUrl: 'https://api.openai.com/v1' }, 'task-secret-name'), key);
+  assert.notEqual(await keyOf(scalemax, 'task-another'), key);
+  for (const baseUrl of ['https://api.example.com/v1', 'https://api.openai.com.example.com/v1', 'https://openai.com/v1']) assert.equal(await keyOf({ baseUrl }, 'task-secret-name'), undefined, baseUrl);
+  assert.equal(await keyOf({ baseUrl: 'http://127.0.0.1:11434/v1', apiKey: '' }, 'task-secret-name'), undefined);
+  assert.equal(await keyOf(scalemax, undefined), undefined, 'a request that belongs to no chat');
+  const { provider } = await pricedProvider(() => answered(undefined));
+  await assert.rejects(() => provider.complete({ requestId: 'c-4', messages: hi, chatId: 'x'.repeat(257) }), /chat id/);
+});
+
+test('a 400 that names the cache key drops it for that model for the rest of the run, without using up a retry', async () => {
+  const refusing = (_url, options) => {
+    const body = JSON.parse(options.body);
+    if (body.prompt_cache_key && body.model === 'old') return jsonResponse({ error: { message: "Unknown parameter: 'prompt_cache_key'.", code: 'unknown_parameter' } }, { status: 400 });
+    return body.stream ? sseResponse([chunk({ content: 'ok' }, { finish_reason: 'stop' }), '[DONE]']) : answered(undefined);
+  };
+  const { provider, calls } = makeProvider({ respond: refusing, retryDelays: [] });
+  await provider.save({ kind: 'custom', baseUrl: 'https://api.openai.com/v1', model: 'old', apiKey: 'sk-test-key-1234567890' });
+  const sent = () => calls.map((call) => { const body = JSON.parse(call.options.body); return `${body.stream ? 'stream' : 'whole'}${body.prompt_cache_key ? '+key' : ''}`; });
+  // Two at once: both hear the refusal, both get their answer.
+  const heard = [];
+  const both = await Promise.all(['k-1', 'k-2'].map((requestId) => provider.complete({ requestId, messages: hi, chatId: 'a' }, { onDelta: (delta) => heard.push(delta.type) })));
+  assert.deepEqual(both.map((result) => result.content), ['ok', 'ok']);
+  assert.deepEqual(sent().sort(), ['stream', 'stream', 'stream+key', 'stream+key'], 'streaming is not given up for it');
+  assert.deepEqual(heard, ['text', 'text']);
+  await provider.complete({ requestId: 'k-3', messages: hi, chatId: 'b' });
+  await provider.send({ requestId: 'k-4', messages: hi, chatId: 'b' });
+  assert.deepEqual(sent().slice(4), ['whole', 'whole'], 'not tried again');
+  await provider.setModel({ model: 'new' });
+  await provider.send({ requestId: 'k-5', messages: hi, chatId: 'b' });
+  assert.equal(sent().at(-1), 'whole+key', 'another model may take it');
+  // send() drops it by itself too; any other 400 stays a refusal.
+  const alone = makeProvider({ respond: refusing, retryDelays: [] });
+  await alone.provider.save({ kind: 'custom', baseUrl: 'https://api.openai.com/v1', model: 'old', apiKey: 'sk-test-key-1234567890' });
+  assert.equal((await alone.provider.send({ requestId: 'k-6', messages: hi, chatId: 'a' })).text, 'ok');
+  assert.equal(alone.calls.length, 2);
+  // Some name the field beside the message only.
+  const beside = await pricedProvider((_url, options) => (JSON.parse(options.body).prompt_cache_key
+    ? jsonResponse({ error: { message: 'Unknown parameter.', param: 'prompt_cache_key' } }, { status: 400 }) : answered(undefined)), { baseUrl: 'https://api.openai.com/v1' });
+  assert.equal((await beside.provider.complete({ requestId: 'k-8', messages: hi, chatId: 'a' })).content, 'ok');
+  const other = await pricedProvider(() => jsonResponse({ error: { message: 'Bad temperature.' } }, { status: 400 }), { baseUrl: 'https://api.openai.com/v1' });
+  await assert.rejects(() => other.provider.complete({ requestId: 'k-7', messages: hi, chatId: 'a' }), /Bad temperature/);
+  assert.equal(other.calls.length, 1);
+});
+
+test('a refusal because the chat does not fit has its own code and is not retried', async () => {
+  const refusal = (status, message, code) => jsonResponse({ error: { message, ...(code ? { code } : {}) } }, { status });
+  const codeOf = async (answer) => {
+    const { provider, calls } = await pricedProvider(answer);
+    let code;
+    await assert.rejects(() => provider.complete({ requestId: 'o-1', messages: hi }), (error) => { code = error.code; return true; });
+    assert.equal(calls.length, 1);
+    return code;
+  };
+  for (const [status, message, code] of [
+    [400, 'Sorry.', 'context_length_exceeded'],
+    [500, 'Sorry.', 'context_length_exceeded'],
+    [400, "This model's maximum context length is 128000 tokens. However, your messages resulted in 130000 tokens."],
+    [400, 'prompt is too long: 205000 tokens > 200000 maximum'],
+    [400, 'The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).'],
+    [400, "Your input exceeds the context window of this model. Please adjust your input."],
+    [400, "This model's maximum prompt length is 131072 but the request contains 140000 tokens."],
+    [400, 'invalid params, context window exceeds limit'],
+    [413, 'Request Entity Too Large'],
+  ]) assert.equal(await codeOf(() => refusal(status, message, code)), 'CONTEXT_OVERFLOW', message);
+  for (const [status, message, code] of [
+    [400, 'Invalid value for temperature.'], [400, 'The file name is too long.'], [404, 'No such context window.'], [402, 'Prompt is too long for your balance.'],
+    [400, 'Not enough.', 'insufficient_tokens'], [401, 'maximum context length'],
+  ]) assert.notEqual(await codeOf(() => refusal(status, message, code)), 'CONTEXT_OVERFLOW', message);
+});
+
+test('a refusal about bytes says so: it is no word about how many tokens the model holds', async () => {
+  const flagOf = async (status, message, code) => {
+    const { provider } = await pricedProvider(() => jsonResponse({ error: { message, ...(code ? { code } : {}) } }, { status }));
+    let flag;
+    await assert.rejects(() => provider.complete({ requestId: 'o-1', messages: hi }), (error) => { flag = error.overBytes; return error.code === 'CONTEXT_OVERFLOW'; });
+    return flag;
+  };
+  assert.equal(await flagOf(413, 'Request Entity Too Large'), true);
+  assert.equal(await flagOf(413, 'Request Entity Too Large', 'request_too_large'), true);
+  assert.equal(await flagOf(400, 'Too big.', 'request_too_large'), true);
+  assert.equal(await flagOf(413, 'Sorry.', 'context_length_exceeded'), undefined);
+  assert.equal(await flagOf(413, 'prompt is too long: 205000 tokens > 200000 maximum'), undefined);
+  assert.equal(await flagOf(400, "This model's maximum context length is 128000 tokens."), undefined);
+});
+
+test('a chat of 6 MB and one of 1,200 short messages go out; over 8 MB does not', async () => {
+  const { provider, calls } = await pricedProvider(() => answered(undefined));
+  const part = 'x'.repeat(1024 * 1024);
+  const long = (count) => Array.from({ length: count }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: part }));
+  await provider.complete({ requestId: 'b-1', messages: long(6) });
+  await provider.send({ requestId: 'b-2', messages: long(6) });
+  await assert.rejects(() => provider.complete({ requestId: 'b-3', messages: long(8) }), /8 MB/);
+  await assert.rejects(() => provider.send({ requestId: 'b-4', messages: long(8) }), /8 MB/);
+  await provider.send({ requestId: 'b-5', messages: Array.from({ length: 1200 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: 'hi' })) });
+  await assert.rejects(() => provider.send({ requestId: 'b-6', messages: Array.from({ length: 4001 }, () => hi[0]) }), /4000/);
+  assert.equal(calls.length, 3);
+});
+
+test('a whole reply, from the server\'s stream to what is stored: exact price, context and speed', async () => {
+  const { createToolLoop } = require('../lib/tool-loop.cjs');
+  const { createMetrics } = require('../lib/metrics.cjs');
+  const call = (fields) => chunk({ tool_calls: [{ index: 0, ...fields }] });
+  const used = (prompt, cached, completion) => ({ object: 'chat.completion.chunk', choices: [], usage: { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion, prompt_tokens_details: { cached_tokens: cached } } });
+  const streams = [
+    [call({ id: 'a', type: 'function', function: { name: 'mcp_fake_echo', arguments: '' } }), call({ function: { arguments: '{"text":"hi"}' } }), chunk({}, { finish_reason: 'tool_calls' }), used(200_000, 0, 500), '[DONE]'],
+    [chunk({ content: 'Done.' }), chunk({}, { finish_reason: 'stop' }), used(300_000, 290_000, 1000), '[DONE]'],
+  ];
+  const { provider, calls } = await pricedProvider(() => sseResponse(streams.shift()));
+  const target = { serverId: 'fake', toolName: 'echo', readOnly: true };
+  const loop = createToolLoop({ provider, mcp: {
+    chatTools: async () => ({ tools: [{ type: 'function', function: { name: 'mcp_fake_echo', description: 'Echo', parameters: { type: 'object', properties: { text: { type: 'string' } } } } }], resolve: (name) => (name === 'mcp_fake_echo' ? target : null), errors: [] }),
+    callTool: async () => ({ content: 'hi', isError: false }),
+  } });
+  const events = [];
+  const result = await loop.send({ requestId: 'chat-one-1', messages: hi, systemPrompt: '' }, { permission: 'full', onProgress: (event) => events.push(event) });
+  const metrics = createMetrics(result);
+  // 200,000 x $4 + 500 x $20, then 10,000 x $4 + 290,000 x $0.20 + 1,000 x $20.
+  assert.deepEqual(metrics.rounds.map((round) => round.officialNanoUsd), [810_000_000, 118_000_000]);
+  assert.deepEqual([metrics.officialNanoUsd, metrics.officialStatus, metrics.contextTokens, metrics.contextStart], [928_000_000, 'priced', 301_000, 200_000]);
+  const meter = events.filter((event) => event.phase === 'meter');
+  assert.deepEqual([meter.at(-1).official, meter.at(-1).officialEstimated, meter.at(-1).context, meter.at(-1).writing], [928_000_000, false, 301_000, false]);
+  assert.equal(events.some((event) => event.phase === 'tool-args'), false, 'only the meter hears the arguments');
+  assert.equal(calls.length, 2);
 });

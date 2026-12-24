@@ -9,7 +9,7 @@ import { promptDraft, seedComposer } from '../src/mcp-ui.js';
 // round's findings: catalog jargon, "Setup guide" cards, prompt roles flattened into the draft).
 
 const html = fs.readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
-const css = fs.readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+const css = ['base.css', 'shell.css', 'chat.css', 'pages.css', 'addons.css'].map((file) => fs.readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')).join('\n');
 
 test('connector cards say what connecting gives, and only chat-connected ones promise tools in chat', () => {
   assert.equal(CONNECTOR_CATALOG.length, 40);
@@ -22,17 +22,11 @@ test('connector cards say what connecting gives, and only chat-connected ones pr
   }
 });
 
-test('the Experts page uses one name for skills and a plain two-sentence intro', () => {
-  const intro = /<p class="notice">([^<]*)<\/p>\s*<section class="catalog-section" aria-labelledby="experts-title">/.exec(html)?.[1];
-  assert.ok(intro, 'the intro is above the experts');
-  assert.equal(intro.split(/(?<=\.)\s+/).length, 2, intro);
-  assert.doesNotMatch(intro, /validation endpoint|app registration|OAuth/);
-  assert.match(html, /<h2 id="skills-title">Skill templates<\/h2>/);
-  assert.doesNotMatch(html, /Prompt library|prompt templates|30 templates/);
-  const app = fs.readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
-  assert.match(app, /Skill templates · \$\{skills\.length\}/);
-  const catalog = fs.readFileSync(new URL('../src/catalog-ui.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(catalog, /Prompt template/);
+test('Add-ons > Skills uses one name for each thing and says in a few words what an expert is', () => {
+  assert.match(html, /<h2 id="skills-title" class="group-head">Skill templates<\/h2>/);
+  assert.match(html, /<h2 id="experts-title" class="group-head">Experts<\/h2><span class="addon-head-note">One guides every chat until you turn it off<\/span>/);
+  assert.doesNotMatch(html, /Prompt library|prompt templates|30 templates|Prompt context/);
+  assert.doesNotMatch(fs.readFileSync(new URL('../src/catalog-ui.js', import.meta.url), 'utf8'), /Prompt template/);
 });
 
 test('no hidden kicker spans above dialog titles; the detail dialog is labelled and described', () => {
@@ -42,12 +36,14 @@ test('no hidden kicker spans above dialog titles; the detail dialog is labelled 
   assert.doesNotMatch(css, /\.eyebrow\b/);
 });
 
-test('state tags print at 11px and a view switch uses the motion tokens', () => {
-  const tag = /\n\.sm-state-tag \{[^}]*\}/.exec(css)[0];
-  assert.match(tag, /font-size: 11px;/);
+test('state tags print at 12px, and pages and menus come up without moving', () => {
+  const tag = /\n\.sm-state-tag \{\n  font-size[^}]*\}/.exec(css)[0];
+  assert.match(tag, /font-size: 12px;/);
   const view = /\n\.view\.active \{[^}]*\}/.exec(css)[0];
-  assert.match(view, /animation: sm-view-in var\(--sm-dur-2\) var\(--sm-ease-out\);/);
-  assert.doesNotMatch(css, /10\.5px|160ms/);
+  assert.doesNotMatch(view, /animation|transition/);
+  assert.doesNotMatch(css, /10\.5px|160ms|backdrop-filter|:hover[^{]*\{[^}]*transform/);
+  // Shadows are for what floats.
+  for (const [, value] of css.matchAll(/box-shadow:\s*([^;]+);/g)) assert.match(value, /var\(--shadow-float\)|^0 0 0 |^inset 0 (?:0 0 1(?:\.5)?|-[12])px 0? ?var\(|^inset 0 0 0 1/, value);
 });
 
 test('a filled-in prompt puts only the user\'s lines in the draft; the rest is quoted as context', () => {
@@ -108,4 +104,14 @@ test('a prompt goes into the chat task that is open, and never over a draft', (t
   assert.equal(seedComposer(app, 'Something else'), null);
   assert.equal(input.value, 'Review a.js.');
   assert.deepEqual(app.toasts, ['Send or clear what you have typed first']);
+});
+
+test('no style sheet of the app blurs, glows or moves things under the pointer', () => {
+  const folder = new URL('../src/', import.meta.url);
+  for (const file of fs.readdirSync(folder).filter((name) => name.endsWith('.css'))) {
+    const sheet = fs.readFileSync(new URL(file, folder), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.doesNotMatch(sheet, /backdrop-filter|filter:\s*(?:blur|drop-shadow)/, `${file}: no blur`);
+    assert.doesNotMatch(sheet, /:(?:hover|active)\b[^{}]*\{[^}]*(?:transform|scale|translate):/, `${file}: nothing moves on hover or press`);
+    assert.doesNotMatch(sheet, /radial-gradient\([^)]*%/, `${file}: no glow`);
+  }
 });

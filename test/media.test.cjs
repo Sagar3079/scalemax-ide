@@ -73,6 +73,7 @@ test('requests are checked against the model before anything is sent', (t) => {
   assert.throws(ask({ options: { quality: 'ultra' } }), /Quality must be one of/);
   assert.throws(ask({ options: { n: 2 } }), /between 1 and 1/);
   assert.throws(ask({ prompt: '   ' }), /Describe what to generate/);
+  assert.throws(ask({ prompt: 'x'.repeat(4001) }), /too long .*4,001 characters, at most 4,000/);
   assert.throws(ask({ model: 'deepseek-v4-flash' }), /not offered/);
   assert.throws(ask({ model: 'flux-2-pro', mode: 'edit', sourceId: 'm-0000000000000000' }), /cannot edit images/);
   assert.equal(media.buildRequest({ kind: 'image', model: 'grok-imagine-image', prompt: 'x', options: { n: 3 } }).body.n, 3);

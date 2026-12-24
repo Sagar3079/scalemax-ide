@@ -10,7 +10,7 @@ const feed = (reply, events) => events.map((event) => applyProgress(reply, { req
 
 test('a streamed reply builds text blocks and steps in order', () => {
   const reply = createReply({ taskId: 't1', requestId: R, thinking: true });
-  assert.equal(statusText(reply), 'Thinking…');
+  assert.equal(statusText(reply), 'Thinking');
   const changes = feed(reply, [
     { phase: 'thinking', round: 0 },
     { phase: 'delta', kind: 'reasoning', text: 'Need the ' },
@@ -36,7 +36,7 @@ test('a streamed reply builds text blocks and steps in order', () => {
     ['Let me check.', 'Ran npm test:ok', 'All tests pass.']);
   assert.equal(reply.items[1].output, 'ok 1\nok 2\n');
   assert.equal(replyReasoning(reply), 'Need the tests.\n\nPassed.');
-  assert.equal(statusText(reply), 'Writing…');
+  assert.equal(statusText(reply), 'Writing');
 });
 
 test('text-set replaces the round text, and unknown events change nothing', () => {
@@ -51,19 +51,19 @@ test('text-set replaces the round text, and unknown events change nothing', () =
 
 test('status follows approvals and tools in plain words', () => {
   const reply = createReply({ taskId: 't1', requestId: R });
-  assert.equal(statusText(reply), 'Writing…');
+  assert.equal(statusText(reply), 'Writing');
   applyProgress(reply, { phase: 'approval', callId: 'step-1', title: 'Wrote a.md', serverId: 'Workspace', toolName: 'write_file' });
   // Not yet allowed: what it will do, not what it is doing.
-  assert.equal(statusText(reply), 'Waiting for your approval to write a file');
+  assert.equal(statusText(reply), 'Waits for your answer: write a.md');
   applyProgress(reply, { phase: 'tool', callId: 'step-1', title: 'Wrote a.md', serverId: 'Workspace', toolName: 'write_file' });
-  assert.equal(statusText(reply), 'Writing a file…');
+  assert.equal(statusText(reply), 'Writing a.md');
   assert.equal(reply.items.length, 1, 'approval and run are one step');
   applyProgress(reply, { phase: 'tool', callId: 'step-2', title: 'GitHub · list_issues', serverId: 'gh', toolName: 'list_issues' });
-  assert.equal(statusText(reply), 'Running gh · list_issues…');
+  assert.equal(statusText(reply), 'Using gh');
   const media = createReply({ taskId: 't1', requestId: 'media-1', kind: 'media', mediaKind: 'video' });
-  assert.equal(statusText(media), 'Generating video…');
+  assert.equal(statusText(media), 'Making the video');
   media.mediaPhase = 'queued';
-  assert.equal(statusText(media), 'Your video is in the queue…');
+  assert.equal(statusText(media), 'Your video is in the queue');
 });
 
 test('a stopped reply keeps its text as the answer and the rest as steps', () => {
@@ -247,6 +247,27 @@ test('a to-do list and a retry reach the live reply, and a stopped reply keeps i
   assert.deepEqual(partial.todos, [{ content: 'Add the test', status: 'in_progress' }]);
 });
 
+test('the wait for a busy server is no thinking; what was thought before it stays', () => {
+  const reply = createReply({ taskId: 't', requestId: 'r', thinking: true });
+  applyProgress(reply, { phase: 'thinking', round: 0 }, 1000);
+  applyProgress(reply, { phase: 'retry', attempt: 1, of: 3 }, 3000);
+  applyProgress(reply, { phase: 'retry', attempt: 2, of: 3 }, 5000);
+  applyProgress(reply, { phase: 'delta', kind: 'text', text: 'Answer' }, 5500);
+  assert.deepEqual(reply.thoughts, []);
+  // An empty answer that is asked for again.
+  const empty = createReply({ taskId: 't', requestId: 'r1', thinking: true });
+  applyProgress(empty, { phase: 'thinking', round: 0 }, 1000);
+  applyProgress(empty, { phase: 'thinking', round: 1 }, 3000);
+  applyProgress(empty, { phase: 'delta', kind: 'text', text: 'Answer' }, 3100);
+  assert.deepEqual(empty.thoughts, []);
+  const thought = createReply({ taskId: 't', requestId: 'r2', thinking: true });
+  applyProgress(thought, { phase: 'thinking', round: 0 }, 1000);
+  applyProgress(thought, { phase: 'delta', kind: 'reasoning', text: 'Look first' }, 2000);
+  applyProgress(thought, { phase: 'retry', attempt: 1, of: 3 }, 3000);
+  applyProgress(thought, { phase: 'delta', kind: 'text', text: 'Answer' }, 5000);
+  assert.deepEqual(thought.thoughts.map((item) => item.text), ['Look first']);
+});
+
 // A subagent (agent_task, lib/subagents.cjs) of the step 'step-2': its status, and its own events.
 const agentStep = { phase: 'tool', callId: 'step-2', title: 'Subagent: Find the parser', serverId: 'Agents', toolName: 'agent_task' };
 const status = (value, extra = {}) => ({ phase: 'subagent', callId: 'step-2', status: value, description: 'Find the parser', kind: 'explore', ...extra });
@@ -259,7 +280,7 @@ test('a subagent builds a group of its own under the step of its call', () => {
     { phase: 'tool-done', callId: 'step-1', ok: true },
     agentStep,
   ]);
-  assert.equal(statusText(reply), 'Running a subagent…');
+  assert.equal(statusText(reply), 'Running a subagent');
   const changes = feed(reply, [
     status('running'),
     nested({ phase: 'thinking', round: 0 }),
@@ -284,7 +305,7 @@ test('a subagent builds a group of its own under the step of its call', () => {
   // The reply's step ends as usual.
   applyProgress(reply, { phase: 'tool-done', callId: 'step-2', ok: true });
   assert.equal(reply.items[1].state, 'ok');
-  assert.equal(statusText(reply), 'Working…');
+  assert.equal(statusText(reply), 'Working');
 });
 
 test('subagent events for no known step, nested subagents, changes and bad statuses are ignored', () => {
@@ -305,14 +326,14 @@ test('subagent events for no known step, nested subagents, changes and bad statu
 test('the status counts the subagents at work and says when one waits for approval', () => {
   const reply = createReply({ taskId: 't1', requestId: R });
   feed(reply, [agentStep, status('running'), { ...agentStep, callId: 'step-3' }, { phase: 'subagent', callId: 'step-3', status: 'running', description: 'Find the tests', kind: 'explore' }]);
-  assert.equal(statusText(reply), 'Running 2 subagents…');
+  assert.equal(statusText(reply), 'Running 2 subagents');
   applyProgress(reply, nested({ phase: 'approval', callId: 'step-1', title: 'Wrote a.md', serverId: 'Workspace', toolName: 'write_file' }));
-  assert.equal(statusText(reply), 'Waiting for your approval · Subagent: Find the parser');
+  assert.equal(statusText(reply), 'A subagent waits for your answer');
   applyProgress(reply, nested({ phase: 'tool', callId: 'step-1', title: 'Wrote a.md', serverId: 'Workspace', toolName: 'write_file' }));
-  assert.equal(statusText(reply), 'Running 2 subagents…');
+  assert.equal(statusText(reply), 'Running 2 subagents');
   applyProgress(reply, status('done'));
   applyProgress(reply, { phase: 'tool-done', callId: 'step-2', ok: true });
-  assert.equal(statusText(reply), 'Running a subagent…');
+  assert.equal(statusText(reply), 'Running a subagent');
 });
 
 test('a stopped reply keeps its subagent, stopped, with what it did so far', () => {
@@ -446,6 +467,12 @@ test('a failed reply is asked again (Retry): the model hears it broke off, or no
   assert.equal(retryableReply({ messages: [{ role: 'user', text: 'x' }, { role: 'assistant', text: 'y', interrupted: 'stopped' }] }), null);
   assert.equal(retryableReply({ messages: [partial] }), null);
   assert.equal(retryableReply(null), null);
+  // One that ScaleMax was closed on (a kill, a crash) is asked again the same way.
+  const cut = { role: 'assistant', text: '', interrupted: 'closed', notice: 'ScaleMax was closed before an answer was written.' };
+  assert.equal(retryableReply({ messages: [{ role: 'user', text: 'x' }, cut] }).index, 1);
+  assert.deepEqual(historyMessages([{ role: 'user', text: 'x' }, cut], { retry: true }), [{ role: 'user', content: 'x' }], 'as if it had not been');
+  const half = historyMessages([{ role: 'user', text: 'x' }, { ...cut, text: 'Half' }], { retry: true });
+  assert.match(half.at(-1).content, /the app window was closed.*The user pressed Retry/);
 });
 
 test('a retry says which try it is, and text written before it is kept for a reply that then fails', () => {
@@ -459,7 +486,7 @@ test('a retry says which try it is, and text written before it is kept for a rep
     { phase: 'text-set', kind: 'reasoning', text: '' },
     { phase: 'retry', attempt: 2, of: 3 },
   ]);
-  assert.equal(statusText(reply), 'Retrying (2 of 3)…');
+  assert.equal(statusText(reply), 'No full answer yet, trying again (2 of 3)');
   applyProgress(reply, { phase: 'retry', attempt: 1 });
   assert.match(statusText(reply), /trying again/, 'without a count it says so in words');
   // Every try failed: the reply keeps what it had written.
@@ -530,4 +557,13 @@ test('step titles take the tense of their state', async () => {
   assert.equal(stepTitleForm('Running a command', 'intent'), 'Run a command');
   assert.equal(stepTitleForm('Readme', 'intent'), 'Readme', 'only whole verbs');
   assert.equal(stepTitleForm(undefined, 'intent'), undefined);
+});
+
+test('a reply that ends early keeps the add-ons it had switched on', () => {
+  const reply = createReply({ taskId: 't', requestId: 'r' });
+  assert.equal(applyProgress(reply, { phase: 'add-ons', items: [{ id: 'documents' }] }), null, 'nothing to draw');
+  assert.equal(applyProgress(reply, { phase: 'add-ons', items: [{ id: 'documents' }, { id: 'app:linear', tools: ['linear_find'] }, { id: '../x' }] }), null);
+  assert.equal(partialReply(reply), null, 'an add-on alone is no reply');
+  applyProgress(reply, { phase: 'delta', kind: 'text', text: 'Half' });
+  assert.deepEqual(partialReply(reply).addOns, [{ id: 'documents' }, { id: 'app:linear', tools: ['linear_find'] }]);
 });

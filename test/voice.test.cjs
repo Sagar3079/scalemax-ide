@@ -44,6 +44,30 @@ test('an unknown voice becomes the default voice, and speed stays inside what th
   assert.equal(voiceSpeed(Number.NaN), 1);
 });
 
+test('a voice that left the library is replaced by one that is there, once, and remembered', async () => {
+  const library = { data: [{ voice_id: 'smv_aaaaaaaaaa', name: 'Asha', language: 'hi', gender: 'female' }, { voice_id: 'smv_bbbbbbbbbb', name: 'Ben', language: 'en', gender: 'male' }, { voice_id: 'smv_cccccccccc', name: 'Carol', language: 'en', gender: 'female' }] };
+  const refused = () => json({ error: { message: 'That voice is not available. Choose another voice from the library.', code: 'invalid_request', param: 'voice' } }, 400);
+  const answer = (target, init) => (target.startsWith('voice/voices') ? json(library) : JSON.parse(init.body).voice === 'smv_cccccccccc' ? audio() : refused());
+  const { voice, sent } = setup({ answer });
+  assert.equal((await voice.speak({ id: 'v-abc123', text: 'Hi.' })).mime, 'audio/mpeg');
+  assert.deepEqual(sent.map(({ target, init }) => (init.body ? JSON.parse(init.body).voice : target)), [DEFAULT_VOICE, 'voice/voices?engine=scalemax&library=system', 'smv_cccccccccc']);
+  // The next one goes straight to it, whoever was picked before; the settings name the same voice.
+  await voice.speak({ id: 'v-abc124', text: 'Hi.' });
+  assert.equal(sent.length, 4);
+  assert.equal((await voice.voices()).standard, 'smv_cccccccccc');
+  // Nothing else is there: the refusal is said, and nothing is asked for ever.
+  const none = setup({ answer: (target) => (target.startsWith('voice/voices') ? json({ data: [] }) : refused()) });
+  await assert.rejects(none.voice.speak({ id: 'v-abc123', text: 'Hi.' }), { code: 'VOICE_FAILED' });
+  assert.equal(none.sent.length, 2);
+  const stubborn = setup({ answer: (target) => (target.startsWith('voice/voices') ? json(library) : refused()) });
+  await assert.rejects(stubborn.voice.speak({ id: 'v-abc123', text: 'Hi.' }), { code: 'VOICE_FAILED' });
+  assert.equal(stubborn.sent.length, 3);
+  // Any other refusal is not about the voice.
+  const poor = setup({ answer: () => json({ error: { code: 'insufficient_voice_credits' } }, 402) });
+  await assert.rejects(poor.voice.speak({ id: 'v-abc123', text: 'Hi.' }), { code: 'NO_CREDITS' });
+  assert.equal(poor.sent.length, 1);
+});
+
 test('nothing is sent without a ScaleMax key, for odd ids, empty or too long text', async () => {
   for (const info of [{ kind: 'custom', hasKey: true }, { kind: 'scalemax', hasKey: false }, null]) {
     const { voice, sent } = setup({ info });
@@ -76,7 +100,7 @@ test('out of characters, busy and refused keys are said plainly, never with the 
     assert.ok(message.length < 140 && !message.includes('vendor') && /\.$/.test(message), message);
   }
   const broke = setup({ answer: () => json({ error: { code: 'insufficient_voice_credits', message: raw } }, 402) });
-  await assert.rejects(broke.voice.speak({ id: 'v-abc123', text: 'Hi.' }), (error) => error.code === 'NO_CREDITS' && /Top up/.test(error.message));
+  await assert.rejects(broke.voice.speak({ id: 'v-abc123', text: 'Hi.' }), (error) => error.code === 'NO_CREDITS' && /Add credit/.test(error.message));
   const notSound = setup({ answer: () => json({ ok: true }) });
   await assert.rejects(notSound.voice.speak({ id: 'v-abc123', text: 'Hi.' }), { code: 'VOICE_FAILED' });
   const moved = setup({ answer: () => new Response(null, { status: 302, headers: { Location: 'https://elsewhere.example' } }) });
@@ -155,7 +179,7 @@ test('the window reaches voice through five channels', async () => {
   const { voice } = setup({ answer: () => json({ data: [] }) });
   const channels = voiceChannels(voice);
   assert.deepEqual(Object.keys(channels).sort(), ['voice:cancel', 'voice:preview', 'voice:speak', 'voice:status', 'voice:voices']);
-  assert.deepEqual(await channels['voice:voices'](null, { fresh: 'yes' }), { voices: [] });
+  assert.deepEqual(await channels['voice:voices'](null, { fresh: 'yes' }), { voices: [], standard: '' });
   assert.deepEqual(await channels['voice:cancel'](null, 'v-nothing1'), { cancelled: false });
   assert.deepEqual(await channels['voice:status'](null, { fresh: 'yes' }), { available: false });
 });

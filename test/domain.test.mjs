@@ -1,39 +1,46 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import {
   buildSystemPrompt, searchItems, normalizeAutomations, nextRunAt,
-  normalizeSettings, toTemperature, requestTemperature, requestReasoning, effectivePermission, normalizeTasks, PERMISSION_MODES,
-  folderName, normalizeTaskFolder, isTaskLocked, taskFolderStatus, taskGroups, taskTime, toolCallGroups, toolActivity,
-  MODE_IDS, MODE_ALIASES, MODE_TOOLS, modeInfo, modeSummary, normalizeMode, isModeWord, storedTaskMode, taskMode, isTaskModeFixed,
+  normalizeSettings, toTemperature, requestTemperature, requestReasoning, effectivePermission, PERMISSION_MODES,
+  folderName, normalizeTaskFolder, isTaskLocked, taskFolderStatus, toolCallGroups, toolActivity,
+  MODE_IDS, MODE_ALIASES, storedTaskMode,
   normalizeMetrics, normalizeCompaction, taskHistoryMessages, compactionMessages, compactionBoundary, compactionInput,
-  automaticCompactionPlan, estimateTokens, metricsLabel, taskMetrics, taskMetricsLabel, formatUsd, COMPACTION_TAIL_MESSAGES,
+  automaticCompactionPlan, estimateTokens, contextShare, formatUsd, COMPACTION_TAIL_MESSAGES,
   DEFAULT_SETTINGS, plainPreview, taskTitleParts,
 } from '../src/domain.mjs';
+import { readTasks } from '../src/task-fields.mjs';
 import { EXPERTS, SKILLS, CONNECTORS, COMMUNITY_SKILLS } from '../src/data.js';
 
-test('system prompt carries the base contract and the basic-permission default', () => {
-  const prompt = buildSystemPrompt({});
-  assert.match(prompt, /You are ScaleMax, an assistant/);
-  assert.match(prompt, /ScaleMax Cowork:/);
-  assert.match(prompt, /Basic permission/);
-  assert.match(prompt, /Never pretend tools executed/);
+const require = createRequire(import.meta.url);
+// Main says how the agent works and which permission a reply has.
+const { agentInstructions } = require('../lib/modes.cjs');
+const { preambleFor } = require('../lib/project-notes.cjs');
+
+test('the window sends only the user\'s own instructions; how the agent works is in main\'s', () => {
+  assert.equal(buildSystemPrompt({}), '', 'nothing written, nothing chosen: nothing is added');
+  const rules = agentInstructions();
+  assert.match(rules, /You are ScaleMax Code/);
+  assert.match(rules, /Never claim what you did not do or see, and never invent/);
+  assert.match(rules, /A denied call is final/);
+  // An expert or a skill template still says what it is not.
+  assert.match(buildSystemPrompt({ expertId: 'security-auditor' }), /do not grant tools, credentials or account access/);
+  assert.match(buildSystemPrompt({ skillId: 'code-review' }), /do not grant tools, credentials or account access/);
 });
 
-test('coding mode switches the mode paragraph', () => {
-  const prompt = buildSystemPrompt({ mode: 'coding' });
-  assert.match(prompt, /ScaleMax Code:/);
-  assert.doesNotMatch(prompt, /ScaleMax Cowork/);
-  // The task's product, not the window's, is what a request sends: the alias says the same.
-  assert.equal(buildSystemPrompt({ mode: 'code' }), prompt);
+test('the window\'s part is the same whatever product, permission or Plan is on, so a chat\'s start never changes', () => {
+  const own = { systemPrompt: 'Always answer in one line.', aboutYou: 'I run a bakery.', expertId: 'security-auditor' };
+  const prompt = buildSystemPrompt(own);
+  for (const change of [{ mode: 'coding' }, { mode: 'code' }, { permission: 'manual' }, { permission: 'bypass', bypassConsent: true }, { permission: 'plan' }, { startInPlan: true }]) {
+    assert.equal(buildSystemPrompt({ ...own, ...change }), prompt, JSON.stringify(change));
+  }
 });
 
-// ---- The mode shown in the composer (pills, chip, menu) ----
+// ---- The product an older version stored ----
 
-test('only the two modes exist and anything else is Working', () => {
+test('settings keep one of the two old products; anything else is Working', () => {
   assert.deepEqual([...MODE_IDS], ['working', 'coding']);
-  assert.equal(normalizeMode('coding'), 'coding');
-  assert.equal(normalizeMode('Working'), 'working');
-  assert.equal(normalizeMode(undefined), 'working');
   assert.equal(normalizeSettings({ mode: 'coding' }).mode, 'coding');
   assert.equal(normalizeSettings({ mode: 'nonsense' }).mode, 'working');
 });
@@ -56,7 +63,7 @@ test('pictures on user messages go to the model by id, never into a compaction',
 });
 
 test('the to-do list a reply left is picked up only while something on it is open', async () => {
-  const { normalizeTodos, openTodos, metricsLabel } = await import('../src/domain.mjs');
+  const { normalizeTodos, openTodos } = await import('../src/domain.mjs');
   assert.deepEqual(normalizeTodos([{ content: ' Add  it ', status: 'in_progress' }, { content: '', status: 'pending' }, { content: 'x', status: 'weird' }]),
     [{ content: 'Add it', status: 'in_progress' }, { content: 'x', status: 'pending' }]);
   const open = [{ content: 'a', status: 'completed' }, { content: 'b', status: 'pending' }];
@@ -64,8 +71,6 @@ test('the to-do list a reply left is picked up only while something on it is ope
   assert.deepEqual(openTodos({ messages: [{ role: 'assistant', text: 'x', todos: [{ content: 'a', status: 'completed' }] }] }), []);
   // Only the latest reply counts: an older open list is not revived.
   assert.deepEqual(openTodos({ messages: [{ role: 'assistant', text: 'x', todos: open }, { role: 'assistant', text: 'y' }] }), []);
-  // Cached prompt tokens show in the footer.
-  assert.match(metricsLabel({ usage: { inputTokens: 1200, outputTokens: 5, cachedTokens: 1024 } }), /1\.2k in \(1k cached\) · 5 out/);
   // The list's updates read as words in the folded steps.
   const { toolCallGroups } = await import('../src/domain.mjs');
   const todoCall = { server: 'Todos', tool: 'todo_write', ok: true };
@@ -73,69 +78,13 @@ test('the to-do list a reply left is picked up only while something on it is ope
   assert.equal(toolCallGroups([todoCall, todoCall]).map((group) => group.label).join(), 'Updated the to-do list 2 times');
 });
 
-test('modeSummary names the tool families the mode can use', () => {
-  // Final review F3 I3: the line said "Files · Web · Clipboard · Specs" while main gave Cowork
-  // skills, Google, the browser and documents. It is made from the families now.
-  assert.deepEqual([...MODE_TOOLS.working], ['Files', 'Web', 'Clipboard', 'Specs', 'Subagents', 'Skills', 'Google', 'Browser', 'Documents', 'Connected apps']);
-  assert.deepEqual([...MODE_TOOLS.coding], ['Files', 'Web', 'Specs', 'Subagents', 'Skills', 'Browser', 'Documents', 'Connected apps']);
-  // Coding has no computer tools and no Google (lib/modes.cjs).
-  assert.equal(modeSummary('working'), 'Files · Web · Clipboard · Specs · Subagents · Skills · Google · Browser · Documents · Connected apps');
-  assert.equal(modeSummary('coding'), 'Files · Web · Specs · Subagents · Skills · Browser · Documents · Connected apps');
-  assert.equal(modeSummary('nonsense'), modeSummary('working'));
-});
-
-test('modeInfo gives each mode one short line for the pills and the menu', () => {
-  for (const id of MODE_IDS) {
-    const info = modeInfo(id);
-    assert.equal(info.id, id);
-    for (const key of ['label', 'note', 'desc', 'detail']) {
-      assert.equal(typeof info[key], 'string');
-      assert.ok(info[key].trim().length > 0, `${id} has a ${key}`);
-      assert.ok(info[key].length <= 80, `${id} keeps ${key} short`);
-    }
-    assert.deepEqual(info.tools, [...MODE_TOOLS[id]]);
-  }
-  assert.equal(modeInfo('working').label, 'ScaleMax Cowork');
-  assert.equal(modeInfo('coding').label, 'ScaleMax Code');
-  assert.equal(modeInfo('working').short, 'Cowork');
-  assert.equal(modeInfo('coding').short, 'Code');
-  assert.match(modeInfo('coding').note, /runs your tests/);
-  // The returned lists are copies: a caller cannot edit the shared labels.
-  const info = modeInfo('working');
-  info.tools.push('Nope');
-  assert.equal(MODE_TOOLS.working.includes('Nope'), false);
-});
-
 test('the product names work as aliases of the mode ids', () => {
   assert.deepEqual({ ...MODE_ALIASES }, { cowork: 'working', code: 'coding' });
-  assert.equal(normalizeMode('code'), 'coding');
-  assert.equal(normalizeMode('cowork'), 'working');
-  assert.equal(normalizeMode('Code'), 'working');
   assert.equal(normalizeSettings({ mode: 'code' }).mode, 'coding');
   assert.equal(normalizeSettings({ mode: 'cowork' }).mode, 'working');
-  for (const word of ['working', 'coding', 'cowork', 'code', ' Code ', 'CODING']) assert.equal(isModeWord(word), true, word);
-  for (const word of ['', 'plan', 'scalemax', 'constructor', '__proto__', null, 3]) assert.equal(isModeWord(word), false, String(word));
 });
 
-test('each product says what it is for and offers three example prompts', () => {
-  for (const id of MODE_IDS) {
-    const info = modeInfo(id);
-    assert.match(info.purpose, /^[A-Z].*\.$/, id);
-    assert.equal(info.purpose.split(/\.\s/).length, 1, `${id}: one sentence`);
-    assert.ok(info.purpose.startsWith(info.short), id);
-    assert.equal(info.examples.length, 3, id);
-    for (const example of info.examples) {
-      assert.ok(example.label.length > 0 && example.label.length <= 24, `${id}: ${example.label}`);
-      assert.ok(example.prompt.trim().length > 10, `${id}: ${example.label}`);
-    }
-  }
-  assert.notDeepEqual(modeInfo('working').examples, modeInfo('coding').examples);
-  // Copies: a caller cannot change the shared examples.
-  modeInfo('coding').examples[0].prompt = 'changed';
-  assert.notEqual(modeInfo('coding').examples[0].prompt, 'changed');
-});
-
-test('a task keeps the product it was started in; one saved before takes the window\'s', () => {
+test('a chat keeps the product an older version stored with it', () => {
   const empty = { id: 't1', title: 'New Task', messages: [] };
   const started = { id: 't2', title: 'Fix', messages: [{ role: 'user', text: 'fix it' }], mode: 'coding' };
   const legacy = { id: 't3', title: 'Old', messages: [{ role: 'user', text: 'hi' }] };
@@ -145,16 +94,8 @@ test('a task keeps the product it was started in; one saved before takes the win
   assert.equal(storedTaskMode({ mode: '__proto__' }), null);
   assert.equal(storedTaskMode(Object.create({ mode: 'coding' })), null, 'inherited fields do not count');
   assert.equal(storedTaskMode(null), null);
-  assert.equal(taskMode(started, 'working'), 'coding');
-  assert.equal(taskMode(legacy, 'coding'), 'coding');
-  assert.equal(taskMode(legacy, 'code'), 'coding');
-  assert.equal(taskMode(empty, undefined), 'working');
-  assert.equal(isTaskModeFixed(empty), false);
-  assert.equal(isTaskModeFixed(started), true);
-  assert.equal(isTaskModeFixed(legacy), true);
-  assert.equal(isTaskModeFixed(null), false);
   // The product survives normalization; a bad value is dropped, not guessed.
-  const [kept, dropped, none] = normalizeTasks([started, { ...legacy, mode: 'nonsense' }, { ...empty, id: 't4', title: 'x' }]);
+  const [kept, dropped, none] = readTasks([started, { ...legacy, mode: 'nonsense' }, { ...empty, id: 't4', title: 'x' }]);
   assert.equal(kept.mode, 'coding');
   assert.equal(Object.hasOwn(dropped, 'mode'), false);
   assert.equal(Object.hasOwn(none, 'mode'), false);
@@ -166,25 +107,28 @@ test('a task keeps the product it was started in; one saved before takes the win
 test('a selected expert contributes its prompt context', () => {
   const expert = EXPERTS.find((item) => item.id === 'security-auditor');
   const prompt = buildSystemPrompt({ expertId: 'security-auditor' });
-  assert.match(prompt, /Selected expert: Security Auditor/);
+  assert.match(prompt, /Selected expert: Security auditor/);
   assert.ok(prompt.includes(expert.prompt));
 });
 
 test('an installed skill contributes its template with the input slot resolved', () => {
   const skill = SKILLS.find((item) => item.id === 'code-review');
   const prompt = buildSystemPrompt({ skillId: 'code-review' });
-  assert.match(prompt, /Selected skill: Focused Code Review/);
+  assert.match(prompt, /Selected skill: Code review/);
   assert.ok(!prompt.includes('{{input}}'));
   assert.ok(prompt.includes(skill.prompt.split('{{input}}')[0].trim().slice(0, 60)));
 });
 
 test('the user system prompt is included and permissions map to distinct instructions', () => {
-  const prompt = buildSystemPrompt({ systemPrompt: 'Always answer in one line.', permission: 'manual' });
-  assert.match(prompt, /User system instructions:\nAlways answer in one line\./);
-  assert.match(prompt, /Manual permission/);
-  assert.match(buildSystemPrompt({ permission: 'bypass', bypassConsent: true }), /Autonomous mode/);
+  const settings = { systemPrompt: 'Always answer in one line.', permission: 'manual' };
+  assert.match(buildSystemPrompt(settings), /User system instructions:\nAlways answer in one line\./);
+  // The permission is said with the message, by main.
+  const said = (value) => preambleFor({ permission: effectivePermission(value) });
+  assert.match(said(settings), /Permission: Build\. ScaleMax asks the user before every tool call/);
+  assert.match(said({ permission: 'bypass', bypassConsent: true }), /The user has approved every tool call in advance/);
   // Bypass without recorded consent is only Basic.
-  assert.match(buildSystemPrompt({ permission: 'bypass' }), /Basic permission/);
+  assert.equal(said({ permission: 'bypass' }), said({ permission: 'basic' }));
+  assert.doesNotMatch(said({ permission: 'bypass' }), /approved every tool call/);
 });
 
 test('unknown expert and skill ids are ignored', () => {
@@ -227,8 +171,8 @@ test('every skill injects its template with the input slot resolved', () => {
 
 test('selecting an expert and a skill together keeps both', () => {
   const prompt = buildSystemPrompt({ expertId: 'devops-engineer', skillId: 'unit-test-drafting' });
-  assert.match(prompt, /Selected expert: DevOps Engineer/);
-  assert.match(prompt, /Selected skill: Unit Test Drafting/);
+  assert.match(prompt, /Selected expert: DevOps engineer/);
+  assert.match(prompt, /Selected skill: Unit tests/);
 });
 
 test('every catalog record carries the fields the detail view renders', () => {
@@ -473,9 +417,13 @@ test('search includes valid custom experts and skills and skips invalid ones', (
 
 test('permission modes: legacy values migrate, bypass needs recorded consent', () => {
   assert.equal(normalizeSettings({}).permission, 'basic');
-  // 'plan' is a real mode now, and the old read-only value is exactly that.
+  // Plan belongs to a chat now (task.plan): a saved Plan, or the old read-only value, becomes
+  // "chats start in Plan" over the permission it goes back to.
   for (const [legacy, mode] of [['ask', 'basic'], ['auto-write', 'basic'], ['full', 'basic'], ['readonly', 'plan'], ['plan', 'plan']]) {
-    assert.equal(normalizeSettings({ permission: legacy }).permission, mode, legacy);
+    const settings = normalizeSettings({ permission: legacy });
+    assert.equal(effectivePermission(settings), mode, legacy);
+    assert.equal(settings.permission, 'basic', legacy);
+    assert.equal(settings.startInPlan, mode === 'plan', legacy);
   }
   const consented = normalizeSettings({ permission: 'bypass', bypassConsent: true });
   assert.deepEqual([consented.permission, consented.bypassConsent], ['bypass', true]);
@@ -496,7 +444,7 @@ test('reasoning preferences default to thinking on at medium effort', () => {
 });
 
 test('assistant messages keep their thinking time and thinking text across a reload', () => {
-  const [task] = normalizeTasks([{
+  const [task] = readTasks([{
     id: 't1', title: 'Math', createdAt: 1, updatedAt: 2,
     messages: [
       { role: 'user', text: '17*23?', time: 1, thinkingMs: 5 },
@@ -548,42 +496,6 @@ test('task folder status: ready, waiting for a folder, or another folder', () =>
   assert.equal(taskFolderStatus({ folder: ALPHA, messages: [said('hi')] }, ''), 'mismatch');
 });
 
-test('sidebar groups: folders by recent activity, tasks newest first, earlier chats last', () => {
-  const tasks = [
-    { id: 'a1', title: 'Old alpha', folder: ALPHA, messages: [said('a')], updatedAt: 100 },
-    { id: 'b1', title: 'Beta', folder: BETA, messages: [said('b')], updatedAt: 300 },
-    { id: 'a2', title: 'New alpha', folder: ALPHA, messages: [said('a')], updatedAt: 200 },
-    { id: 'l1', title: 'Before folders', messages: [said('x')], updatedAt: 900 },
-    { id: 'l2', title: 'Also before', messages: [said('y')], updatedAt: 950 },
-    { id: 'e1', title: 'New Task', messages: [], updatedAt: 999 },
-    { id: 'e2', title: 'New Task', folder: ALPHA, messages: [], updatedAt: 998 },
-  ];
-  const { groups, legacy } = taskGroups(tasks, 'b1');
-  assert.deepEqual(groups.map((group) => [group.path, group.name, group.updatedAt]), [['/work/beta', 'beta', 300], ['/work/alpha', 'alpha', 200]]);
-  assert.deepEqual(groups[1].tasks.map((task) => task.id), ['a2', 'a1']);
-  // Empty tasks are not listed unless they are the current task with a folder.
-  assert.deepEqual(legacy.map((task) => task.id), ['l2', 'l1']);
-  assert.ok(!groups.some((group) => group.tasks.some((task) => task.id.startsWith('e'))));
-  const withDraft = taskGroups(tasks, 'e2');
-  assert.deepEqual(withDraft.groups.map((group) => group.path), ['/work/alpha', '/work/beta']);
-  assert.deepEqual(withDraft.groups[0].tasks.map((task) => task.id), ['e2', 'a2', 'a1']);
-  // The current empty task without a folder stays out.
-  assert.equal(taskGroups(tasks, 'e1').groups.flatMap((group) => group.tasks).some((task) => task.id === 'e1'), false);
-  assert.deepEqual(taskGroups('nope', null), { groups: [], legacy: [] });
-});
-
-test('sidebar task times are short and relative', () => {
-  const now = new Date(2026, 4, 10, 15, 30).getTime();
-  assert.equal(taskTime(now - 20000, now), 'Just now');
-  assert.equal(taskTime(now + 5000, now), 'Just now');
-  assert.equal(taskTime(now - 12 * 60000, now), '12m ago');
-  assert.equal(taskTime(new Date(2026, 4, 10, 9, 5).getTime(), now), '09:05');
-  assert.equal(taskTime(new Date(2026, 4, 9, 23, 59).getTime(), now), 'Yesterday');
-  assert.equal(taskTime(new Date(2026, 3, 3, 12, 0).getTime(), now), 'Apr 3');
-  assert.equal(taskTime(new Date(2025, 11, 24, 12, 0).getTime(), now), 'Dec 24, 2025');
-  assert.equal(taskTime(Number.NaN, now), '');
-});
-
 test('tool calls of a reply are grouped with plain labels', () => {
   const groups = toolCallGroups([
     { server: 'Workspace', tool: 'read_file', ok: true },
@@ -629,8 +541,7 @@ test('settings preserve automatic compaction and metrics retain unknown prices i
     costMicroUsd: 1800, costStatus: 'priced',
     rounds: [{ model: 'demo', usage: { inputTokens: 1200, outputTokens: 300, totalTokens: 1500 }, costMicroUsd: 1800 }],
   });
-  assert.equal(metricsLabel(metric), '1.2k in · 300 out · <$0.01');
-  assert.equal(metricsLabel(metric, { exact: true }), '1.2k in · 300 out · $0.0018');
+  assert.deepEqual([metric.usage.inputTokens, metric.costMicroUsd, metric.costStatus], [1200, 1800, 'priced']);
   assert.equal(normalizeMetrics({ usage: { totalTokens: 12 }, costStatus: 'unpriced' }).costStatus, 'unpriced');
   assert.equal(normalizeMetrics({ usage: { totalTokens: -1 } }), null);
 });
@@ -655,45 +566,138 @@ test('compacted task history has one clearly marked summary and preserves the ra
   assert.equal(compactionBoundary({ messages: Array.from({ length: COMPACTION_TAIL_MESSAGES + 2 }, (_, index) => ({ role: 'user', text: String(index) })) }), 2);
 });
 
-test('automatic compaction uses model metadata and never invents a threshold without it', () => {
-  const task = { messages: Array.from({ length: 12 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', text: 'x'.repeat(3000) })) };
+test('one summary makes room for the messages after it, and it goes by what the provider counted', () => {
+  // Lists of about 24,000 tokens by the estimate, which this provider counts as 27,000.
+  const list = 'oak12 pine7 '.repeat(8000);
+  const model = { contextWindow: 1_000_000, maxOutputTokens: 128_000, compactTokens: 100_000 };
+  const messages = [{ role: 'user', text: 'My code is KIWI-7731.', time: 1 }, { role: 'assistant', text: 'noted', time: 2 }];
+  const say = (count) => { messages.push({ role: 'user', text: list, time: messages.length + 1 }, { role: 'assistant', text: 'ok', time: messages.length + 2, metrics: { contextStart: count } }); };
+  say(27_000); say(54_000); say(81_000);
+  const next = (task) => automaticCompactionPlan({ ...task, messages: [...task.messages, { role: 'user', text: list }] }, model);
+  const task = { messages };
+  // 96,000 by the estimate alone, over the limit by the provider's own count.
+  const plan = next(task);
+  assert.ok(plan?.through, 'summarised before it is sent, not inside the reply');
+  assert.ok(plan.estimate > 105_000 && plan.estimate < 112_000, String(plan.estimate));
+  // What stays fits in half: the newest message, and nothing else of that size.
+  assert.equal(plan.keep, 2);
+  const after = { messages, compaction: { summary: 'The code is KIWI-7731.', through: plan.through, time: 1000 } };
+  assert.equal(next(after), null, 'the message itself');
+  messages.push({ role: 'user', text: list, time: 1001 }, { role: 'assistant', text: 'ok', time: 1002, metrics: { contextStart: 27_000 } });
+  assert.equal(next(after), null, 'and the one after it needs no summary of its own');
+  // Counted before the summary, a reply says nothing about the chat as it is sent now.
+  assert.equal(automaticCompactionPlan({ messages: messages.slice(0, 8), compaction: { summary: 's', through: 4, time: 5000 } }, { ...model, compactTokens: 100_000 }), null);
+  // The chat grows to the limit again after a summary: seen in time that time too, by the provider's count.
+  const later = [...messages, { role: 'user', text: list, time: 1003 }, { role: 'assistant', text: 'ok', time: 1004, metrics: { contextStart: 54_000 } }];
+  // 90,000 by the estimate, 101,000 by the provider.
+  const grown = automaticCompactionPlan({ messages: [...later, { role: 'user', text: list + list.slice(0, 72_000) }], compaction: after.compaction }, model);
+  assert.ok(grown?.through > after.compaction.through, 'main is not left to do it');
+  // Messages so large that not even one fits in half: as many as fit at all.
+  const huge = { messages: Array.from({ length: 6 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', text: 'x'.repeat(index === 5 ? 280_000 : 60_000) })) };
+  assert.equal(automaticCompactionPlan(huge, model).keep, 2);
+});
+
+test('a request that was larger for once, or by another model, makes no summary', () => {
+  const turn = (text, counted, model = 'm') => [{ role: 'user', text, time: 1 }, { role: 'assistant', text: 'ok', time: 1, metrics: { model, contextStart: counted } }];
+  const plan = (messages, options) => automaticCompactionPlan({ messages: [...messages, { role: 'user', text: 'and now?' }] }, { contextWindow: 1_000_000, maxOutputTokens: 128_000, model: 'm', ...options });
+  const text = (tokens) => 'x'.repeat(tokens * 4);
+  // The last question named a large file with @: its text went along once and is not in the chat.
+  const named = (tokens, counted) => { const pair = turn(text(tokens), counted); pair[0].text += ' see @src/data.json'; return pair; };
+  const file = [...turn(text(30_000), 30_100), ...named(20_000, 82_000), ...named(20_000, 112_000)];
+  assert.equal(plan(file, { compactTokens: 100_000 }), null);
+  // The last reply came from a model that counts more for the same text.
+  const models = ['m', 'dense[1m]'];
+  const mixed = [...turn(text(150_000), 150_000, 'm-2026-12-14'), ...turn(text(160_000), 403_000, 'dense')];
+  assert.equal(plan(mixed, { models }), null);
+  assert.ok(plan(mixed, { model: 'dense[1m]', models })?.through, 'and that one needs it');
+  // A server that calls the model by another name than it is asked for: its count is the one that holds.
+  assert.ok(plan(mixed, { model: 'my-deployment', models: ['my-deployment'] })?.through);
+  // Prose first, then logs that count much more: the newest count is the one that holds.
+  const logs = [...turn(text(40_000), 40_000), ...turn(text(15_000), 62_500), ...turn(text(15_000), 85_000), ...turn(text(8_000), 97_000)];
+  assert.ok(plan([...logs, ...turn(text(3_000), 101_500)], { compactTokens: 100_000 })?.through);
+  // A small chat, where tools and pictures weighed more than the words.
+  const small = [...turn(text(5_000), 14_000), ...turn('ok', 14_100)];
+  assert.equal(automaticCompactionPlan({ messages: [...small, { role: 'user', text: text(64_000) }] }, { contextWindow: 1_000_000, model: 'm', compactTokens: 100_000 }), null);
+});
+
+test('automatic compaction goes by the model\'s metadata and the setting, whichever is less', () => {
+  const chat = (text, turns = 12) => ({ messages: Array.from({ length: turns }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', text })) });
+  const task = chat('x'.repeat(3000));
   assert.equal(automaticCompactionPlan(task, { systemPrompt: 's' }), null);
   const plan = automaticCompactionPlan(task, { systemPrompt: 's', contextWindow: 6000, maxOutputTokens: 128 });
   assert.ok(plan && plan.estimate > plan.limit && Number.isInteger(plan.through) && plan.through > 0);
+  assert.equal(plan.limit, plan.hard, 'the setting (400,000) is more than this model holds');
   assert.ok(estimateTokens(taskHistoryMessages(task), 's') > 0);
+  // About 150,000 tokens on a model that holds a million: the setting decides, 400,000 without one.
+  const long = chat('x'.repeat(50_000));
+  const model = { contextWindow: 1_000_000, maxOutputTokens: 128_000 };
+  assert.equal(automaticCompactionPlan(long, model), null);
+  const early = automaticCompactionPlan(long, { ...model, compactTokens: 100_000 });
+  assert.equal(early.limit, 100_000);
+  assert.ok(early.hard > early.limit && early.through > 0);
+  // Too many messages for one request, however short they are.
+  const many = automaticCompactionPlan(chat('ok', 3_001), model);
+  assert.ok(many.estimate < many.limit && many.through > 2_900);
+  assert.equal(automaticCompactionPlan(chat('ok', 3_000), model), null);
+  // A model that publishes no window: only the setting.
+  assert.equal(automaticCompactionPlan(long, {}), null);
+  assert.deepEqual([automaticCompactionPlan(long, { compactTokens: 100_000 })].map(({ limit, hard }) => [limit, hard]), [[100_000, null]]);
 });
 
-test('task totals include compacting cost but report unknown provider prices honestly', () => {
-  const task = {
-    messages: [{ role: 'assistant', text: 'a', metrics: { usage: { totalTokens: 10 }, costStatus: 'unpriced' } }],
-    compaction: { summary: 'old', through: 1, metrics: { usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 }, costMicroUsd: 20, costStatus: 'priced' } },
-  };
-  const totals = taskMetrics(task);
-  assert.equal(totals.totalTokens, 25);
-  assert.equal(totals.costNanoUsd, 20000);
-  assert.equal(totals.unavailablePrice, true);
-  assert.equal(taskMetricsLabel(task), '25 tokens · <$0.01 + unpriced');
-  assert.equal(taskMetricsLabel(task, { exact: true }), '25 tokens · $0.00002 + unpriced');
+test('one long paste does not make a chat impossible to summarize', () => {
+  const task = { messages: [{ role: 'user', text: 'x'.repeat(300_000) }, { role: 'assistant', text: 'read' }, { role: 'user', text: 'go on' }] };
+  const input = compactionInput(task, 2);
+  assert.equal(input.through, 2);
+  assert.equal(input.messages[0].content.length, 300_000, 'whole: main keeps its start and its end');
+  // Eight such turns fill one pass (512 KB); the rest waits for the next.
+  const pastes = { messages: Array.from({ length: 12 }, () => ({ role: 'user', text: 'x'.repeat(300_000) })) };
+  assert.equal(compactionInput(pastes, 12).through, 8);
 });
 
-
-test('task totals retain every prior compaction cost after a newer summary replaces it', () => {
-  const task = {
-    messages: [{ role: 'user', text: 'latest' }],
-    compaction: {
-      summary: 'new', through: 1,
-      metrics: { usage: { inputTokens: 2, outputTokens: 1, totalTokens: 3 }, costNanoUsd: 300, costMicroUsd: 0, costStatus: 'priced' },
-      priorMetrics: [{ usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, costNanoUsd: 200, costMicroUsd: 0, costStatus: 'priced' }],
-    },
-  };
-  const totals = taskMetrics(task);
-  assert.equal(totals.compactions, 2);
-  assert.equal(totals.totalTokens, 5);
-  assert.equal(totals.costNanoUsd, 500);
-  assert.equal(taskMetricsLabel(task), '5 tokens · <$0.01');
-  assert.equal(taskMetricsLabel(task, { exact: true }), '5 tokens · $0.0000005');
+test('what stood in front of a user message goes with it in every request, byte for byte', () => {
+  const preamble = '<scalemax>\nDate: Thursday, 24 December 2026\n</scalemax>\n\n';
+  const picture = { id: 'm-0123456789abcdef' };
+  const file = { id: 'a-0123456789abcdef', name: 'a.txt', bytes: 5, read: 5 };
+  const task = { messages: [
+    { role: 'user', text: 'plain', preamble },
+    { role: 'assistant', text: 'ok', preamble: 'not a user message' },
+    { role: 'user', text: 'picture', preamble, images: [picture] },
+    { role: 'user', text: 'file', preamble, files: [file] },
+    { role: 'user', text: 'new' },
+  ] };
+  for (const images of [true, false]) {
+    const turns = taskHistoryMessages(task, { images });
+    assert.deepEqual(turns.map((turn) => turn.preamble), [preamble, undefined, preamble, preamble, undefined]);
+    assert.ok(!turns.some((turn) => turn.content.includes('<scalemax>')), 'main puts it in front of the text');
+  }
+  assert.ok(estimateTokens(taskHistoryMessages(task)) > estimateTokens(taskHistoryMessages({ messages: task.messages.map(({ preamble: _, ...message }) => message) })), 'and it counts');
 });
 
+test('usage keeps thinking and cache writes, and a cached price, when a chat is saved', () => {
+  const usage = { inputTokens: 1000, outputTokens: 500, totalTokens: 1500, cachedTokens: 600, cacheWriteTokens: 300, reasoningTokens: 200 };
+  const pricing = { currency: 'USD', inputPerMillion: 5, outputPerMillion: 25, cachedInputPerMillion: 0.5 };
+  assert.deepEqual(normalizeMetrics({ usage, pricing }), { usage, pricing });
+  // Counts that contradict each other are left out, not shown.
+  assert.equal(normalizeMetrics({ usage: { ...usage, cacheWriteTokens: 500 } }).usage.cacheWriteTokens, undefined);
+  assert.equal(normalizeMetrics({ usage: { ...usage, reasoningTokens: 501 } }).usage.reasoningTokens, undefined);
+  assert.equal(normalizeMetrics({ pricing: { ...pricing, cachedInputPerMillion: 6 } }).pricing.cachedInputPerMillion, undefined);
+  // Older rounds are summed with them.
+  const rounds = Array.from({ length: 40 }, () => ({ usage, pricing }));
+  const kept = normalizeMetrics({ rounds }).rounds;
+  assert.equal(kept.reduce((sum, round) => sum + round.usage.reasoningTokens, 0), 40 * 200);
+  assert.equal(kept.reduce((sum, round) => sum + round.usage.cacheWriteTokens, 0), 40 * 300);
+  assert.equal(kept[0].pricing.cachedInputPerMillion, 0.5);
+});
+
+test('how full the context is comes from what was counted for the reply itself', () => {
+  const metrics = { model: 'm', contextTokens: 50_000, rounds: [{ model: 'm', usage: { inputTokens: 10_000, outputTokens: 0 } }] };
+  assert.equal(contextShare(metrics, 100_000), 50);
+  assert.equal(contextShare({ ...metrics, contextTokens: undefined }, 100_000), 10, 'an older reply: its last round');
+});
+
+test('a reply stopped in its first round keeps that its usage is not known', () => {
+  assert.deepEqual(normalizeMetrics({ unreportedCalls: 1, costStatus: 'incomplete' }), { unreportedCalls: 1, costStatus: 'incomplete' });
+});
 
 test('amounts spent show one way: a cent or more with 2 to 4 decimals, less as "<$0.01", the full amount for a title', () => {
   const usd = (dollars) => formatUsd(Math.round(dollars * 1e9));
@@ -710,49 +714,8 @@ test('amounts spent show one way: a cent or more with 2 to 4 decimals, less as "
   for (const bad of [null, undefined, -1, 1.5, '12', Number.NaN]) assert.equal(formatUsd(bad), null);
 });
 
-test('the header counts every reply\'s tokens: input plus output when the provider reported no (or a zero) total', () => {
-  const reply = (usage, extra = {}) => ({ role: 'assistant', text: 'a', metrics: { usage, ...extra } });
-  // A provider that sends total_tokens: 0 next to real counts (the footer said "14k in · 369 out").
-  const task = { messages: [
-    { role: 'user', text: 'q' },
-    reply({ inputTokens: 14000, outputTokens: 369, totalTokens: 0 }, { costStatus: 'priced', costNanoUsd: 15_397_000 }),
-  ] };
-  assert.equal(taskMetrics(task).totalTokens, 14369);
-  assert.equal(taskMetricsLabel(task), '14k tokens · $0.0154');
-  // One reply with only a total, one with only input and output: both count.
-  const mixed = { messages: [reply({ totalTokens: 1000 }), reply({ inputTokens: 500, outputTokens: 20 }), reply({ outputTokens: 7 })] };
-  assert.equal(taskMetrics(mixed).totalTokens, 1527);
-  assert.equal(taskMetricsLabel(mixed), '1.5k tokens');
-});
-
-test('a reply stopped while the model answered says its usage is unknown, in its footer and in the header', () => {
-  // Stopped in its first round: nothing reported at all.
-  const bare = { unreportedCalls: 1, costStatus: 'incomplete' };
-  assert.equal(normalizeMetrics(bare).unreportedCalls, 1);
-  assert.equal(metricsLabel(bare, { interrupted: 'stopped' }), 'usage of the stopped part unknown');
-  assert.equal(metricsLabel(bare, { interrupted: 'failed' }), 'usage of the unfinished part unknown');
-  // Earlier rounds were reported: they stay, with what they cost.
-  const partial = {
-    usage: { inputTokens: 10000, outputTokens: 135 }, costNanoUsd: 33_237_000, costStatus: 'incomplete', unreportedCalls: 1,
-  };
-  assert.equal(metricsLabel(partial, { interrupted: 'stopped' }), '10k in · 135 out · $0.0332 · usage of the stopped part unknown');
-  assert.equal(metricsLabel(partial, { interrupted: 'stopped', exact: true }), '10k in · 135 out · $0.033237 · usage of the stopped part unknown');
-  // Without a lost call an incomplete cost still says so.
-  assert.equal(metricsLabel({ ...partial, unreportedCalls: undefined }), '10k in · 135 out · $0.0332 + incomplete');
-  const task = { messages: [
-    { role: 'assistant', text: 'a', metrics: { usage: { inputTokens: 100000, outputTokens: 2000 }, costNanoUsd: 355_000_000, costStatus: 'priced' } },
-    { role: 'assistant', text: 'b', interrupted: 'stopped', metrics: partial },
-    { role: 'assistant', text: 'c', interrupted: 'stopped', metrics: bare },
-  ] };
-  const totals = taskMetrics(task);
-  assert.equal(totals.unknownUsage, 2);
-  assert.equal(totals.unavailablePrice, false, 'a stopped reply is not an unpriced one');
-  assert.equal(taskMetricsLabel(task), '112k tokens · $0.3882 + unknown');
-  assert.equal(taskMetricsLabel({ messages: [{ role: 'assistant', text: '', metrics: bare }] }), 'Usage unknown');
-});
-
 test('"Run this plan" is used once: the mark is kept with a plan reply only', () => {
-  const [task] = normalizeTasks([{ id: 'task-1', title: 'T', messages: [
+  const [task] = readTasks([{ id: 'task-1', title: 'T', messages: [
     { role: 'assistant', text: 'The plan', plan: true, planRun: true },
     { role: 'assistant', text: 'Not a plan', planRun: true },
     { role: 'assistant', text: 'Another plan', plan: true, planRun: 'yes' },
@@ -771,16 +734,24 @@ test('long conversations compact in bounded prefixes and retain indices beyond f
 });
 
 
-test('plan is a real permission mode and a read-only legacy value becomes it', () => {
+test('a user in Plan stays in Plan over the update, and goes back to the permission it had before', () => {
   assert.deepEqual([...PERMISSION_MODES], ['plan', 'manual', 'basic', 'bypass']);
-  assert.equal(normalizeSettings({ permission: 'plan' }).permission, 'plan');
   assert.equal(effectivePermission({ permission: 'plan' }), 'plan', 'plan needs no extra consent');
-  assert.equal(normalizeSettings({ permission: 'readonly' }).permission, 'plan');
   // Plan must not silently become a mode that can change files.
-  assert.equal(normalizeSettings({ permission: 'plan' }).bypassConsent, false);
-  const prompt = buildSystemPrompt({ permission: 'plan' });
-  assert.match(prompt, /Plan permission: read-only/);
-  assert.match(prompt, /Run this plan/);
+  const plan = normalizeSettings({ permission: 'plan', bypassConsent: true });
+  assert.deepEqual([plan.permission, plan.startInPlan, plan.bypassConsent], ['basic', true, false]);
+  assert.equal(effectivePermission(plan), 'plan');
+  assert.deepEqual(normalizeSettings(plan), plan, 'reading it again changes nothing');
+  assert.equal(normalizeSettings({ permission: 'plan', prePlanPermission: 'manual' }).permission, 'manual');
+  assert.equal(normalizeSettings({ permission: 'plan', prePlanPermission: 'bypass' }).permission, 'basic', 'never Bypass');
+  assert.equal(normalizeSettings({ permission: 'basic' }).startInPlan, false);
+  assert.equal(normalizeSettings({ startInPlan: 'yes' }).startInPlan, false);
+  assert.equal(effectivePermission({ permission: 'bypass', bypassConsent: true, startInPlan: true }), 'plan', 'the stricter one wins');
+  // Choosing a mode: Plan keeps what it goes back to, except Bypass, which needs a new yes.
+  // Main tells the model with every message of a chat in Plan.
+  const said = preambleFor({ permission: effectivePermission(plan) });
+  assert.match(said, /Plan: nothing may change in this reply/);
+  assert.match(said, /every changing tool is refused and cannot be approved/);
 });
 
 test('normalizeSettings keeps a model per kind of subagent, and nothing else under it', () => {
@@ -788,19 +759,6 @@ test('normalizeSettings keeps a model per kind of subagent, and nothing else und
   assert.deepEqual(normalizeSettings({ subagentModels: { explore: 'deepseek-v4-flash', general: 'bad\nid', admin: 'x' } }).subagentModels, { explore: 'deepseek-v4-flash' });
   assert.equal('subagentModels' in normalizeSettings({ subagentModels: { explore: 42 } }), false);
   assert.equal('subagentModels' in normalizeSettings({ subagentModels: 'deepseek' }), false);
-});
-
-test('durations read as running times, live and finished', async () => {
-  const { durationText } = await import('../src/domain.mjs');
-  assert.equal(durationText(40), '<0.1s');
-  assert.equal(durationText(420), '0.4s');
-  assert.equal(durationText(9_990), '9.9s');
-  assert.equal(durationText(42_700), '42s');
-  assert.equal(durationText(63_000), '1m 3s');
-  assert.equal(durationText(2 * 3600_000 + 5 * 60_000), '2h 5m');
-  assert.equal(durationText(420, { live: true }), '0s');
-  assert.equal(durationText(72_000, { live: true }), '1m 12s');
-  for (const bad of [undefined, null, -1, NaN, Infinity, '12']) assert.equal(durationText(bad), '');
 });
 
 test('a reply\'s share of the context window comes from its last model call', async () => {
@@ -827,54 +785,11 @@ test('a reply\'s share of the context window comes from its last model call', as
   assert.equal(contextShare({ model: 'm', rounds: [{ model: 'm' }] }, 100_000), null);
 });
 
-test('the composer\'s context meter reads the task\'s newest reply that reported usage', async () => {
-  const { taskContextShare } = await import('../src/domain.mjs');
-  const windows = { big: 200_000, small: 100_000 };
-  const windowOf = (model) => windows[model] ?? null;
-  const reply = (model, input, output, time) => ({ role: 'assistant', text: 'ok', time, metrics: { model, usage: { inputTokens: input, outputTokens: output }, costStatus: 'unpriced' } });
-  const task = { messages: [
-    { role: 'user', text: 'a', time: 1 },
-    reply('big', 10_000, 2_000, 2),
-    { role: 'user', text: 'b', time: 3 },
-    reply('small', 30_000, 8_000, 4),
-    { role: 'user', text: 'c', time: 5 },
-  ] };
-  // The reply before ran on another model, so there is no earlier mark to overprint from.
-  assert.deepEqual(taskContextShare(task, windowOf), { share: 38, percent: 38, label: '38% of context', start: null });
-  // Same model: the meter starts the newest reply's own part where the one before left off.
-  task.messages.push(reply('small', 40_000, 2_000, 4.5));
-  assert.deepEqual(taskContextShare(task, windowOf), { share: 42, percent: 42, label: '42% of context', start: 38 });
-  task.messages.pop();
-  // A newer reply without usage is skipped; one whose model publishes no window hides the meter.
-  task.messages.push({ role: 'assistant', text: 'no usage', time: 6 });
-  assert.equal(taskContextShare(task, windowOf).label, '38% of context');
-  task.messages.push(reply('unknown', 1_000, 0, 7));
-  assert.equal(taskContextShare(task, windowOf), null);
-  // Metrics without a model id use the fallback model (the one picked for the chat).
-  task.messages.push({ role: 'assistant', text: 'x', time: 8, metrics: { usage: { totalTokens: 50_000 }, costStatus: 'unpriced' } });
-  assert.equal(taskContextShare(task, windowOf, 'big').label, '25% of context');
-  assert.equal(taskContextShare(task, windowOf, ''), null);
-  // Over the window clamps the bar, not the words.
-  assert.deepEqual(taskContextShare({ messages: [reply('small', 120_000, 0, 1)] }, windowOf), { share: 120, percent: 100, label: '120% of context', start: null });
-  assert.equal(taskContextShare({ messages: [reply('small', 120_000, 0, 1), reply('small', 50_000, 0, 2)] }, windowOf).start, 50, 'start never passes the end');
-  // Compacted after that reply: its figure is stale, so nothing shows until the next reply.
-  const compacted = { messages: [reply('big', 100_000, 0, 10), { role: 'user', text: 'd', time: 11 }], compaction: { summary: 'sum', through: 1, time: 12 } };
-  assert.equal(taskContextShare(compacted, windowOf), null);
-  compacted.messages.push(reply('big', 20_000, 0, 13));
-  assert.equal(taskContextShare(compacted, windowOf).label, '10% of context');
-  assert.equal(taskContextShare(compacted, windowOf).start, null, 'nothing to compare with across a compaction');
-  assert.equal(taskContextShare({ messages: [reply('big', 100_000, 0)], compaction: { summary: 'sum', through: 1 } }, windowOf), null);
-  // No usage yet, odd input, a throwing lookup.
-  for (const bad of [null, undefined, {}, { messages: 'x' }, { messages: [{ role: 'user', text: 'hi' }] }]) assert.equal(taskContextShare(bad, windowOf), null);
-  assert.equal(taskContextShare(task, null), null);
-  assert.equal(taskContextShare({ messages: [reply('big', 1, 0, 1)] }, () => { throw new Error('no'); }), null);
-});
-
 test('the companion is on unless turned off, and a reply keeps how long it took', () => {
   assert.equal(normalizeSettings({}).companion, true);
   assert.equal(normalizeSettings({ companion: false }).companion, false);
   assert.equal(normalizeSettings({ companion: 'no' }).companion, true);
-  const [task] = normalizeTasks([{ id: 'task-1', title: 'T', messages: [
+  const [task] = readTasks([{ id: 'task-1', title: 'T', messages: [
     { role: 'user', text: 'go', elapsedMs: 5 },
     { role: 'assistant', text: 'done', elapsedMs: 72_000 },
     { role: 'assistant', text: 'odd', elapsedMs: -3 },
@@ -942,7 +857,7 @@ test('search lists an app action by its words, only when one is passed in', () =
 test('a rewound scheduled task leaves its schedule; a running placeholder stays, a leftover goes', async () => {
   const { asUserDraft, withOneDraft, isUserDraft } = await import('../src/domain.mjs');
   const rewound = asUserDraft({ id: 'a', title: 'Scheduled task · Daily', messages: [], automationId: 'daily', mode: 'working' });
-  assert.deepEqual(rewound, { id: 'a', title: 'New Task', messages: [] });
+  assert.deepEqual(rewound, { id: 'a', title: 'New chat', messages: [] });
   assert.equal(isUserDraft(rewound), true);
   const other = { id: 'b', messages: [] };
   const running = { id: 'c', messages: [], automationId: 'weekly', placeholder: true };

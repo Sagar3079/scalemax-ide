@@ -105,7 +105,8 @@ test('commands are loaded from the project and the user, .scalemax before .claud
   assert.ok(errors.some((error) => /huge\.md: a command file may have at most 256 KiB/.test(error)), errors.join('\n'));
   const fix = findCommand(commands, 'FIX');
   assert.deepEqual(publicCommand(fix), { name: 'fix', description: 'Fix an issue', argumentHint: '<issue>', source: 'project' });
-  assert.deepEqual([fix.mode, fix.model, fix.allowedTools], ['coding', 'fast-model', ['workspace_read', 'workspace_edit']]);
+  assert.equal(Object.hasOwn(fix, 'mode'), false, '`mode:` in older files is ignored');
+  assert.deepEqual([fix.model, fix.allowedTools], ['fast-model', ['workspace_read', 'workspace_edit']]);
   assert.equal(fix.file, '.scalemax/commands/fix.md');
   assert.equal(commandPrompt(fix, '17'), 'Fix issue 17 in @src/app.js.', '@path stays for the @-mention path to attach');
   const component = findCommand(commands, 'frontend:component');
@@ -160,6 +161,34 @@ test('allowed-tools only narrows the tools offered, and names another agent uses
   assert.equal(limited.describeCall(), 'title');
   const foreign = await limitTools(source, ['Bash(git add:*)', 'Read']).chatTools({});
   assert.equal(foreign.tools.length, 3, 'names that match nothing here limit nothing');
+});
+
+test('allowed-tools and add-ons: a list may name a tool of an add-on that is not on yet, and nothing else gets in', async () => {
+  const tool = (name) => ({ type: 'function', function: { name } });
+  const base = [tool('workspace_read'), tool('use_addon')];
+  const every = [...base, tool('document_write_docx'), tool('gmail_send')];
+  const make = (kept = null) => ({
+    asked: [],
+    chatTools: async (options) => ({ tools: (options?.everything ? every.filter((item) => options.everything(item.function.name)) : base).filter((item) => !kept || kept(item.function.name)), resolve: (name) => ({ name }) }),
+    callTool: async () => ({ text: 'ok' }),
+    describeCall: (target, args, context) => `${target} ${context.agent}`,
+    resolve: (name) => ({ name }),
+    missingTool: (name) => ({ text: `${name} is on now` }),
+    fork: ({ keep }) => make(keep),
+    inUse: () => [{ id: 'documents' }],
+  });
+  const names = async (source) => (await source.chatTools({})).tools.map((item) => item.function.name);
+  const limited = limitTools(make(), ['workspace_read', 'document_write_docx']);
+  assert.deepEqual(await names(limited), ['workspace_read', 'document_write_docx']);
+  assert.equal(limited.missingTool('gmail_send'), null, 'an add-on outside the list is not switched on by calling its tool');
+  assert.deepEqual(limited.missingTool('document_write_docx'), { text: 'document_write_docx is on now' });
+  assert.equal(limited.resolve('gmail_send'), null);
+  assert.deepEqual(limited.inUse(), [{ id: 'documents' }]);
+  assert.equal(limited.describeCall('t', {}, { agent: 'a1' }), 't a1');
+  assert.deepEqual(await names(limited.fork({ keep: (name) => name !== 'workspace_read' })), ['document_write_docx'], 'a subagent is limited too');
+  const foreign = limitTools(make(), ['Bash(git add:*)']);
+  assert.deepEqual(await names(foreign), ['workspace_read', 'use_addon'], 'a list that names nothing here limits nothing, and offers no more than usual');
+  assert.ok(foreign.missingTool('gmail_send'));
 });
 
 test('/review: the folder\'s Git changes, read through the workspace guards, as a read-only instruction', async (t) => {

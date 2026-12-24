@@ -1,6 +1,6 @@
 /**
  * The app's keyboard shortcuts, in one place: which key does what (shortcutCommand), and the list
- * Preferences > Keyboard shortcuts shows. Pure (no DOM): src/app.js listens for the keys and runs
+ * Settings > Shortcuts shows. Pure (no DOM): src/app.js listens for the keys and runs
  * the commands; the native menu (lib/app-branding.cjs) shows the same keys and sends the same
  * command names (test/shortcuts.test.mjs keeps the two in step).
  *
@@ -9,16 +9,16 @@
  * Mac, Ctrl keys are left alone (Ctrl+K, Ctrl+N and Ctrl+L edit text there).
  */
 
-/**
- * The views by their key: ⌘1 … ⌘7. The first six are in sidebar order and keep the keys they
- * have always had; Connectors came later (it sits under Experts in the sidebar) and is ⌘7.
- */
-export const VIEW_ORDER = Object.freeze(['chat', 'workspace', 'assistant', 'experts', 'automation', 'more', 'connectors']);
+/** What the side panel shows, by name (src/side-panel-ui.js); its menu items have no key. */
+export const SIDE_COMMANDS = Object.freeze(['side:files', 'side:changes', 'side:terminal', 'side:usage']);
+
+/** ⌘1 … ⌘9: the open chats from the left, 9 the last one. In the window only, not in the menu. */
+export const TAB_COMMANDS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9].map((number) => `tab:${number}`));
 
 /** The commands the keys and the native menu run (src/app.js runCommand). */
 export const COMMANDS = Object.freeze([
-  'new-task', 'preferences', 'search', 'recent-sessions', 'focus-composer', 'find', 'next-task', 'previous-task', 'shortcuts',
-  ...VIEW_ORDER.map((view) => `view:${view}`),
+  'new-task', 'close-tab', 'reopen-tab', 'preferences', 'search', 'recent-sessions', 'focus-composer', 'toggle-plan', 'find', 'next-task', 'previous-task',
+  'shortcuts', 'toggle-side', ...SIDE_COMMANDS, 'view:home', 'view:automation', 'view:add-ons', ...TAB_COMMANDS,
 ]);
 
 /** True for a command name the window runs (anything else from the menu is ignored). */
@@ -37,7 +37,7 @@ export function shortcutCommand(event, { mac = true, typing = false, inEditor = 
   if (!event || typeof event.key !== 'string' || event.isComposing) return '';
   const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-  // Ctrl+Tab goes round the tasks on every system, as in a browser.
+  // Ctrl+Tab goes round the open chats on every system, as in a browser.
   if (key === 'Tab' && event.ctrlKey && !event.metaKey && !event.altKey) return event.shiftKey ? 'previous-task' : 'next-task';
   if (!mod) {
     // "/" focuses the message box, like a search field on the web: only while nothing is being typed.
@@ -45,23 +45,28 @@ export function shortcutCommand(event, { mac = true, typing = false, inEditor = 
     return plain && key === '/' && !typing ? 'focus-composer' : '';
   }
   if (event.altKey) return '';
-  // ⌘1–⌘7 by the digit key (code), with or without Shift: layouts such as AZERTY type the
+  // ⌘1–⌘9 by the digit key (code), with or without Shift: layouts such as AZERTY type the
   // digits with Shift.
   const digit = /^Digit([1-9])$/.exec(event.code || '')?.[1] || (/^[1-9]$/.test(key) ? key : '');
-  if (digit) return VIEW_ORDER[Number(digit) - 1] ? `view:${VIEW_ORDER[Number(digit) - 1]}` : '';
+  if (digit) return `tab:${digit}`;
   if (event.shiftKey) {
     // By the key's place as well: with Shift, "]" types "}".
     if (event.code === 'BracketRight' || key === ']' || key === '}') return 'next-task';
     if (event.code === 'BracketLeft' || key === '[' || key === '{') return 'previous-task';
-    return key === 'o' ? 'recent-sessions' : '';
+    return { o: 'recent-sessions', t: 'reopen-tab' }[key] || '';
   }
   switch (key) {
-    case 'n': return 'new-task';
+    case 'n':
+    case 't': return 'new-task';
+    case 'w': return 'close-tab';
+    case 'b': return 'view:home';
+    case 'j': return 'toggle-side';
     case ',': return 'preferences';
     case 'k': return 'search';
     case 'f': return inEditor ? '' : 'find';
     case '/': return inEditor ? '' : 'shortcuts';
     case 'l': return 'focus-composer';
+    case '.': return inEditor ? '' : 'toggle-plan';
     default: return '';
   }
 }
@@ -87,27 +92,35 @@ export function keyLabel(keys, { mac = true } = {}) {
 }
 
 /**
- * Preferences > Keyboard shortcuts: [{ label, keys: [label, …] }], each entry's keys as written on
+ * Settings > Shortcuts: [{ label, keys: [label, …] }], each entry's keys as written on
  * this platform. Keys that belong to one view say where. `talk`: the push-to-talk keys as written
  * (src/voice.mjs pttLabel), when voice works; '' leaves them out.
  */
 export function shortcutList({ mac = true, talk = '' } = {}) {
   const k = (key, extra = {}) => keyLabel({ mod: true, key, ...extra }, { mac });
   return [
-    { label: 'New task', keys: [k('N')] },
+    { label: 'New chat', keys: [k('T'), k('N')] },
+    { label: 'Close the tab', keys: [k('W')], note: 'The chat stays on Home' },
+    { label: 'Open the closed tab again', keys: [k('T', { shift: true })] },
+    { label: 'Go to a tab', keys: [`${k('1')}–${k('9')}`], note: `${k('9')} is the last one` },
+    { label: 'Next tab', keys: [k(']', { shift: true }), mac ? '⌃Tab' : 'Ctrl+Tab'] },
+    { label: 'Previous tab', keys: [k('[', { shift: true }), mac ? '⌃⇧Tab' : 'Ctrl+Shift+Tab'] },
+    { label: 'Move the tab', keys: [mac ? '⌃⇧Page Up' : 'Ctrl+Shift+Page Up', mac ? '⌃⇧Page Down' : 'Ctrl+Shift+Page Down'], note: 'Left and right; or drag it' },
+    { label: 'Home', keys: [k('B')], note: 'With the cursor in its search field' },
     { label: 'Search everything', keys: [k('K')] },
-    { label: 'Find in this chat', keys: [k('F')], note: 'In Files it finds in the open file' },
+    { label: 'Find in this chat', keys: [k('F')], note: 'In a file it finds in that file' },
+    { label: 'Recent chats', keys: [k('O', { shift: true })] },
     { label: 'Focus the message box', keys: [k('L'), '/'], note: '/ works while you are not typing in a field' },
-    { label: 'Recent sessions', keys: [k('O', { shift: true })] },
-    { label: 'Next task', keys: [k(']', { shift: true }), mac ? '⌃Tab' : 'Ctrl+Tab'] },
-    { label: 'Previous task', keys: [k('[', { shift: true }), mac ? '⌃⇧Tab' : 'Ctrl+Shift+Tab'] },
-    { label: 'Rename a task', keys: ['F2'], note: 'On the task in the list, or double-click its name' },
+    { label: 'Build or Plan', keys: [k('.')], note: 'For this chat' },
+    { label: 'Side panel', keys: [k('J')], note: 'Files, changes, terminal and usage' },
+    { label: 'From the chat to the side panel', keys: ['F6'], note: 'And back' },
+    { label: 'Rename a chat', keys: ['F2'], note: 'On its tab, or in the list on Home' },
     { label: 'Settings', keys: [k(',')] },
-    { label: 'Chat, Files, Assistant, Experts, Schedule, Settings, Apps', keys: [`${k('1')}–${k('7')}`] },
     { label: 'Send the message', keys: [mac ? '↩' : 'Enter'], note: `${mac ? '⇧↩' : 'Shift+Enter'} starts a new line` },
     { label: 'Stop the reply', keys: ['Esc'], note: 'In the message box' },
     ...(talk ? [{ label: 'Talk to ScaleMax', keys: [talk], note: 'Hold and talk; let go to write it down. Settings > Voice changes the keys' }] : []),
-    { label: 'Save the file (Files)', keys: [k('S')] },
+    { label: 'Save the file', keys: [k('S')], note: 'While the side panel shows Files' },
+    { label: 'Leave the editor', keys: ['Esc, then Tab'], note: 'Tab alone indents there' },
     { label: 'Make everything bigger', keys: [k('+')] },
     { label: 'Make everything smaller', keys: [k('−')] },
     { label: 'Back to normal size', keys: [k('0')] },

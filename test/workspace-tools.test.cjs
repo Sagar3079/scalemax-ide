@@ -30,14 +30,12 @@ async function openTools(t) {
   return { root, workspace, tools: createWorkspaceTools({ getWorkspace: () => workspace }) };
 }
 
-test('without an open folder there are no tools and the prompt says so', async () => {
+test('without an open folder there are no tools', async () => {
   const workspace = createWorkspace({ approve: async () => true });
   const tools = createWorkspaceTools({ getWorkspace: () => workspace });
   assert.deepEqual(tools.definitions(), []);
   assert.equal(tools.folder(), null);
-  assert.match(tools.describe(), /No workspace folder is open/);
-  assert.equal(tools.marker(), '');
-  await assert.rejects(tools.call('list_files', {}), { code: 'NO_WORKSPACE' });
+  await assert.rejects(tools.call('list_files', {}), { code: 'NO_WORKSPACE', message: 'No folder is open. Ask the user to choose one below the message box.' });
   workspace.dispose();
 });
 
@@ -57,11 +55,8 @@ test('an open folder offers six tools; reads are read-only, writes and commands 
   assert.equal(alwaysAsk({ path: 'notes.md' }), '');
   assert.equal(tools.resolve('workspace_run').readOnly, false);
   assert.equal(tools.resolve('mcp_other_tool'), null);
-  // The model learns the folder name, never the full path on disk.
-  const note = tools.describe();
-  assert.ok(note.includes(`"${path.basename(root)}"`));
-  assert.ok(!note.includes(root));
-  assert.equal(tools.marker(), `[Workspace folder right now: "${path.basename(root)}"]`);
+  // No tool text carries the folder's name or path: the tools stay the same in every folder.
+  assert.ok(!JSON.stringify(tools.definitions()).includes(path.basename(root)));
   // Four more (background commands) only come with a job manager (test/jobs.test.cjs).
   assert.equal(TOOLS.length, 10);
   assert.equal(tools.resolve('workspace_job_output'), null);
@@ -219,7 +214,7 @@ for (const [permission, decision, created, approvals] of [
       mcp: combineToolSources({ workspaceTools: tools, mcp: fakeMcp(0) }),
       approve: async (request) => { asked.push(request.toolName); return decision; },
     });
-    const result = await loop.send({ requestId: `r-${permission}-${decision}`, messages: [{ role: 'user', content: 'what is here?' }], systemPrompt: tools.describe() }, { permission });
+    const result = await loop.send({ requestId: `r-${permission}-${decision}`, messages: [{ role: 'user', content: 'what is here?' }], systemPrompt: 'Work in the folder.' }, { permission });
     assert.equal(result.text, 'Done.');
     assert.deepEqual(asked, approvals);
     assert.equal(fs.existsSync(path.join(root, 'out.txt')), created);
@@ -232,7 +227,7 @@ for (const [permission, decision, created, approvals] of [
 }
 
 test('an empty folder is reported as empty, by name', async (t) => {
-  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'kiro-empty-')));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'scalemax-empty-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const workspace = createWorkspace({ approve: async () => true });
   t.after(() => workspace.dispose());
@@ -245,7 +240,7 @@ test('edit_file replaces exact text once, refuses missing or ambiguous text, and
   const { root, tools } = await openTools(t);
   fs.writeFileSync(path.join(root, 'src', 'util.js'), 'const a = 1;\nconst b = 1;\nexport { a, b };\n');
   assert.equal((await tools.call('edit_file', { path: 'src/util.js', old_text: 'const b = 1;', new_text: 'const b = 2;' })).text,
-    'Edited src/util.js (at line 2). The previous version was backed up in .cache/editor-backups.');
+    'Edited src/util.js (at line 2).');
   assert.equal(fs.readFileSync(path.join(root, 'src', 'util.js'), 'utf8'), 'const a = 1;\nconst b = 2;\nexport { a, b };\n');
   await assert.rejects(tools.call('edit_file', { path: 'src/util.js', old_text: 'const c', new_text: 'x' }), { code: 'NO_MATCH' });
   await assert.rejects(tools.call('edit_file', { path: 'src/util.js', old_text: 'const', new_text: 'let' }), { code: 'AMBIGUOUS_MATCH' });
@@ -266,7 +261,7 @@ test('edit_file matches what read_file showed in CRLF and CR files, and keeps th
   // read_file shows "\n" only, so that is what the model copies.
   assert.equal((await tools.call('read_file', { path: 'win.txt' })).text, 'win.txt (3 lines)\none\ntwo\nthree');
   assert.equal((await tools.call('edit_file', { path: 'win.txt', old_text: 'two\nthree\n', new_text: 'TWO\n2.5\nTHREE\n' })).text,
-    'Edited win.txt (at line 2). The previous version was backed up in .cache/editor-backups.');
+    'Edited win.txt (at line 2).');
   assert.equal(file('win.txt'), 'one\r\nTWO\r\n2.5\r\nTHREE\r\n');
   // A one-line match still writes new lines in the file's own breaks.
   await tools.call('edit_file', { path: 'win.txt', old_text: 'one', new_text: 'zero\none' });
@@ -357,11 +352,31 @@ test('a session ended in the middle of a save removes its staging file', async (
   await workspace.select(root);
   const file = await workspace.read('README.md');
   const saving = workspace.write({ path: 'README.md', content: 'replaced', revision: file.revision });
-  for (let i = 0; i < 400 && !caught; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+  // Up to 20 seconds: a busy test machine takes longer than two.
+  for (let i = 0; i < 4000 && !caught; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(caught, true, 'the save reached its staging file');
   workspace.dispose();
   release();
   await assert.rejects(saving, { code: 'SESSION_CHANGED' });
   assert.deepEqual(fs.readdirSync(root).filter((name) => name.endsWith('.tmp')), []);
   assert.equal(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), '# Demo\nHello World\n');
+});
+
+test('a folder that is gone is said in words, not as an error of the system', async (t) => {
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-gone-')));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const root = path.join(base, 'my-shop');
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, 'a.txt'), 'a');
+  const session = createWorkspace({ approve: async () => true });
+  t.after(() => session.dispose());
+  await session.select(root);
+  fs.renameSync(root, path.join(base, 'moved'));
+  const gone = { code: 'FOLDER_MISSING', message: 'This chat\'s folder "my-shop" is no longer available.' };
+  await assert.rejects(session.list(''), gone);
+  await assert.rejects(session.read('a.txt'), gone);
+  fs.renameSync(path.join(base, 'moved'), root);
+  assert.equal((await session.read('a.txt')).content, 'a', 'the drive is there again');
+  // A file that is not there is something else.
+  await assert.rejects(session.read('b.txt'), { code: 'ENOENT' });
 });

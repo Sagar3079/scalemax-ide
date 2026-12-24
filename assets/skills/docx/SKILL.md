@@ -1,6 +1,6 @@
 ---
 name: docx
-description: Write a well-structured Word document (.docx) with document_write_docx, or read one with document_read. Use for reports, memos, letters, proposals and any other .docx file.
+description: "Write or read a Word document (.docx): reports, memos, letters, proposals."
 ---
 # Word documents (.docx)
 

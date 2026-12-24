@@ -86,7 +86,6 @@ test('search returns a numbered list and asks for the query', async () => {
   assert.match(text, /^Search results for "safeStorage keychain":/);
   assert.match(text, /1\. safeStorage \| Electron\n {3}https:\/\/www\.electronjs\.org\/docs\/latest\/api\/safe-storage\n {3}Encrypt and decrypt strings/);
   assert.match(text, /2\. Plain result/);
-  assert.match(text, /Open the useful ones with web_open/);
   assert.match(fake.calls[0].headers['user-agent'], /Mozilla/);
   await assert.rejects(web.call('search', { query: '   ' }), /"query" must say what to search for/);
   await assert.rejects(web.call('search', { query: 'x'.repeat(401) }), /at most 400 characters/);

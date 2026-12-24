@@ -60,12 +60,42 @@ test('the pages a reply read', () => {
 test('what went wrong, in plain words and with what helps', () => {
   const low = friendlyFailure('The reply ended early: HTTP 402: insufficient credits');
   assert.equal(low.action, 'topup');
-  assert.match(low.text, /Top up/);
+  assert.match(low.text, /balance is too low/);
+  assert.match(friendlyFailure('The reply ended early: The provider could not be reached.').text, /Check your internet/);
   assert.equal(low.detail, 'HTTP 402: insufficient credits');
   assert.equal(friendlyFailure('The reply ended early: Unauthorized. Check your API key.').action, 'assistant');
   assert.match(friendlyFailure('The reply ended early: fetch failed').text, /internet/);
   assert.match(friendlyFailure('The reply ended early: HTTP 503').text, /busy/);
   assert.match(friendlyFailure('The reply ended early: TypeError: x is undefined at foo (bar.js)').text, /^Something went wrong/);
+  // The words of a server, and of this app's older versions: no number, no field name, no "provider".
+  const says = (reason) => friendlyFailure(`The reply ended early: ${reason}`);
+  for (const [reason, text, action = ''] of [
+    ['There is not enough balance on your key for this. Top up, then try again. (Your credits have run out.)', /^Your balance is too low/, 'topup'],
+    ['Your key was not accepted. Check it in Settings, then try again.', /^Your key was not accepted/, 'assistant'],
+    ['The provider refused the request (HTTP 400): messages.3.content: Input should be a valid string', /^The model did not accept this message/],
+    ['Provider request failed with an unsuccessful HTTP status (422).', /^The model did not accept this message/],
+    ['The provider refused the request (HTTP 400): Your request was rejected as a result of our safety system.', /^The model refused this message\. Say it in another way/],
+    ['The provider refused the request (HTTP 404): model not found', /^This model is not available/],
+    ['Provider response did not contain assistant text or tool calls.', /^The model sent an empty answer/],
+    ['Provider sent an unreadable stream event.', /^Something went wrong with this answer/],
+  ]) {
+    const said = says(reason);
+    assert.match(said.text, text);
+    assert.equal(said.action, action, reason);
+    assert.equal(said.detail, reason, 'word for word, for whoever helps');
+  }
+  // A key or a plan (lib/failure-words.cjs): the sentence stays, and the button fits it.
+  for (const [reason, action] of [
+    ['Your ScaleMax key expired on 24 Dec 2026. Renew it, then press Retry.', 'renew'],
+    ['Your unlimited plan for this model ended on 4 Jan 2027. Renew it, or pick another model.', 'renew'],
+    ['Your plan does not include this model. Pick another one.', ''],
+    ['Your bonus for this model is used up. Pick another model.', ''],
+    ['Your unlimited plan is for chat only. Use a key with credit for this.', 'assistant'],
+    ['This ScaleMax key is switched off. Use another key in Settings.', 'assistant'],
+    ['This key has reached its spending limit. Ask whoever gave it to you, or use another key in Settings.', 'assistant'],
+  ]) assert.deepEqual(friendlyFailure(`The reply ended early: ${reason}`, { began: false }), { text: reason, action, detail: '' });
+  // Nothing was written: no reply ended early.
+  assert.equal(friendlyFailure('The reply ended early: The folder was moved.', { began: false }).text, 'The folder was moved.');
   // Plain words stay as they are.
   const plain = 'The reply ended early: The folder was moved. Open it again.';
   assert.deepEqual(friendlyFailure(plain), { text: plain, action: '', detail: '' });

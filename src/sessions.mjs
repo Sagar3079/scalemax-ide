@@ -5,10 +5,14 @@
  * tested in test/sessions.test.mjs; the window's half is src/sessions-ui.js and src/gitflow-ui.js.
  */
 import {
-  isRecord, normalizeChanges, normalizeCompaction, normalizeTaskFolder, stepSummary, changesSummary, metricsLabel,
-  normalizeMessageImages, normalizeMessageFiles, storedTaskMode,
+  isRecord, normalizeChanges, normalizeCompaction, normalizeTaskFolder, stepSummary, changesSummary,
+  normalizeMessageImages, normalizeMessageFiles,
 } from './domain.mjs';
+import { replyUsageText } from './meter-ui.js';
+import { normalizeWorktree, taskFields } from './task-fields.mjs';
 import { versionMessages, versionsBefore } from './versions.mjs';
+
+export { normalizeWorktree };
 
 const MAX_TITLE = 60;
 const MAX_SNIPPET = 140;
@@ -131,23 +135,16 @@ export function forkedTask(task, index, { id, now = Date.now() } = {}) {
   const length = reply ? index + 1 : index;
   const messages = JSON.parse(JSON.stringify(task.messages.slice(0, length)));
   const title = typeof task.title === 'string' && task.title.trim() ? task.title.trim() : 'Task';
-  const fork = {
+  // Its folder and worktree, Plan, its add-ons and the summary of older turns while it still fits
+  // (src/task-fields.mjs says which fields a copy takes along).
+  return {
     id,
     title: `${title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE)}…` : title} (fork)`,
     messages,
     createdAt: now,
     updatedAt: now,
+    ...taskFields(task, messages, { fork: true }),
   };
-  const folder = normalizeTaskFolder(task.folder);
-  if (folder) fork.folder = folder;
-  const worktree = normalizeWorktree(task.worktree);
-  if (worktree) fork.worktree = worktree;
-  // The same product (ScaleMax Cowork or Code): the conversation it copies ran there.
-  const mode = storedTaskMode(task);
-  if (mode) fork.mode = mode;
-  const compaction = keptCompaction(task, length);
-  if (compaction) fork.compaction = JSON.parse(JSON.stringify(compaction));
-  return fork;
 }
 
 function changeIds(messages) {
@@ -227,8 +224,8 @@ function stamp(time) {
 
 /**
  * The task as Markdown: its title, folder and when, then every message under a heading saying
- * who wrote it and when; a reply also says what it did (steps), what it changed and what it
- * cost, and why it ended early. Replies are Markdown already; the user's text is kept as written.
+ * who wrote it and when; a reply also says what it did (steps), what it changed, its tokens and
+ * their official price, and why it ended early. Replies are Markdown already; the user's text is kept as written.
  */
 export function transcriptMarkdown(task, { now = Date.now() } = {}) {
   const title = fullTaskTitle(task);
@@ -251,7 +248,7 @@ export function transcriptMarkdown(task, { now = Date.now() } = {}) {
     const files = message.role === 'user' ? normalizeMessageFiles(message.files) : [];
     if (files.length) lines.push(`*Attached: ${files.map((file) => file.name).join(', ')}*`, '');
     if (message.role === 'assistant') {
-      const notes = [changesSummary(message.changes), typeof message.notice === 'string' ? message.notice : '', metricsLabel(message.metrics, { interrupted: message.interrupted })].filter(Boolean);
+      const notes = [changesSummary(message.changes), typeof message.notice === 'string' ? message.notice : '', replyUsageText(message.metrics, { interrupted: message.interrupted })].filter(Boolean);
       for (const note of notes) lines.push(`*${note}*`, '');
     }
   }
@@ -351,30 +348,6 @@ export function friendlyFolderName(target, tasks = []) {
   return there ? worktreeName(there) : folder.name || lastSegment(folder.path);
 }
 
-const ABSOLUTE = /^(?:\/|[A-Za-z]:[\\/])/;
-const BRANCH = /^[A-Za-z0-9._/-]{1,120}$/;
-/**
- * The separate worktree a task works in (src/gitflow-ui.js), as kept with the task:
- * { path, branch, base, mainRoot, mainName, createdAt, removed? }, or null when unusable.
- */
-export function normalizeWorktree(value) {
-  if (!isRecord(value)) return null;
-  const { path, branch, base, mainRoot, mainName } = value;
-  if (typeof path !== 'string' || path.length > 4096 || !ABSOLUTE.test(path)) return null;
-  if (typeof mainRoot !== 'string' || mainRoot.length > 4096 || !ABSOLUTE.test(mainRoot)) return null;
-  if (typeof branch !== 'string' || !BRANCH.test(branch)) return null;
-  const worktree = {
-    path,
-    branch,
-    base: typeof base === 'string' && BRANCH.test(base) ? base : null,
-    mainRoot,
-    mainName: typeof mainName === 'string' && mainName.trim() ? mainName.slice(0, 256) : mainRoot.split(/[\\/]/).filter(Boolean).pop() || mainRoot,
-    createdAt: Number.isFinite(value.createdAt) ? value.createdAt : 0,
-  };
-  if (value.removed === true) worktree.removed = true;
-  return worktree;
-}
-
 /**
  * What the Delete task prompt says (src/confirm-dialog.js askConfirm): the task by name, what goes
  * (its conversation, a reply still running) and what stays (the files in its folder, a worktree
@@ -383,7 +356,7 @@ export function normalizeWorktree(value) {
  */
 export function deleteTaskQuestion(task, { tasks = [], running = false } = {}) {
   // The whole title, never one cut mid-word ("…my projec…"): at most 80 characters, between words.
-  const name = flat(task?.title) ? cutAtWord(fullTaskTitle(task), 80).replace(/\s+…$/, '…') : 'this task';
+  const name = flat(task?.title) ? cutAtWord(fullTaskTitle(task), 80).replace(/\s+…$/, '…') : 'this chat';
   const where = friendlyFolderName(task, tasks);
   const own = normalizeWorktree(task?.worktree);
   const folder = normalizeTaskFolder(task?.folder);
@@ -391,17 +364,17 @@ export function deleteTaskQuestion(task, { tasks = [], running = false } = {}) {
   const shared = inWorktree && (Array.isArray(tasks) ? tasks : []).some((item) => item !== task && normalizeWorktree(item?.worktree)?.path === own.path);
   const notes = [];
   if (running) notes.push('Its reply that is still running is stopped.');
-  if (inWorktree && !shared) notes.push('Its separate worktree stays on disk with its branch. To remove it, use More → Remove worktree before deleting the task.');
+  if (inWorktree && !shared) notes.push('Its separate copy stays on this computer, with its branch. To remove it too, first choose More, Remove copy.');
   const gone = Boolean(own?.removed && (!folder || folder.path === own.path));
-  let message = 'Its conversation is removed. No files are touched.';
-  if (gone) message = `Its conversation is removed. No files are touched: its worktree was removed already, and the branch ${own.branch} stays.`;
-  else if (where) message = `Its conversation is removed. Files in ${where} are not touched.`;
+  let message = 'The chat is removed. No files are touched.';
+  if (gone) message = `The chat is removed. No files are touched: its separate copy was removed already, and the branch ${own.branch} stays.`;
+  else if (where) message = `The chat is removed. Files in ${where} stay as they are.`;
   return {
     title: `Delete “${name}”?`,
     context: '',
     message,
     note: notes.join(' '),
-    confirmLabel: 'Delete task',
+    confirmLabel: 'Delete chat',
     danger: true,
   };
 }

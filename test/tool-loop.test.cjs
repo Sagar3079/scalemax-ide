@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createToolLoop, pruneToolResults, contextBudget, CONTINUE_NOTE, CUT_CALL_NOTE } = require('../lib/tool-loop.cjs');
+const { createToolLoop, pruneToolResults, createSizer, CONTINUE_NOTE, CUT_CALL_NOTE } = require('../lib/tool-loop.cjs');
 
 const DEFAULT_TOOLS = [
   { fn: 'mcp_fake_echo', serverId: 'fake', toolName: 'echo', readOnly: true },
@@ -68,10 +68,25 @@ function fakeMcp({ tools = DEFAULT_TOOLS, errors = [], results = {}, exposeAll =
   };
 }
 
+// The live figures of a reply (lib/live-meter.cjs) have tests of their own.
+const METER_KEYS = ['tps', 'contextTokens', 'contextStart', 'officialNanoUsd', 'officialStatus', 'officialEstimated'];
+function withoutMeter(result) {
+  const rest = { ...result };
+  for (const key of METER_KEYS) {
+    assert.ok(Object.hasOwn(rest, key), `${key} is reported`);
+    delete rest[key];
+  }
+  return rest;
+}
 function withoutTiming(result) {
-  const { thinkingMs, ...rest } = result;
+  const { thinkingMs, ...rest } = withoutMeter(result);
   assert.ok(Number.isSafeInteger(thinkingMs) && thinkingMs >= 0, 'thinkingMs is reported');
   return rest;
+}
+
+/** Collects a reply's progress events, the live figures (lib/live-meter.cjs) apart from the rest. */
+function watch(events, meter = []) {
+  return (event) => { (event.phase === 'meter' ? meter : events).push(event); };
 }
 
 function toolCall(id, name, args = '{}') {
@@ -155,8 +170,8 @@ test('manual permission asks before every tool call; a denial reaches the model'
   const ask = approver(['once', 'deny']);
   const result = await createToolLoop({ provider, mcp, approve: ask.approve }).send({ ...INPUT }, { permission: 'manual' });
   assert.deepEqual(ask.requests, [
-    { requestId: 'r1', serverId: 'fake', toolName: 'echo', readOnly: true, arguments: '{\n  "text": "x"\n}', hasSignal: true },
-    { requestId: 'r1', serverId: 'fake', toolName: 'add', readOnly: false, arguments: '{\n  "a": 1,\n  "b": 2\n}', hasSignal: true },
+    { requestId: 'r1', serverId: 'fake', toolName: 'echo', readOnly: true, arguments: '{\n  "text": "x"\n}', source: 'fake', hasSignal: true },
+    { requestId: 'r1', serverId: 'fake', toolName: 'add', readOnly: false, arguments: '{\n  "a": 1,\n  "b": 2\n}', source: 'fake', hasSignal: true },
   ]);
   assert.deepEqual(mcp.calls.callTool.map((call) => call.name), ['echo']);
   const [echo, add] = toolMessages(provider.calls.complete[1]).map((message) => message.content);
@@ -391,7 +406,7 @@ test('MCP failures, isError results and oversized output are reported to the mod
   assert.equal(echo, 'Error: MCP server process exited with code 1.');
   assert.equal(add, 'Error: a must be a number');
   assert.ok(Buffer.byteLength(dump) <= 64 * 1024);
-  assert.match(dump, /\[truncated\]$/);
+  assert.match(dump, /^z+\n\[… [\d,]+ characters left out here …\]\nz+$/, 'its start and its end');
   assert.deepEqual(result.toolCalls.map((call) => [call.server, call.tool, call.ok]), [
     ['fake', 'echo', false], ['fake', 'add', false], ['big', 'dump', true],
   ]);
@@ -520,7 +535,7 @@ test('progress events follow the reply: thinking, approval, tool, thinking', asy
   const provider = fakeProvider([toolReply([toolCall('c1', 'mcp_fake_add', '{"a":1,"b":2}')]), textReply('Done.')]);
   const events = [];
   const result = await createToolLoop({ provider, mcp: fakeMcp(), approve: async () => 'once' })
-    .send({ ...INPUT, requestId: 'r-progress' }, { permission: 'manual', onProgress: (event) => events.push(event) });
+    .send({ ...INPUT, requestId: 'r-progress' }, { permission: 'manual', onProgress: watch(events) });
   const step = { callId: 'step-1', title: 'fake · add', serverId: 'fake', toolName: 'add' };
   assert.deepEqual(events, [
     { requestId: 'r-progress', phase: 'thinking', round: 0 },
@@ -534,9 +549,10 @@ test('progress events follow the reply: thinking, approval, tool, thinking', asy
   // A throwing observer never breaks the reply; with a listener a plain reply is streamed
   // through complete() without tools.
   const plain = [];
+  const hear = watch(plain);
   const plainProvider = fakeProvider([textReply('streamed plain reply')]);
   const reply = await createToolLoop({ provider: plainProvider, mcp: fakeMcp({ tools: [] }) })
-    .send({ ...INPUT, requestId: 'r-plain' }, { onProgress: (event) => { plain.push(event); throw new Error('observer'); } });
+    .send({ ...INPUT, requestId: 'r-plain' }, { onProgress: (event) => { hear(event); throw new Error('observer'); } });
   assert.equal(reply.text, 'streamed plain reply');
   assert.deepEqual(plainProvider.calls.complete[0].tools, []);
   assert.equal(plainProvider.calls.send.length, 0);
@@ -569,7 +585,7 @@ test('with a listener the reply streams: text and reasoning deltas, tool calls i
   ]);
   const events = [];
   const result = await createToolLoop({ provider, mcp: fakeMcp() })
-    .send({ ...INPUT, requestId: 'r-stream' }, { ...BYPASS, onProgress: (event) => events.push(event) });
+    .send({ ...INPUT, requestId: 'r-stream' }, { ...BYPASS, onProgress: watch(events) });
   assert.deepEqual(provider.listened, [true, true]);
   assert.deepEqual(events.map(({ requestId, ...event }) => event), [
     { phase: 'thinking', round: 0 },
@@ -622,7 +638,7 @@ test('a per-reply tool source gets the call context, titles its steps and stream
     restoreText: (text, sources, context) => { restored.push(context.folderName); return text.replace('npm', 'NPM'); },
   });
   const result = await loop.send({ ...INPUT, requestId: 'r-source' }, {
-    ...BYPASS, source, folderName: 'kiro-app', onProgress: (event) => events.push(event),
+    ...BYPASS, source, folderName: 'desk-app', onProgress: (event) => events.push(event),
   });
   assert.equal(unused.calls.chatTools.length, 0);
   assert.deepEqual(seen, [{ input: { id: 'Workspace', name: 'run_command', arguments: { command: 'npm test' } }, hasSignal: true }]);
@@ -634,7 +650,7 @@ test('a per-reply tool source gets the call context, titles its steps and stream
   assert.equal(step.title, 'Ran NPM test');
   assert.ok(step.output.endsWith('\nall passed\n'));
   assert.ok(Buffer.byteLength(step.output) <= 4096);
-  assert.ok(restored.every((name) => name === 'kiro-app'));
+  assert.ok(restored.every((name) => name === 'desk-app'));
 });
 
 test('cancelling a reply aborts the signal a running tool was given', async () => {
@@ -751,7 +767,8 @@ test('keeps completed model usage on an error after a tool round', async () => {
     () => createToolLoop({ provider, mcp: fakeMcp() }).send({ ...INPUT }, BYPASS),
     (error) => {
       assert.equal(error.message, 'provider stopped');
-      assert.deepEqual(error.usageSnapshot, {
+      assert.equal(error.usageSnapshot.contextTokens, 7, 'the live figures so far go along');
+      assert.deepEqual(withoutMeter(error.usageSnapshot), {
         model: 'm1',
         usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
         usageRounds: [{ model: 'm1', usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 }, pricing: { currency: 'USD', inputPerMillion: 1, outputPerMillion: 2 } }],
@@ -790,6 +807,46 @@ test('plan permission refuses a call that would otherwise always ask, instead of
     .send({ ...INPUT }, { permission: 'plan', source });
   assert.deepEqual(source.ran, [], 'nothing ran, sandboxed or not');
   assert.equal(ask.requests.length, 0, 'leaving the sandbox cannot be approved in plan mode');
+});
+
+test('a permission that becomes stricter while the reply works holds from the next call on', async () => {
+  const add = (id) => toolReply([toolCall(id, 'mcp_fake_add', '{"a":3,"b":4}')]);
+  const replies = () => fakeProvider([add('c1'), add('c2'), textReply('Done.')]);
+  // Never, then Plan after the first call: the second is refused and nothing asks.
+  let now = 'bypass';
+  let provider = replies();
+  let mcp = fakeMcp();
+  let ask = approver([]);
+  const run = () => createToolLoop({ provider, mcp, approve: ask.approve })
+    .send({ ...INPUT }, { permission: () => now, onProgress: (event) => { if (event.phase === 'tool-done') now = next; } });
+  let next = 'plan';
+  await run();
+  assert.equal(mcp.calls.callTool.length, 1);
+  assert.equal(ask.requests.length, 0);
+  assert.match(toolMessages(provider.calls.complete[2]).at(-1).content, /in Plan permission/);
+  // Never, then "Before changes": the second asks.
+  [now, next, provider, mcp, ask] = ['bypass', 'basic', replies(), fakeMcp(), approver(['deny'])];
+  await run();
+  assert.equal(ask.requests.length, 1);
+  assert.equal(mcp.calls.callTool.length, 1);
+  // "Allow all" was given for the permission before: asking before everything starts over.
+  [now, next, provider, mcp, ask] = ['basic', 'manual', replies(), fakeMcp(), approver(['request', 'deny'])];
+  await run();
+  assert.equal(ask.requests.length, 2);
+  assert.equal(mcp.calls.callTool.length, 1);
+  // A permission that cannot be read asks.
+  [provider, mcp, ask] = [replies(), fakeMcp(), approver(['deny', 'deny'])];
+  await createToolLoop({ provider, mcp, approve: ask.approve }).send({ ...INPUT }, { permission: () => { throw new Error('gone'); } });
+  assert.equal(ask.requests.length, 2);
+});
+
+test('Plan chosen while a question is open: the answer lets nothing change any more', async () => {
+  let now = 'basic';
+  const provider = fakeProvider([toolReply([toolCall('c1', 'mcp_fake_add', '{"a":3,"b":4}')]), textReply('The plan.')]);
+  const mcp = fakeMcp();
+  await createToolLoop({ provider, mcp, approve: async () => { now = 'plan'; return 'once'; } }).send({ ...INPUT }, { permission: () => now });
+  assert.equal(mcp.calls.callTool.length, 0);
+  assert.match(toolMessages(provider.calls.complete[1])[0].content, /in Plan permission/);
 });
 
 // A web-like source: web_open sends to the address the model chose (egressUrl), web_read_file
@@ -1167,10 +1224,6 @@ test('a long reply shortens its oldest tool results to stay within the context, 
   assert.equal(tools[3].content.length, `round 4 ${big}`.length);
   const size = chat.reduce((total, message) => total + Buffer.byteLength(message.content || ''), 0);
   assert.ok(size <= 150_000, `${size}`);
-  // The budget follows the model's context window, capped by the request limit.
-  assert.equal(contextBudget({ model: 'm', models: [{ id: 'm', contextWindow: 100_000 }] }), 100_000 * 3 * 0.6);
-  assert.equal(contextBudget({ model: 'm', models: [{ id: 'm', contextWindow: 10_000_000 }] }), 3 * 1024 * 1024);
-  assert.equal(contextBudget(null), 3 * 1024 * 1024);
 });
 
 test('a picture counts as a share of the context, not its bytes; old thinking goes before results', () => {
@@ -1224,10 +1277,18 @@ test('a provider retry mid-stream is passed on as its own event, and thinking go
     }
     return textReply('Done.');
   };
-  await createToolLoop({ provider, mcp: fakeMcp() }).send({ ...INPUT }, { ...BYPASS, onProgress: (event) => events.push(event) });
+  // Only for a model that wants its thinking back (lib/provider.cjs sends it to no other one).
+  let replay = true;
+  provider.snapshot = () => ({ model: 'm1', models: [{ id: 'm1', ...(replay ? { reasoningReplay: true } : {}) }] });
+  const ask = () => createToolLoop({ provider, mcp: fakeMcp() }).send({ ...INPUT }, { ...BYPASS, onProgress: (event) => events.push(event) });
+  await ask();
   assert.ok(events.some((event) => event.phase === 'retry' && event.attempt === 1));
-  const assistant = provider.calls.complete[1].messages.find((message) => message.role === 'assistant');
-  assert.equal(assistant.reasoning_content, 'Check the echo first.');
+  const assistant = () => provider.calls.complete.at(-1).messages.find((message) => message.role === 'assistant');
+  assert.equal(assistant().reasoning_content, 'Check the echo first.');
+  replay = false;
+  round = 0;
+  await ask();
+  assert.equal('reasoning_content' in assistant(), false, 'kept in the chat it would count as sent');
 });
 
 test('a user message may carry picture parts', async () => {
@@ -1523,7 +1584,7 @@ test('Stop in the first answer, before anything was reported, still says a call 
   await answering;
   loop.cancel('r-stop-first');
   await assert.rejects(() => pending, (error) => {
-    assert.deepEqual(error.usageSnapshot, { unreportedCalls: 1, incomplete: true });
+    assert.deepEqual(withoutMeter(error.usageSnapshot), { unreportedCalls: 1, incomplete: true });
     return true;
   });
 });
@@ -1582,8 +1643,21 @@ test('tools left out at the tool limit are named once among the steps and told t
   const result = await createToolLoop({ provider, mcp }).send({ ...INPUT }, BYPASS);
   const notes = result.steps.filter((step) => step.type === 'note' && step.text === message);
   assert.equal(notes.length, 1);
+  // After the request, not in the instructions: those stay the same in every message of a chat.
   for (const request of provider.calls.complete) {
-    assert.match(request.messages[0].content, /GitHub lost 3 tools\. If this task needs one of those tools, tell the user/);
+    assert.equal(request.messages[0].content, 'Be helpful.');
+    assert.equal(request.messages[1].content, 'Say hi');
+    assert.match(request.messages[2].content, /^\[Note from ScaleMax[\s\S]*GitHub lost 3 tools\. If this task needs one of those tools, tell the user/);
   }
   assert.equal(result.toolErrors[0].omitted, true);
+});
+
+test('an answer the provider\'s filter cut says so, with tools and without', async () => {
+  const cut = (text) => textReply(text, { finishReason: 'content_filter' });
+  const withTools = await createToolLoop({ provider: fakeProvider([cut('Half of it')]), mcp: fakeMcp() }).send({ ...INPUT }, BYPASS);
+  assert.equal(withTools.cutBy, 'filter');
+  const without = await createToolLoop({ provider: fakeProvider([cut('Half of it')]), mcp: fakeMcp({ tools: [] }) }).send({ ...INPUT }, { ...BYPASS, onProgress() {} });
+  assert.equal(without.cutBy, 'filter');
+  const whole = await createToolLoop({ provider: fakeProvider([textReply('All of it')]), mcp: fakeMcp() }).send({ ...INPUT }, BYPASS);
+  assert.equal('cutBy' in whole, false);
 });

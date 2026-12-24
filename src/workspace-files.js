@@ -7,11 +7,11 @@
  */
 import { baseName, folderOf, showsInWindow } from './file-kinds.mjs';
 import { canView } from './page-viewer.js';
-import { ask, bridge, copyWords, fullPath, openOutside, revealFile, saveTextFile } from './file-bridge.js';
-import { askName, element, iconButton, openMenu } from './file-menu.js';
+import { ask, bridge, copyWords, fullPath, openOutside, revealFile } from './file-bridge.js';
+import { askName, iconButton, openMenu } from './file-menu.js';
 import { askConfirm } from './confirm-dialog.js';
 import { fileMenuItems, previewsOnly } from './workspace-preview.js';
-import { focusTreeRow, moveTabs, openFileInTab, setRowButton, unsavedIn } from './workspace-ui.js';
+import { collapseTree, focusTreeRow, moveTabs, openFileInTab, setRowButton, unsavedIn } from './workspace-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -259,46 +259,48 @@ export function bindFileTree(app) {
     void bridge()?.drag?.({ path: row.dataset.filePath });
   });
   bindDrop(app, tree);
-  // New file and New folder in the explorer's head, in front of Collapse all.
-  const collapse = $('#workspace-collapse');
-  const head = collapse?.parentElement;
-  if (head) {
-    const buttons = element('div', 'ws-pane-actions');
-    const place = () => {
-      const row = document.querySelector('#file-tree .tree-row[tabindex="0"]');
-      const active = row && tree.contains(document.activeElement) ? row : null;
-      if (!active) return '';
-      return active.dataset.fileKind === 'directory' ? active.dataset.filePath : folderOf(active.dataset.filePath);
-    };
-    const start = (run) => () => {
+  // Beside the search field: something new, and what can be done with the whole folder.
+  const bar = $('.ws-filter');
+  if (bar) {
+    const make = iconButton('newfile', 'New', 'icon-button', (_event, button) => {
       if (!app.workspace.root) { app.showToast('Open a folder first'); return; }
-      void run(app, place());
-    };
-    const file = iconButton('newfile', 'New file', 'ws-icon-button', start(newFile), { iconOnly: true, hint: 'New file' });
-    const folder = iconButton('newfolder', 'New folder', 'ws-icon-button', start(newFolder), { iconOnly: true, hint: 'New folder' });
-    head.insertBefore(buttons, collapse);
-    buttons.append(file, folder, collapse);
+      const inside = placeAt(tree);
+      openMenu({ anchor: button, label: 'New', items: [
+        { label: 'New file…', run: () => void newFile(app, inside) },
+        { label: 'New folder…', run: () => void newFolder(app, inside) },
+      ] });
+    }, { iconOnly: true, hint: 'New file or folder' });
+    const more = iconButton('more', 'More', 'icon-button', (_event, button) => openMenu({ anchor: button, label: 'This folder', items: folderMenu(app) }), { iconOnly: true, hint: 'More' });
+    for (const button of [make, more]) button.setAttribute('aria-haspopup', 'menu');
+    make.id = 'files-new';
+    more.id = 'files-more';
+    // Pressing it must not take the row the new file goes beside.
+    make.addEventListener('pointerdown', () => { placed.path = placeAt(tree); placed.at = Date.now(); });
+    bar.append(make, more);
   }
-  bindSaveDiff(app);
   app.renderFileTree?.();
 }
 
-// "Save diff" beside Refresh Git, while the Diff panel shows one.
-function bindSaveDiff(app) {
-  const view = $('#ws-view-diff');
-  const diff = $('#git-diff');
-  const refreshButton = $('#git-refresh');
-  if (!view || !diff || !refreshButton || typeof MutationObserver !== 'function') return;
-  const save = element('button', 'button secondary compact', 'Save diff');
-  save.title = 'Keep these changes as a patch file';
-  const sync = () => { save.hidden = view.hidden || !diff.querySelector('.is-meta'); };
-  save.addEventListener('click', () => {
-    const name = app.workspace.diffPath ? baseName(app.workspace.diffPath) : baseName(app.workspace.root) || 'changes';
-    void saveTextFile(app, `${name}.patch`, `${[...diff.children].map((line) => line.textContent).join('\n').replace(/\n+$/, '')}\n`);
-  });
-  const buttons = element('div', 'ws-pane-actions');
-  refreshButton.before(buttons);
-  buttons.append(save, refreshButton);
-  new MutationObserver(sync).observe(view, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
-  sync();
+// The folder of the row the keyboard is on, or was on as the button went down.
+const placed = { path: '', at: 0 };
+function placeAt(tree) {
+  if (Date.now() - placed.at < 1000) return placed.path;
+  const row = tree.contains(document.activeElement) ? document.activeElement.closest('.tree-row[data-file-path]') : null;
+  if (!row) return '';
+  return row.dataset.fileKind === 'directory' ? row.dataset.filePath : folderOf(row.dataset.filePath);
+}
+
+function folderMenu(app) {
+  const { root } = app.workspace;
+  return [
+    ...(root ? [
+      { label: 'Read the files again', run: () => void app.refreshWorkspace() },
+      { label: 'Close all folders', disabled: !app.workspace.expanded?.size, run: () => collapseTree(app) },
+      null,
+      { label: 'Show in folder', run: () => void revealFile(app, null, '.') },
+      { label: 'Copy path', run: () => void copyWords(app, fullPath(root, ''), 'Path copied') },
+      null,
+    ] : []),
+    { label: root ? 'Open another folder…' : 'Open a folder…', run: () => void app.openWorkspace() },
+  ];
 }

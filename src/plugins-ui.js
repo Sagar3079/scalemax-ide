@@ -1,6 +1,6 @@
 /**
- * Preferences > Plugins (lib/plugins.cjs installs and reads them, in main): each installed plugin
- * with what it holds (commands, skills, hooks, MCP servers), a switch, Update and Remove; install
+ * Add-ons > Advanced, Plugins (lib/plugins.cjs installs and reads them, in main): a row each installed
+ * plugin with a switch; open, what it holds (commands, skills, hooks, MCP servers), Update and Remove; install
  * from a folder (main opens the picker), a Git address or a marketplace; marketplaces by address.
  * A plugin's hooks are allowed, and its MCP servers added, only after the user saw exactly what
  * they run (askConfirm): main checks that the hash the window was shown is still the plugin's.
@@ -91,8 +91,11 @@ export function contentsSummary(plugin) {
   return parts.length ? parts.join(' · ') : 'Nothing to offer yet';
 }
 
+// The plugins whose row is open, by name.
+const expanded = new Set();
+
 function actionButton(label, action, name, extra = {}) {
-  const button = element('button', 'button secondary compact', label);
+  const button = element('button', `button ${action === 'remove' ? 'danger' : 'secondary'}`, label);
   button.dataset.pluginAction = action;
   button.dataset.plugin = name;
   if (extra.hash) button.dataset.hash = extra.hash;
@@ -100,94 +103,103 @@ function actionButton(label, action, name, extra = {}) {
 }
 
 function listBlock(title, lines) {
-  const block = element('div', 'plugins-block');
-  block.append(element('span', 'hooks-item-head', title));
-  const list = element('ul', 'hooks-rows');
+  const block = element('section', 'detail-section');
+  const list = element('ul', 'code-lines');
   for (const line of lines) {
-    const item = element('li', 'hooks-item');
-    item.append(element('code', 'hooks-item-command', line));
+    const item = element('li');
+    item.append(element('code', '', line));
     list.append(item);
   }
-  block.append(list);
+  block.append(element('h4', 'group-head', title), list);
   return block;
 }
 
+/** The line of a plugin's row, and whether it asks for something: { text, warn }. */
+export function pluginLine(plugin) {
+  if (plugin?.broken) return { text: `This plugin cannot be read: ${plugin.broken}`, warn: true };
+  if (plugin?.hooks?.list?.length && !plugin.hooks.approved) return { text: 'Its hooks wait for your approval', warn: true };
+  if (plugin?.mcp?.servers?.length && !plugin.mcp.approved) return { text: 'Its MCP servers wait for your approval', warn: true };
+  return { text: plugin?.description || contentsSummary(plugin), warn: false };
+}
+
 function pluginSection(plugin) {
-  const section = element('section', 'hooks-scope plugins-plugin');
-  const head = element('div', 'hooks-row');
-  const text = element('div', 'hooks-row-text');
-  text.append(element('h3', 'hooks-scope-title', plugin.version ? `${plugin.name} ${plugin.version}` : plugin.name));
-  if (plugin.description) text.append(element('span', 'status-text', plugin.description));
-  text.append(element('span', 'hooks-item-limit', `${contentsSummary(plugin)} · from ${plugin.source?.label || 'unknown'}`));
-  const toggle = element('button', 'switch hooks-switch');
+  const section = element('div', 'plugins-plugin');
+  const open = expanded.has(plugin.name);
+  const row = element('div', 'addon-row');
+  const name = element('button', 'addon-name', plugin.name);
+  name.dataset.pluginAction = 'open';
+  name.dataset.plugin = plugin.name;
+  name.setAttribute('aria-expanded', String(open));
+  const words = pluginLine(plugin);
+  const line = element('span', 'addon-line', words.text);
+  if (words.warn) line.dataset.tone = 'warn';
+  const end = element('span', 'addon-end');
+  const toggle = element('button', 'switch');
   toggle.setAttribute('role', 'switch');
   toggle.setAttribute('aria-checked', String(plugin.enabled !== false));
-  toggle.setAttribute('aria-label', `Plugin ${plugin.name}`);
+  toggle.setAttribute('aria-label', `Use the plugin ${plugin.name}`);
   toggle.dataset.pluginAction = 'toggle';
   toggle.dataset.plugin = plugin.name;
   toggle.append(element('span', 'switch-thumb'));
-  head.append(text, toggle);
-  section.append(head);
-  if (plugin.broken) section.append(element('p', 'status-text hooks-error', `This plugin cannot be read: ${plugin.broken}`));
-  if (plugin.commands?.length) section.append(listBlock('Commands', plugin.commands.map((command) => `/${command.name}${command.description ? ` · ${command.description}` : ''}`)));
-  if (plugin.skills?.length) section.append(listBlock('Skills', plugin.skills));
+  end.append(toggle);
+  row.append(name, line, end);
+  section.append(row);
+  if (!open) return section;
+  const details = element('div', 'mcp-details');
+  details.append(element('p', 'status-text', [plugin.version ? `Version ${plugin.version}` : '', `from ${plugin.source?.label || 'unknown'}`, contentsSummary(plugin)].filter(Boolean).join(' · ')));
+  if (plugin.commands?.length) details.append(listBlock('Commands', plugin.commands.map((command) => `/${command.name}${command.description ? ` · ${command.description}` : ''}`)));
+  if (plugin.skills?.length) details.append(listBlock('Skills', plugin.skills));
   const actions = element('div', 'button-row');
   if (plugin.hooks?.list?.length) {
-    section.append(listBlock(plugin.hooks.approved ? 'Hooks (allowed in this form)' : 'Hooks (waiting for your approval: they do not run)', plugin.hooks.list.map(hookLine)));
+    details.append(listBlock(plugin.hooks.approved ? 'Hooks, allowed as they are' : 'Hooks, not running until you allow them', plugin.hooks.list.map(hookLine)));
     actions.append(plugin.hooks.approved
-      ? actionButton('Take back the hooks', 'revoke-hooks', plugin.name)
+      ? actionButton('Stop the hooks', 'revoke-hooks', plugin.name)
       : actionButton('Allow these hooks…', 'approve-hooks', plugin.name, { hash: plugin.hooks.hash }));
   }
   if (plugin.mcp?.servers?.length) {
-    section.append(listBlock(plugin.mcp.approved ? 'MCP servers (added to your servers)' : 'MCP servers (not added yet)', plugin.mcp.servers.map(serverLine)));
+    details.append(listBlock(plugin.mcp.approved ? 'MCP servers, added to yours' : 'MCP servers, not added yet', plugin.mcp.servers.map(serverLine)));
     if (!plugin.mcp.approved) actions.append(actionButton('Add these servers…', 'add-mcp', plugin.name, { hash: plugin.mcp.hash }));
   }
-  for (const error of (plugin.errors || []).slice(0, 5)) section.append(element('p', 'status-text hooks-error', error));
+  for (const error of (plugin.errors || []).slice(0, 5)) details.append(element('p', 'status-text is-warn', error));
   actions.append(actionButton('Update', 'update', plugin.name), actionButton('Remove…', 'remove', plugin.name));
-  section.append(actions);
+  details.append(actions);
+  section.append(details);
   return section;
 }
 
 function marketSection(market) {
-  const section = element('section', 'hooks-scope');
-  const head = element('div', 'hooks-row');
-  const text = element('div', 'hooks-row-text');
-  text.append(element('span', 'hooks-item-head', market.name || 'Marketplace'), element('code', 'hooks-item-command', market.url));
-  const remove = element('button', 'button secondary compact', 'Remove');
+  const section = element('div', 'plugins-market');
+  const row = element('div', 'addon-row');
+  const line = element('span', 'addon-line', market.error || market.url);
+  if (market.error) line.dataset.tone = 'warn';
+  const end = element('span', 'addon-end');
+  const remove = element('button', 'button secondary', 'Remove');
   remove.dataset.marketAction = 'remove';
   remove.dataset.market = market.id;
   remove.setAttribute('aria-label', `Remove the marketplace ${market.name || market.url}`);
-  head.append(text, remove);
-  section.append(head);
-  if (market.error) section.append(element('p', 'status-text hooks-error', market.error));
-  if (Array.isArray(market.plugins) && market.plugins.length) {
-    const list = element('ul', 'hooks-rows');
-    for (const entry of market.plugins) {
-      const row = element('li', 'hooks-row');
-      const info = element('div', 'hooks-row-text');
-      info.append(element('span', 'hooks-item-head', entry.version ? `${entry.name} ${entry.version}` : entry.name));
-      if (entry.description) info.append(element('span', 'status-text', entry.description));
-      row.append(info);
-      if (entry.installed) {
-        row.append(element('span', 'hooks-item-limit', 'Installed'));
-      } else {
-        const install = element('button', 'button secondary compact', 'Install');
-        install.dataset.marketAction = 'install';
-        install.dataset.market = market.id;
-        install.dataset.plugin = entry.name;
-        install.setAttribute('aria-label', `Install ${entry.name}`);
-        row.append(install);
-      }
-      list.append(row);
+  end.append(remove);
+  row.append(element('span', 'addon-name', market.name || 'Marketplace'), line, end);
+  section.append(row);
+  for (const entry of Array.isArray(market.plugins) ? market.plugins : []) {
+    const item = element('div', 'addon-row is-inner');
+    const last = element('span', 'addon-end');
+    if (entry.installed) last.append(element('span', 'addon-state', 'Installed'));
+    else {
+      const install = element('button', 'button secondary', 'Install');
+      install.dataset.marketAction = 'install';
+      install.dataset.market = market.id;
+      install.dataset.plugin = entry.name;
+      install.setAttribute('aria-label', `Install ${entry.name}`);
+      last.append(install);
     }
-    section.append(list);
-  } else if (!market.error) {
-    section.append(element('p', 'status-text', 'This marketplace lists no plugins.'));
+    item.append(element('span', 'addon-name', entry.name), element('span', 'addon-line', entry.description || (entry.version ? `Version ${entry.version}` : '')), last);
+    section.append(item);
   }
+  if (!market.error && !market.plugins?.length) section.append(element('p', 'status-text empty-state', 'It lists no plugins.'));
   return section;
 }
 
-/** Preferences > Plugins: the installed plugins and the marketplaces. */
+/** Draws the installed plugins and the marketplaces. */
 export async function renderPluginsPanel({ refresh = false } = {}) {
   const panel = $('#plugins-panel');
   const markets = $('#plugins-market');
@@ -204,12 +216,12 @@ export async function renderPluginsPanel({ refresh = false } = {}) {
     panel.replaceChildren(element('p', 'status-text', result?.error?.message || 'The plugins could not be read.'));
   } else {
     const installed = Array.isArray(result.data?.plugins) ? result.data.plugins : [];
-    panel.replaceChildren(...(installed.length ? installed.map(pluginSection) : [element('p', 'status-text', 'No plugins installed.')]));
+    panel.replaceChildren(...(installed.length ? installed.map(pluginSection) : [element('p', 'empty-state', 'None installed.')]));
   }
   if (!markets) return;
   const added = result?.ok && Array.isArray(result.data?.marketplaces) ? result.data.marketplaces : [];
   if (!added.length) {
-    markets.replaceChildren(element('p', 'status-text', 'No marketplaces added.'));
+    markets.replaceChildren(element('p', 'empty-state', 'None added.'));
     return;
   }
   let browse;
@@ -279,7 +291,7 @@ async function onPluginAction(button) {
     if (!plugin?.mcp?.servers?.length) return;
     const yes = await askConfirm({
       title: `Add the MCP servers of “${name}”?`,
-      message: 'A local server runs its command on this computer with your permissions, outside the sandbox; its tools are then offered to the assistant. Add them only if you trust this plugin.',
+      message: 'A local server runs its command on this computer with your permissions, outside the sandbox; chats can then use its tools. Add them only if you trust this plugin.',
       details: plugin.mcp.servers.map(serverLine),
       note: 'They appear with your other MCP servers. A change to them in an update asks again.',
       confirmLabel: 'Add these servers', danger: true,
@@ -307,7 +319,12 @@ async function onMarketAction(button) {
 function installResult(result) {
   if (!result) return;
   if (!result.ok) toast(result.error?.message || 'The plugin could not be installed');
-  else if (!result.data?.cancelled) toast(`${result.data?.plugin?.name || 'The plugin'} is installed`);
+  else if (!result.data?.cancelled) {
+    const name = result.data?.plugin?.name;
+    // Open, so what it brings, and what still waits for a yes, is seen at once.
+    if (name) expanded.add(name);
+    toast(`${name || 'The plugin'} is installed`);
+  }
 }
 
 export function bindPluginsUi(app) {
@@ -315,9 +332,15 @@ export function bindPluginsUi(app) {
   const api = () => bridge();
   $('#plugins-panel')?.addEventListener('click', (event) => {
     const button = event.target.closest?.('[data-plugin-action]');
+    if (button?.dataset.pluginAction === 'open') {
+      const name = button.dataset.plugin;
+      if (!expanded.delete(name)) expanded.add(name);
+      void renderPluginsPanel().then(() => restoreFocus({ pluginAction: 'open', plugin: name }));
+      return;
+    }
     if (button && api()) {
       const where = { ...button.dataset };
-      void busy(async () => { await onPluginAction(button); await renderPluginsPanel(); restoreFocus(where, $('#plugins-refresh')); });
+      void busy(async () => { await onPluginAction(button); await renderPluginsPanel(); restoreFocus(where, $('#plugins-git-url')); });
     }
   });
   $('#plugins-market')?.addEventListener('click', (event) => {
@@ -360,9 +383,9 @@ export function bindPluginsUi(app) {
     });
   });
   $('#plugins-refresh')?.addEventListener('click', () => void busy(() => renderPluginsPanel({ refresh: true })));
-  // Drawn again whenever Preferences opens (src/app.js switchView), by the sidebar or a shortcut.
+  // Drawn again whenever Add-ons opens (src/app.js switchView).
   document.addEventListener('scalemax:view', (event) => {
-    if (event.detail === 'more') void renderPluginsPanel();
+    if (event.detail === 'add-ons') void renderPluginsPanel();
   });
   void renderPluginsPanel();
 }

@@ -224,7 +224,7 @@ test('workspace tools: a machine policy says so to the model, and leaving it ask
   assert.match(run.function.description, /Linux virtual machine/);
   // Item 7: only what is enforced.
   assert.match(run.function.description, /unprivileged user without sudo/);
-  assert.match(run.function.description, /Only this task's folder is there/);
+  assert.match(run.function.description, /Only this chat's folder is there/);
   assert.match(run.function.description, /Git config changes need sandbox: false/);
   assert.match(run.function.description, /not this computer's own services/);
   assert.doesNotMatch(run.function.description, /sees only this folder/);
@@ -248,7 +248,7 @@ function store(initial = {}) {
   return { readAll: () => data, update: (fn) => { const draft = structuredClone(data); fn(draft); data = draft; } };
 }
 
-test('only Cowork replies use the machine, and only when it is on and set up', async () => {
+test('every chat uses the machine when it is on and set up, except those stored as coding', async () => {
   const sent = [];
   const guardCalls = [];
   const guard = { enabled: () => false, enable: () => guardCalls.push('enable'), prepare: async () => null };
@@ -263,9 +263,11 @@ test('only Cowork replies use the machine, and only when it is on and set up', a
   assert.throws(() => service.channels['vm:set-enabled'](null, 'yes'), { code: 'INVALID_VM_SETTING' });
   await vm.setup();
   const cowork = service.policy(base, 'working');
+  assert.equal(service.policy(base, '').vm.kind, 'vm', 'a chat made since there is one agent');
+  assert.equal(service.policy(base, undefined).vm.kind, 'vm');
   assert.equal(cowork.vm.kind, 'vm');
   assert.equal(cowork.sandbox, true);
-  assert.equal(service.policy(base, 'coding'), base, 'Code always uses the host sandbox');
+  assert.equal(service.policy(base, 'coding'), base, 'what was made for coding never used it, and does not start to');
   assert.equal(service.inUse(), true);
   assert.ok(guardCalls.includes('enable'), 'the guard watches VM commands where it starts off');
   const windows = { available: false, sandbox: false, network: false, appData: 'C:\\d' };
@@ -380,6 +382,7 @@ test('item 10: the approval card says "virtual machine" for a Cowork command tha
   assert.equal(service.approvalSandbox(undefined, 'working', 'off'), 'vm');
   assert.equal(service.approvalSandbox('no-sandbox', 'working', 'off'), 'vm');
   assert.equal(service.approvalSandbox('unsandboxed', 'working', 'off'), 'off', 'leaving the machine');
+  assert.equal(service.approvalSandbox(undefined, '', 'off'), 'vm');
   assert.equal(service.approvalSandbox(undefined, 'coding', 'on'), 'on');
   const offline = createVmService({ userData: '/data', store: store({ ...data, settings: { sandboxNetwork: false } }), vm });
   assert.equal(offline.approvalSandbox(undefined, 'working', 'off'), 'vm-offline');
@@ -432,29 +435,31 @@ test('E: what the run tool tells the model is what each driver enforces', () => 
   const workspace = { current: () => ({ name: 'a', path: '/p/a' }), run: async () => ({ stdout: '', stderr: '', exitCode: 0 }) };
   const text = (name, network) => {
     const { vm } = machine({ name });
-    const tools = createWorkspaceTools({ getWorkspace: () => workspace, commandPolicy: () => ({ available: true, sandbox: true, network, appData: '/data', vm: vm.seat({ network }) }) });
+    const tools = createWorkspaceTools({ jobs: { list: () => [] }, getWorkspace: () => workspace, commandPolicy: () => ({ available: true, sandbox: true, network, appData: '/data', vm: vm.seat({ network }) }) });
     return tools.definitions().find((d) => d.function.name === 'workspace_run').function.description;
   };
   for (const name of ['lima', 'wsl']) {
     for (const network of [true, false]) {
       const said = text(name, network);
       assert.match(said, /unprivileged user without sudo/);
-      assert.match(said, /Only this task's folder is there/);
-      assert.match(said, /nor other tasks' folders/);
-      assert.match(said, /home folder and \/tmp of its own, kept between its commands/);
-      assert.match(said, /Every \.git folder and \.git file in it, the Git folders they name, and \.scalemax\/settings\.json are read-only/);
-      assert.match(said, /cannot be made at its top/);
-      if (!network) assert.match(said, /no network at all \(only its own loopback, and no name lookups\)/);
+      assert.match(said, /Only this chat's folder is there/);
+      assert.match(said, /not this computer's other files and credentials or other chats' folders/);
+      assert.match(said, /home folder and \/tmp are kept between commands/);
+      assert.match(said, /\.git folders and files and \.scalemax\/settings\.json are read-only/);
+      assert.match(said, /git init, commits, branches, stashes and Git config changes need sandbox: false/);
+      if (!network) assert.match(said, /no network at all/);
+      // Longer, and lib/provider.cjs refuses every request while the machine is in use.
+      assert.ok(said.length <= 1024, `${name} ${network}: ${said.length}`);
     }
   }
-  assert.match(text('lima', true), /not this computer's own services \(localhost here\)/);
+  assert.match(text('lima', true), /not this computer's own services/);
   assert.doesNotMatch(text('lima', true), /WSL/);
   const wslOn = text('wsl', true);
   assert.match(wslOn, /Linux distribution of WSL 2/);
-  assert.match(wslOn, /cannot start Windows programs/);
-  assert.match(wslOn, /other WSL distributions: servers running in those \(on their localhost too\) and services Windows offers to the network may be reachable/);
-  assert.match(wslOn, /Windows' own localhost is not/);
-  assert.doesNotMatch(wslOn, /not this computer's own services|servers it starts are not reachable/, 'not true on WSL');
+  assert.match(wslOn, /without sudo, Windows programs or drives/);
+  assert.match(wslOn, /other WSL distributions and open Windows services may be/);
+  assert.match(wslOn, /Windows' own localhost is not reachable/);
+  assert.doesNotMatch(wslOn, /not this computer's own services|cannot reach servers it starts/, 'not true on WSL');
   assert.equal(machine({ name: 'wsl' }).vm.seat().driver, 'wsl');
 });
 
@@ -522,7 +527,7 @@ test('round 4 / B: lib/workspace.cjs and background jobs never move a machine co
   }
   // The approval card: in the machine says the machine (and without network when so).
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'workspace.cjs'), 'utf8');
-  assert.match(source, /sandbox\?\.vm \? `in the Cowork virtual machine\$\{sandbox\.network === false \? ' without network' : ''\}`/);
+  assert.match(source, /sandbox\?\.vm \? `in the (?:Cowork )?virtual machine\$\{sandbox\.network === false \? ' without network' : ''\}`/);
   // A worktree folder's policy has no machine, so lib/commands.cjs builds the host line.
   const root = worktreeFolder(t);
   const { vm, driver } = machine();
@@ -566,7 +571,7 @@ test('round 3 / 2: the reply for a worktree folder is told the isolation that ap
   assert.equal(plain.vm.kind, 'vm');
 });
 
-test('round 3 / 5 and 6: the task id reaches the guest; Preferences and Set up ask the driver again', async () => {
+test('round 3 / 5 and 6: the task id reaches the guest; Settings and Set up ask the driver again', async () => {
   const { vm, driver } = machine();
   const seat = vm.seat({ task: 'task-1' });
   await seat.prepare('/p/a');

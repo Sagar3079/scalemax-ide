@@ -1,100 +1,82 @@
 /*
- * Git flow, worktrees and sessions (src/gitflow-ui.js, src/sessions-ui.js): the commit, branch,
- * rewind and Recent sessions dialogs, the worktree chip and bar, the Workspace header's branch,
- * and Rewind / Fork under the user's messages. Same sheets and rules as the changes dialog:
- * paper-raised, 1px --riso-rule, rows on rules, the active row on a blue tint.
+ * Git and chats (src/gitflow-ui.js, src/sessions-ui.js): the commit, branch, rewind and Recent chats
+ * dialogs, the line of a chat that works in a separate copy, and the branch in the side panel.
  */
 
-/* ---- Worktree chip (composer) and bar (task header) ---- */
-.worktree-chip[aria-pressed="true"] {
-  border-color: color-mix(in srgb, var(--riso-blue, #0078BF) 45%, transparent);
-  background: var(--riso-blue-tint, color-mix(in srgb, #0078BF 11%, transparent));
-  color: var(--riso-blue-text, #005E96);
-}
-/* A row of its own under the chat toolbar, always one line: the branch and state shrink first. */
+/* ---- A chat in a separate copy of the project: one line under its header ---- */
+
 .worktree-bar {
-  flex-shrink: 0;
-  min-width: 0;
   display: flex;
+  flex: none;
   align-items: center;
   gap: 12px;
-  padding: 0 20px 8px;
-  font-size: 12px;
-  color: var(--riso-ink-2, #4A4D55);
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-muted);
 }
+
+/* The branch gives way (its whole name is in the tooltip); the state stays whole. */
 .worktree-label {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
-  /* The branch name (also in the tooltip) gives way; the state stays whole. */
-  flex-shrink: 1;
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: var(--sm-r-ctl);
-  background: var(--riso-paper-raised, #FAFAF8);
 }
-.worktree-icon,
-.ws-branch-icon {
-  flex-shrink: 0;
-  width: 12px;
-  height: 12px;
+
+:is(.worktree-icon, .ws-branch-icon) {
+  flex: none;
+  width: 14px;
+  height: 14px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 1.7;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.worktree-icon {
-  color: var(--riso-blue, #0078BF);
-}
+
 .worktree-branch {
   min-width: 0;
   overflow: hidden;
+  color: var(--text);
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 11px;
-  color: var(--riso-ink, #1A1B1F);
 }
-.worktree-base,
-.worktree-state {
-  flex-shrink: 0;
-  color: var(--riso-ink-3, #6B6F78);
+
+:is(.worktree-base, .worktree-state) {
+  flex: none;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.worktree-state {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex-shrink: 0;
-}
+
 .worktree-actions {
   position: relative;
-  flex-shrink: 0;
   display: flex;
-  gap: 4px;
+  flex: none;
   margin-left: auto;
 }
-.worktree-more::after {
-  content: "";
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin: 0 0 4px 8px;
-  border-right: 1px solid currentColor;
-  border-bottom: 1px solid currentColor;
-  opacity: 0.7;
-  transform: rotate(45deg);
+
+.worktree-action {
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
-.worktree-more[aria-expanded="true"] {
-  border-color: var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  background: var(--riso-ink-tint, color-mix(in srgb, #1A1B1F 5%, transparent));
-  color: var(--riso-ink, #1A1B1F);
+
+.worktree-action:is(:hover, [aria-expanded="true"]):not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
 }
-/* The More menu: a popover on paper-raised. */
+
+.worktree-action:disabled {
+  color: var(--text-faint);
+}
+
 .worktree-menu {
   position: absolute;
   top: calc(100% + 4px);
@@ -102,129 +84,45 @@
   z-index: 20;
   display: flex;
   flex-direction: column;
-  min-width: 180px;
+  min-width: 200px;
   padding: 4px;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: var(--sm-r-card);
-  background: var(--riso-paper-raised, #FAFAF8);
-  box-shadow: var(--sm-shadow-lift, 0 8px 24px color-mix(in srgb, #1A1B1F 14%, transparent), 0 1px 0 color-mix(in srgb, #1A1B1F 14%, transparent));
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-8);
+  background: var(--menu);
+  box-shadow: var(--shadow-float);
 }
-.worktree-menu .worktree-menu-item {
-  justify-content: flex-start;
+
+.worktree-menu-item {
   width: 100%;
-  height: 28px;
-  border-color: transparent;
-  border-radius: var(--sm-r-sm);
+  border-radius: var(--r-4);
+  color: var(--text);
   text-align: left;
 }
-.worktree-menu .worktree-menu-item:hover:not(:disabled) {
-  border-color: transparent;
-  background: var(--riso-blue-tint, color-mix(in srgb, #0078BF 11%, transparent));
-}
-.worktree-action,
-.msg-action {
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: var(--sm-r-ctl);
-  background: none;
-  color: var(--riso-ink-2, #4A4D55);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color var(--sm-dur-1, 120ms) var(--sm-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-}
-.worktree-action:hover:not(:disabled),
-.msg-action:hover:not(:disabled) {
-  border-color: var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  background: var(--riso-paper-raised, #FAFAF8);
-  color: var(--riso-ink, #1A1B1F);
-}
-.worktree-action:focus-visible,
-.msg-action:focus-visible {
-  outline: 2px solid var(--riso-blue, #0078BF);
-  outline-offset: 2px;
-}
+
 .commit-file:has(:focus-visible) {
-  outline: 2px solid var(--riso-blue, #0078BF);
+  outline: 2px solid var(--riso-blue);
   outline-offset: -2px;
 }
-.msg-action:disabled,
-.worktree-action:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
 
-/* ---- Rewind / Fork under the user's messages: shown on hover and keyboard focus ---- */
-.msg-actions {
-  display: flex;
-  gap: 4px;
-  opacity: 0;
-  transition: opacity var(--sm-dur-1, 120ms) var(--sm-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-}
-.chat-bubble.user:hover .msg-actions,
-.msg-actions:focus-within {
-  opacity: 1;
-}
-.msg-action {
-  height: 24px;
-  font-size: 12px;
-  color: var(--riso-ink-3, #6B6F78);
-}
-@media (prefers-reduced-motion: reduce) {
-  .msg-actions,
-  .worktree-action,
-  .msg-action {
-    transition: none;
-  }
-}
-
-/* ---- Workspace header and Git panel ---- */
-.ws-toolbar-branch {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  max-width: 260px;
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-radius: var(--sm-r-ctl);
-  background: var(--riso-paper-raised, #FAFAF8);
-  color: var(--riso-ink-2, #4A4D55);
-  font-size: 12px;
-}
-.ws-toolbar-branch .ws-branch-icon {
-  color: var(--riso-blue, #0078BF);
-}
 .ws-branch-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 11px;
-  color: var(--riso-ink, #1A1B1F);
+  font-family: var(--sm-font-mono);
+  font-size: 12px;
+  color: var(--riso-ink);
 }
 .ws-branch-count {
   flex-shrink: 0;
   white-space: nowrap;
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 11px;
+  font-family: var(--sm-font-mono);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 .ws-branch-count.is-local {
-  color: var(--riso-ink-3, #6B6F78);
+  color: var(--riso-ink-3);
 }
-.ws-git-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 0;
-}
-
 /* ---- The dialogs: paper-raised sheet, 8px radius, the lift shadow, the shell dimmed behind ---- */
 #commit-dialog,
 #sessions-dialog {
@@ -232,11 +130,11 @@
   max-height: 86vh;
   margin: 8vh auto auto;
   padding: 0;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border: 1px solid var(--riso-rule);
   border-radius: var(--sm-r-card);
-  background: var(--riso-paper-raised, #FAFAF8);
-  color: var(--riso-ink, #1A1B1F);
-  box-shadow: var(--sm-shadow-lift, 0 8px 24px color-mix(in srgb, #1A1B1F 14%, transparent), 0 1px 0 color-mix(in srgb, #1A1B1F 14%, transparent));
+  background: var(--riso-paper-raised);
+  color: var(--riso-ink);
+  box-shadow: var(--sm-shadow-lift);
 }
 #commit-dialog[open],
 #sessions-dialog[open] {
@@ -249,19 +147,18 @@
   max-height: 84vh;
   margin: 12vh auto auto;
   padding: 0;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border: 1px solid var(--riso-rule);
   border-radius: var(--sm-r-card);
-  background: var(--riso-paper-raised, #FAFAF8);
-  color: var(--riso-ink, #1A1B1F);
-  box-shadow: var(--sm-shadow-lift, 0 8px 24px color-mix(in srgb, #1A1B1F 14%, transparent), 0 1px 0 color-mix(in srgb, #1A1B1F 14%, transparent));
+  background: var(--riso-paper-raised);
+  color: var(--riso-ink);
+  box-shadow: var(--sm-shadow-lift);
 }
 #commit-dialog::backdrop,
 #sessions-dialog::backdrop,
 #branch-dialog::backdrop,
 #rewind-dialog::backdrop,
 #confirm-dialog::backdrop {
-  background: var(--riso-backdrop, color-mix(in srgb, #F3F4F1 55%, transparent));
-  backdrop-filter: blur(2px) saturate(0.8);
+  background: var(--riso-backdrop);
 }
 
 /* ---- Commit dialog ---- */
@@ -270,7 +167,7 @@
   min-height: 0;
   overflow-y: auto;
   padding: 4px 20px 8px;
-  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border-top: 1px solid var(--riso-rule);
 }
 .commit-form,
 .commit-after,
@@ -289,28 +186,32 @@
   gap: 8px;
   margin-top: 12px;
 }
+/* (Its words end where the lines end.) */
 .commit-files-head .changes-action,
 .commit-message-head .changes-action {
+  margin-right: -8px;
   margin-left: auto;
 }
+/* A group head, as everywhere. */
 .commit-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--riso-ink, #1A1B1F);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: var(--w-medium);
+  line-height: 16px;
 }
 .commit-hint {
   margin: 0;
   font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--riso-ink-3, #6B6F78);
+  line-height: 18px;
+  color: var(--text-muted);
 }
 /* The ticked files: rows on rules between two rules, no box. */
 .commit-file-list {
   max-height: 220px;
   overflow-y: auto;
   padding: 0;
-  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-bottom: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border-top: 1px solid var(--riso-rule);
+  border-bottom: 1px solid var(--riso-rule);
 }
 .commit-file,
 .branch-row {
@@ -318,40 +219,47 @@
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  padding: 4px 8px;
+  padding: 4px 0;
   border-radius: 0;
   font-size: 13px;
   cursor: pointer;
 }
 .commit-file + .commit-file,
 .branch-row + .branch-row {
-  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border-top: 1px solid var(--riso-rule);
 }
 .commit-file:hover,
 .branch-row:hover {
-  background: color-mix(in srgb, var(--riso-ink, #1A1B1F) 4%, transparent);
+  background: color-mix(in srgb, var(--riso-ink) 4%, transparent);
 }
 .branch-row:has(input:checked) {
-  background: color-mix(in srgb, var(--riso-blue, #0078BF) 8%, transparent);
+  background: var(--hover);
+}
+.branch-row {
+  padding: 4px 8px;
 }
 .branch-row:has(:focus-visible) {
-  outline: 2px solid var(--riso-blue, #0078BF);
+  border-radius: var(--r-6);
+  outline: 2px solid var(--riso-blue);
   outline-offset: -2px;
 }
+/* (The row says it.) */
+.branch-list .branch-row input:focus-visible {
+  outline: none;
+}
 .branch-row.is-taken .branch-name {
-  color: var(--riso-ink-3, #6B6F78);
+  color: var(--riso-ink-3);
 }
 .commit-file input,
 .branch-row input {
-  accent-color: var(--riso-blue, #0078BF);
+  accent-color: var(--riso-blue);
 }
 .commit-file .git-status-code {
-  flex-shrink: 0;
-  width: 16px;
-  text-align: center;
+  flex: none;
+  width: 56px;
 }
 .git-status-code.is-conflict {
-  color: var(--riso-red-text, #B42638);
+  color: var(--riso-red-text);
 }
 .commit-file-name,
 .branch-name {
@@ -360,24 +268,25 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-family: var(--sm-font-mono);
   font-size: 12px;
 }
 .commit-file-note,
 .branch-note {
   flex-shrink: 0;
-  font-size: 11px;
-  color: var(--riso-ink-3, #6B6F78);
+  font-size: 12px;
+  color: var(--text-muted);
 }
 .commit-file-note.is-warning {
-  color: var(--riso-red-text, #B42638);
+  color: var(--riso-red-text);
 }
 .commit-message {
   width: 100%;
   min-height: 64px;
-  resize: vertical;
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 12px;
+  max-height: 200px;
+  resize: none;
+  field-sizing: content;
+  font-size: 13px;
   line-height: 20px;
 }
 .commit-where {
@@ -385,13 +294,13 @@
   flex-direction: column;
   gap: 4px;
 }
-/* input.commit-branch: the global input[type="text"] rule (styles.css, width: 100%) is more
+/* input.commit-branch: the global input[type="text"] rule (base.css, width: 100%) is more
    specific than a class alone, and with the indent it ran past the dialog's right edge. */
 .commit-where input.commit-branch {
   margin-left: 24px;
   width: calc(100% - 24px);
   max-width: calc(100% - 24px);
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-family: var(--sm-font-mono);
   font-size: 12px;
 }
 .commit-branch:disabled {
@@ -404,20 +313,20 @@
   gap: 8px;
   font-size: 13px;
   line-height: 20px;
-  color: var(--riso-ink-2, #4A4D55);
+  color: var(--riso-ink-2);
 }
 .commit-check input {
   flex-shrink: 0;
   margin: 4px 0 0;
-  accent-color: var(--riso-blue, #0078BF);
+  accent-color: var(--riso-blue);
 }
 /* The words of a check label are one flowing run (code included), never columns of their own. */
 .commit-check-text {
   min-width: 0;
 }
 .commit-check code {
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 11px;
+  font-family: var(--sm-font-mono);
+  font-size: 12px;
 }
 .commit-hooks-note {
   margin-top: -4px;
@@ -425,13 +334,13 @@
 .commit-result {
   margin: 0;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: var(--w-medium);
   overflow-wrap: anywhere;
 }
 .commit-pr {
   padding: 12px 0;
-  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-bottom: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border-top: 1px solid var(--riso-rule);
+  border-bottom: 1px solid var(--riso-rule);
 }
 .commit-pr-link {
   margin: 0;
@@ -439,15 +348,15 @@
   overflow-wrap: anywhere;
 }
 .commit-pr-anchor {
-  color: var(--riso-blue-text, #005E96);
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  color: var(--riso-blue-text);
+  font-family: var(--sm-font-mono);
   font-size: 12px;
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 2px;
 }
 .commit-pr-anchor:focus-visible {
-  outline: 2px solid var(--riso-blue, #0078BF);
+  outline: 2px solid var(--riso-blue);
   outline-offset: 2px;
   border-radius: 2px;
 }
@@ -455,19 +364,22 @@
   min-height: 20px;
   margin: 8px 0 0;
   font-size: 12px;
-  color: var(--riso-ink-2, #4A4D55);
+  color: var(--riso-ink-2);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 .commit-status.is-error {
-  color: var(--riso-red-text, #B42638);
+  color: var(--riso-red-text);
 }
 .commit-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 12px 20px 16px;
-  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border-top: 1px solid var(--riso-rule);
+}
+.commit-actions .changes-spacer {
+  flex: 1;
 }
 
 /* ---- Switch branch ---- */
@@ -479,8 +391,8 @@
   overflow-y: auto;
   margin-bottom: 8px;
   padding: 0;
-  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  border-bottom: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border-top: 1px solid var(--riso-rule);
+  border-bottom: 1px solid var(--riso-rule);
 }
 
 /* ---- Rewind ---- */
@@ -491,16 +403,23 @@
   margin: 8px 0 0;
   padding-inline-start: 20px;
   font-size: 13px;
-  color: var(--riso-ink-2, #4A4D55);
+  color: var(--riso-ink-2);
 }
 .rewind-report-head {
   list-style: none;
   margin-inline-start: -20px;
-  font-weight: 500;
-  color: var(--riso-ink, #1A1B1F);
+  font-weight: var(--w-medium);
+  color: var(--riso-ink);
 }
 
 /* ---- Recent sessions ---- */
+#sessions-dialog .dialog-search {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 20px 12px;
+}
+
 .sessions-list {
   flex: 1;
   min-height: 0;
@@ -509,86 +428,32 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  /* Rows line up with the search field above them (.dialog-search, 24px in): edges and text. */
-  padding: 0 24px 8px;
-}
-.sessions-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 12px;
-  border-radius: var(--sm-r-ctl);
-  cursor: pointer;
-}
-.sessions-item:hover {
-  background: var(--riso-ink-tint, color-mix(in srgb, #1A1B1F 5%, transparent));
-}
-/* The row ↑ ↓ points at. The search field keeps the focus ring, so the row is marked another
-   way (a tint and a bar at its edge): only one thing looks focused. */
-.sessions-item.is-active {
-  background: var(--riso-blue-tint, color-mix(in srgb, #0078BF 11%, transparent));
-  box-shadow: inset 2px 0 0 var(--riso-blue, #0078BF);
-}
-.sessions-item-head {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-}
-.sessions-item-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--riso-ink, #1A1B1F);
-}
-.sessions-item.is-current .sessions-item-title::after {
-  content: " · open";
-  font-weight: 400;
-  color: var(--riso-ink-3, #6B6F78);
-}
-.sessions-item-time,
-.sessions-item-meta {
-  flex-shrink: 0;
-  font-family: var(--sm-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--riso-ink-3, #6B6F78);
-}
-.sessions-item-snippet {
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--riso-ink-2, #4A4D55);
+  /* Rows line up with the search field above them (.dialog-search, 20px in): edges and text. */
+  padding: 0 20px 8px;
 }
 .sessions-empty {
   margin: 12px;
   font-size: 13px;
-  color: var(--riso-ink-3, #6B6F78);
+  color: var(--riso-ink-3);
 }
 .sessions-keys {
   margin: 0;
   padding: 8px 20px 12px;
-  border-top: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
-  font-size: 11px;
-  color: var(--riso-ink-3, #6B6F78);
+  border-top: 1px solid var(--riso-rule);
+  font-size: 12px;
+  color: var(--riso-ink-3);
 }
 .sessions-keys kbd {
   display: inline-block;
   min-width: 20px;
   padding: 0 4px;
-  border: 1px solid var(--riso-rule, color-mix(in srgb, #1A1B1F 14%, transparent));
+  border: 1px solid var(--riso-rule);
   border-radius: var(--sm-r-xs);
-  background: var(--riso-paper, #F3F4F1);
-  color: var(--riso-ink-2, #4A4D55);
+  background: var(--riso-paper);
+  color: var(--riso-ink-2);
   /* The interface face: in the mono, ⌘⇧O read as ⌘⇧0. */
-  font-family: var(--sm-font-ui, -apple-system, BlinkMacSystemFont, sans-serif);
-  font-size: 11px;
+  font-family: var(--sm-font-ui);
+  font-size: 12px;
   line-height: 16px;
   text-align: center;
 }
@@ -602,11 +467,11 @@
   white-space: nowrap;
   font-size: 12px;
   line-height: 16px;
-  color: var(--riso-ink-3, #6B6F78);
+  color: var(--riso-ink-3);
   font-variant-numeric: tabular-nums;
 }
 .git-fetch-state.is-error {
-  color: var(--riso-red-text, #B42638);
+  color: var(--riso-red-text);
 }
 .git-fetch-state:empty {
   display: none;

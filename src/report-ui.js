@@ -1,7 +1,8 @@
-// Bug reports (lib/bug-report.cjs through the bridge's `report`): the Report a bug card in
-// Preferences & about, its dialog, /bug in the message box (src/slash-ui.js) and the Report a bug
+// Bug reports (lib/bug-report.cjs through the bridge's `report`): Report a bug in Settings >
+// About, its dialog, /bug in the message box (src/slash-ui.js) and the Report a bug
 // entry in search (src/domain.mjs searchItems). A report is the person's message; main adds the
 // app's version and the system and sends nothing else. DOM by createElement / textContent only.
+import { hourText } from './home.mjs';
 
 export const MIN_LENGTH = 10;
 export const MAX_LENGTH = 2000;
@@ -20,22 +21,20 @@ export function canSend(text) {
   return length >= MIN_LENGTH && length <= MAX_LENGTH;
 }
 
-/** "after 3:40 PM", or "tomorrow after 8:05 AM" when that isn't today (local time). */
-export function laterText(resetAt, now = new Date(), locale = undefined) {
+/** "after 15:40", or "tomorrow after 08:05" when that isn't today (local time). */
+export function laterText(resetAt, now = new Date()) {
   const at = new Date(resetAt);
-  // ICU puts a narrow no-break space before AM/PM; the sentence reads the same with a space.
-  const time = at.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' }).replace(/\u202f/g, ' ');
-  return at.toDateString() === now.toDateString() ? `after ${time}` : `tomorrow after ${time}`;
+  return `${at.toDateString() === now.toDateString() ? '' : 'tomorrow '}after ${hourText(at)}`;
 }
 
 /** What the person is told after report.send() answered: the toast when sent, else the dialog's line. */
-export function outcomeText(outcome, now = new Date(), locale = undefined) {
+export function outcomeText(outcome, now = new Date()) {
   if (outcome?.sent) {
     const left = Number(outcome.remaining) || 0;
     return left > 0 ? `Report sent. Thank you. You can send ${left} more today.` : 'Report sent. Thank you. That was your last one for today.';
   }
   const until = (lead) => (typeof outcome?.resetAt === 'string' && Number.isFinite(Date.parse(outcome.resetAt))
-    ? `${lead} You can send another ${laterText(outcome.resetAt, now, locale)}.`
+    ? `${lead} You can send another ${laterText(outcome.resetAt, now)}.`
     : `${lead} Please try again tomorrow.`);
   switch (outcome?.code) {
     case 'LIMIT': return until("You've sent 3 reports today.");
@@ -59,7 +58,7 @@ export function outcomeFromResult(result) {
   return { sent: false, code: 'NETWORK' };
 }
 
-/** "macOS 15.1, arm64" from main's "macOS 15.1 (arm64)", for the card's sentence. */
+/** "macOS 15.1, arm64" from main's "macOS 15.1 (arm64)", for the dialog's sentence. */
 export function systemText(osLabel) {
   return String(osLabel || '').replace(' (', ', ').replace(/\)$/, '');
 }
@@ -97,9 +96,10 @@ function renderForm() {
 function renderCard() {
   const card = $('#report-card');
   if (card) card.hidden = !reportAvailable();
-  const description = $('#report-desc');
-  if (description && state.info.osLabel) {
-    description.textContent = `Something not working? Tell the developer. ScaleMax sends your message, the app's version and your system (${systemText(state.info.osLabel)}), nothing else: no files, chats or keys. Up to 3 reports a day.`;
+  // The row in About has one line; the dialog names the system that goes with the message.
+  const what = $('#report-dialog-desc');
+  if (what && state.info.osLabel) {
+    what.textContent = `Goes to the developer with the app's version and your system (${systemText(state.info.osLabel)}). No files, chats or keys. Up to 3 a day.`;
   }
 }
 

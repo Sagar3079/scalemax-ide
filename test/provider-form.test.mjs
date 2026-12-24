@@ -163,7 +163,7 @@ test('after Test connection the models are a picker, the first chat model is cho
     ['Other model ID…', 'Type an ID the endpoint does not list']]);
   assert.equal(options()[0].getAttribute('aria-selected'), 'true');
   assert.equal($('#model-picker-button').textContent, 'Stub Coder Large stub-coder-large');
-  assert.match($('#provider-status').textContent, /2 models found at http:\/\/127\.0\.0\.1:47301\/v1\. Stub Coder Large is selected; Save provider to use it\./);
+  assert.match($('#provider-status').textContent, /2 models at http:\/\/127\.0\.0\.1:47301\/v1\. Save to use Stub Coder Large\./);
   // Nothing is saved yet: the composer's menu keeps the saved provider's (empty) list.
   assert.deepEqual(app.providerCatalog, []);
   await app.saveProvider();
@@ -175,6 +175,22 @@ test('after Test connection the models are a picker, the first chat model is cho
   // Saved: now the composer's menu lists them, and the form shows the saved provider.
   assert.deepEqual(app.providerCatalog.map((model) => model.id), ['stub-coder-large', 'stub-coder-mini']);
   assert.equal($('#model-picker-button').textContent, 'Stub Coder Large stub-coder-large');
+});
+
+test('Save with only a ScaleMax key tests it first, takes the first chat model and saves', async () => {
+  const { saved, toasts } = setup({ discover: async () => ({ ok: true, data: { kind: 'scalemax', baseUrl: 'https://api.scalemax.pro/v1', models: STUB_MODELS } }) });
+  $('#provider-api-key').value = 'sm_live_test';
+  $('#provider-api-key').fire('input');
+  await app.saveProvider();
+  assert.deepEqual([saved.length, saved[0]?.model, saved[0]?.apiKey], [1, 'stub-coder-large', 'sm_live_test']);
+  assert.match(toasts.at(-1), /^Saved\. Chats use Stub Coder Large/);
+  // A key that is refused: the reason is said, nothing is saved, and it does not try again.
+  let tries = 0;
+  const refused = setup({ discover: async () => { tries += 1; return { ok: false, error: { message: 'That key is not known.' } }; } });
+  $('#provider-api-key').value = 'sm_live_wrong';
+  $('#provider-api-key').fire('input');
+  await app.saveProvider();
+  assert.deepEqual([refused.saved.length, tries, $('#provider-status').textContent], [0, 1, 'That key is not known.']);
 });
 
 test('picking another listed model saves that one', async () => {
@@ -271,7 +287,7 @@ test('testing again keeps the model picked before when the endpoint still lists 
 
 test('a stored key is offered only for the endpoint it belongs to', () => {
   setup({ provider: { ...FRESH, kind: 'custom', baseUrl: BASE, model: 'stub-coder-large', hasKey: true, configured: true, models: STUB_MODELS } });
-  assert.equal($('#provider-api-key').placeholder, 'Key stored — leave blank to keep it');
+  assert.equal($('#provider-api-key').placeholder, 'Saved. Leave empty to keep it.');
   $('#provider-base-url').value = 'https://api.openai.com/v1';
   $('#provider-base-url').fire('input');
   assert.equal($('#provider-api-key').placeholder, 'Your API key');
@@ -327,8 +343,16 @@ test('ScaleMax lists its models after a test; Save sends the endpoint that accep
   await app.testProvider();
   // Chat models only, and no "Other model ID…" for ScaleMax.
   assert.deepEqual(optionLines(), [['DeepSeek V4 Flash', 'deepseek-v4-flash']]);
-  assert.equal($('#provider-detected-base').textContent, 'https://api.scalemax.pro/v1');
+  assert.equal($('#provider-detected-base').textContent, 'Requests go to https://api.scalemax.pro/v1.');
   await app.saveProvider();
   assert.deepEqual([saved[0].kind, saved[0].model, saved[0].baseUrl, saved[0].enabledModels, saved[0].models.length],
     ['scalemax', 'deepseek-v4-flash', 'https://api.scalemax.pro/v1', ['deepseek-v4-flash'], 2]);
+});
+
+test('no id is used twice in the page: the picker listeners find the picker', () => {
+  const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
+  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(ids.filter((id, index) => ids.indexOf(id) !== index), []);
+  // The first step that offers to connect a model, on an empty chat (src/app.js renderFolderPicker).
+  assert.ok(ids.includes('connect-model-step') && ids.includes('model-picker-open') && ids.includes('model-picker'));
 });

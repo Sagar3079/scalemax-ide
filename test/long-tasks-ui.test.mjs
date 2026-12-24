@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 // The window's side of long tasks: the limit note with Continue, replies that work on in the
-// background (src/background-ui.js), Preferences > Long tasks (src/long-tasks-ui.js), and the
+// background (src/background-ui.js), Settings > Long tasks (src/long-tasks-ui.js), and the
 // fields a reply main saved keeps when the window merges it (src/scheduler.js mergeRun).
 
 function fakeElement(extra = {}) {
@@ -73,8 +73,8 @@ test('a reply that stopped at a limit keeps it, says which, and Continue sends t
   assert.equal(await app.handleSend(), true);
   const reply = task.messages.at(-1);
   assert.deepEqual(reply.limit, { reason: 'rounds', rounds: 400 });
-  assert.equal(limitText(reply.limit), 'This reply stopped at its limit of 400 tool rounds.');
-  assert.equal(limitText({ reason: 'time', hours: 8 }), 'This reply stopped at its time limit (8 hours).');
+  assert.equal(limitText(reply.limit), 'This reply stopped after 400 steps, the most one reply can take.');
+  assert.equal(limitText({ reason: 'time', hours: 8 }), 'This reply stopped after 8 hours, the longest one reply can take.');
   assert.equal(normalizeLimit({ reason: 'time', hours: 99 }), null);
   // Continue: the app's own words go out; the user's draft comes back when nothing is sent.
   input.value = 'my draft';
@@ -90,7 +90,7 @@ test('a reply that stopped at a limit keeps it, says which, and Continue sends t
   // The note, with Continue only under the newest reply.
   const note = renderLimitNote(reply, { last: true, onContinue: async () => true });
   assert.equal(note.attributes.role, 'note');
-  assert.match(note.children[0].textContent, /limit of 400 tool rounds\. Continue/);
+  assert.match(note.children[0].textContent, /after 400 steps, the most one reply can take\.$/);
   assert.equal(note.children[1].textContent, 'Continue');
   assert.equal(renderLimitNote(reply, { last: false }).children.length, 1);
   assert.equal(renderLimitNote({ text: 'x' }), null);
@@ -159,17 +159,17 @@ test('the attach on open shows running replies and their approvals, and focuses 
   app.replies.clear();
 });
 
-test('Preferences > Long tasks: hours and three switches, saved in the settings', async () => {
+test('Settings > Long replies: hours and three switches, saved in the settings', async () => {
   const persisted = [];
   const doc = {
     nodes: {
       '#long-task-hours': fakeElement(), '#replies-background-toggle': fakeElement(), '#reply-notifications-toggle': fakeElement(),
-      '#prevent-sleep-toggle': fakeElement(), '#home-schedule-task': fakeElement(), '#automation-name': fakeElement(),
+      '#prevent-sleep-toggle': fakeElement(),
     },
     querySelector(selector) { return this.nodes[selector] || null; },
     createElement: () => fakeElement(),
   };
-  const fake = { settings: normalizeSettings({}), persist: async (key) => persisted.push(key), switchView: (view) => { fake.view = view; } };
+  const fake = { settings: normalizeSettings({}), persist: async (key) => persisted.push(key) };
   assert.deepEqual([fake.settings.longTaskHours, fake.settings.repliesInBackground, fake.settings.replyNotifications, fake.settings.preventSleep], [8, true, true, true]);
   bindLongTaskSettings(fake, doc);
   assert.equal(doc.nodes['#long-task-hours'].value, '8');
@@ -185,10 +185,6 @@ test('Preferences > Long tasks: hours and three switches, saved in the settings'
   assert.equal(longTaskHours({ longTaskHours: 3 }), 3);
   renderLongTaskSettings({ settings: { longTaskHours: 3 } }, doc);
   assert.equal(doc.nodes['#long-task-hours'].options.length, 7, 'an unusual saved value is offered too');
-  // Cowork's empty task: Schedule a task opens Scheduled tasks at the form.
-  doc.nodes['#home-schedule-task'].listeners.click[0]();
-  assert.equal(fake.view, 'automation');
-  assert.equal(doc.nodes['#automation-name'].focused, true);
 });
 
 test('a reply main saved keeps how it ended, its note and its limit when the window merges it', () => {

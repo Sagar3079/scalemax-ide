@@ -56,7 +56,12 @@ function take(element) {
     element.setAttribute('aria-label', text);
     element.setAttribute('data-sm-tip-named', '');
     element.removeAttribute('aria-description');
-  } else if (!element.hasAttribute('data-sm-tip-named')) element.setAttribute('aria-description', text);
+  } else if (!element.hasAttribute('data-sm-tip-named')) {
+    // A hint that only shows the name would be read twice.
+    const name = element.getAttribute('aria-label') || (element.textContent || '').trim();
+    if (name === text) element.removeAttribute('aria-description');
+    else element.setAttribute('aria-description', text);
+  }
   if (anchor === element && tip?.matches(':popover-open')) show(element);
 }
 
@@ -129,15 +134,10 @@ export function startTooltips() {
   for (const element of document.querySelectorAll('[title]')) take(element);
   new MutationObserver((records) => {
     const changed = new Map();
+    const added = [];
     for (const record of records) {
       if (record.type === 'attributes') changed.set(record.target, (changed.get(record.target) || 0) + 1);
-      else {
-        for (const node of record.addedNodes) {
-          if (!(node instanceof Element)) continue;
-          take(node);
-          for (const element of node.querySelectorAll('[title]')) take(element);
-        }
-      }
+      else added.push(...record.addedNodes);
     }
     // Per element, what matters is where its title ended up. This file's own removals come first
     // in the list (they were made before anything the app did since), so any change beyond them
@@ -147,6 +147,13 @@ export function startTooltips() {
       ownRemovals.set(element, (ownRemovals.get(element) || 0) - own);
       if (element.hasAttribute('title')) take(element);
       else if (count > own && element instanceof HTMLElement && element.dataset.smTip !== undefined) forget(element);
+    }
+    // After the changes: a title set on a node that came in the same moment is in both lists, and its
+    // own removal must not count as one of the changes above.
+    for (const node of added) {
+      if (!(node instanceof Element)) continue;
+      take(node);
+      for (const element of node.querySelectorAll('[title]')) take(element);
     }
   }).observe(document.documentElement, { attributes: true, attributeFilter: ['title'], childList: true, subtree: true });
 

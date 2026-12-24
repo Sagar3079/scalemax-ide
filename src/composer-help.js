@@ -5,7 +5,7 @@
  *   - the Up arrow in an empty box brings back the last message, again for the one before it.
  */
 import { typedWords } from './domain.mjs';
-import { mediaModels, currentMediaModel, switchComposer, taskModeFor } from './composer-ui.js';
+import { mediaModels, currentMediaModel, switchComposer } from './composer-ui.js';
 import { mediaMode } from './media-ui.js';
 import { draftOf } from './drafts.js';
 
@@ -97,8 +97,8 @@ function action(className, text, run) {
   return node;
 }
 
-/** The image or video model the offer switches to: the last one used, else the first there is. */
-function offered(app, kind) {
+/** The model that makes a picture ('image') or a video: the last one used, else the first there is; null for none. */
+export function offered(app, kind) {
   return currentMediaModel(app, kind) || mediaModels(app.providerCatalog, kind).find((model) => model.available !== false) || null;
 }
 
@@ -111,18 +111,15 @@ function draw() {
     strip.replaceChildren();
     return;
   }
-  const shown = kind || switched;
-  strip.dataset.kind = shown;
-  const mark = element('span', 'composer-offer-mark');
-  mark.setAttribute('aria-hidden', 'true');
+  strip.dataset.kind = kind || switched;
   if (switched) {
-    strip.replaceChildren(mark, element('span', 'composer-offer-text', `Your words become ${switched === 'image' ? 'a picture' : 'a video'}.`),
-      action('button secondary compact', 'Back to chat', () => void back()));
+    strip.replaceChildren(element('span', 'composer-offer-text', `Your words become ${switched === 'image' ? 'a picture' : 'a video'}.`),
+      action('button compact', 'Back to chat', () => void back()));
     return;
   }
-  strip.replaceChildren(mark, element('span', 'composer-offer-text', `Make this ${kind === 'image' ? 'a picture' : 'a video'}? A chat can only describe one.`),
-    action('button primary compact', kind === 'image' ? 'Make a picture' : 'Make a video', () => void accept()),
-    action('button secondary compact', 'Keep as chat', () => { state.quiet = true; show(''); $('#chat-input')?.focus(); }));
+  strip.replaceChildren(element('span', 'composer-offer-text', `Make ${kind === 'image' ? 'a picture' : 'a video'} of this? A chat can only describe one.`),
+    action('button secondary compact', kind === 'image' ? 'Make a picture' : 'Make a video', () => void accept()),
+    action('button compact', 'Keep as chat', () => { state.quiet = true; show(''); $('#chat-input')?.focus(); }));
 }
 
 function show(kind) {
@@ -160,7 +157,7 @@ function look() {
     draw();
   }
   const draft = draftOf(app.currentTaskId);
-  const fits = app.provider?.configured && !state.quiet && !state.switched && !mediaMode(app) && !draft.files.length && taskModeFor(app, app.currentTask?.()) !== 'coding';
+  const fits = app.provider?.configured && !state.quiet && !state.switched && !mediaMode(app) && !draft.files.length;
   const kind = fits ? askedFor(text) : '';
   show(kind && offered(app, kind) ? kind : '');
 }

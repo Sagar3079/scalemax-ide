@@ -182,7 +182,8 @@ function failed(app, message, job) {
   const last = app.currentTask()?.messages?.at(-1) === message;
   // The first one is what to do.
   const buttons = [];
-  if (topUp) buttons.push(mediaButton('wallet', 'Top up', () => void app.topUp()));
+  // Credit is ScaleMax's; another provider's bill is paid elsewhere.
+  if (topUp && app.provider?.kind === 'scalemax') buttons.push(mediaButton('wallet', /key expired/.test(detail) ? 'Renew' : 'Add credit', () => void app.topUp()));
   if (canResume(job)) buttons.push(mediaButton('download', 'Get the video', () => void tryAgain(app, message, { resume: true }), { hint: 'See if it is ready. It is not charged again.' }));
   buttons.push(mediaButton('again', last ? 'Try again' : 'Make it now', () => void tryAgain(app, message)));
   if (job.prompt) buttons.push(mediaButton('edit', 'Change the words', () => changeWords(app, message)));

@@ -5,12 +5,11 @@
  * run: the automations' status and history, and the run's messages for its task.
  */
 import {
-  isRecord, normalizeAutomations, buildSystemPrompt, requestTemperature, requestReasoning,
-  normalizeSteps, normalizeChanges, normalizeMetrics, normalizeTaskFolder,
-  INTERRUPTIONS, normalizeTodos, normalizeLimit, normalizeElapsed,
+  isRecord, normalizeAutomations, buildSystemPrompt, requestTemperature, requestReasoning, normalizeTaskFolder,
 } from './domain.mjs';
+import { RUN_MARKER, readMessage } from './task-fields.mjs';
+import { shortTime } from './schedule-view.mjs';
 
-const RUN_MARKER = /^[A-Za-z0-9._:-]{1,160}$/;
 const MAX_TEXT = 100000;
 
 let started = null;
@@ -20,15 +19,14 @@ function bridge() {
 }
 
 /**
- * What runs are sent with: the system prompt for each mode (built here, where the expert, skill
- * and custom catalogs are), the temperature and the reasoning setting, the same as chat uses.
+ * What runs are sent with: the user's own instructions (built here, where the expert, skill and
+ * custom catalogs are), the temperature and the reasoning setting, the same as chat uses. How the
+ * agent works and the permission a run has are main's to say (lib/project-notes.cjs).
  */
 export function automationContext(app) {
   const settings = app.settings;
-  const prompt = (mode) => (typeof app.buildSystemPrompt === 'function'
-    ? app.buildSystemPrompt({ ...settings, mode })
-    : buildSystemPrompt({ ...settings, mode }));
-  const context = { systemPrompts: { working: prompt('working'), coding: prompt('coding') }, reasoning: requestReasoning(settings) };
+  const systemPrompt = typeof app.buildSystemPrompt === 'function' ? app.buildSystemPrompt(settings) : buildSystemPrompt(settings);
+  const context = { systemPrompt, reasoning: requestReasoning(settings) };
   const temperature = requestTemperature(settings);
   if (temperature !== undefined) context.temperature = temperature;
   return context;
@@ -63,23 +61,24 @@ export function mergeAutomations(own, incoming) {
 // ---- What the Automation view shows (src/app.js renderAutomations and the form) --------------
 
 /** The permission an automation's runs work under, as the row and the form name it. */
-export const AUTOMATION_PERMISSION_LABELS = Object.freeze({ plan: 'Plan', manual: 'Manual', basic: 'Basic', bypass: 'Bypass all' });
-
-const PERMISSION_HINTS = Object.freeze({
-  plan: 'Plan: the run can only read. Nothing in the folder is changed.',
-  manual: 'Manual: every tool call asks in the ScaleMax window first. While no window is open, those calls are denied and the run says so.',
-  basic: 'Basic: reading runs on its own; edits, commands and other changes ask in the ScaleMax window first. While no window is open, they are denied and the run says so.',
-  bypass: 'Bypass all permissions: every tool call runs without asking, also while no window is open.',
+export const AUTOMATION_PERMISSION_LABELS = Object.freeze({
+  plan: 'Plan', manual: 'Ask before every tool', basic: 'Ask before changes', bypass: 'Never ask',
 });
 
-/** The line under the form's Permission field: what the chosen permission means for a run. */
-export function automationPermissionHint(permission) {
-  return PERMISSION_HINTS[permission] || PERMISSION_HINTS.basic;
+/**
+ * How many steps the user themselves did not allow in a run (`note`: lib/automations.cjs, "1 tool
+ * call denied: by you"); 0 when some step had nobody to ask, so that an answer is still missing.
+ */
+export function stepsNotAllowed(note) {
+  return Number(/^(\d+) tool calls? denied: by you$/.exec(String(note || '').trim())?.[1]) || 0;
 }
+const steps = (count) => `${count} ${count === 1 ? 'step' : 'steps'}`;
 
-/** How a run went, as the row and its history say it ('denied' runs need approval). */
-export function automationStatusLabel(status) {
-  return status === 'denied' ? 'Needs approval' : (typeof status === 'string' && status ? status : 'idle');
+/** How a run went, as the row and its history say it ('denied' runs need approval, or the user said no). */
+export function automationStatusLabel(status, note = '') {
+  const refused = status === 'denied' ? stepsNotAllowed(note) : 0;
+  if (refused) return `Done, ${steps(refused)} not allowed`;
+  return { denied: 'Needs approval', success: 'Done', error: 'Failed', interrupted: 'Stopped' }[status] || 'Not run yet';
 }
 
 /**
@@ -87,19 +86,19 @@ export function automationStatusLabel(status) {
  * or 'waiting' for an approval in this window), from main; it is shown as a state tag
  * ({ state: 'working' | 'waiting', text }) in place of how the last run went.
  */
-export function automationStatusLine(automation, live = null, formatTime = (time) => new Date(time).toLocaleString()) {
+export function automationStatusLine(automation, live = null, formatTime = shortTime) {
   const next = automation?.active && Number.isFinite(automation.nextRun)
-    ? formatTime(automation.nextRun) : (automation?.active ? 'not scheduled' : 'paused');
-  const last = Number.isFinite(automation?.lastRun) ? `Last: ${formatTime(automation.lastRun)} · ` : '';
+    ? `Next ${formatTime(automation.nextRun)}` : (automation?.active ? 'Not scheduled' : 'Paused');
+  const last = Number.isFinite(automation?.lastRun) ? ` ${formatTime(automation.lastRun)}` : '';
   const tag = live === 'waiting' ? { state: 'waiting', text: 'Waiting for approval' }
     : live === 'running' ? { state: 'working', text: 'Running…' } : null;
-  return { tag, text: `${tag ? '' : `${automationStatusLabel(automation?.lastStatus)} · `}${last}Next: ${next}` };
+  return { tag, text: `${tag ? '' : `${automationStatusLabel(automation?.lastStatus, automation?.history?.[0]?.note)}${last} · `}${next}` };
 }
 
-/** One line of Run history: "<time> · success — <preview>", "<time> · needs approval (<note>) — …". */
-export function automationHistoryLine(entry, formatTime = (time) => new Date(time).toLocaleString()) {
-  const status = entry?.status === 'denied' ? `needs approval${entry.note ? ` (${entry.note})` : ''}` : entry?.status;
-  return `${formatTime(entry?.time)} · ${status}${entry?.preview ? ` — ${entry.preview}` : ''}`;
+/** One line about a past run: "<time> · Done: <preview>", "<time> · Needs approval (<note>): …". */
+export function automationHistoryLine(entry, formatTime = shortTime) {
+  const status = `${automationStatusLabel(entry?.status, entry?.note)}${entry?.status === 'denied' && entry.note && !stepsNotAllowed(entry.note) ? ` (${entry.note})` : ''}`;
+  return `${formatTime(entry?.time)} · ${status}${entry?.preview ? `: ${entry.preview}` : ''}`;
 }
 
 /**
@@ -121,44 +120,12 @@ export function automationFolderChoices({ current = null, recent = [], automatio
   return choices;
 }
 
-function toolSummaries(value) {
-  if (!Array.isArray(value)) return [];
-  return value.filter((item) => isRecord(item) && typeof item.tool === 'string').slice(0, 32).map((item) => ({
-    server: typeof item.server === 'string' ? item.server.slice(0, 64) : '',
-    tool: item.tool.slice(0, 128),
-    ok: item.ok === true,
-  }));
-}
-
-// One message of a run as the window keeps it (the same checks src/app.js loadState makes).
+// One message of a run (or of a chat reply main finished while no window had it, lib/background.cjs)
+// as the window keeps it: every field src/task-fields.mjs lists.
 function runMessage(value) {
-  if (!isRecord(value) || !['user', 'assistant'].includes(value.role) || typeof value.text !== 'string'
-    || typeof value.run !== 'string' || !RUN_MARKER.test(value.run)) return null;
-  const message = { role: value.role, text: value.text.slice(0, MAX_TEXT), time: Number.isFinite(value.time) ? value.time : Date.now(), run: value.run };
-  if (value.role !== 'assistant') return message;
-  const tools = toolSummaries(value.tools);
-  if (tools.length) message.tools = tools;
-  const steps = normalizeSteps(value.steps);
-  if (steps.length) message.steps = steps;
-  const changes = normalizeChanges(value.changes);
-  if (changes) message.changes = changes;
-  const metrics = normalizeMetrics(value.metrics);
-  if (metrics) message.metrics = metrics;
-  // A chat reply main finished while no window had it (lib/background.cjs): how it ended, its
-  // thinking, to-do list, plan card and limit note stay with it, like a reply the window saved.
-  if (INTERRUPTIONS.includes(value.interrupted)) message.interrupted = value.interrupted;
-  if (value.main === true) message.main = true;
-  if (typeof value.notice === 'string' && value.notice.trim()) message.notice = value.notice.trim().slice(0, 300);
-  if (typeof value.reasoning === 'string' && value.reasoning.trim()) message.reasoning = value.reasoning.slice(0, 65536);
-  const todos = normalizeTodos(value.todos);
-  if (todos.length) message.todos = todos;
-  if (value.plan === true) message.plan = true;
-  const limit = normalizeLimit(value.limit);
-  if (limit) message.limit = limit;
-  const elapsedMs = normalizeElapsed(value.elapsedMs);
-  if (elapsedMs !== null) message.elapsedMs = elapsedMs;
-  if (Number.isSafeInteger(value.thinkingMs) && value.thinkingMs >= 0) message.thinkingMs = value.thinkingMs;
-  return message;
+  if (!isRecord(value) || typeof value.run !== 'string' || !RUN_MARKER.test(value.run)) return null;
+  const message = readMessage(value);
+  return message && { ...message, text: message.text.slice(0, MAX_TEXT) };
 }
 
 /**
@@ -200,7 +167,7 @@ function updateStatus(app, state) {
   const node = document.querySelector('#scheduler-status');
   if (!node) return;
   if (!app.provider?.configured) {
-    node.textContent = 'Connect a model in Assistant to run schedules.';
+    node.textContent = 'Connect a model in Settings to run schedules.';
     return;
   }
   const automations = Array.isArray(app.automations) ? app.automations : [];
@@ -212,27 +179,37 @@ function updateStatus(app, state) {
   const parts = [];
   if (waiting.length) parts.push(`Waiting for your approval: ${waiting.map((automation) => automation.name).join(', ')}`);
   if (running.length) parts.push(`Running: ${running.map((automation) => automation.name).join(', ')}…`);
-  parts.push(next ? `Next run: ${next.name} at ${new Date(next.nextRun).toLocaleString()}` : 'No schedules enabled.');
-  // Preferences > Automations off: nothing fires while the window is closed.
-  if (next && app.settings?.automationsInBackground === false) parts.push('Runs only while ScaleMax has a window open.');
+  parts.push(next ? `Next run: ${next.name} on ${shortTime(next.nextRun)}` : automations.length ? 'All schedules are paused.' : 'Nothing is planned yet.');
+  // the Schedule page off: nothing fires while the window is closed.
+  if (next && app.settings?.automationsInBackground === false && staysOpen()) parts.push('Runs only while ScaleMax has a window open.');
   node.textContent = parts.join(' · ');
 }
 
-// Preferences > Automations: whether main fires automations while no window is open.
+// the Schedule page: whether main fires automations while no window is open.
 /**
- * Preferences > Scheduled tasks, under its switch: on macOS ScaleMax stays in the Dock with no
+ * The Schedule page, under its switch: on macOS ScaleMax stays in the Dock with no
  * window and runs schedules; on Windows and Linux it quits with its last window (unless replies
  * still work, main.js window-all-closed), so a schedule waits for the next start (F3 M3).
  */
 export function scheduledTasksBackgroundText(platform) {
-  if (platform === 'darwin' || !platform) {
-    return 'ScaleMax keeps running in the Dock after you close its window and runs your schedules on time. Off: a schedule that comes due while no window is open waits, and runs once when you open ScaleMax again.';
+  if (staysOpen(platform)) {
+    return 'ScaleMax stays in the Dock for them. Off, one that comes due waits until you open the window.';
   }
-  return 'Your schedules run on time while ScaleMax is open. On Windows and Linux it quits when you close its window, unless replies are still working, so a schedule that comes due then runs once you open ScaleMax again. Off: a schedule never runs while no window is open.';
+  return 'Schedules run while ScaleMax is open. One that comes due while it is closed runs when you open it again.';
+}
+
+// Only a Mac keeps the app without a window: elsewhere there is nothing to choose, so a line stands
+// in the place of the switch.
+function staysOpen(platform = globalThis.window?.scalemaxAPI?.getPlatform?.() || '') {
+  return platform === 'darwin' || !platform;
 }
 
 function renderBackgroundToggle(app) {
   if (typeof document === 'undefined') return;
+  for (const id of ['#automations-background-toggle', '#automations-background-label']) {
+    const node = document.querySelector(id);
+    if (node) node.hidden = !staysOpen();
+  }
   document.querySelector('#automations-background-toggle')
     ?.setAttribute('aria-checked', String(app.settings?.automationsInBackground !== false));
   const desc = document.querySelector('#automations-background-desc');
@@ -297,12 +274,14 @@ export function startScheduler(app) {
         app.renderChat?.();
       }
     }
-    if (finished?.status === 'success') app.showToast(`Scheduled task finished: ${finished.name}`);
-    else if (finished?.status === 'denied') {
-      app.showToast(`Scheduled task needs approval: ${finished.name}${typeof finished.note === 'string' && finished.note ? ` — ${finished.note}` : ''}`);
+    if (finished?.status === 'success') app.showToast(`Schedule finished: ${finished.name}`);
+    else if (finished?.status === 'denied' && stepsNotAllowed(finished.note)) {
+      app.showToast(`Schedule finished: ${finished.name}. You did not allow ${steps(stepsNotAllowed(finished.note))}.`);
+    } else if (finished?.status === 'denied') {
+      app.showToast(`Schedule needs your answer: ${finished.name}${typeof finished.note === 'string' && finished.note ? ` — ${finished.note}` : ''}`);
     // CANCELLED: the window deleted it while it ran, and said so itself.
     } else if (finished?.status === 'error' && finished.code !== 'PROVIDER_NOT_CONFIGURED' && finished.code !== 'CANCELLED') {
-      app.showToast(`Scheduled task failed: ${finished.name} — ${finished.message || 'Provider request failed'}`);
+      app.showToast(`Schedule failed: ${finished.name} — ${finished.message || 'Provider request failed'}`);
     }
     sync();
   }
@@ -337,24 +316,24 @@ export function startScheduler(app) {
     pushContext,
     async runNow(automationId) {
       if (!api?.runNow) {
-        app.showToast('Scheduled tasks need the desktop app');
+        app.showToast('Schedules need the desktop app');
         return 'error';
       }
       // A schedule made or edited a moment ago reaches main first: its save is queued before this.
       await app.saveQueue;
       const result = await api.runNow({ id: automationId });
       if (!result?.ok) {
-        app.showToast(result?.error?.message || 'The scheduled task could not be run');
+        app.showToast(result?.error?.message || 'The schedule could not be run');
         return 'error';
       }
-      if (result.data?.code === 'PROVIDER_NOT_CONFIGURED') app.showToast('Connect a model in Assistant first');
+      if (result.data?.code === 'PROVIDER_NOT_CONFIGURED') app.showToast('Connect a model in Settings first');
       return result.data?.status || 'error';
     },
     // Resolves once the window knows which runs are in progress (used by tests).
     ready,
     /**
      * Redraws the status line ("Next run: …", the provider hint) after the window changed
-     * something itself: a pause, resume, edit or delete, or a provider connected in Assistant.
+     * something itself: a pause, resume, edit or delete, or a provider connected in Settings.
      * It never redraws the list (src/app.js renderAutomations calls this).
      */
     refreshStatus() {

@@ -185,7 +185,7 @@ function register(node, app, taskId, file, draw) {
 const gone = (info) => Boolean(info && info.exists === false);
 function goneWords(info) {
   if (info.reason === 'FOLDER_MISSING') return 'Its folder was moved or deleted';
-  if (['FOLDER_NOT_OPENED', 'NO_WORKSPACE'].includes(info.reason)) return 'Open this task’s folder to use it';
+  if (['FOLDER_NOT_OPENED', 'NO_WORKSPACE'].includes(info.reason)) return 'Open this chat’s folder to use it';
   return 'Moved or deleted';
 }
 

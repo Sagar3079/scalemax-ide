@@ -52,7 +52,7 @@ test('skills come from every root, the later root wins a name, and missing folde
   ]);
   assert.equal(skills.filter((item) => item.name === 'notes' && item.shadowed).length, 2);
   const release = findSkill(skills, 'RELEASE');
-  assert.equal(release.mode, 'coding');
+  assert.equal(Object.hasOwn(release, 'mode'), false, '`mode:` of older skills is ignored');
   assert.deepEqual(release.allowedTools, ['workspace_read', 'web_search']);
   assert.match(release.id, /^[a-f0-9]{16}$/);
   // The built-in folder may be missing or empty (assets/skills is filled by a later release).
@@ -71,8 +71,7 @@ test('a SKILL.md without a description is named and left out; the folder name st
   assert.deepEqual(skills.map((item) => item.name).sort(), ['from-folder', 'odd-mode']);
   assert.ok(errors.some((error) => /nodesc\/SKILL\.md: the front matter needs a "description"/.test(error)), errors.join('\n'));
   assert.ok(errors.some((error) => /bad-name/.test(error)));
-  assert.ok(errors.some((error) => /"mode" is working or coding/.test(error)));
-  assert.equal(findSkill(skills, 'odd-mode').mode, '', 'an unknown mode offers it in both');
+  assert.equal(errors.length, 2, 'a mode is ignored, whatever it says');
 });
 
 test('a skill folder that is a link is not followed', posix, async (t) => {
@@ -140,19 +139,19 @@ test('the skill tools: none without skills; skill loads the text with its files;
   assert.match(prompt, /My request: for v2\.1$/);
 });
 
-test('switches, modes and the compact list in the instructions', async () => {
+test('switches and the compact list in the instructions', async () => {
   const store = memoryStore(undefined);
   const settings = createSkillSettings(store);
   const skills = [
-    { id: 'a'.repeat(16), name: 'one', description: 'First', mode: '', scope: 'user', shadowed: false },
-    { id: 'b'.repeat(16), name: 'two', description: 'Second', mode: 'coding', scope: 'project', shadowed: false },
-    { id: 'c'.repeat(16), name: 'one', description: 'Old first', mode: '', scope: 'builtin', shadowed: true },
+    { id: 'a'.repeat(16), name: 'one', description: 'First', scope: 'user', shadowed: false },
+    { id: 'b'.repeat(16), name: 'two', description: 'Second', scope: 'project', shadowed: false },
+    { id: 'c'.repeat(16), name: 'one', description: 'Old first', scope: 'builtin', shadowed: true },
   ];
-  assert.deepEqual(settings.active(skills, 'working').map((item) => item.name), ['one']);
-  assert.deepEqual(settings.active(skills, 'coding').map((item) => item.name), ['one', 'two']);
+  assert.deepEqual(settings.active(skills).map((item) => item.name), ['one', 'two']);
+  assert.deepEqual(settings.active(skills, 'working').map((item) => item.name), ['one', 'two'], 'the same in every chat');
   settings.setEnabled('a'.repeat(16), false);
   assert.deepEqual(store.get(), { disabled: ['a'.repeat(16)] });
-  assert.deepEqual(settings.active(skills, 'coding').map((item) => item.name), ['two']);
+  assert.deepEqual(settings.active(skills).map((item) => item.name), ['two']);
   const view = settings.view(skills);
   assert.deepEqual(view.map((scope) => scope.scope), ['builtin', 'user', 'project', 'plugin']);
   assert.equal(view[1].skills[0].enabled, false);
@@ -161,7 +160,12 @@ test('switches, modes and the compact list in the instructions', async () => {
   assert.equal(skillsInstructions([]), '');
   const listing = skillsInstructions(skills.slice(0, 2));
   assert.match(listing, /^# Skills\n/);
-  assert.match(listing, /like a project's AGENTS\.md/);
+  assert.match(listing, /never grants a permission/);
+  assert.match(listing, /workspace_run/);
+  assert.doesNotMatch(listing, /run_command/, 'no tool has that name');
+  // ScaleMax's own share one line, without their descriptions.
+  const own = skillsInstructions([{ name: 'docx', description: 'Write a Word document', scope: 'builtin' }, { name: 'pdf', description: 'Make a PDF', scope: 'builtin' }, skills[1]]);
+  assert.match(own, /\n- docx, pdf: ScaleMax's own\. Load it before you write such a file\.\n- two: Second$/);
   assert.match(listing, /- one: First\n- two: Second$/);
   // Capped in total: the rest are counted, not listed.
   const many = Array.from({ length: 200 }, (_, index) => ({ name: `skill-${index}`, description: 'd'.repeat(180) }));

@@ -194,8 +194,8 @@ function hidden(path) {
 
 /**
  * Whether a person would want to open or download this file: documents, sheets, slides, pictures,
- * sounds, videos, archives. Tables, web pages and notes too in Cowork; in Code those are usually
- * source files, so only a new table or page counts, and the changes card has the rest.
+ * sounds, videos, archives. `coding`: a table or a page in a project is usually a source file, so
+ * only a new one counts, and the changed files under the answer have the rest.
  */
 export function wantedFile(path, { coding = false, created = true } = {}) {
   if (typeof path !== 'string' || !path || hidden(path)) return false;

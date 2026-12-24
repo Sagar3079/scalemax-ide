@@ -1,0 +1,877 @@
+/* The frame: the strip across the top (src/tabs-ui.js), the page card, the places at its left and
+ * Home (src/home-ui.js), and the side panel beside the chat (src/side-panel-ui.js). */
+
+#app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--bg-deep);
+  container: shell / inline-size;
+}
+
+/* --- The strip: the window's title bar ------------------------------------------------------------ */
+
+#titlebar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--strip-h);
+  padding: 0 var(--gap);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+#titlebar > :not(.titlebar-space, .tabs) {
+  -webkit-app-region: no-drag;
+}
+
+/* A Mac's traffic lights keep their size when the page is zoomed (src/window-ui.js --sm-zoom). */
+:root[data-platform="mac"] #titlebar {
+  padding-left: calc(76px / var(--sm-zoom, 1));
+}
+
+/* Windows draws its three buttons over the right end (lib/window-state.cjs overlayFor). */
+:root[data-platform="win"] #titlebar {
+  padding-right: max(calc(138px / var(--sm-zoom, 1)), calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
+}
+
+:root[data-full-screen] #titlebar {
+  padding-inline: var(--gap);
+}
+
+.titlebar-space {
+  flex: 1 0 24px;
+  align-self: stretch;
+}
+
+.titlebar-update {
+  margin-left: 4px;
+}
+
+.titlebar-browser-count {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--layer-3);
+  color: var(--text);
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+}
+
+/* The house and its word; the word goes where the window is narrow. */
+.home-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-right: 6px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--text-muted);
+}
+
+.home-button > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.home-button:hover,
+#titlebar > .icon-button:hover:not(:disabled) {
+  background: var(--hover-deep);
+  color: var(--text);
+}
+
+.home-button.is-on {
+  background: var(--press-deep);
+  color: var(--text);
+  font-weight: var(--w-medium);
+}
+
+:is(.tabs, .ws-tabs) {
+  --before: 0px;
+  --after: 0px;
+}
+
+.tabs {
+  flex: 0 1 auto;
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* Tabs that go on past an end fade out there (src/tabs-ui.js fadeEnds); so do the open files'
+   (src/workspace-ui.js). */
+:is(.tabs, .ws-tabs):is(.has-before, .has-after) {
+  mask-image: linear-gradient(90deg, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent);
+}
+
+:is(.tabs, .ws-tabs).has-before {
+  --before: 24px;
+}
+
+:is(.tabs, .ws-tabs).has-after {
+  --after: 24px;
+}
+
+#titlebar > #new-task-btn {
+  margin-left: 2px;
+}
+
+/* As wide as its name, and narrower only when the strip is full. */
+.tab {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 96px;
+  max-width: 260px;
+  height: 28px;
+  border-radius: var(--r-6);
+  color: var(--text-muted);
+  -webkit-app-region: no-drag;
+}
+
+.tab:not(.is-front):hover {
+  background: var(--hover-deep);
+}
+
+/* In a full strip the one in front keeps a name that can be read. */
+.tab.is-front {
+  min-width: 120px;
+  background: var(--bg-base);
+  box-shadow: inset 0 0 0 1px var(--line-3);
+  color: var(--text);
+}
+
+.tab-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 6px 0 12px;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  text-align: left;
+}
+
+@container shell (max-width: 719px) {
+  .home-word {
+    display: none;
+  }
+}
+
+.tab.is-front .tab-open,
+.tab[data-state="unread"] .tab-title {
+  color: var(--text);
+  font-weight: var(--w-medium);
+}
+
+/* The name, over its unseen twin in the weight of the tab in front: the width never changes. */
+.tab-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.tab-title::after {
+  content: attr(data-name);
+  display: block;
+  /* With the slot and the padding a tab is 120px at least, until the strip is full. */
+  min-width: 72px;
+  height: 0;
+  overflow: hidden;
+  font-weight: var(--w-medium);
+  visibility: hidden;
+}
+
+.tab-title.is-cut {
+  mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent);
+}
+
+/* The tab in the hand lies over the others; nothing else answers the pointer meanwhile. */
+.tab.is-held {
+  z-index: 1;
+  background: var(--bg-base);
+  box-shadow: inset 0 0 0 1px var(--line-3);
+}
+
+.tabs.is-moving .tab:not(.is-held) {
+  pointer-events: none;
+}
+
+/* What the chat is doing: a hollow ring, a dot, or a word. The × takes the same place. */
+.tab-state {
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  font-size: 12px;
+  font-weight: var(--w-medium);
+}
+
+.tab-state:not(:empty) {
+  padding-right: 6px;
+}
+
+/* A word leaves the name its first letters, in a full strip too. */
+.tab[data-state="waiting"] {
+  min-width: 148px;
+}
+
+.tab[data-state="failed"] {
+  min-width: 128px;
+}
+
+.tab[data-state="waiting"] .tab-state {
+  color: var(--warn);
+}
+
+.tab[data-state="failed"] .tab-state {
+  color: var(--bad);
+}
+
+:is(.tab[data-state="working"] .tab-state, .tab[data-state="unread"] .tab-state, .task-status[data-state="working"], .task-status[data-state="unread"])::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.tab[data-state="working"] .tab-state::before,
+.task-status[data-state="working"]::before {
+  box-shadow: inset 0 0 0 1.5px var(--text-muted);
+}
+
+.tab[data-state="unread"] .tab-state::before,
+.task-status[data-state="unread"]::before {
+  background: var(--accent);
+}
+
+.tab-close {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  color: inherit;
+  opacity: 0;
+}
+
+.tab:is(.is-front, :hover, :has(:focus-visible)) .tab-close {
+  opacity: 1;
+}
+
+.tab:is(.is-front, :hover, :has(:focus-visible)) .tab-state {
+  visibility: hidden;
+}
+
+/* A word never gives way to the × of the tab in front: it stands beside it. */
+.tab:is([data-state="waiting"], [data-state="failed"]):is(.is-front, :hover, :has(:focus-visible)) .tab-state {
+  padding-right: 24px;
+  visibility: visible;
+}
+
+.tab-close:hover {
+  background: var(--press-deep);
+}
+
+.tab.is-front .tab-close:hover {
+  background: var(--press);
+}
+
+.tab-close svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+}
+
+.tab :focus-visible,
+.home-button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* --- The page card -------------------------------------------------------------------------------- */
+
+#main-content {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  padding: 0 var(--gap) var(--gap);
+  overflow: hidden;
+}
+
+.page-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-8);
+  background: var(--bg-base);
+  overflow: hidden;
+}
+
+.page-row {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.view {
+  display: none;
+}
+
+.view.active {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+#global-error,
+.approval-notice {
+  flex: none;
+  margin: 8px 12px 0;
+}
+
+.approval-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 0 6px 0 12px;
+  border-radius: var(--r-6);
+  background: var(--warn-ground);
+}
+
+.approval-notice-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- The places, at the left of every page but the chat ------------------------------------------- */
+
+.places {
+  flex: none;
+  width: var(--places-w);
+  padding: 16px 8px;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  user-select: none;
+}
+
+.page-card:is([data-view="chat"], [data-view="settings"]) #places {
+  display: none;
+}
+
+.places .group-head {
+  padding: 0 10px;
+  margin: 28px 0 8px;
+}
+
+.place {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--text-muted);
+  text-align: left;
+}
+
+.place:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.place:is(.active, [aria-current]) {
+  background: var(--press);
+  color: var(--text);
+  font-weight: var(--w-medium);
+}
+
+.place:focus-visible {
+  outline-offset: -2px;
+}
+
+.place > svg {
+  width: 15px;
+  height: 15px;
+}
+
+.place-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.place-count,
+.place-line {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: var(--w-regular);
+  font-variant-numeric: tabular-nums;
+}
+
+.place-line {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+/* "Balance" and the amount. */
+.place-line:has(> .place-line-side) {
+  justify-content: space-between;
+}
+
+.place-line-side {
+  color: var(--text);
+}
+
+#user-email.place-line {
+  padding: 0;
+}
+
+/* --- Home: one table of chats ---------------------------------------------------------------------- */
+
+.home-bar {
+  display: flex;
+  gap: 8px;
+}
+
+.home-new-chat {
+  height: 32px;
+}
+
+.task-group > .group-head {
+  margin: 28px 0 8px;
+}
+
+.task-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: -4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.task-group-toggle:hover {
+  color: var(--text);
+}
+
+.task-group-chevron {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.task-group.is-collapsed .task-group-chevron {
+  transform: rotate(-90deg);
+}
+
+.task-row {
+  position: relative;
+  border-top: 1px solid var(--line);
+}
+
+.task-item {
+  display: grid;
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 120px;
+  align-items: center;
+  gap: 20px;
+  width: 100%;
+  /* 36 with the line above it. */
+  height: 35px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+/* The fill runs 10px past the lines, so the words keep the page's edges. */
+.task-row > .task-item::before,
+.line-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 -10px;
+  z-index: -1;
+  border-radius: var(--r-6);
+}
+
+.task-row > .task-item,
+.line-row {
+  isolation: isolate;
+}
+
+.task-row:is(:hover, .has-menu) > .task-item::before,
+.line-row:hover::before {
+  background: var(--hover);
+}
+
+/* The ring goes round the fill, clear of the words at both ends. */
+.task-item:focus-visible,
+.line-row:focus-visible {
+  outline: none;
+}
+
+:is(.task-item, .line-row):focus-visible::before {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+:is(.task-title, .task-folder) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.task-folder, .task-time, .task-status) {
+  color: var(--text-muted);
+}
+
+:is(.task-time, .task-status) {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.task-status {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  color: var(--text);
+}
+
+.task-status[data-state="waiting"] {
+  color: var(--warn);
+  font-weight: var(--w-medium);
+}
+
+.task-status[data-state="failed"] {
+  color: var(--bad);
+  font-weight: var(--w-medium);
+}
+
+/* The state makes room for the row's "…". */
+.task-row:has(> .task-more):is(:hover, .has-menu, :has(> .task-more:focus-visible)) :is(.task-time, .task-status) {
+  visibility: hidden;
+}
+
+.task-group-count {
+  font-weight: var(--w-regular);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The words a search found in a chat, behind its name. */
+.task-found {
+  margin-left: 8px;
+  color: var(--text-muted);
+}
+
+/* The "…" of a cut row belongs to those words, not to the name. */
+.task-title:has(> .task-found) {
+  color: var(--text-muted);
+}
+
+.task-name {
+  color: var(--text);
+}
+
+.task-fork-tag {
+  color: var(--text-muted);
+}
+
+.task-fork-tag::after {
+  content: " ·";
+}
+
+.task-group-all {
+  width: 100%;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--text-muted);
+  text-align: left;
+}
+
+.task-group-all:hover {
+  color: var(--text);
+}
+
+.page-empty {
+  margin-top: 28px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Looks in all folders after one had nothing. */
+.page-empty > .button {
+  display: flex;
+  margin-top: 12px;
+}
+
+/* "12 more": the name's own column, no icon of its own. */
+.places-all {
+  padding-left: 35px;
+}
+
+/* --- The side panel: a second card beside the chat --------------------------------------------- */
+
+#main-content:has(> #page-card:not([data-view="chat"])) > :is(.side-panel, .side-splitter) {
+  display: none;
+}
+
+.side-splitter {
+  position: relative;
+  flex: none;
+  width: var(--gap);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.side-splitter::after {
+  content: "";
+  position: absolute;
+  inset: 40% 3px;
+  border-radius: 1px;
+  background: transparent;
+}
+
+.side-splitter:is(:hover, .is-dragging)::after {
+  background: var(--layer-4);
+}
+
+.side-splitter:focus-visible {
+  border-radius: var(--r-4);
+  outline-offset: -2px;
+}
+
+.side-panel {
+  --side-width: 400px;
+  position: relative;
+  flex: none;
+  width: clamp(320px, var(--side-width), max(320px, calc(100% - 408px)));
+}
+
+/* It comes in from the side; the chat has its new width at once, so its text is laid out only once. */
+.side-panel.is-opening {
+  animation: side-in 200ms ease-out;
+}
+
+@keyframes side-in {
+  from {
+    transform: translateX(calc(100% + var(--gap)));
+  }
+}
+
+/* Words with an ink line under the one that shows: its 2px end where the hairline ends. */
+.word-tabs {
+  display: flex;
+  gap: 20px;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+
+.word-tab {
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.word-tab:hover {
+  color: var(--text);
+}
+
+.word-tab[aria-selected="true"] {
+  color: var(--text);
+  font-weight: var(--w-medium);
+  box-shadow: inset 0 -2px 0 var(--text);
+}
+
+.word-tab:focus-visible {
+  position: relative;
+  outline: none;
+}
+
+/* Around the word, clear of the line below and of the card's edge above. */
+.word-tab:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 5px -6px;
+  border: 2px solid var(--focus);
+  border-radius: var(--r-6);
+  pointer-events: none;
+}
+
+.side-tabs {
+  flex: none;
+  align-items: center;
+  height: 44px;
+  padding: 0 16px;
+}
+
+.side-back {
+  display: none;
+}
+
+.side-tablist {
+  flex: 1;
+  display: flex;
+  gap: 20px;
+  min-width: 0;
+}
+
+.side-tabs .word-tab {
+  height: 44px;
+}
+
+/* What stands in a view that has nothing to show, on the edge of its rows. */
+.panel-empty {
+  padding: 16px;
+  color: var(--text-muted);
+}
+
+/* The line at the bottom of a view: what there is, then what can be done with it. */
+.panel-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+  padding: 0 16px;
+  border-top: 1px solid var(--line);
+}
+
+.panel-foot-words {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-foot > .icon-button + .button,
+.panel-foot > .panel-foot-words + .button {
+  margin-left: auto;
+}
+
+.panel-foot > .button[aria-disabled="true"],
+.panel-foot > .button[aria-disabled="true"]:is(:hover, :active) {
+  background: none;
+  color: var(--text-faint);
+}
+
+.side-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Too narrow for both (src/side-panel-ui.js COVER_UNDER): the panel lies over the whole chat, so
+ * no half words stand beside it. */
+@container shell (max-width: 779px) {
+  .side-splitter {
+    display: none;
+  }
+
+  .side-panel {
+    position: absolute;
+    inset: 0 var(--gap) var(--gap);
+    z-index: 5;
+    width: auto;
+  }
+
+  .side-tabs {
+    padding-left: 8px;
+  }
+
+  .side-back {
+    display: inline-grid;
+  }
+}
+
+/* The names need the room more than their folders do. */
+@container shell (max-width: 911px) {
+  .task-item {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 84px;
+  }
+}
+
+@container shell (max-width: 735px) {
+  .places {
+    width: 168px;
+  }
+
+  .task-item {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 90px) 90px;
+    gap: 12px;
+  }
+
+  /* No room for the words a search found, nor for the whole fill beside the scroll bar. */
+  .task-found {
+    display: none;
+  }
+
+  .task-row > .task-item::before {
+    right: -6px;
+  }
+}
