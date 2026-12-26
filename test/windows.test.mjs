@@ -61,17 +61,17 @@ test('stopping a command on Windows ends everything it started, through taskkill
   let other = 0;
   const orElse = () => { other += 1; };
   const worked = windowsKillTree(4242, { spawnImpl, orElse });
-  assert.deepEqual(calls, [{ file: 'C:\\Windows\\System32\\taskkill.exe', args: ['/pid', '4242', '/T', '/F'], options: { stdio: 'ignore', windowsHide: true, timeout: 5000 } }]);
-  killers[0].emit('exit', 0);
+  assert.deepEqual(calls, [{ file: 'C:\\Windows\\System32\\taskkill.exe', args: ['/pid', '4242', '/T', '/F'], options: { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 5000 } }]);
+  killers[0].emit('close', 0);
   assert.deepEqual([await worked, other], [true, 0]);
   // It could not: then the command itself is ended.
   const failed = windowsKillTree(4242, { spawnImpl, orElse });
   assert.equal(other, 0, 'not before it is known');
-  killers[1].emit('exit', 128);
+  killers[1].emit('close', 128);
   assert.deepEqual([await failed, other], [false, 1]);
   const missing = windowsKillTree(4242, { spawnImpl, orElse });
   killers[2].emit('error', new Error('ENOENT'));
-  killers[2].emit('exit', null);
+  killers[2].emit('close', null);
   assert.deepEqual([await missing, other], [false, 2]);
   assert.equal(await windowsKillTree(7, { spawnImpl: () => { throw new Error('ENOENT'); }, orElse }), false);
   assert.equal(other, 3);
@@ -84,7 +84,46 @@ test('stopping a command on Windows ends everything it started, through taskkill
   const child = Object.assign(new EventEmitter(), { pid: 4242, kill: (signal) => signals.push(signal) });
   const ending = endTree(child, { platform: 'win32', spawnImpl });
   assert.deepEqual([calls.length, signals], [4, []]);
-  killers[3].emit('exit', 0);
+  killers[3].emit('close', 0);
+  // (Then it looks for what slipped through.)
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(calls[4].file, /powershell\.exe$/);
+  killers[4].emit('close', 0);
   await ending.done;
   assert.deepEqual(signals, []);
+});
+
+test('what a command started on Windows while it was being stopped ends too, and nothing else does', async () => {
+  const calls = [];
+  let time = 1000;
+  const lists = [
+    // number, parent, born: 71 and 72 slipped through. 80 is older (its parent's number was another's once), 81 is
+    // later (the number is another's now), 82 is the app's own next command, 83 has nothing to do with it.
+    ['71 60 1010', '72 61 1019', '80 61 400', '81 61 1900', `82 ${process.pid} 1012`, '83 9 1012', 'not a line', ''].join('\r\n'),
+    // What 71 started in the meantime; 61 is not looked for any more.
+    ['90 71 1105', '91 61 1105'].join('\r\n'),
+    '',
+  ];
+  const spawnImpl = (file, args) => {
+    const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter() });
+    const kill = /taskkill/.test(file);
+    calls.push(kill ? Number(args[1]) : 'list');
+    setImmediate(() => {
+      time += kill ? 20 : 80;
+      if (kill) child.stdout.emit('data', Buffer.from(args[1] === '60' ? `ERFOLGREICH: PID 61 (PID 60).\r\nERFOLGREICH: PID 60 (PID ${process.pid}).\r\n` : `SUCCESS: PID ${args[1]} (child process of PID 60).`));
+      else child.stdout.emit('data', Buffer.from(lists.shift()));
+      child.emit('close', 0);
+    });
+    return child;
+  };
+  const now = () => time;
+  assert.equal(await windowsKillTree(60, { spawnImpl, slipped: true, now }), true);
+  assert.deepEqual(calls, [60, 'list', 71, 72, 'list', 90, 'list']);
+  // Only where it is asked for; and a list that cannot be had ends nothing.
+  calls.length = 0;
+  assert.equal(await windowsKillTree(60, { spawnImpl, now }), true);
+  assert.deepEqual(calls, [60]);
+  lists.push('Get-CimInstance : Access denied');
+  assert.equal(await windowsKillTree(60, { spawnImpl, slipped: true, now }), true);
+  assert.deepEqual(calls, [60, 60, 'list']);
 });

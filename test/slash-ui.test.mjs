@@ -226,4 +226,16 @@ test('the menu is a manual popover over everything, placed inside the window: be
   for (const listener of parent.listeners.keydown) listener(event);
   assert.deepEqual(calls, ['show', 'hide']);
   assert.equal(menu.hidden, true);
+
+  // The box is left for a moment ("+" was pressed) and "/" typed in it at once: that list stays.
+  const leave = () => { for (const listener of input.listeners.blur) listener(); };
+  await type('');
+  leave();
+  await type('/');
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(menu.hidden, false, 'the list that was just opened');
+  // One that was open when the box was left closes.
+  leave();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(menu.hidden, true);
 });

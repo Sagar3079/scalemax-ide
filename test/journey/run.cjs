@@ -1159,6 +1159,9 @@ async function chatsApart(model) {
     const draft = await front();
     await app.type('#chat-input', '/');
     await app.until('document.querySelector("#slash-menu").matches(":popover-open")', 'the commands');
+    // (It is not closed by the message box having been left a moment before, for "+".)
+    await wait(250);
+    assert.deepEqual(await openMenus(), ['slash-menu']);
     await app.press('1', { mod: true });
     await wait(80);
     assert.deepEqual(await openMenus(), []);

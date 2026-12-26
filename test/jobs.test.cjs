@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { createJobManager } = require('../lib/jobs.cjs');
-const { commandLine, cleanOutput, shellArgv, watchTerminalGroup, ttySupported } = require('../lib/commands.cjs');
+const { commandLine, cleanOutput, shellArgv, watchTerminalGroup, ttySupported, windowsKillTree } = require('../lib/commands.cjs');
 const sandbox = require('../lib/sandbox.cjs');
 const { createWorkspace } = require('../lib/workspace.cjs');
 const { createWorkspaceTools } = require('../lib/workspace-tools.cjs');
@@ -325,19 +325,25 @@ function pings() {
 
 test('Stop in the first moment of a command leaves nothing of it running (Windows)', { skip: process.platform !== 'win32' && 'Windows processes' }, async (t) => {
   const root = folder(t);
-  t.after(() => { for (const line of pings()) spawnSync('taskkill.exe', ['/pid', line.split(' ')[0], '/F']); });
-  // cmd.exe starts the program a moment after it was started itself: Stop comes before, at and after it.
-  const slipped = [];
-  for (let round = 0; round < 4; round += 1) {
-    const jobs = manager(t);
-    await Promise.all(Array.from({ length: 8 }, async (_, index) => {
-      const job = jobs.start({ root, command: `ping -n ${900 + round * 8 + index} 127.0.0.1 >nul` });
-      await sleep(index * 12 + round * 3);
-      await jobs.stop(job.id);
-    }));
-    slipped.push(...pings());
-  }
-  assert.deepEqual(slipped, []);
+  const jobs = manager(t);
+  const endAll = () => { for (const line of pings()) spawnSync('taskkill.exe', ['/pid', line.split(' ')[0], '/F']); };
+  t.after(endAll);
+  // cmd.exe starts the program a moment after it was started itself, and taskkill looks a moment after Stop: one
+  // command at a time, stopped a little later each time, so that some are met just then.
+  const rounds = (stop) => Array.from({ length: 48 }, (_, index) => index).reduce((before, index) => before.then(async () => {
+    const child = stop.start(`ping -n ${900 + index} 127.0.0.1 >nul`);
+    await sleep((index % 24) * 3);
+    await stop.end(child);
+  }), Promise.resolve());
+  // What taskkill alone leaves: not the app's fault, and not the same on every computer.
+  await rounds({
+    start: (command) => spawn('cmd.exe', ['/d', '/s', '/c', command], { cwd: root, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }),
+    end: (child) => windowsKillTree(child.pid),
+  });
+  t.diagnostic(`taskkill alone left ${pings().length} of 48`);
+  endAll();
+  await rounds({ start: (command) => jobs.start({ root, command }), end: (job) => jobs.stop(job.id) });
+  assert.deepEqual(pings(), []);
 });
 
 test('limits: eight running jobs, the output keeps its end', async (t) => {
@@ -479,9 +485,8 @@ test('with the sandbox on, the tools say so and outside-sandbox jobs always ask 
   assert.equal(open.parameters.properties.sandbox, undefined);
   assert.equal(plain.resolve('workspace_run').alwaysAsk({ sandbox: false }), '');
   for (const definition of boxed.definitions()) assert.ok(definition.function.description.length <= 1024, definition.function.name);
-  // Ended before the folder is removed: Windows keeps a folder busy while a process works in it.
-  jobs.stop(outsideJob.id);
-  await until(() => jobs.list().every((job) => job.status !== 'running'));
+  // Ended, with what it started, before the folder is removed: Windows keeps a folder busy while a process works in it.
+  await jobs.stop(outsideJob.id);
 });
 
 test('on a computer without the sandbox (Windows) every command asks, whatever the setting', async (t) => {
