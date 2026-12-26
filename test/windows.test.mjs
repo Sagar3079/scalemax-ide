@@ -102,7 +102,7 @@ test('what a command started on Windows while it was being stopped ends too, not
     calls.push(kill ? (pids.length > 1 ? pids : pids[0]) : 'list');
     const end = () => {
       time += kill ? 20 : 6000;
-      if (kill) child.stdout.emit('data', Buffer.from(args[1] === '60' ? `ERFOLGREICH: PID 61 (PID 60).\r\nERFOLGREICH: PID 60 (PID ${process.pid}).\r\n` : args[1] === '50' ? '' : `SUCCESS: PID ${args[1]} (child process of PID 60).`));
+      if (kill) child.stdout.emit('data', Buffer.from(args[1] === '60' ? `ERFOLGREICH: PID 61 (PID 60).\r\nERFOLGREICH: PID 62 (PID 60).\r\nERFOLGREICH: PID 60 (PID ${process.pid}).\r\n` : args[1] === '50' ? '' : `SUCCESS: PID ${args[1]} (child process of PID 61).`));
       else child.stdout.emit('data', Buffer.from(lists.shift()));
       child.emit('close', kill ? code : 0);
     };
@@ -114,9 +114,10 @@ test('what a command started on Windows while it was being stopped ends too, not
   const search = async () => { while (!held.length) await new Promise((resolve) => setImmediate(resolve)); held.shift()(); };
   // number, parent, born: 71 and 72 slipped through. 80 is older (its parent's number was another's once), 81 is
   // later (the number is another's now), 82 is the app's own next command, 83 has nothing to do with it.
-  lists.push(['71 60 1010', '72 61 1035', '80 61 400', '81 61 1900', `82 ${process.pid} 1012`, '83 9 1012', 'not a line', ''].join('\r\n'));
-  // What 71 started in the meantime (taskkill names it); 61 is not looked for any more.
-  lists.push(['90 71 7025', '91 61 7025'].join('\r\n'), '');
+  // 62 was ended too, and its number is there again: 84 is what the new one started.
+  lists.push(['71 60 1010', '72 61 1035', '80 61 400', '81 61 1900', `82 ${process.pid} 1012`, '83 9 1012', '62 9 1015', '84 62 1020', 'not a line', ''].join('\r\n'));
+  // What 71 started in the meantime (taskkill names it, and 61, which is a new process's number by now).
+  lists.push(['90 71 7025', '61 9 5000', '91 61 7025'].join('\r\n'), '');
   assert.equal(await windowsKillTree(60, { spawnImpl, slipped: true, now }), true);
   assert.ok(calls.length <= 2, 'Stop is over while the list is still being made');
   let settled = false;

@@ -3420,6 +3420,9 @@ const gitFlowChannels = {
     await chatFolders.stopIn(folder);
     await Promise.all(jobs.list(folder).filter((job) => job.status === 'running').map((job) => Promise.resolve(jobs.stop(job.id)).catch(() => {})));
     await windowsSettled();
+    // (That took a moment: a reply or a command may have begun there.)
+    requireNoReplyIn(folder);
+    await chatFolders.stopIn(folder);
     return gitFlow.removeWorktree(folder, { base: typeof input.base === 'string' ? input.base : null, force: input.force === true });
   },
   'worktree:reveal': async (_event, input) => {

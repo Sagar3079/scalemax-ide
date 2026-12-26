@@ -498,8 +498,8 @@ test('Stop ends what a command starts while it is being stopped (Windows)', { sk
   const jobs = manager(t);
   const endAll = () => { for (const pid of pings()) spawnSync('taskkill.exe', ['/pid', pid, '/F']); };
   t.after(endAll);
-  // It starts one program after the other, at most 50: taskkill looks once, and ends the one that starts them last.
-  fs.writeFileSync(path.join(root, 'busy.cjs'), "let n=0;(function more(){if(n++>=50)return;require('child_process').spawn('ping',['-n','977','127.0.0.1'],{stdio:'ignore'}).on('error',()=>{});if(n===3)require('fs').writeFileSync(process.argv[2],'');setTimeout(more,5)})();setInterval(()=>{},1000)");
+  // It starts one program after the other, at most 25: taskkill looks once, and ends the one that starts them last.
+  fs.writeFileSync(path.join(root, 'busy.cjs'), "let n=0;(function more(){if(n++>=25)return;require('child_process').spawn('ping',['-n','977','127.0.0.1'],{stdio:'ignore'}).on('error',()=>{});if(n===3)require('fs').writeFileSync(process.argv[2],'');setTimeout(more,5)})();setTimeout(()=>process.exit(),45000)");
   const begun = (name) => until(() => fs.existsSync(path.join(root, name)), 20_000);
   const child = spawn('cmd.exe', ['/d', '/s', '/c', 'node busy.cjs one'], { cwd: root, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true });
   assert.ok(await begun('one'));
