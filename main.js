@@ -28,7 +28,7 @@ const { createJobManager } = require('./lib/jobs.cjs');
 const sandbox = require('./lib/sandbox.cjs');
 const { guard: sandboxGuard } = require('./lib/sandbox-guard.cjs');
 const { createVmService } = require('./lib/vm/service.cjs');
-const { platformEnvironment } = require('./lib/commands.cjs');
+const { platformEnvironment, windowsSettled } = require('./lib/commands.cjs');
 const { createWorkspaceTools, combineToolSources } = require('./lib/workspace-tools.cjs');
 const addOns = require('./lib/add-ons.cjs');
 const { createWebTools } = require('./lib/web-tools.cjs');
@@ -3415,9 +3415,11 @@ const gitFlowChannels = {
     requireNoReplyIn(folder);
     if (!isManagedWorktree(folder)) throw bridgeError('NOT_MANAGED', 'Only separate copies that ScaleMax made can be removed here.');
     // A command in Terminal (the question said so), and background commands the model left running there,
-    // end before their folder goes: Windows does not remove one that is in use.
+    // end before their folder goes: Windows does not remove one that is in use (nor one in
+    // which something is left that they started in the last moment, windowsSettled).
     await chatFolders.stopIn(folder);
     await Promise.all(jobs.list(folder).filter((job) => job.status === 'running').map((job) => Promise.resolve(jobs.stop(job.id)).catch(() => {})));
+    await windowsSettled();
     return gitFlow.removeWorktree(folder, { base: typeof input.base === 'string' ? input.base : null, force: input.force === true });
   },
   'worktree:reveal': async (_event, input) => {

@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { otherKeys, keyLabel } from '../src/shortcuts.mjs';
 
 const require = createRequire(import.meta.url);
-const { shellArgv, commandLine, platformEnvironment, windowsProgram, windowsKillTree } = require('../lib/commands.cjs');
+const { shellArgv, commandLine, platformEnvironment, windowsProgram, windowsKillTree, windowsSettled } = require('../lib/commands.cjs');
 const { endTree } = require('../lib/end-tree.cjs');
 
 test('a command line goes to cmd.exe in quotes, spawned verbatim so its own quotes survive', () => {
@@ -85,45 +85,64 @@ test('stopping a command on Windows ends everything it started, through taskkill
   const ending = endTree(child, { platform: 'win32', spawnImpl });
   assert.deepEqual([calls.length, signals], [4, []]);
   killers[3].emit('close', 0);
-  // (Then it looks for what slipped through.)
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.match(calls[4].file, /powershell\.exe$/);
-  killers[4].emit('close', 0);
   await ending.done;
   assert.deepEqual(signals, []);
 });
 
-test('what a command started on Windows while it was being stopped ends too, and nothing else does', async () => {
+test('what a command started on Windows while it was being stopped ends too, nothing else does, and Stop does not wait for it', async () => {
   const calls = [];
   let time = 1000;
-  const lists = [
-    // number, parent, born: 71 and 72 slipped through. 80 is older (its parent's number was another's once), 81 is
-    // later (the number is another's now), 82 is the app's own next command, 83 has nothing to do with it.
-    ['71 60 1010', '72 61 1019', '80 61 400', '81 61 1900', `82 ${process.pid} 1012`, '83 9 1012', 'not a line', ''].join('\r\n'),
-    // What 71 started in the meantime; 61 is not looked for any more.
-    ['90 71 1105', '91 61 1105'].join('\r\n'),
-    '',
-  ];
+  let code = 0;
+  const lists = [];
+  const held = [];
   const spawnImpl = (file, args) => {
     const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter() });
     const kill = /taskkill/.test(file);
-    calls.push(kill ? Number(args[1]) : 'list');
-    setImmediate(() => {
-      time += kill ? 20 : 80;
-      if (kill) child.stdout.emit('data', Buffer.from(args[1] === '60' ? `ERFOLGREICH: PID 61 (PID 60).\r\nERFOLGREICH: PID 60 (PID ${process.pid}).\r\n` : `SUCCESS: PID ${args[1]} (child process of PID 60).`));
+    const pids = args.filter((arg) => /^\d+$/.test(arg)).map(Number);
+    calls.push(kill ? (pids.length > 1 ? pids : pids[0]) : 'list');
+    const end = () => {
+      time += kill ? 20 : 6000;
+      if (kill) child.stdout.emit('data', Buffer.from(args[1] === '60' ? `ERFOLGREICH: PID 61 (PID 60).\r\nERFOLGREICH: PID 60 (PID ${process.pid}).\r\n` : args[1] === '50' ? '' : `SUCCESS: PID ${args[1]} (child process of PID 60).`));
       else child.stdout.emit('data', Buffer.from(lists.shift()));
-      child.emit('close', 0);
-    });
+      child.emit('close', kill ? code : 0);
+    };
+    if (kill) setImmediate(end);
+    else held.push(end);
     return child;
   };
   const now = () => time;
+  const search = async () => { while (!held.length) await new Promise((resolve) => setImmediate(resolve)); held.shift()(); };
+  // number, parent, born: 71 and 72 slipped through. 80 is older (its parent's number was another's once), 81 is
+  // later (the number is another's now), 82 is the app's own next command, 83 has nothing to do with it.
+  lists.push(['71 60 1010', '72 61 1035', '80 61 400', '81 61 1900', `82 ${process.pid} 1012`, '83 9 1012', 'not a line', ''].join('\r\n'));
+  // What 71 started in the meantime (taskkill names it); 61 is not looked for any more.
+  lists.push(['90 71 7025', '91 61 7025'].join('\r\n'), '');
   assert.equal(await windowsKillTree(60, { spawnImpl, slipped: true, now }), true);
-  assert.deepEqual(calls, [60, 'list', 71, 72, 'list', 90, 'list']);
-  // Only where it is asked for; and a list that cannot be had ends nothing.
+  assert.ok(calls.length <= 2, 'Stop is over while the list is still being made');
+  let settled = false;
+  const all = windowsSettled().then(() => { settled = true; });
+  await search();
+  await search();
+  assert.equal(settled, false);
+  await search();
+  await all;
+  assert.deepEqual(calls, [60, 'list', [71, 72], 'list', 90, 'list']);
+  // Also when taskkill could not end all of it; not when there was nothing to end, nor where it is not asked for.
   calls.length = 0;
-  assert.equal(await windowsKillTree(60, { spawnImpl, now }), true);
-  assert.deepEqual(calls, [60]);
+  code = 255;
   lists.push('Get-CimInstance : Access denied');
-  assert.equal(await windowsKillTree(60, { spawnImpl, slipped: true, now }), true);
-  assert.deepEqual(calls, [60, 60, 'list']);
+  assert.equal(await windowsKillTree(60, { spawnImpl, slipped: true, now }), false);
+  await search();
+  await windowsSettled();
+  assert.equal(await windowsKillTree(50, { spawnImpl, slipped: true, now }), false);
+  assert.equal(await windowsKillTree(60, { spawnImpl, now }), false);
+  await windowsSettled();
+  assert.deepEqual(calls, [60, 'list', 50, 60]);
+  // Whoever waits does so for a while, not for ever.
+  void windowsKillTree(60, { spawnImpl, slipped: true, now });
+  await windowsSettled(30);
+  while (!held.length) await new Promise((resolve) => setImmediate(resolve));
+  lists.push('');
+  await search();
+  await windowsSettled();
 });
