@@ -3043,6 +3043,12 @@ ipcMain.handle('workspace:list', wrap(async (_event, relative, where) => {
   return listed(session.current().path, await session.list(typeof relative === 'string' ? relative : ''));
 }, WORKSPACE_FALLBACK));
 
+// Whether the chat's folder is there (renamed, deleted, its drive unplugged): only that, at no cost.
+ipcMain.handle('workspace:there', wrap(async (_event, where) => {
+  await chatFolders.session(where);
+  return true;
+}, WORKSPACE_FALLBACK));
+
 ipcMain.handle('workspace:read', wrap(
   async (_event, relative, where) => (await chatFolders.session(where)).read(relative),
   WORKSPACE_FALLBACK
@@ -3073,11 +3079,14 @@ ipcMain.handle('workspace:git-diff', wrap(async (_event, relative, where) => {
   return { diff };
 }, WORKSPACE_FALLBACK));
 
-// Terminal: one command at a time in each chat. It goes on while another chat is on screen.
+// Terminal: one command at a time in each chat. It goes on while another chat is on screen, until it
+// ends or is stopped; what it prints goes to the window as it comes.
 ipcMain.handle('workspace:run', wrap(
   async (event, request) => {
     await shellPathReady;
-    return chatFolders.run(request, event.sender.id);
+    return chatFolders.run(request, event.sender.id, (output) => {
+      if (!event.sender.isDestroyed()) event.sender.send('workspace:output', { id: request.id, output });
+    });
   },
   WORKSPACE_FALLBACK
 ));

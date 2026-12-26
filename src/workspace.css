@@ -1075,7 +1075,7 @@
 }
 
 .ws-terminal-output:empty::before {
-  content: 'What a command prints is shown here. One that runs for more than 30 seconds is stopped.';
+  content: 'What a command prints is shown here.';
   color: var(--text-muted);
   font: var(--w-regular) 13px / 20px var(--font-ui);
 }
@@ -1160,6 +1160,18 @@
 .ws-terminal-form > input[type="text"]::placeholder {
   font-family: var(--font-ui);
   font-size: 13px;
+}
+
+/* A command that runs elsewhere, or whose folder is gone: the line about it stands over its output. */
+.ws-terminal-output:not([hidden]) + .panel-none {
+  order: -1;
+  flex: none;
+  padding-bottom: 0;
+}
+
+/* Its Stop stays at the right where nothing new can be typed. */
+.ws-terminal-form > input[hidden] ~ #terminal-cancel {
+  margin-left: auto;
 }
 
 /* Run is the button of this line; the other two are plain. */

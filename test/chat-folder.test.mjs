@@ -70,6 +70,7 @@ function setup(tasks) {
       read: answer('read', (path, place) => { const content = there(place)[path]; if (content === undefined) throw Object.assign(new Error('gone'), { code: 'ENOENT' }); return { path, content, revision: `r-${content}` }; }),
       write: answer('write', ({ path, content, folder: root }) => { there({ folder: root })[path] = content; return { path, revision: `r-${content}` }; }),
       find: answer('find', (words, place) => { const entries = listing(place.folder).filter((entry) => entry.name.includes(words)); return { entries, total: entries.length, complete: true }; }),
+      there: answer('there', (place) => { there(place); return true; }),
       gitStatus: answer('gitStatus', (place) => { there(place); return { isRepo: false, branch: null, files: [] }; }),
     },
     provider: { send: async (payload) => { sent.push(payload); return { ok: true, data: { text: 'done' } }; } },
@@ -215,6 +216,66 @@ test('the folder goes away under an unsaved file: the words stay, nothing else i
   assert.equal(editor.value, 'all, changed');
   app.missingFolders.clear();
   files.resetTabs(app);
+});
+
+test('a folder that went away while its chat is on screen: the message stays in the box, nothing is sent', async () => {
+  const { disk, sent, toasts } = setup([chat('a', A), chat('b', B), chat('new', A, [])]);
+  // A new chat is not bound to it: it asks for another one, and the words wait.
+  await show('new');
+  delete disk[A];
+  input.value = 'What is in here?';
+  assert.equal(await app.handleSend(), false);
+  assert.deepEqual([input.value, app.currentTask().messages.length, app.currentTask().folder, app.workspace.root], ['What is in here?', 0, undefined, '']);
+  assert.deepEqual(toasts, [['"shop-a" is no longer available, so nothing was sent.', 'Choose a folder…']], 'said once');
+  input.value = '';
+  // One with messages says it for as long as it is so.
+  app.missingFolders.clear();
+  disk[A] = {};
+  await show('a');
+  delete disk[A];
+  input.value = 'Go on';
+  assert.equal(await app.handleSend(), false);
+  assert.deepEqual([input.value, app.currentTask().messages.length, folderState(app)], ['Go on', 1, 'missing']);
+  assert.deepEqual(toasts.at(-1), ['"shop-a" is no longer available, so nothing was sent.', 'New chat in another folder…']);
+  // It is there again: the same press sends.
+  disk[A] = { 'products.js': 'all' };
+  assert.equal(await app.handleSend(), true);
+  assert.deepEqual([sent.length, folderState(app), shownFiles()], [1, 'open', ['products.js']]);
+  // From behind another chat (a waiting message goes): said, with the chat's name.
+  const behind = app.currentTask();
+  await show('b');
+  delete disk[A];
+  assert.equal(await app.replyFolder(behind), '');
+  assert.deepEqual(toasts.at(-1), ['"shop-a" is no longer available, so nothing was sent in “a”.']);
+  assert.equal(folderState(app), 'open', 'the chat on screen has its own');
+  app.missingFolders.clear();
+});
+
+test('the folder is looked at when the window comes to the front, in both directions', async () => {
+  const { disk, asked, toasts } = setup([chat('a', A), chat('new', B, [])]);
+  await show('a');
+  const files = disk[A];
+  delete disk[A];
+  await app.lookAtFolder();
+  assert.deepEqual([folderState(app), app.workspace.root, toasts], ['missing', '', []]);
+  asked.length = 0;
+  await app.lookAtFolder();
+  assert.deepEqual(asked.map(([name]) => name), ['there'], 'as before: nothing is drawn or asked again');
+  disk[A] = files;
+  await app.lookAtFolder();
+  assert.deepEqual([folderState(app), app.workspace.root, shownFiles()], ['open', A, ['products.js']]);
+  // An empty chat gives a folder that is gone back at once, and says so.
+  await show('new');
+  delete disk[B];
+  await app.lookAtFolder();
+  await settle();
+  assert.deepEqual([app.currentTask().folder, folderState(app), toasts], [undefined, 'none', [['The folder "shop-b" is no longer available.']]]);
+  // What cannot be asked is not called gone.
+  await show('a');
+  window.scalemaxAPI.workspace.there = async () => { throw new Error('no answer'); };
+  await app.lookAtFolder();
+  assert.equal(folderState(app), 'open');
+  app.missingFolders.clear();
 });
 
 test('the words of the search stay with their chat, and the search is main\'s, over every name', async () => {

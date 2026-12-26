@@ -605,6 +605,9 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
      */
     list: (path, where) => ipcRenderer.invoke('workspace:list', path, where),
 
+    /** Whether the folder is there now; error code FOLDER_MISSING when it is not. */
+    there: (where) => ipcRenderer.invoke('workspace:there', where),
+
     /**
      * @param {string} path project-relative path
      * @returns {Promise<{ok: boolean, data?: {path: string, content: string, revision: string}, error?: object}>}
@@ -632,12 +635,24 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     gitDiff: (path, where) => ipcRenderer.invoke('workspace:git-diff', path, where),
 
     /**
-     * Runs one Terminal command of a chat. It goes on while another chat is on screen.
+     * Runs one Terminal command of a chat. It goes on while another chat is on screen, until it ends or
+     * is stopped (cancel).
      * @param {{command: string, id: string, folder: string, chat: string}} input
-     * @returns {Promise<{ok: boolean, data?: {stdout: string, stderr: string, exitCode: number|null, ended?: {code: string, message: string}}, error?: object}>}
-     *          ended: it was stopped, or ran into a limit
+     * @returns {Promise<{ok: boolean, data?: {stdout: string, stderr: string, output: Array<['out'|'err', string]>, cut?: boolean, exitCode: number|null, ended?: {code: string, message: string}}, error?: object}>}
+     *          output: both in the order they came; cut: only the end of it; ended: it was stopped
      */
     run: (input) => ipcRenderer.invoke('workspace:run', input),
+
+    /**
+     * What commands print while they run: { id, output: [['out' | 'err', text], …] }.
+     * @returns {() => void} unsubscribe
+     */
+    onOutput: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event, news) => callback(news);
+      ipcRenderer.on('workspace:output', listener);
+      return () => ipcRenderer.removeListener('workspace:output', listener);
+    },
 
     /** Stops the command `id`, or the one of `chat`. @returns data: true when there was one */
     cancel: (input) => ipcRenderer.invoke('workspace:cancel', input)

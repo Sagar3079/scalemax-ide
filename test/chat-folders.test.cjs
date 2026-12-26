@@ -97,7 +97,7 @@ test('a command goes on while other folders are looked at, and keeps what it pri
   // Another chat is opened, looked at, and runs one of its own.
   await (await folders.session({ folder: b, chat: 'in-b' })).list('');
   assert.equal((await folders.run({ id: 'three', folder: b, chat: 'in-b', command: 'pwd' })).stdout.trim(), b);
-  assert.deepEqual(await slow, { stdout: 'first\nsecond\n', stderr: '', exitCode: 0 });
+  assert.deepEqual(await slow, { stdout: 'first\nsecond\n', stderr: '', output: [['out', 'first\nsecond\n']], exitCode: 0 });
 
   const stopped = folders.run({ id: 'four', folder: a, chat: 'in-a', command: 'echo printed; sleep 20' }, 7);
   await new Promise((resolve) => setTimeout(resolve, 500));
@@ -124,6 +124,30 @@ test('a command goes on while other folders are looked at, and keeps what it pri
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.deepEqual([folders.stopIn(b), folders.stopIn(a)], [0, 1]);
   await last;
+});
+
+test('a command of the user has no time limit and may print as much as it likes; what it prints is told as it comes', { skip: windows }, async (t) => {
+  const { a, folders } = setup(t);
+  // The limit of the model's commands, and none for the same command in Terminal.
+  const session = createWorkspace({ approve: async () => true, getPermission: () => 'ask' });
+  t.after(() => session.dispose());
+  await session.select(a);
+  await assert.rejects(session.run({ command: 'sleep 1.6; echo by itself', timeoutMs: 1000 }), code('COMMAND_TIMEOUT'));
+  assert.equal((await session.run({ command: 'sleep 1.6; echo by itself', timeoutMs: 1000, endless: true })).stdout, 'by itself\n');
+  await assert.rejects(session.run({ command: 'yes chair | head -c 3000000' }), code('OUTPUT_LIMIT'));
+
+  const heard = [];
+  const running = folders.run({ id: 'shop', folder: a, chat: 'in-a', command: 'echo ready; sleep 0.5; echo oops >&2; sleep 0.3; echo done' }, 7, (output) => heard.push(structuredClone(output)));
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.deepEqual(heard, [[['out', 'ready\n']]], 'told while it still runs');
+  const { output, exitCode, cut } = await running;
+  assert.deepEqual([output, exitCode, cut], [[['out', 'ready\n'], ['err', 'oops\n'], ['out', 'done\n']], 0, undefined], 'in the order it came');
+
+  const lots = await folders.run({ id: 'lots', folder: a, chat: 'in-a', command: 'yes chair | head -c 3000000; echo the end' });
+  const words = lots.output.map(([, text]) => text).join('');
+  assert.deepEqual([lots.exitCode, lots.cut, lots.ended], [0, true, undefined]);
+  assert.ok(words.endsWith('chair\nthe end\n') && words.length <= 1_250_000, 'the end of it is kept');
+  assert.ok(lots.stdout.length <= 1024 * 1024 + 65_536 && lots.stdout.endsWith('the end\n'));
 });
 
 test('a folder of 1,300 entries: folders first, then names in order, the count, and a search in all of them', async (t) => {

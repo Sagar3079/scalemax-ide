@@ -263,6 +263,7 @@ export function bindSidePanel(app) {
   // another app.
   const look = () => {
     if (!$('#view-chat')?.classList.contains('active')) return;
+    void app.lookAtFolder?.();
     if (sideTab() === 'files') app.folderChanged?.();
     else if (sideTab() === 'changes') void app.refreshGit?.({ quiet: true });
   };
@@ -272,7 +273,10 @@ export function bindSidePanel(app) {
   const tabs = $('.side-tablist');
   tabs?.addEventListener('click', (event) => {
     const tab = event.target.closest('[data-side]');
-    if (tab) openSide(app, tab.dataset.side);
+    if (!tab) return;
+    openSide(app, tab.dataset.side);
+    // (Pressed again it changes nothing, but it is a look at the folder all the same.)
+    void app.lookAtFolder?.();
   });
   tabs?.addEventListener('keydown', (event) => {
     const at = SIDE_TABS.indexOf(state.tab);

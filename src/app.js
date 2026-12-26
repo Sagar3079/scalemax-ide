@@ -1553,9 +1553,38 @@ const app = {
     if (!path) return;
     this.missingFolders.add(path);
     const keep = unsavedFiles().some((file) => file.root === path);
+    // A chat with nothing in it is not bound to it: it asks for another one (switchToTaskFolder).
+    const task = this.currentTask();
+    if (!keep && task?.folder?.path === path && !task.messages.length) {
+      if (!this.switchingTo) void this.queueTaskFolder(task);
+      return;
+    }
     if (this.currentTask()?.folder?.path === path) this.applyWorkspace({ root: keep ? path : '', files: [], gone: true });
     else this.renderFolder();
     drawChanges(this);
+  },
+
+  /** Whether a chat's folder is there now; false only when main looked and it is not. */
+  async folderThere(task) {
+    const where = { folder: task.folder.path, chat: task.id };
+    const result = await Promise.resolve(this.workspaceBridge()?.there?.(where)).catch(() => null);
+    return !FOLDER_GONE.includes(result?.error?.code);
+  },
+
+  /**
+   * The folder of the chat on screen may have been renamed, deleted or put back outside the app. It is
+   * looked at when the window comes to the front and when the side panel is used, so that the chat
+   * never says what is no longer so; a message looks by itself before it goes (replyFolder).
+   */
+  async lookAtFolder() {
+    const task = this.currentTask();
+    const path = task?.folder?.path;
+    const worktree = normalizeWorktree(task?.worktree);
+    if (!path || !this.startFolderSettled || this.switchingTo || (worktree?.removed && worktree.path === path)) return;
+    const there = await this.folderThere(task);
+    if (this.currentTask() !== task || task.folder?.path !== path || this.switchingTo || there === !this.missingFolders.has(path)) return;
+    if (there) await this.queueTaskFolder(task);
+    else this.folderGone(path);
   },
 
   // Why a folder did not open, for a toast. main passes file-system errors through with their code.
@@ -1642,17 +1671,18 @@ const app = {
   },
 
   // Opens the task's folder (the chat card's "Open it", handleSend, the start-up folder).
-  // Resolves to what happened: 'ready' | 'missing' | 'failed' | 'superseded'.
-  openTaskFolder(task = this.currentTask()) {
+  // Resolves to what happened: 'ready' | 'missing' | 'failed' | 'superseded'. `quiet`: whoever asks
+  // says it when the folder is gone.
+  openTaskFolder(task = this.currentTask(), { quiet = false } = {}) {
     if (!task?.folder || !this.workspaceBridge()?.select) return Promise.resolve('ready');
-    return this.queueTaskFolder(task);
+    return this.queueTaskFolder(task, { quiet });
   },
 
   // Queues the switch to the task's folder behind any still in flight; the newest one wins.
-  queueTaskFolder(task) {
+  queueTaskFolder(task, { quiet = false } = {}) {
     const sequence = (this.folderSequence += 1);
     this.switchingTo = task?.folder && task.folder.path !== this.workspace.root ? task.folder.path : '';
-    return this.runFolderJob(() => this.switchToTaskFolder(task, sequence));
+    return this.runFolderJob(() => this.switchToTaskFolder(task, sequence, { quiet }));
   },
 
   // Folder switches run one at a time: main keeps only the newest selection, and the folder it
@@ -2374,7 +2404,7 @@ const app = {
 
   // Runs inside runFolderJob (see selectTask): opens the task's folder unless a newer selection or
   // pick came after it, then settles the current task. Resolves like openTaskFolder.
-  async switchToTaskFolder(task, sequence) {
+  async switchToTaskFolder(task, sequence, { quiet = false } = {}) {
     // Only the chat on screen has its folder beside it.
     const superseded = () => {
       if (sequence !== this.folderSequence) return true;
@@ -2412,7 +2442,7 @@ const app = {
       delete task.folder;
       void this.persist('tasks');
       this.applyWorkspace({ root: '', files: [] });
-      this.showToast(this.folderErrorText(result, folder.path), { chat: task.id });
+      if (!missing || !quiet) this.showToast(this.folderErrorText(result, folder.path), { chat: task.id });
       return settle(missing ? 'missing' : 'failed');
     }
     this.switchingTo = '';
@@ -3126,12 +3156,21 @@ const app = {
       return '';
     }
     const { name, path } = task.folder;
-    // Beside another chat its folder is not shown; main opens it for the reply and checks it there.
-    if (task.id !== this.currentTaskId) return path;
+    // Renamed or deleted since it was last looked at: the message stays in its box. (Deleted while its
+    // folder is looked at or opened, nothing is sent for a task that is gone.)
+    const busy = () => !this.tasks.includes(task) || this.leaving || this.replies.has(task.id) || this.demoBusy;
+    const there = await this.folderThere(task);
+    if (busy()) return '';
+    if (there && task.id !== this.currentTaskId) return path;
+    if (!there) this.missingFolders.add(path);
+    // Beside another chat its folder is not shown, and nothing of this one is asked there.
+    if (task.id !== this.currentTaskId) {
+      this.showToast(`"${name}" is no longer available, so nothing was sent in “${task.title}”.`);
+      return '';
+    }
     if (status() === 'mismatch' || this.missingFolders.has(path)) {
-      const outcome = await this.openTaskFolder(task);
-      // Deleted while its folder opened: nothing is sent for a task that is gone.
-      if (!this.tasks.includes(task) || this.leaving || this.replies.has(task.id) || this.demoBusy) return '';
+      const outcome = await this.openTaskFolder(task, { quiet: true });
+      if (busy()) return '';
       if (task.id !== this.currentTaskId) return path;
       if (status() !== 'ready' || this.missingFolders.has(path)) {
         // (A folder that could not be opened said why; one that is gone names the way on.)
