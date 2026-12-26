@@ -54,6 +54,7 @@ import { appendMatches, bindTaskList, stepTask } from './task-menu-ui.js';
 import { TABS_KEY, closeTab, keepTabs, makeTabs, nextAfterClose, openTab, readTabs, reopenTab, stepTab, tabAt, tabsJson } from './tabs.mjs';
 import { bindTabs, renderTabs } from './tabs-ui.js';
 import { bindHome, focusHomeSearch, renderHome, renderPlaces, toggleGroup, updateMood } from './home-ui.js';
+import { bindShelfFit, fitShelf } from './front-fit.js';
 import { bindQueue, canQueue, queueMessage, renderQueue, sendAfterSummary, sendWaiting, takeBackQueue } from './queue-ui.js';
 import { drawChanges } from './changes-panel-ui.js';
 import { bindSidePanel, closeSide, openSide, sideTab, uncover } from './side-panel-ui.js';
@@ -83,7 +84,7 @@ import { bindMcpUi } from './mcp-ui.js';
 import { bindSandboxGuardUi } from './sandbox-guard-ui.js';
 import {
   bindComposerUi, renderModelButton, renderPermission, setPermission, refreshProfiles, renderFolderMenu,
-  syncApprovalPrompt, askBypassConsent, chatInPlan, commandSandbox, setPlan, providerChanged, refreshCatalog,
+  syncApprovalPrompt, askBypassConsent, chatInPlan, commandSandbox, setPlan, providerChanged, refreshCatalog, firstFolder,
 } from './composer-ui.js';
 import {
   bindMediaUi, mediaMode, mediaPlaceholder, forgetMaking, generateFromComposer, cancelGeneration, renderMediaBar, renderWaiting, unfinishedJob,
@@ -128,8 +129,6 @@ const UNSAVED_FILES = 'Save or close your unsaved files first.';
 const FOLDER_GONE = ['ENOENT', 'NOT_DIRECTORY', 'FOLDER_MISSING'];
 // So long after Stop came up a mouse press on it still belongs to what stood there before.
 const STOP_GUARD_MS = 600;
-// Recent folders offered by the chat's folder picker.
-const PICKER_RECENT = 4;
 // The provider form (Settings > Models and keys): a custom endpoint's starting URL, and how long Test connection
 // waits before it says the endpoint did not answer.
 const DEFAULT_CUSTOM_BASE_URL = 'https://api.openai.com/v1';
@@ -277,7 +276,7 @@ const app = {
   missingFolders: new Set(),
   // The task folder a queued switch is about to open: no "not open" notice meanwhile.
   switchingTo: '',
-  // The folder picker and the folder notice wait for the start-up folder (settleStartFolder).
+  // The tray and the folder notice wait for the start-up folder (settleStartFolder).
   startFolderSettled: false,
   // The open chats of the strip (src/tabs.mjs), kept in localStorage (saveTabs).
   tabs: makeTabs(),
@@ -365,6 +364,7 @@ const app = {
     bindAddOns(this);
     bindTabs(this);
     bindHome(this);
+    bindShelfFit();
     bindSidePanel(this);
     bindChatHeader(this);
     bindQueue(this);
@@ -405,6 +405,8 @@ const app = {
     void bindBackgroundReplies(this);
     this.updateSendEnabled();
     await this.loadVersion();
+    // One can type at once, as after +.
+    if (document.activeElement === document.body && !document.querySelector('dialog[open]')) $('#chat-input')?.focus();
     document.body.dataset.appReady = 'true';
   },
 
@@ -767,10 +769,10 @@ const app = {
   },
 
   // ---- Without a model ------------------------------------------------------------------
-  // The desktop app never answers without a model: an empty chat says so in the message box's place
-  // (renderFolderPicker), Send waits, Enter says how to connect one (showConnectModel), and Home's
-  // account opens the same form. The state is said in one wording ("No model connected") and the
-  // way out in one other ("Connect a model"). The browser preview keeps its demo reply.
+  // The desktop app never answers without a model. The message box stays, and what is written in it: it
+  // says "No model connected" where the model's name goes and has "Connect a model" in the place of
+  // Send. Under an empty chat stand the ways to connect one, Enter says it too (showConnectModel), and
+  // Home's account opens the same form. The browser preview keeps its demo reply.
 
   /** Brings the "connect a model" places up to date with the provider (renderProviderStatus). */
   renderModelSetup() {
@@ -780,18 +782,31 @@ const app = {
       account.hidden = !missing;
       account.replaceChildren(...(missing ? [this.connectLink('Connect a model')] : []));
     }
-    // What happened to a key that was there, and another saved provider that works.
-    const why = $('#connect-model-step-text');
-    if (why) why.textContent = LOST_KEYS[this.provider?.keyStorage] || this.providerError || 'Paste your ScaleMax key, or use another provider.';
+    $('.chat-page')?.classList.toggle('needs-model', missing);
+    for (const node of [$('#model-picker-open'), $('#connect-ways')]) if (node) node.hidden = !missing;
+    // Another saved provider that works.
+    const profile = missing ? (this.providerProfiles || []).find((item) => item.configured && item.id !== this.provider?.profileId) : null;
+    if ($('#connect-model-other-row')) $('#connect-model-other-row').hidden = !profile;
+    if ($('#connect-model-other-name')) $('#connect-model-other-name').textContent = profile?.name || '';
     const other = $('#connect-model-other');
     if (other) {
-      const profile = missing ? (this.providerProfiles || []).find((item) => item.configured && item.id !== this.provider?.profileId) : null;
-      other.hidden = !profile;
-      other.textContent = profile ? `Use ${profile.name}` : '';
+      other.setAttribute('aria-label', profile ? `Use ${profile.name}` : 'Use');
       other.dataset.profileId = profile?.id || '';
     }
-    this.renderFolderPicker();
+    // What happened to a key that was there is said at once, not only on Enter, and only as long as it is so.
+    const words = $('#connect-model-notice-text')?.textContent;
+    const said = $('#connect-model-notice')?.hidden === false;
+    if (missing && (said ? words !== this.connectWords() : this.lostKey() && $('#connect-model-notice'))) this.showConnectModel();
     this.updateSendEnabled();
+    fitShelf();
+  },
+
+  /** Why the key that was saved is not there any more, or ''. */
+  lostKey() {
+    return LOST_KEYS[this.provider?.keyStorage] || this.providerError || '';
+  },
+  connectWords() {
+    return this.lostKey() || 'Connect a model to start';
   },
 
   // A button that opens Settings where a model is connected.
@@ -802,23 +817,40 @@ const app = {
     return button;
   },
 
-  /** Settings > Models and keys, where the provider and its key are set up. */
-  openAssistant() {
+  /**
+   * Settings > Models and keys, where the provider and its key are set up. With a `kind` the form is
+   * ready for it, with the keyboard in the field to fill in first.
+   */
+  openAssistant(kind = '') {
     this.switchView('settings', 'models');
-    $('#provider-kind')?.focus();
+    const select = $('#provider-kind');
+    if (!kind) { select?.focus(); return; }
+    if (this.providerKindValue() !== kind) {
+      // A saved one whose key is lost keeps its place: the other type starts as a new one.
+      if (this.provider?.hasKey || LOST_KEYS[this.provider?.keyStorage]) this.startAdding();
+      if (select && this.providerKindValue() !== kind) {
+        select.value = kind;
+        this.formChanged();
+        this.applyProviderKind();
+      }
+    }
+    // (A saved address is there already: only its key is missing.)
+    const address = kind === 'custom' && (this.formAdding || this.provider?.kind !== 'custom' || !this.provider.baseUrl);
+    $(address ? '#provider-base-url' : '#provider-api-key')?.focus();
   },
 
-  /** Enter without a model: the message box says so, with a way to connect one. */
+  /** Enter without a model, or a key that is lost: the message box says so, over "Connect a model". */
   showConnectModel() {
     const notice = $('#connect-model-notice');
+    const words = this.connectWords();
     if (!notice) {
-      this.showToast('Connect a model to start: open Settings.');
+      this.showToast(words);
       return;
     }
     notice.hidden = false;
-    // Said again when it already showed, for a screen reader.
+    // (Said again when it already showed, for a screen reader.)
     const text = $('#connect-model-notice-text');
-    if (text) text.textContent = 'Connect a model to start';
+    if (text) text.textContent = words;
   },
 
   // Every model the provider offers is available; there is no per-model enable step any more.
@@ -939,13 +971,12 @@ const app = {
     void refreshProfiles(this).then(() => this.renderProfiles());
   },
 
-  // The current task's folder shows under the message box of an empty chat; the folder picker asks
-  // for one while there is none, and a notice in the message box says so when the task's folder is
-  // not the open one.
+  // The folder of an empty chat shows in the tray under its message box, which asks for one while there
+  // is none; a notice in the message box says so when the task's folder is not the open one.
   renderFolder() {
+    $('.chat-page')?.classList.toggle('no-folder', !this.currentTask()?.folder);
     this.renderFolderChip();
     this.renderChatCrumb();
-    this.renderFolderPicker();
     this.renderTaskFolderNotice();
     this.renderBranch();
     renderJobsBar(this);
@@ -955,8 +986,8 @@ const app = {
     if ($('#folder-menu')?.matches(':popover-open')) renderFolderMenu(this);
   },
 
-  // The folder chip in the composer: the folder the task (and the assistant's local tools) work
-  // in. It opens the folder menu (src/composer-ui.js); a fixed task shows a lock.
+  // The folder in the tray: where the task (and the assistant's local tools) work. It opens the folder
+  // menu (src/composer-ui.js). A chat with messages shows it in its header, and here only while it has none.
   renderFolderChip() {
     const chip = $('#folder-chip');
     const label = $('#folder-chip-label');
@@ -967,7 +998,11 @@ const app = {
     label.textContent = folder ? folder.name : 'Choose a folder';
     chip.classList.toggle('is-empty', !folder);
     chip.classList.toggle('is-locked', locked);
+    // At the start the last folder may still be on its way: nothing is asked for yet.
+    chip.classList.toggle('is-unsettled', !folder && !this.startFolderSettled);
     chip.title = folder ? folder.path : 'Choose the folder this chat works in';
+    // (The first folder of all is chosen in the system's dialog at once, src/composer-ui.js.)
+    chip.setAttribute('aria-haspopup', firstFolder(this) ? 'dialog' : 'menu');
     chip.setAttribute('aria-label', locked ? `Folder ${folder.name}, fixed for this chat`
       : folder ? `Folder for this chat: ${folder.name}. Change folder` : 'Choose a folder for this chat');
   },
@@ -980,7 +1015,7 @@ const app = {
   renderContextMeter() { renderContextMeter(this); },
   contextWindowOf(model) { return contextWindowOf(this, model); },
 
-  /** The branch of the open folder, beside it under the message box (refreshGit reads it). */
+  /** The branch of the open folder, in the tray under the message box (refreshGit reads it). */
   renderBranch() {
     const node = $('#folder-branch');
     if (!node) return;
@@ -989,40 +1024,6 @@ const app = {
     const name = $('#folder-branch-name');
     if (name) name.textContent = branch;
     node.title = branch ? `Branch ${branch}. Switch branch…` : '';
-  },
-
-  // The chat's first steps on an empty task: a folder while none is chosen (open one, or pick a
-  // recent one), and a model while none is connected.
-  renderFolderPicker() {
-    const picker = $('#folder-picker');
-    if (!picker) return;
-    const task = this.currentTask();
-    const empty = this.startFolderSettled && Boolean(task) && !task.messages.length;
-    const show = empty && taskFolderStatus(task, this.workspace.root) === 'none';
-    const needsModel = empty && !this.canReply() && !this.isBrowserPreview();
-    picker.hidden = !show;
-    const modelStep = $('#connect-model-step');
-    if (modelStep) modelStep.hidden = !needsModel;
-    $('.chat-page')?.classList.toggle('needs-folder', show);
-    $('.chat-page')?.classList.toggle('needs-model', needsModel);
-    if (!show) return;
-    const recent = (Array.isArray(this.workspace.recent) ? this.workspace.recent : [])
-      .filter((item) => typeof item?.path === 'string' && item.path).slice(0, PICKER_RECENT);
-    const list = $('#folder-picker-recent-list');
-    if (list) {
-      const focused = list.contains(document.activeElement) ? document.activeElement.dataset.folderPath : '';
-      list.replaceChildren(...recent.map((item) => {
-        const button = element('button', 'line-row folder-picker-recent-item');
-        button.dataset.folderPath = item.path;
-        button.title = item.path;
-        button.append(element('span', 'line-row-name', typeof item.name === 'string' && item.name ? item.name : folderName(item.path)),
-          element('span', 'line-row-side line-row-path', item.path));
-        return button;
-      }));
-      if (focused) [...list.children].find((node) => node.dataset.folderPath === focused)?.focus();
-    }
-    const group = $('#folder-picker-recent');
-    if (group) group.hidden = !recent.length;
   },
 
   // Above the message box when the current task's folder is not the open one: it opens again with
@@ -1460,7 +1461,7 @@ const app = {
     return this.openFolderForTask(picked.data.path);
   },
 
-  // A remembered folder (Recent in the folder menu and in the chat's folder picker).
+  // A remembered folder (Recent in the folder menu).
   async openWorkspaceAt(path) {
     if (!this.workspaceBridge()?.select) { this.showToast('Opening folders requires the desktop app'); return null; }
     if (typeof path !== 'string' || !path) return null;
@@ -1509,15 +1510,15 @@ const app = {
     return result;
   },
 
-  // After a folder opens, the control that opened it is often gone (the chat's folder picker, the
-  // Workspace's empty state) and the focus with it. From the chat (its folder picker or folder
-  // chip) the message box takes it, since typing comes next; elsewhere it moves only when it was
+  // After a folder opens, the control that opened it is often gone (the menu of the tray, the
+  // Workspace's empty state) and the focus with it. From the tray the message box takes it, since
+  // typing comes next; elsewhere it moves only when it was
   // lost (to the file filter in the side panel).
   refocusAfterFolder() {
     if (document.querySelector('dialog[open]')) return;
     const active = document.activeElement;
     const lost = !active || active === document.body || !active.isConnected || !active.getClientRects?.().length;
-    const fromChat = Boolean(active?.closest?.('#folder-picker, #folder-chip, #folder-menu'));
+    const fromChat = Boolean(active?.closest?.('#folder-chip, #folder-menu'));
     if (!lost && !fromChat) return;
     if (!fromChat && sideTab() === 'files') $('#workspace-filter')?.focus();
     else if ($('#view-chat')?.classList.contains('active')) this.focusComposer();
@@ -1862,19 +1863,14 @@ const app = {
     });
     $('#new-task-btn')?.addEventListener('click', () => this.newChat());
     $('#topup-btn')?.addEventListener('click', () => void this.topUp());
-    $('#folder-picker-open')?.addEventListener('click', () => void this.openWorkspace());
-    $('#folder-picker-recent-list')?.addEventListener('click', (event) => {
-      const item = event.target.closest('.folder-picker-recent-item[data-folder-path]');
-      if (item) void this.openWorkspaceAt(item.dataset.folderPath);
-    });
     $('#task-folder-notice-action')?.addEventListener('click', (event) => {
       if (event.currentTarget.dataset.noticeAction === 'new-task') this.newTask();
       else void this.openTaskFolder();
     });
-    // Connecting a model: the empty chat's step, the message box's prompt and Home's account all
-    // open Settings.
-    $('#model-picker-open')?.addEventListener('click', () => this.openAssistant());
-    $('#connect-model-notice-action')?.addEventListener('click', () => this.openAssistant());
+    // Connecting a model: the message box, the ways under an empty chat and Home's account all open Settings.
+    $('#model-picker-open')?.addEventListener('click', () => this.openAssistant(this.provider?.kind === 'custom' ? 'custom' : 'scalemax'));
+    $('#connect-key')?.addEventListener('click', () => this.openAssistant('scalemax'));
+    $('#connect-endpoint')?.addEventListener('click', () => this.openAssistant('custom'));
     $('#user-email')?.addEventListener('click', (event) => {
       if (event.target.closest?.('[data-open-assistant]')) this.openAssistant();
     });
@@ -3446,8 +3442,9 @@ const app = {
       // (A message for after the running reply can go as soon as there is one.)
       const waits = canQueue(this);
       // One that cannot even wait: Send looks off, and a press says why (handleSend).
-      const why = something && ready && !noModel ? this.waitReason() : '';
-      send.disabled = (busy && !waits && !why) || !ready || noModel || !something;
+      const why = something && !noModel ? this.waitReason() : '';
+      // (Without a folder, or with another one open, the press opens it or asks for it: replyFolder.)
+      send.disabled = (busy && !waits && !why) || noModel || !something;
       if (why) send.setAttribute('aria-disabled', 'true');
       else send.removeAttribute?.('aria-disabled');
       send.title = noModel ? 'Connect a model in Settings to send' : why;
@@ -3477,7 +3474,8 @@ const app = {
     if (!input) return;
     const words = mediaMode(this) ? mediaPlaceholder(this) : this.chatPlaceholder();
     if (input.placeholder !== NEEDS_FOLDER_HINT && input.placeholder !== words) input.placeholder = words;
-    const needsFolder = taskFolderStatus(this.currentTask(), this.workspace.root) === 'none';
+    // (Without a model that comes first, and the tray asks for the folder anyway.)
+    const needsFolder = this.canReply() && taskFolderStatus(this.currentTask(), this.workspace.root) === 'none';
     if (needsFolder && input.placeholder !== NEEDS_FOLDER_HINT) {
       input.placeholder = NEEDS_FOLDER_HINT;
     } else if (!needsFolder && input.placeholder === NEEDS_FOLDER_HINT) {
@@ -3500,11 +3498,10 @@ const app = {
     new MutationObserver(() => this.renderComposerHint()).observe(input, { attributes: true, attributeFilter: ['placeholder'] });
   },
 
-  // Where the user chooses a folder: the chat's folder picker when it shows, else the folder menu.
+  /** Where the user chooses a folder: the menu of the tray, or the button of the first one. */
   focusFolderChoice() {
-    const open = $('#folder-picker-open');
-    if (open && !$('#folder-picker')?.hidden) {
-      open.focus();
+    if (firstFolder(this)) {
+      $('#folder-chip')?.focus();
       return;
     }
     if (!$('#folder-menu')?.matches(':popover-open')) $('#folder-chip')?.click();

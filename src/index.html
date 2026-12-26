@@ -160,16 +160,6 @@
 
             <div class="chat-column">
               <div id="chat-messages" class="chat-transcript" role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions text" tabindex="0"></div>
-              <!-- In the message box's place on an empty chat while no model is connected (src/app.js renderFolderPicker). -->
-              <section id="connect-model-step" class="connect-model" aria-labelledby="connect-model-step-title" hidden>
-                <div class="connect-model-text">
-                  <h2 id="connect-model-step-title" class="connect-model-title">No model connected</h2>
-                  <p id="connect-model-step-text" class="status-text">Paste your ScaleMax key, or use another provider.</p>
-                </div>
-                <!-- Another saved provider that is connected (src/app.js renderModelSetup). -->
-                <button id="connect-model-other" class="button secondary" type="button" hidden></button>
-                <button id="model-picker-open" class="button primary" type="button">Connect a model</button>
-              </section>
               <!-- Messages that wait for the running reply (src/queue-ui.js). -->
               <div id="queue-tray" class="queue-tray" role="list" aria-label="Waiting messages" hidden></div>
               <div id="chat-card" class="message-box">
@@ -179,11 +169,9 @@
                   <span id="task-folder-notice-text" class="task-folder-notice-text"></span>
                   <button id="task-folder-notice-action" class="button secondary compact task-folder-notice-action" type="button" aria-describedby="task-folder-notice-text" hidden></button>
                 </div>
-                <!-- Enter while no model is connected (src/app.js showConnectModel): nothing was sent. -->
+                <!-- Enter while no model is connected, or why the saved key is gone (src/app.js renderModelSetup). -->
                 <div id="connect-model-notice" class="task-folder-notice connect-model-notice" role="status" hidden>
-                  <svg class="task-folder-notice-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M9 7V3M15 7V3" /><path d="M6 7h12v4a6 6 0 0 1-12 0V7Z" /><path d="M12 17v4" /></svg>
-                  <span id="connect-model-notice-text" class="task-folder-notice-text">Connect a model to start</span>
-                  <button id="connect-model-notice-action" class="button secondary compact task-folder-notice-action" type="button" aria-describedby="connect-model-notice-text">Open Settings</button>
+                  <span id="connect-model-notice-text" class="task-folder-notice-text"></span>
                 </div>
                 <!-- Linux: what a sandboxed command may have made that runs code outside the sandbox (src/sandbox-guard-ui.js). -->
                 <section id="guard-notice" class="guard-notice" role="alert" aria-label="Sandbox check" hidden></section>
@@ -219,7 +207,8 @@
                     <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
                   </button>
                   <button id="model-button" class="composer-chip model-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-menu">
-                    <span id="model-button-name" class="model-button-name">Connect a model</span>
+                    <!-- (Empty until it is known: nobody who has one reads "No model connected" at the start.) -->
+                    <span id="model-button-name" class="model-button-name"></span>
                     <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
                   </button>
                   <!-- How hard the model thinks, where it can be chosen (src/composer-ui.js). -->
@@ -234,6 +223,8 @@
                     <button id="dictate-btn" class="icon-button" type="button" aria-label="Dictate" title="Dictate" aria-pressed="false" hidden><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 10a2 2 0 0 0 2-2V4a2 2 0 0 0-4 0v4a2 2 0 0 0 2 2ZM4 8a4 4 0 0 0 8 0M8 12v2" /></svg></button>
                     <!-- Stop while a reply runs (src/app.js renderReplyState); Escape does the same. A line button: the violet is Send's. -->
                     <button id="cancel-btn" class="button secondary stop-button" type="button" title="Stop (Esc)" aria-label="Stop the reply" aria-keyshortcuts="Escape" hidden><svg aria-hidden="true" focusable="false" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1" /></svg>Stop</button>
+                    <!-- In Send's place while no model is connected (src/app.js renderModelSetup). -->
+                    <button id="model-picker-open" class="button ink" type="button" hidden>Connect a model</button>
                     <button id="send-btn" class="send-slot" type="button" aria-label="Send message">
                       <span id="send-label" class="sr-only">Send</span>
                       <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 13V3.5M4 7.2 8 3.2l4 4" /></svg>
@@ -241,21 +232,24 @@
                   </div>
                 </div>
               </div>
-              <!-- Where an empty chat works: its folder, the branch, a separate copy of it. -->
+              <!-- The tray under the box: where the work happens (the folder on an empty chat, the branch, a
+                   separate copy) and what is left on the key (src/balance-ui.js). -->
               <div id="composer-under" class="composer-under">
-                <span class="composer-under-word">Works in</span>
-                <button id="folder-chip" class="composer-chip folder-chip is-strong is-empty" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="folder-menu" title="Choose the folder this chat works in">
+                <button id="folder-chip" class="composer-chip folder-chip is-strong is-empty is-unsettled" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="folder-menu" title="Choose the folder this chat works in">
+                  <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M2.25 4.75a1 1 0 0 1 1-1h2.9l1.5 1.5h5.1a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9.5a1 1 0 0 1-1-1Z" /></svg>
                   <span id="folder-chip-label" class="folder-chip-label">Choose a folder</span>
                   <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
                 </button>
                 <button id="folder-branch" class="composer-chip folder-branch" type="button" aria-haspopup="dialog" aria-controls="branch-dialog" title="Switch branch" hidden>
-                  <span class="folder-branch-label">Branch <span id="folder-branch-name"></span></span>
+                  <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4.5 5.5v5M4.5 5.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM4.5 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM11.5 5.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM11.5 5.5c0 2.5-2 3-4 3.25-1.5.2-3 .5-3 1.75" /></svg>
+                  <span id="folder-branch-name" class="folder-branch-name"></span>
                   <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
                 </button>
                 <!-- "Separate copy", once it is chosen in the + menu (src/gitflow-ui.js); pressed, it is taken back. -->
                 <button id="worktree-chip" class="composer-chip worktree-chip" type="button" aria-pressed="false" hidden>
                   <span id="worktree-chip-label">Separate copy</span>
                 </button>
+                <button id="tray-balance" class="composer-chip tray-balance" type="button" title="Add credit" hidden><span class="tray-balance-word">Balance&nbsp;</span><span class="tray-balance-amount"></span></button>
               </div>
               <!-- The + menu: what can go with a message (src/attachments-ui.js), and what is needed now and then. -->
               <div id="attach-menu" class="composer-menu attach-menu" popover role="menu" aria-label="Add">
@@ -296,19 +290,37 @@
               <div id="agent-menu" class="composer-menu agent-menu" popover role="menu" aria-label="Build or plan"></div>
             </div>
 
-            <!-- A chat works in one folder: shown until one is chosen (src/app.js renderFolderPicker). -->
-            <section id="folder-picker" class="folder-picker" aria-labelledby="folder-picker-title" hidden>
-              <h2 id="folder-picker-title" class="group-head">Choose a folder to work in</h2>
-              <div id="folder-picker-recent" role="group" aria-labelledby="folder-picker-title" hidden>
-                <div id="folder-picker-recent-list" class="line-list"></div>
+            <!-- The shelf on the lower edge of an empty chat: without a model the ways to connect one (src/app.js
+                 renderModelSetup), and the last chats of all folders (src/home-ui.js), as many rows as fit whole
+                 (src/front-fit.js). -->
+            <section id="chat-shelf" class="chat-shelf" aria-label="Recent chats">
+              <div id="connect-ways" class="shelf-group" role="group" aria-labelledby="connect-ways-title" hidden>
+                <div class="shelf-head"><h2 id="connect-ways-title" class="group-head">Ways to connect</h2></div>
+                <!-- Another saved provider that is connected. -->
+                <div id="connect-model-other-row" class="shelf-row shelf-way" hidden>
+                  <span id="connect-model-other-name" class="shelf-name"></span>
+                  <span class="shelf-folder">Saved and connected</span>
+                  <button id="connect-model-other" class="button secondary" type="button">Use</button>
+                </div>
+                <div class="shelf-row shelf-way">
+                  <span class="shelf-name">ScaleMax key</span>
+                  <span class="shelf-folder">Starts with sm_live_</span>
+                  <button id="connect-key" class="button secondary" type="button">Paste a key</button>
+                </div>
+                <div class="shelf-row shelf-way">
+                  <span class="shelf-name">Your own endpoint</span>
+                  <span class="shelf-folder">Address, key and model ID</span>
+                  <button id="connect-endpoint" class="button secondary" type="button">Set up</button>
+                </div>
               </div>
-              <button id="folder-picker-open" class="button secondary folder-picker-open" type="button">Choose a folder…</button>
-            </section>
-
-            <!-- The last chats of this folder, on an empty chat (src/home-ui.js). -->
-            <section id="chat-recent" class="chat-recent" aria-labelledby="chat-recent-title" hidden>
-              <h2 id="chat-recent-title" class="group-head">Recent</h2>
-              <div id="chat-recent-list" class="line-list"></div>
+              <div id="chat-recent" class="shelf-group" role="group" aria-labelledby="chat-recent-title">
+                <div class="shelf-head">
+                  <h2 id="chat-recent-title" class="group-head">Recent chats</h2>
+                  <button id="chat-recent-all" class="shelf-all" type="button" hidden>All chats</button>
+                </div>
+                <div id="chat-recent-list"></div>
+                <p id="chat-recent-none" class="shelf-row shelf-none" hidden>No chats yet</p>
+              </div>
             </section>
           </div>
         </section>

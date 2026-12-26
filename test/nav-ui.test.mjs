@@ -168,11 +168,9 @@ const toolbar = make('div', '', { parent: chatView, classes: 'view-toolbar' });
 toolbar.rect = { left: 260, top: 40, width: 640, height: 56 };
 const worktreeBar = make('div', 'worktree-bar', { parent: chatView });
 worktreeBar.hidden = true;
-const picker = make('div', 'folder-picker', { parent: chatView });
-const pickerOpen = make('button', 'folder-picker-open', { parent: picker });
 const chatInput = make('textarea', 'chat-input', { parent: chatView });
+const folderChip = make('button', 'folder-chip', { parent: chatView });
 const recent = make('section', 'chat-recent', { parent: chatView });
-make('h2', 'chat-recent-title', { parent: recent });
 make('div', 'chat-recent-list', { parent: recent });
 const moreView = make('section', 'view-more', { parent: card, classes: 'view', attrs: { 'aria-labelledby': 'more-title' } });
 const moreTitle = make('h1', 'more-title', { parent: moreView });
@@ -586,16 +584,14 @@ test('Home counts its chats, lists them by day, and one folder\'s when it is pic
   homeSearch.value = 'nothing like it';
   app.renderTasks();
   assert.equal(body.querySelector('#tasks-empty').textContent, 'No chat mentions “nothing like it”.');
-  // The empty chat offers the last ones of its folder.
+  // An empty chat offers the last ones of all folders, whichever it works in, each with its folder and time.
   homeSearch.value = '';
   app.tasks[4].folder = web;
   app.currentTaskId = 'e';
   app.renderTasks();
-  assert.equal(recent.hidden, false);
-  assert.equal(body.querySelector('#chat-recent-title').textContent, 'Recent in web');
-  assert.deepEqual(body.querySelector('#chat-recent-list').children.map((row) => row.dataset.taskId), ['t4']);
-  app.openTask('t1');
-  assert.equal(recent.hidden, true);
+  const shelf = body.querySelector('#chat-recent-list');
+  assert.deepEqual(shelf.children.map((row) => row.dataset.taskId), ['t1', 't2', 't4', 't3'], 'the empty chat itself is not one of them');
+  assert.deepEqual(shelf.children.map((row) => row.children[1].textContent), ['api', 'api', 'web', 'api']);
 });
 
 test('a chat found by what was written shows the words around it; one found by its name does not', () => {
@@ -854,14 +850,12 @@ test('Search workspace: ↑ ↓ move through the results while the field keeps t
   assert.equal(body.querySelector('#search-count').textContent, 'No results');
 });
 
-test('after a folder opens, the message box takes the focus the hidden folder picker had', () => {
+test('after a folder opens, the message box takes the focus the button in the tray had', () => {
   setup([task('t1', 'One')]);
-  pickerOpen.focus();
-  picker.hidden = true;
+  folderChip.focus();
   app.refocusAfterFolder();
   assert.equal(document.activeElement, chatInput);
-  // A control that is still there keeps the focus, and nothing moves under a dialog.
-  picker.hidden = false;
+  // A control elsewhere that is still there keeps the focus, and nothing moves under a dialog.
   providerTest.focus();
   app.refocusAfterFolder();
   assert.equal(document.activeElement, providerTest);

@@ -123,9 +123,7 @@ export function projectsOf(tasks) {
   return [...byPath.values()];
 }
 
-/** The last chats of a folder, for the empty chat. */
-export function recentChats(tasks, folder, limit = 3) {
-  if (!folder) return [];
-  return (Array.isArray(tasks) ? tasks : []).filter((task) => shown(task) && !isArchived(task) && pathOf(task) === folder)
-    .sort(newestFirst).slice(0, limit);
+/** The chats of all folders that are not put away, the last used first: the shelf of an empty chat. */
+export function recentChats(tasks) {
+  return (Array.isArray(tasks) ? tasks : []).filter((task) => shown(task) && !isArchived(task)).sort(newestFirst);
 }

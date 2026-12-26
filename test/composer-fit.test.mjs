@@ -170,7 +170,8 @@ test('the message box has few controls, in this order; the rest is in the + menu
   const html = read('src/index.html');
   const at = (mark) => html.indexOf(`id="${mark}"`);
   const bar = html.slice(at('chat-toolbar'), at('composer-under'));
-  const order = ['attach-btn', 'permission-button', 'model-button', 'thinking-button', 'dictate-btn', 'cancel-btn', 'send-btn'].map((id) => bar.indexOf(`id="${id}"`));
+  // ("Connect a model" stands in the place of Send while there is none.)
+  const order = ['attach-btn', 'permission-button', 'model-button', 'thinking-button', 'dictate-btn', 'cancel-btn', 'model-picker-open', 'send-btn'].map((id) => bar.indexOf(`id="${id}"`));
   assert.ok(order.every((place) => place > 0), 'all of them are in the row');
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   assert.equal(bar.match(/<button /g).length, order.length, 'and no other button');
@@ -211,7 +212,7 @@ function fakeApp(overrides = {}) {
   return { settings: { composerMode: 'chat', thinking: true, reasoningEffort: 'high' }, providerCatalog: [], provider: { configured: false }, ...overrides };
 }
 
-test('without a model the button beside Send says "Connect a model" and is no menu button', () => {
+test('without a model "No model connected" stands where its name goes, and is no menu button', () => {
   const app = fakeApp();
   assert.equal(needsProvider(app), true);
   assert.equal(needsProvider({}), true);
@@ -220,13 +221,17 @@ test('without a model the button beside Send says "Connect a model" and is no me
   assert.equal(needsProvider({ provider: { configured: false }, providerProfiles: [{ configured: true }] }), false);
   renderModelButton(app);
   const button = nodes['#model-button'];
-  assert.equal(nodes['#model-button-name'].textContent, 'Connect a model');
+  assert.equal(nodes['#model-button-name'].textContent, 'No model connected');
   assert.equal(button.classList.contains('needs-provider'), true);
   assert.equal(button.classList.contains('empty'), false);
   assert.equal(button.hasAttribute('aria-haspopup'), false);
   assert.equal(button.title, 'Open Settings to connect a model');
-  assert.equal(button.getAttribute('aria-label'), 'Connect a model. Opens Settings');
+  assert.equal(button.getAttribute('aria-label'), 'No model connected. Opens Settings');
   assert.equal(nodes['#thinking-button'].hidden, true, 'nothing to choose for a model that is not there');
+  // Another saved one is connected: the button is its menu, and says the same until one is chosen.
+  renderModelButton(fakeApp({ providerProfiles: [{ configured: true }] }));
+  assert.equal(nodes['#model-button-name'].textContent, 'No model connected');
+  assert.equal(button.getAttribute('aria-haspopup'), 'dialog');
 });
 
 test('with a model it names the model; how it thinks has its own button, and Build / Plan goes while the box makes a picture', () => {
@@ -271,11 +276,9 @@ test('with a model it names the model; how it thinks has its own button, and Bui
 test('the app says "No model connected" and "Connect a model", in those words everywhere', () => {
   const html = read('src/index.html');
   assert.match(html, /<span id="app-status" class="status-label sr-only"[^>]*>No model connected<\/span>/, 'the title bar no longer prints it');
-  // An empty chat says it in the message box's place, with the one way out.
-  assert.match(html, /<h2 id="connect-model-step-title"[^>]*>No model connected<\/h2>/);
-  assert.match(html, /<button id="model-picker-open"[^>]*>Connect a model<\/button>/);
+  // The message box says it where the model's name goes (renderModelButton), with the one way out in the place of Send.
+  assert.match(html, /<button id="model-picker-open" class="button ink"[^>]* hidden>Connect a model<\/button>/);
   assert.match(html, /<p id="provider-status"[^>]*>No model connected\.<\/p>/);
-  assert.match(html, /<span id="model-button-name"[^>]*>Connect a model<\/span>/);
   const old = /Provider not configured|No provider connected|Connect a provider|[Cc]onfigure a provider (before|in)|Test and save a provider/;
   for (const path of ['src/index.html', 'src/app.js', 'src/composer-ui.js', 'src/scheduler.js', 'src/slash-ui.js', 'lib/automations.cjs', 'lib/media.cjs', 'main.js']) {
     const found = read(path).split('\n').filter((line) => old.test(line) && !/^\s*(\/\/|\*|\/\*)/.test(line));

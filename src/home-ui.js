@@ -1,15 +1,16 @@
 /**
  * Home: the chats by the day they were last used (#tasks-list), the project folders and "All
- * chats" beside them (#places), and the last chats of a folder on an empty chat (#chat-recent).
+ * chats" beside them (#places), and the last chats on the shelf of an empty chat (#chat-recent).
  * What goes where is src/home.mjs; a row's menu, its name field and the keys of the list are
  * src/task-menu-ui.js. DOM by createElement only.
  *
  * The list is drawn while another page shows, too: the window's title (drawTaskList), the badge
  * (src/window-ui.js) and the chat that follows a deleted one read it.
  */
-import { taskTitleParts, folderName } from './domain.mjs';
+import { taskTitleParts } from './domain.mjs';
 import { foundInside, homeSections, listTime, nearMatch, projectsOf, recentChats, recentTime } from './home.mjs';
 import { drawChanges } from './changes-panel-ui.js';
+import { fitShelf } from './front-fit.js';
 import { sessionPreview } from './sessions-ui.js';
 import { rowsShown } from './task-list.mjs';
 import { appendMatches, drawTaskList, taskRowShell } from './task-menu-ui.js';
@@ -21,6 +22,8 @@ const FOLDER = 'M2 4.5h4l1.5 1.5H14v7H2Z';
 const CHEVRON = 'M4 6l4 4 4-4';
 // Folders beside the list; the others are one press away.
 const FOLDERS_SHOWN = 10;
+// Rows on the shelf of an empty chat, where there is room for them (src/front-fit.js).
+const RECENT_SHOWN = 7;
 // A key in the search field waits this long for the next one.
 const SEARCH_AFTER_MS = 90;
 
@@ -86,10 +89,12 @@ export function updateMood(app, reply) {
   updateTab(app, reply.taskId);
   const escape = globalThis.CSS?.escape;
   if (typeof escape !== 'function') return;
-  const node = document.querySelector(`#tasks-list .task-item[data-task-id="${escape(reply.taskId)}"] .task-status`);
-  if (!node) return;
-  node.dataset.state = state;
-  if (node.textContent !== STATE_WORDS[state]) node.textContent = STATE_WORDS[state];
+  for (const list of ['#tasks-list .task-item', '#chat-recent-list .shelf-row']) {
+    const node = document.querySelector(`${list}[data-task-id="${escape(reply.taskId)}"] .task-status`);
+    if (!node) continue;
+    node.dataset.state = state;
+    if (node.textContent !== STATE_WORDS[state]) node.textContent = STATE_WORDS[state];
+  }
 }
 
 // The same control after the list is drawn again: a row by its chat, a group's button by its group.
@@ -180,25 +185,25 @@ function renderProjects(app) {
   if (focused) [...list.children].find((node) => node.dataset.folderPath === focused)?.focus();
 }
 
-/** The last chats of the folder on an empty chat. */
+/** The last chats of all folders on the shelf of an empty chat; which rows fit is src/front-fit.js. */
 export function renderRecent(app) {
-  const box = $('#chat-recent');
   const list = $('#chat-recent-list');
-  if (!box || !list) return;
-  const task = app.currentTask();
-  const folder = task && !task.messages.length ? app.taskFolderShown(task) : null;
-  const chats = folder ? recentChats(app.tasks, folder.path) : [];
-  box.hidden = !chats.length;
-  $('#chat-recent-title').textContent = folder ? `Recent in ${folder.name || folderName(folder.path)}` : 'Recent';
-  list.replaceChildren(...chats.map((chat) => {
-    const row = element('button', 'line-row');
+  if (!list) return;
+  const chats = recentChats(app.tasks);
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.taskId : '';
+  list.replaceChildren(...chats.slice(0, RECENT_SHOWN).map((chat) => {
+    const row = element('button', 'shelf-row');
     row.dataset.taskId = chat.id;
-    row.append(element('span', 'line-row-name', chat.title), element('span', 'line-row-side', recentTime(chat.updatedAt)));
+    row.append(element('span', 'shelf-name', chat.title), element('span', 'shelf-folder', chat.folder?.path ? app.taskFolderShown(chat).name : ''),
+      stateNode(app, chat) || element('span', 'task-time', recentTime(chat.updatedAt)));
     return row;
   }));
+  list.dataset.count = String(chats.length);
+  fitShelf();
+  if (focused) [...list.children].find((row) => row.dataset.taskId === focused && !row.hidden)?.focus();
 }
 
-/** Everything that lists chats: Home, the project folders, the empty chat, the strip, and what the one on screen changed. */
+/** Everything that lists chats: Home, the project folders, the shelf, the strip, and what the one on screen changed. */
 export function renderHome(app) {
   const list = $('#tasks-list');
   const query = $('#home-search')?.value?.trim() || '';
@@ -256,8 +261,8 @@ export function renderPlaces(app) {
 
 // A name that the row cuts has a hint with all of it; one that can be read has none.
 function hintCut(event) {
-  const row = event.target.closest?.('.task-item, .line-row');
-  const name = row?.querySelector('.task-title, .line-row-name');
+  const row = event.target.closest?.('.task-item, .shelf-row');
+  const name = row?.querySelector('.task-title, .shelf-name');
   if (!name || row.querySelector('.task-fork-tag')) return;
   // (The words a search found behind the name are not part of it.)
   const hint = name.scrollWidth > name.clientWidth ? (name.querySelector('.task-name') || name).textContent : '';
@@ -280,8 +285,13 @@ export function bindHome(app) {
     else if (row) app.openTask(row.dataset.taskId);
   });
   $('#chat-recent-list')?.addEventListener('click', (event) => {
-    const row = event.target.closest('.line-row[data-task-id]');
+    const row = event.target.closest('.shelf-row[data-task-id]');
     if (row) app.openTask(row.dataset.taskId);
+  });
+  $('#chat-recent-all')?.addEventListener('click', () => {
+    app.homeFolder = '';
+    app.switchView('home');
+    renderHome(app);
   });
   // The place names switch views (src/app.js); "All chats" also lets go of the folder.
   $('#sidebar-nav')?.addEventListener('click', (event) => {

@@ -172,7 +172,6 @@ test('the menu is a manual popover over everything, placed inside the window: be
   const parent = fakeNode();
   input.parentElement = parent;
   let rect = { top: 300, bottom: 372, left: 100, right: 700, width: 600, height: 72 };
-  input.getBoundingClientRect = () => rect;
   const menu = fakeNode();
   menu.hidden = true;
   const calls = [];
@@ -186,7 +185,7 @@ test('the menu is a manual popover over everything, placed inside the window: be
     hidePopover() { calls.push('hide'); open = false; },
     matches: (selector) => selector === ':popover-open' && open,
   });
-  const nodes = { '#chat-input': input, '#slash-menu': menu };
+  const nodes = { '#chat-input': input, '#slash-menu': menu, '#chat-card': { getBoundingClientRect: () => rect } };
   globalThis.document = { querySelector: (selector) => nodes[selector] || null, createElement: (tag) => fakeNode(tag) };
   window.innerHeight = 700;
   window.innerWidth = 1000;

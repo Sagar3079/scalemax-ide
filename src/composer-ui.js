@@ -156,7 +156,7 @@ function settleMaking(app) {
   if (app.provider?.configured && $('#view-chat')?.classList?.contains('active')) app.showToast?.(`The model that makes ${what} is not here any more. This is a chat again.`);
 }
 
-// The model button as "Connect a model" (it opens Settings, so it is no menu button then).
+// The model button while nothing is connected: it opens Settings, so it is no menu button then.
 function setConnectState(button, on) {
   button.classList.toggle('needs-provider', on);
   if (on) button.removeAttribute('aria-haspopup');
@@ -227,9 +227,9 @@ export function renderModelButton(app) {
   const model = currentModel(app);
   // (Another saved provider may be connected while the one in use is not: the menu lists its models.)
   const id = app.provider?.configured ? app.provider.model || '' : '';
-  // Without a provider the button says what to do, and does it (bindComposerUi).
+  // Without a provider it says so where the model's name goes, and leads to Settings (bindComposerUi).
   const connect = needsProvider(app);
-  name.textContent = connect ? 'Connect a model' : (id && model?.displayName) || id || 'Choose a model';
+  name.textContent = !app.provider?.configured ? 'No model connected' : (id && model?.displayName) || id || 'Choose a model';
   button.classList.toggle('empty', !connect && !id);
   setConnectState(button, connect);
   const support = reasoningSupport(model);
@@ -238,7 +238,7 @@ export function renderModelButton(app) {
   renderThinkingButton(support.supported && id ? level : '');
   button.title = connect ? 'Open Settings to connect a model'
     : id ? `Model: ${id}` : 'Choose a model';
-  button.setAttribute('aria-label', connect ? 'Connect a model. Opens Settings'
+  button.setAttribute('aria-label', connect ? 'No model connected. Opens Settings'
     : `Model: ${model?.displayName || id || 'none'}. Change model`);
   if ($('#model-menu')?.matches(':popover-open')) renderModelMenu(app);
   if ($('#thinking-menu')?.matches(':popover-open')) renderThinkingMenu(app);
@@ -1979,8 +1979,20 @@ function writeProjectNotes(app) {
   app.updateSendEnabled();
 }
 
+/** Nothing to choose between yet: no folder, and none was open before. */
+export function firstFolder(app) {
+  const recent = Array.isArray(app.workspace?.recent) ? app.workspace.recent : [];
+  return !app.workspace?.root && !app.currentTask?.()?.folder && !recent.some((item) => typeof item?.path === 'string' && item.path);
+}
+
 function bindFolderMenu(app) {
   const menu = $('#folder-menu');
+  // Before the menu's own listener: a menu with nothing in it but "Choose a folder…" is a press too many.
+  $('#folder-chip')?.addEventListener('click', (event) => {
+    if (!firstFolder(app)) return;
+    event.stopImmediatePropagation();
+    void app.openWorkspace();
+  });
   bindPopover('#folder-menu', '#folder-chip', 'start', () => renderFolderMenu(app));
   bindArrowKeys(menu, '.composer-menu-option');
   menu?.addEventListener('click', (event) => {

@@ -231,6 +231,17 @@ mark {
   background: var(--accent-fill-hover);
 }
 
+/* The one next step where nothing is violet: "Connect a model" in the message box. */
+.button.ink,
+.button.ink:is(:hover, :active):not(:disabled) {
+  background: var(--text);
+  color: var(--bg-base);
+}
+
+.button.ink:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 88%, var(--bg-base));
+}
+
 .button.danger {
   color: var(--bad);
 }

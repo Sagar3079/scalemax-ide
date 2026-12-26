@@ -55,7 +55,8 @@ typography:
 rounded:
   control: "6px"
   card: "8px"
-  box: "10px"
+  dialog: "10px"
+  message-box: "12px"
 spacing:
   steps: "4 8 12 16 20 28 44"
 ---
@@ -74,24 +75,31 @@ Green, amber and red carry meaning only: added and removed lines, "Needs you", "
 
 `--line-field` outlines everything one types into, and nothing else. Buttons and lists use `--line-3` and `--line`.
 
+The one main button before there is a model, "Connect a model" in the message box, is filled in ink, not violet.
+
 ## 2. Type
 
-Inter, bundled, for everything but code. 13 / 20 for controls and rows, 14 / 23 for answers and the message box, 12 / 16 for group heads, 16 / 600 for a page title, 20 / 600 only for the name on the empty chat. Weights 440, 530, 600; two of them in any one place. Figures are `tabular-nums` and stand at the right.
+Inter, bundled, for everything but code. 13 / 20 for controls and rows, 14 / 23 for answers, 14 / 22 in the message box, 12 / 16 for group heads, 16 / 600 for a page title, 20 / 600 only for the name on the empty chat. Weights 440, 530, 600; two of them in any one place. Figures are `tabular-nums` and stand at the right.
 
 ## 3. Lines, heights, corners
 
 - A list is rows with a hairline above each. Its group head stands above the first line: 28px over it, 8px under it.
 - Buttons 28 high, search fields 32, places 30, chat rows on Home 36, add-on rows 44, table rows in the panel 32.
-- Corners 6 (controls, rows), 8 (page card, the user's message), 10 (message box, dialogs).
+- Rows on the shelf 36, ways to connect 44.
+- Corners 6 (controls, rows), 8 (page card, the user's message), 10 (dialogs), 12 (message box and its tray).
 - Only what floats has a shadow (`--shadow-float`): menus, dialogs, toasts. Always with a hairline.
 
 ## 4. The window
 
-- **Strip:** 36 high, 40 on Windows, no line under it. Home, the tabs as wide as their titles (120 to 260), +. On Windows the menu button stands first and the system's buttons at the right.
-- **A tab's state** has its own slot: a hollow ring works, a violet dot is a new reply, "Needs you", "Failed". Home uses the same signs and words.
+- **Strip:** 36 high, 40 on Windows, no line under it. Home, the tabs as wide as their titles (120 to 300), +. On Windows the menu button stands first and the system's buttons at the right.
+- **A tab's state** has its own slot: a small turning arc works, a violet dot is a new reply, "Needs you", "Failed". Home uses the same signs and words.
 - **Page card:** 8 from the edge, corner 8. Places at the left, 232 wide; content starts at the left, at most 968 wide, 720 in Settings. Never centred.
-- **Chat:** header 44, column 680, message box 708. The figures in the header are plain text and open Usage. A stretch of work is one muted line that opens: "Thought 6 s, read 3 files, searched once".
-- **Message box:** Send stands at the right and keeps its place, grey while the box is empty. While a reply works, Stop, a line button, stands at its left; what is sent then waits above the box.
+- **Empty chat:** two parts. The mark and the name, the message box (760 wide, 92 to write in) and its tray stand in the middle of the space above the shelf, with as much over the mark as under the tray. The shelf on the lower edge (`--layer-1`, 329 high) lists the last chats of all folders: name, folder, state or time; seven at most, never one that is cut, "All chats" while there are more. One left edge, 16 inside the box, for the mark, the words, the plus, the folder and the list. In a low window (under 700) the box has 78 and the shelf 205; what does not fit goes in this order: rows of the shelf, the shelf, the space around the box; the box stays whole.
+- **Without a model** nothing changes its place: one can write, "No model connected" stands where the model's name goes, "Connect a model" in the place of Send, and the ways to connect on the shelf, over the chats. Why a saved key is gone is said in the box.
+- **Chat:** header 44, column 728, message box 760 with its words on the column's edge. The figures in the header are plain text and open Usage. A stretch of work is one muted line that opens: "Thought 6 s, read 3 files, searched once".
+- **Message box:** the same part on an empty chat and in a chat, there one line high until it grows. Its line is drawn outside (`--line-field`, `--accent` while the caret is in it), its ground is `--box`. Send stands at the right and keeps its place, grey while the box is empty. While a reply works, Stop, a line button, stands at its left; what is sent then waits above the box.
+- **Tray:** joined to the lower edge of the box, 36 of it are seen. At the left where the work happens: the folder (on an empty chat, and in a chat that has none: "Choose a folder"), the branch, "Separate copy"; a chat with a folder names it in its header. At the right what is left on the key, which is also the way to add credit; nothing stands there for another provider, without a key or while it is not known.
+- **Lists of "/" and "@"** open under the box and its tray or over the box, never on it.
 - **Side panel:** a second card, 400 wide, 8 apart. Under 780px it lies over the chat, with an arrow back.
 - **Settings:** one section at a time. A row has a second line only when it says something the first does not.
 

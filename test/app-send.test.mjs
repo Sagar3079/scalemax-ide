@@ -569,9 +569,13 @@ test('a row on Home is three columns: the name, the folder, and the state or the
     assert.equal(status.textContent, 'Working');
     // An approval: the word changes in place.
     nodes[`#tasks-list .task-item[data-task-id="${task.id}"] .task-status`] = status;
+    // (The same chat on the shelf of an empty one, src/home-ui.js renderRecent.)
+    const onShelf = { dataset: { state: 'working' }, textContent: 'Working' };
+    nodes[`#chat-recent-list .shelf-row[data-task-id="${task.id}"] .task-status`] = onShelf;
     applyProgress(reply, { phase: 'approval', callId: 'c', title: 'Ran ls', serverId: 'Workspace', toolName: 'run_command' });
     app.updateTaskMood(reply);
     assert.deepEqual([status.dataset.state, status.textContent], ['waiting', 'Needs you']);
+    assert.deepEqual([onShelf.dataset.state, onShelf.textContent], ['waiting', 'Needs you']);
     app.endReply(task.id, 'chat-task-1-2', { quiet: true });
     // Finished while away: a new reply, or one that failed.
     app.unreadTasks.add(other.id);
@@ -713,10 +717,21 @@ test('without a model the desktop app sends nothing: the draft stays, the task i
   const notice = fakeElement({ hidden: true });
   const send = fakeElement();
   nodes['#connect-model-notice'] = notice;
+  const words = fakeElement();
+  nodes['#connect-model-notice-text'] = words;
   nodes['#send-btn'] = send;
   try {
     assert.equal(await app.handleSend(), false);
     assert.equal(notice.hidden, false);
+    assert.equal(words.textContent, 'Connect a model to start');
+    // A key that was there and is lost: said at once, without Enter, and no longer than it is so.
+    notice.hidden = true;
+    app.provider = { configured: false, keyStorage: 'unreadable' };
+    app.renderModelSetup();
+    assert.deepEqual([notice.hidden, words.textContent], [false, 'The saved key cannot be read on this computer. Paste it again.']);
+    app.provider = { configured: false, keyStorage: 'none' };
+    app.renderModelSetup();
+    assert.equal(words.textContent, 'Connect a model to start');
     realUpdateSendEnabled.call(app);
     assert.equal(send.disabled, true);
     assert.match(send.title, /Connect a model/);
@@ -727,6 +742,7 @@ test('without a model the desktop app sends nothing: the draft stays, the task i
     assert.equal(send.disabled, false);
   } finally {
     delete nodes['#connect-model-notice'];
+    delete nodes['#connect-model-notice-text'];
     delete nodes['#send-btn'];
   }
 });

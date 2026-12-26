@@ -1282,7 +1282,8 @@ async function run(win) {
         providerStatus: document.querySelector('#provider-status')?.textContent,
         chatInputDisabled: Boolean(document.querySelector('#chat-input')?.disabled),
         sendDisabledAfterTyping: Boolean(document.querySelector('#send-btn')?.disabled),
-        folderPickerShown: Boolean(document.querySelector('#folder-picker') && !document.querySelector('#folder-picker').hidden),
+        folderAskedFor: document.querySelector('#folder-chip')?.innerText.trim() === 'Choose a folder' && getComputedStyle(document.querySelector('#folder-chip')).visibility === 'visible',
+        waysToConnect: document.querySelector('#connect-ways')?.innerText.replace(/\\s+/g, ' ').trim() || '',
         views: [...document.querySelectorAll('.view')].map((node) => node.id).join(','),
         communityCards: document.querySelectorAll('#community-list .expert-card').length,
         schedulerStatus: document.querySelector('#scheduler-status')?.textContent || '',
@@ -1353,7 +1354,10 @@ async function run(win) {
       const input = document.querySelector('#chat-input');
       input.value = 'ping';
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      const uiSendBlockedNoFolder = Boolean(document.querySelector('#send-btn')?.disabled);
+      // Send answers a press: nothing goes out, and the way to a folder is said and offered.
+      document.querySelector('#send-btn').click();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const uiSendBlockedNoFolder = !app.tasks.some((task) => task.messages.length) && /Choose a folder first/.test(document.querySelector('#toast')?.textContent || '') && input.value === 'ping';
       await app.openWorkspaceAt(${JSON.stringify(wsToolsDir)});
       const wsToolsSelected = await api.workspace.current();
       input.value = 'ping';
@@ -2523,8 +2527,9 @@ async function run(win) {
     taskListStartsEmpty: probe.taskCount === '0',
     versionLoaded: probe.version === require('../package.json').version,
     chatInputEnabled: probe.chatInputDisabled === false,
-    // No chat without a folder: Send stays off and the folder picker is shown.
-    sendNeedsFolder: probe.sendDisabledAfterTyping === true && probe.folderPickerShown === true,
+    // No chat without a model and a folder: the first screen has the message box and asks for both.
+    sendNeedsFolder: probe.sendDisabledAfterTyping === true && probe.folderAskedFor === true,
+    waysToConnect: probe.waysToConnect === 'Ways to connect ScaleMax key Starts with sm_live_ Paste a key Your own endpoint Address, key and model ID Set up',
     views: probe.views === 'view-home,view-chat,view-connectors,view-automation,view-more',
     communityCards: probe.communityCards === 7,
     schedulerStatusText: typeof probe.schedulerStatus === 'string' && probe.schedulerStatus.length > 0,

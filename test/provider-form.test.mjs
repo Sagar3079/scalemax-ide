@@ -490,6 +490,6 @@ test('no id is used twice in the page: the picker listeners find the picker', ()
   const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
   const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(ids.filter((id, index) => ids.indexOf(id) !== index), []);
-  // The first step that offers to connect a model, on an empty chat (src/app.js renderFolderPicker).
-  assert.ok(ids.includes('connect-model-step') && ids.includes('model-picker-open') && ids.includes('model-picker'));
+  // The ways to connect a model under an empty chat, and the one in the message box (src/app.js renderModelSetup).
+  for (const id of ['connect-ways', 'connect-key', 'connect-endpoint', 'model-picker-open', 'model-picker']) assert.ok(ids.includes(id), id);
 });
