@@ -397,6 +397,11 @@ test('what a command prints shows while it runs, in the order it came, and Enter
   for (let step = 0; step < 12; step += 1) hear({ id: server.id, output: [['out', String(step % 10).repeat(16_000)]] });
   assert.ok(runBlocks()[0].textContent.length < 50_000);
   assert.match(runBlocks()[0].querySelector('.ws-term-out').textContent, /1$/, 'the newest stays');
+  // Short lines, and lines in turn on both: each is drawn on its own, so fewer of them stay.
+  for (let step = 0; step < 12; step += 1) hear({ id: server.id, output: [['out', 'a\n'.repeat(900)]] });
+  assert.ok(runBlocks()[0].textContent.split('\n').length < 6000);
+  for (let step = 0; step < 6; step += 1) hear({ id: server.id, output: Array.from({ length: 500 }, (_, index) => [index % 2 ? 'err' : 'out', 'b\n']) });
+  assert.ok(runBlocks()[0].children.length < 1010, `${runBlocks()[0].children.length} pieces`);
   server.end({ ok: true, data: { stdout: 'x', stderr: 'y', output: [['out', 'Starting the shop\n'], ['err', 'old version\n']], cut: true, exitCode: null, ended: { code: 'COMMAND_CANCELLED', message: '' } } });
   await server.done;
   assert.deepEqual(parts().map(([name, words]) => [name, words.replace(/ · .*/, '')]), [['ws-term-out', 'Starting the shop'], ['ws-term-err', 'old version'], ['ws-term-result is-stopped', 'Stopped']]);

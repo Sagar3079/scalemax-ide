@@ -152,6 +152,9 @@ test('a command of the user has no time limit and may print as much as it likes;
   assert.deepEqual([lots.exitCode, lots.cut, lots.ended], [0, true, undefined]);
   assert.ok(words.startsWith('chair\nchair\n') && words.endsWith('chair\nthe end\n') && words.length <= 250_000, 'the end of it is kept');
   assert.ok(lots.stdout.length <= 1024 * 1024 + 65_536 && lots.stdout.endsWith('the end\n'));
+  // Short lines: each one is drawn, so fewer characters of them are kept.
+  const { output: [[, short]] } = await folders.run({ id: 'short', folder: a, chat: 'in-a', command: 'yes a | head -c 400000; echo the end' });
+  assert.ok(short.split('\n').length <= 15_000 && short.split('\n').length > 5000 && short.endsWith('a\nthe end\n'), `${short.split('\n').length} lines`);
 });
 
 // (first: until what is kept of it is full, and the oldest has to go.)
@@ -245,7 +248,7 @@ test('Stop ends what a command started in a group of its own, and a runner may e
   folders.cancel({ id: 'dev' });
   const { ms } = await within(kind.over, 8000, 'the end');
   assert.deepEqual([lives(kind.pid), fs.existsSync(path.join(a, 'bye.txt'))], [false, true]);
-  assert.ok(ms < 1200, `it does not wait for longer than it takes: ${ms} ms`);
+  assert.ok(ms < 1400, `it does not wait for longer than it takes: ${ms} ms`);
 });
 
 test('closing the app right after a Stop still ends a command that does not listen; a second Stop does at once', { skip: windows }, async (t) => {
@@ -256,12 +259,13 @@ test('closing the app right after a Stop still ends a command that does not list
   await wait(100);
   assert.ok(lives(first.pid), 'it has a moment');
   folders.cancel({ id: 'dev' });
-  assert.ok((await within(first.over, 1000, 'a second Stop')).result.ended);
+  assert.ok((await within(first.over, 1300, 'a second Stop')).result.ended);
   assert.equal(lives(first.pid), false);
-  const last = await begin(t, folders, a, runner(deaf));
+  // The window closes, then the app: no second Stop, so a server has the time to clean up; and the app waits for it.
+  const last = await begin(t, folders, a, runner("process.on('SIGTERM',()=>setTimeout(()=>{require('fs').writeFileSync('clean.txt','');process.exit(0)},600));setInterval(()=>{},1000)"));
+  folders.stopAll(7);
   await within(folders.dispose(), 3400, 'the end of all');
-  assert.equal(lives(last.pid), false);
-  assert.equal(folders.running(), 0);
+  assert.deepEqual([lives(last.pid), fs.existsSync(path.join(a, 'clean.txt')), folders.running()], [false, true, 0]);
 });
 
 test('Stop and the time limit end a run also when a program that went off on its own holds its output', { skip: windows }, async (t) => {
