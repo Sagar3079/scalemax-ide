@@ -446,9 +446,6 @@ async function badMoments(model) {
       // Under 780 the panel lies over the chat, and nothing of the box is there to press.
       const covered = await app.page('Boolean(document.querySelector("#side-back")?.getClientRects().length)');
       if (!covered) assert.deepEqual(found, { inside: true, hit: true, apart: true }, `${width} wide`);
-      // Under the answers: the words whole, the buttons of the newest beside them, nothing past the edge.
-      const under = await app.page('[document.querySelector("#chat-messages").scrollWidth <= document.querySelector("#chat-messages").clientWidth, ...[...document.querySelectorAll("#chat-messages .msg-footer")].filter((foot) => foot.getClientRects().length).map((foot) => foot.scrollWidth <= foot.clientWidth && [...foot.querySelectorAll(".msg-model")].every((name) => name.scrollWidth <= name.clientWidth))]');
-      assert.ok(under.every(Boolean), `${width} wide: ${under}`);
       await shoot(`18-narrow-${width}`);
     }
     await app.resize();
@@ -456,6 +453,38 @@ async function badMoments(model) {
     await app.click('#side-btn');
     await app.click('#cancel-btn');
     await app.until(IDLE, 'the reply to stop');
+  });
+
+  await check('beside the open side panel the words under an answer are whole, and the buttons still come', async () => {
+    await app.click('#new-task-btn');
+    for (const [index, words] of ['Tell a quick tale', 'and a second tale'].entries()) {
+      await app.say(words);
+      await app.until(`${IDLE} && document.querySelectorAll('#chat-messages .chat-bubble.assistant .msg-speed').length === ${index + 1}`, 'an answer with its speed', 30_000);
+    }
+    await app.click('#side-btn');
+    for (const width of [860, 800, 780]) {
+      await app.resize(width, 640);
+      await wait(400);
+      // Of the older answer and the newest: the name whole and nothing past the edge; whether its buttons are there.
+      const lines = () => app.page(`[...document.querySelectorAll('#chat-messages .chat-bubble.assistant .msg-footer')].map((foot) => {
+        const name = foot.querySelector('.msg-model'); const copy = foot.querySelector('.msg-actions button').getBoundingClientRect();
+        const row = foot.querySelector('.msg-actions').getBoundingClientRect(); const edge = foot.getBoundingClientRect().right;
+        return { whole: name.scrollWidth <= name.clientWidth, inside: [...foot.children].every((part) => part.getBoundingClientRect().right <= edge + 0.5), buttons: row.width >= copy.width };
+      })`);
+      const [older, newest] = await lines();
+      assert.deepEqual([older.whole, older.inside], [true, true], `${width} wide, the older answer`);
+      assert.deepEqual(newest, { whole: true, inside: true, buttons: true }, `${width} wide, the newest answer`);
+      // With the mouse over the older one its buttons come, and the name stays whole.
+      const spot = await app.page(`(() => { const foot = document.querySelector('#chat-messages .chat-bubble.assistant .msg-footer'); foot.scrollIntoView({ block: 'center' }); const at = foot.getBoundingClientRect(); return { x: at.x + 20, y: at.y + at.height / 2 }; })()`);
+      await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...spot });
+      await wait(200);
+      assert.deepEqual((await lines())[0], { whole: true, inside: true, buttons: true }, `${width} wide, the older answer under the mouse`);
+      await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+    }
+    await shoot('18-under-answers-780');
+    await app.resize();
+    await wait(300);
+    await app.click('#side-btn');
   });
 
   await check('the page stays at the end when the side panel opens as a waiting message goes out', async () => {
@@ -1578,6 +1607,12 @@ async function picturesAndKeys(model) {
     await app.until('document.querySelector("#tray-balance").innerText.replace(/\\s+/g, " ") === "Balance $0.75"', 'the second key');
     const chat = await front();
     await app.click('#new-task-btn');
+    // The menu calls them what its tab does, and the line stands under the name of its provider.
+    await app.click('#model-button');
+    await app.click('#model-tabs [data-model-tab="image"]');
+    const none = await app.page('(() => { const note = document.querySelector("#model-menu-list .model-menu-note"); return [note.textContent, parseFloat(getComputedStyle(note).paddingLeft) + note.getBoundingClientRect().left - parseFloat(getComputedStyle(note.previousElementSibling).paddingLeft) - note.previousElementSibling.getBoundingClientRect().left]; })()');
+    assert.deepEqual(none, ['No picture models on this provider.', 0]);
+    await app.press('Escape');
     await makePictures();
     await app.until('/^Pictures in this chat are made with “ScaleMax”\\. Your chats stay with GPT-5\\.6 Luna\\./.test(document.querySelector("#toast").innerText)', 'whose pictures they are');
     assert.equal(await app.page('getComputedStyle(document.querySelector("#tray-balance")).visibility'), 'hidden', 'they are not paid from this balance');

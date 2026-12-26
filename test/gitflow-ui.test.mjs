@@ -116,6 +116,39 @@ test('Merge and Remove prompts name the worktree by project and branch and say w
   assert.equal(mergeQuestion(worktree).title, 'Merge this copy\'s branch into main?');
 });
 
+test('Switch branch that Git took a while to answer does not come up over the next chat', async () => {
+  const { bindGitFlowUi } = await import('../src/gitflow-ui.js');
+  const before = [document.querySelector, window.scalemaxAPI, globalThis.setInterval];
+  let opened = 0;
+  let press = null;
+  let answer = null;
+  document.querySelector = (selector) => (selector === '#branch-dialog' ? { showModal() { opened += 1; }, addEventListener() {} }
+    : selector === '#git-switch' ? { addEventListener: (_type, listener) => { press = () => listener({ currentTarget: null }); }, hidden: false } : null);
+  globalThis.setInterval = () => 0;
+  const said = [];
+  const app = { ...fakeApp([]), currentTaskId: 'a', workspace: { root: '/shop', tabs: [], openFiles: [] }, currentTask: () => null, showToast: (text) => said.push(text) };
+  try {
+    window.scalemaxAPI = { git: { branches: () => new Promise((resolve) => { answer = () => resolve({ ok: false, error: { message: 'Git is busy.' } }); }) } };
+    bindGitFlowUi(app);
+    const round = async (next) => {
+      press();
+      while (!answer) await new Promise((resolve) => setImmediate(resolve));
+      app.currentTaskId = next;
+      answer();
+      answer = null;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    };
+    // Another chat of the same folder came on screen meanwhile: not a word of it there.
+    await round('b');
+    assert.deepEqual([opened, said], [0, []]);
+    // In the chat it was asked for it is said.
+    await round('b');
+    assert.deepEqual([opened, said.length], [0, 1]);
+  } finally {
+    [document.querySelector, window.scalemaxAPI, globalThis.setInterval] = before;
+  }
+});
+
 test('Commit… that Git took a while to answer does not come up over the next chat', async () => {
   const { openCommitDialog } = await import('../src/gitflow-ui.js');
   const before = [document.querySelector, window.scalemaxAPI];
