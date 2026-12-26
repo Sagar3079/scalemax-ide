@@ -8,7 +8,7 @@
  * explorer and keyboard shortcuts. It lives in the side panel's Files (src/side-panel-ui.js).
  *
  * app.workspace.openPath / revision / dirty always describe the active tab,
- * so attachFile(), runSkill() and saveFile() keep their meaning.
+ * so runSkill() and saveFile() keep their meaning.
  * All DOM is built with createElement + textContent. Importing this module
  * never touches the DOM; src/editor.js, which needs a real page, is imported once the Workspace
  * is bound, and until it has loaded (or when it cannot) the plain #editor-input textarea is the

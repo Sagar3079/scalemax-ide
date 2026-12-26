@@ -11,7 +11,7 @@
  * Pure (no DOM, no bridge).
  */
 import {
-  isRecord, INTERRUPTIONS, normalizeChanges, normalizeCompaction, normalizeElapsed, normalizeLimit, normalizeMessageFiles,
+  isRecord, INTERRUPTIONS, MAKING_KINDS, normalizeChanges, normalizeCompaction, normalizeElapsed, normalizeLimit, normalizeMessageFiles,
   normalizeMessageImages, normalizeMetrics, normalizeSteps, normalizeTaskFolder, normalizeTodos, storedTaskMode,
 } from './domain.mjs';
 import { normalizeReplyFiles } from './file-kinds.mjs';
@@ -209,6 +209,8 @@ export const TASK_FIELDS = Object.freeze({
   mode: { fork: true, read: (value) => present(storedTaskMode({ mode: value })) },
   // Plan: replies in it may look but not change anything.
   plan: { fork: true, read: yes },
+  // Its message box makes pictures ('image') or videos ('video'); a new chat, a copy too, is a chat.
+  making: { read: (value) => (MAKING_KINDS.includes(value) ? value : undefined) },
   addOns: { fork: true, read: (value) => present(normalizeAddOnChoice(value)) },
   // Messages waiting for the reply that runs (only the window has them; none of it is sent yet).
   queue: { read: (value) => some(normalizeQueue(value)) },

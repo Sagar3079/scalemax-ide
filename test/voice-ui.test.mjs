@@ -6,7 +6,7 @@ import {
   CODE_ON_SCREEN, HANDS_FREE_MS, HANDS_FREE_TURNS, READ_LIMIT, REST_ON_SCREEN, VOICE_SPEEDS, fillerTranscript, handsFreeWords, pttChoices, pttKeys,
   pttLabel, pttMatches, pttReleased, speakableAnswer, speechParts, speedLabel, transcriptWords, voiceNotice, voiceSettings,
 } from '../src/voice.mjs';
-import { COMPOSER_MODES, DEFAULT_SETTINGS, composerTab, normalizeSettings } from '../src/domain.mjs';
+import { COMPOSER_MODES, DEFAULT_SETTINGS, normalizeSettings } from '../src/domain.mjs';
 import { shortcutList } from '../src/shortcuts.mjs';
 import { DEFAULT_VOICE_ID } from '../src/voice-settings.mjs';
 import { createRequire } from 'node:module';
@@ -128,11 +128,10 @@ test('voice settings are kept clean, and voice mode is a composer mode that answ
   assert.equal(saved.voiceAutoSend, true);
   assert.deepEqual(normalizeSettings(JSON.parse(JSON.stringify(saved))), saved, 'round-trips');
   assert.equal(normalizeSettings({ composerMode: 'karaoke' }).composerMode, 'chat');
-  assert.ok(COMPOSER_MODES.includes('voice'));
-  assert.equal(composerTab('voice'), 'chat');
-  assert.equal(composerTab('image'), 'image');
-  assert.equal(composerTab('video'), 'video');
-  assert.equal(composerTab(undefined), 'chat');
+  assert.deepEqual(COMPOSER_MODES, ['chat', 'voice']);
+  // Making a picture belongs to a chat; what an earlier version kept for all of them is not taken over.
+  assert.equal(normalizeSettings({ composerMode: 'image', imageModel: 'i' }).composerMode, 'chat');
+  assert.equal(normalizeSettings({ composerMode: 'video', imageModel: 'i' }).imageModel, 'i');
 });
 
 test('speeds have plain names, and the shortcut list shows the talk keys only when voice works', () => {

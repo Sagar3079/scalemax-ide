@@ -112,12 +112,14 @@ export function renderPending() {
 function accept(taskId, item) {
   if (!item || !MEDIA_ID.test(item.id)) return false;
   const { app } = state;
-  if (modelRefusesPictures(app) && !mediaMode(app)) {
+  // (Of the chat it was added in: another one may be on screen once it was read.)
+  const making = mediaMode(app, (app.tasks || []).find((task) => task.id === taskId) || null);
+  if (modelRefusesPictures(app) && !making) {
     app.showToast?.('This model cannot read pictures. Pick another model to send one.');
     return false;
   }
   // Making an image or a video: the picture is the one to start from.
-  if (mediaMode(app) && taskId === app.currentTaskId) return startFromPicture(app, item);
+  if (making && taskId === app.currentTaskId) return startFromPicture(app, item);
   const { images } = draftOf(taskId);
   if (images.length >= MAX_PENDING_IMAGES) {
     app?.showToast?.(`A message can carry ${MAX_PENDING_IMAGES} pictures. Send these first, then add the rest.`);
@@ -594,6 +596,18 @@ export async function mentionBlocks(app, text, folder) {
   return blocks.join('\n\n');
 }
 
+/**
+ * The box makes an image or a video and a picture waits in it (it was there before, or was read while
+ * another chat was on screen): it is the one to start from.
+ */
+export function startFromWaiting(app) {
+  const draft = draftOf(app.currentTaskId);
+  if (!mediaMode(app) || !draft.images.length || !startFromPicture(app, draft.images[0])) return;
+  draft.images = draft.images.slice(1);
+  noteDraft(app.currentTaskId);
+  renderPending();
+}
+
 export function bindComposerContext(app) {
   state.app = app;
   const input = $('#chat-input');
@@ -603,14 +617,7 @@ export function bindComposerContext(app) {
   // Typing on takes a message that was waiting for its files back: it is sent when asked again.
   input.addEventListener('input', () => { state.sendFor = ''; });
   loadDrafts(app);
-  // Switched to making an image or a video with a picture waiting: it is the one to start from.
-  window.addEventListener?.('scalemax:composer-mode', () => {
-    const draft = draftOf(app.currentTaskId);
-    if (!mediaMode(app) || !draft.images.length || !startFromPicture(app, draft.images[0])) return;
-    draft.images = draft.images.slice(1);
-    noteDraft(app.currentTaskId);
-    renderPending();
-  });
+  window.addEventListener?.('scalemax:composer-mode', () => startFromWaiting(app));
   // Pictures and files: pasted, dropped anywhere on the window, or picked (src/attachments-ui.js).
   bindAttachments(app, {
     addPictures,

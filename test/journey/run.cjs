@@ -512,11 +512,173 @@ async function badMoments(model) {
   app = null;
 }
 
+// What belongs to one chat stays there, and a key is only what it was tried as: pictures in one chat,
+// a second provider, a wrong key, a model that is gone, a key that cannot be read.
+async function picturesAndKeys(model) {
+  const profile = path.join(HOME, 'pictures');
+  fs.cpSync(path.join(HOME, 'profile'), profile, { recursive: true });
+  const file = path.join(profile, 'scalemax-state.json');
+  // As an earlier version left it: every chat made pictures.
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+  Object.assign(state.settings, { composerMode: 'image', imageModel: 'gpt-image-2' });
+  fs.writeFileSync(file, JSON.stringify(state));
+  const open = async () => { app = await openApp({ profile, folder: FOLDER, port: model.port }); };
+  const PICTURE_ON = '!document.querySelector("#making-chip")?.hidden && Boolean(document.querySelector("#making-chip")?.getClientRects().length)';
+  const CHAT_ON = 'Boolean(document.querySelector("#permission-button").getClientRects().length)';
+  const front = () => app.page('document.querySelector("#tabs .tab[aria-current], #tabs .tab.active, #tabs .tab.is-front")?.dataset.taskId');
+  const pictures = async (count) => {
+    for (let tries = 0; model.state.pictures.length < count && tries < 100; tries += 1) await wait(50);
+    assert.equal(model.state.pictures.length, count, 'pictures that were asked for');
+  };
+  const makePictures = async () => {
+    await app.click('#model-button');
+    await app.click('#model-tabs [data-model-tab="image"]');
+    await app.click('#model-menu-list .model-menu-option', { text: 'Image 2' });
+    await app.until(PICTURE_ON, '"Picture x"');
+  };
+  const toast = () => app.read('#toast');
+  const models = async () => {
+    await app.click('#home-btn');
+    await app.click('.place[data-view="settings"]');
+    await app.click('[data-settings-link="models"]');
+    await app.until('Boolean(document.querySelector("#provider-api-key")?.getClientRects().length)', 'the key field');
+  };
+  const hello = async (words) => {
+    const before = await app.page('document.querySelectorAll("#chat-messages .chat-bubble.assistant").length');
+    await app.say(words);
+    await app.until(`${IDLE} && document.querySelectorAll("#chat-messages .chat-bubble.assistant").length > ${before} && /stand-in model/.test(${LAST}?.innerText || '')`, `an answer to ${words}`, 30_000);
+  };
+  await open();
+
+  await check('pictures belong to one chat: the others, and a new one, stay chats', async () => {
+    assert.equal(await app.page(CHAT_ON), true, 'an update from a version that kept it for all chats starts as a chat');
+    await app.click('#new-task-btn');
+    await makePictures();
+    await shoot('19-picture');
+    await app.say('a red chair');
+    await pictures(1);
+    await app.until(`${IDLE} && Boolean(document.querySelector('#chat-messages .made img'))`, 'the picture');
+    const painting = await front();
+    await app.click('#new-task-btn');
+    assert.equal(await app.page(CHAT_ON), true, 'a new chat is a chat');
+    await hello('Hello from the next chat');
+    await pictures(1);
+    await app.click(`#tabs .tab[data-task-id="${painting}"] .tab-open`);
+    await app.until(PICTURE_ON, 'the first chat to go on as it was');
+    // A command is for the chat, never the words of a picture.
+    await app.say('/plan');
+    await app.until('document.querySelector("#permission-label").textContent === "Plan"', 'Plan');
+    assert.equal(await app.page(CHAT_ON), true);
+    await app.press('.', { mod: true });
+    await makePictures();
+    await app.click('#making-chip');
+    await app.until(CHAT_ON, 'one press to lead back');
+    await pictures(1);
+  });
+
+  await check('while a reply works a picture says that it waits, and a message waits as ever', async () => {
+    await app.click('#new-task-btn');
+    await app.say('Please tell me a long story');
+    await app.until(WORKING, 'the reply');
+    await makePictures();
+    await app.say('a red chair');
+    await app.until('/Wait until this reply ends\\./.test(document.querySelector("#toast").innerText)', 'the reason');
+    await shoot('20-picture-waits');
+    assert.equal(await app.page('document.querySelector("#chat-input").value'), 'a red chair');
+    await app.click('#making-chip');
+    await app.press('Enter');
+    await app.until('document.querySelectorAll("#queue-tray .queue-row").length === 1', 'the message to wait');
+    await app.click('#cancel-btn');
+    await app.until(IDLE, 'the reply to stop');
+    await pictures(1);
+  });
+
+  await check('a wrong key over a working one saves nothing, and "Add" changes nothing until it is saved', async () => {
+    await models();
+    await app.until('/^Connected with GPT-6\\.3 Astra/.test(document.querySelector("#provider-status").innerText)', 'the answer of the provider');
+    await app.type('#provider-api-key', 'sm_live_wrong');
+    await app.click('#provider-save');
+    await app.until('/rejected this API key/.test(document.querySelector("#provider-status").innerText)', 'the reason');
+    await shoot('21-wrong-key');
+    await app.type('#provider-api-key', ' ');
+    await app.click('#profile-add');
+    await app.until('/^Paste its key and save\\. Until then chats use GPT-6\\.3 Astra\\.$/.test(document.querySelector("#provider-status").innerText)', 'the empty form');
+    await shoot('22-add');
+    await app.click('#provider-test');
+    await app.until('/^Paste your API key first\\.$/.test(document.querySelector("#provider-status").innerText)', 'what is missing');
+    await app.click('#new-task-btn');
+    assert.equal(await app.shown('#connect-model-step'), false);
+    assert.equal(await app.read('#model-button-name'), 'GPT-6.3 Astra');
+    await hello('Hello with the first key');
+  });
+
+  await check('a second key has its own models and its own balance, and the way back is the model menu', async () => {
+    await models();
+    await app.click('#profile-add');
+    await app.type('#provider-api-key', 'sm_live_second_not_a_real_key');
+    await app.click('#provider-save');
+    await app.until('/^Connected with GPT-5\\.6 Luna\\.$/.test(document.querySelector("#provider-status").innerText)', 'the second key');
+    await shoot('23-second-key');
+    await app.click('#home-btn');
+    await app.until('/Balance \\$0\\.75/.test(document.querySelector("#places").innerText.replace(/\\s+/g, " "))', 'its own balance');
+    await app.click('#new-task-btn');
+    await hello('Hello with the second key');
+    assert.equal(model.requests.at(-1).body.model, 'gpt-5.6-luna');
+    await app.click('#model-button');
+    await app.click('#model-menu-list .model-menu-option:not(.model-menu-pick)', { text: 'GPT-6.3 Astra' });
+    await app.until('document.querySelector("#model-button-name").textContent === "GPT-6.3 Astra"', 'the first one again');
+    assert.match(await app.page(`${LAST}.innerText`), /GPT-5\.6 Luna/, 'the name under the answer stays');
+    await app.click('#home-btn');
+    await app.until('/Balance \\$12\\.40/.test(document.querySelector("#places").innerText.replace(/\\s+/g, " "))', 'the first balance');
+  });
+
+  await check('a model that is gone gives way to one that is there, said once', async () => {
+    assert.equal(await app.close(), true);
+    model.state.gone.add('gpt-6.3-astra');
+    await open();
+    await app.until('/GPT-6\\.3 Astra is no longer offered\\. Chats use GPT-5\\.6 Luna now\\./.test(document.querySelector("#toast").innerText)', 'the word about it');
+    assert.equal(await app.read('#model-button-name'), 'GPT-5.6 Luna');
+    await app.click('#new-task-btn');
+    await hello('Hello after the change');
+    // Gone while the app is open: the answer says so, and the list is read again.
+    model.state.gone.delete('gpt-6.3-astra');
+    model.state.gone.add('gpt-5.6-luna');
+    await app.say('Hello once more');
+    await app.until('document.querySelector("#model-button-name").textContent === "GPT-6.3 Astra"', 'the other model');
+    await app.until(`${IDLE} && [...document.querySelectorAll('#chat-messages button')].some((button) => button.textContent === 'Choose a model')`, 'a way to choose beside the error');
+    await shoot('24-gone-model');
+    await app.click('#chat-messages button', { text: 'Retry' });
+    await app.until(`${IDLE} && /stand-in model/.test(${LAST}?.innerText || '')`, 'the answer after all', 30_000);
+    model.state.gone.clear();
+  });
+
+  await check('a key that cannot be read is asked for again, and pasting one is enough', async () => {
+    assert.equal(await app.close(), true);
+    fs.rmSync(path.join(profile, 'secrets.key'));
+    await open();
+    await app.click('#new-task-btn');
+    assert.match(await app.read('#connect-model-step'), /The saved key cannot be read on this computer\. Paste it again\./);
+    assert.equal(await app.shown('#connect-model-other'), false, 'the other one lost its key with it');
+    await shoot('25-lost-key');
+    await app.click('#model-picker-open');
+    await app.type('#provider-api-key', 'sm_live_journey_not_a_real_key');
+    await app.click('#provider-save');
+    await app.until('/^Connected with /.test(document.querySelector("#provider-status").innerText)', 'the key to be saved');
+    await app.click('#new-task-btn');
+    await hello('Hello with a new key');
+    assert.deepEqual(app.errors, []);
+  });
+  assert.equal(model.state.listed.includes(''), false, 'the list was never asked for without a key');
+  if (app) await app.close();
+  app = null;
+}
+
 (async () => {
   const model = await startModel();
   try {
     await journey(model);
     await badMoments(model);
+    await picturesAndKeys(model);
     await update(model);
   } catch (error) {
     checks.push(['the journey itself', false]);

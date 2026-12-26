@@ -43,6 +43,7 @@ const nodes = {};
 for (const id of ['permission-button', 'permission-label', 'permission-select', 'permission-note', 'agent-menu', 'thinking-button', 'thinking-button-level', 'thinking-menu', 'model-button', 'model-button-name', 'chat-input']) nodes[`#${id}`] = new Node(id);
 globalThis.window = globalThis;
 globalThis.addEventListener = () => {};
+globalThis.dispatchEvent = () => true;
 globalThis.innerHeight = 800;
 globalThis.innerWidth = 1200;
 globalThis.document = {
@@ -189,7 +190,10 @@ test('the menus: Build, Plan and the way to the permissions; the levels of think
 });
 
 test('while the box makes a picture, "Picture ×" stands in the place of Build and leads back', () => {
-  const app = makeApp({ permission: 'basic', composerMode: 'image', imageModel: 'i' });
+  const app = makeApp({ permission: 'basic', imageModel: 'i' });
+  const task = app.currentTask();
+  task.making = 'image';
+  app.provider = { ...app.provider, configured: true };
   app.providerCatalog = [{ id: 'i', displayName: 'Painter', output: 'image', media: { kind: 'image' } }];
   renderModelButton(app);
   assert.equal(nodes['#permission-button'].hidden, true);
@@ -198,10 +202,32 @@ test('while the box makes a picture, "Picture ×" stands in the place of Build a
   assert.equal(chip.children[0].textContent, 'Picture');
   assert.equal(chip.getAttribute('aria-label'), 'Making a picture. Back to chat');
   assert.equal(nodes['#model-button-name'].textContent, 'Painter');
-  app.settings.composerMode = 'chat';
-  renderModelButton(app);
-  assert.equal(chip.hidden, true);
-  assert.equal(nodes['#permission-button'].hidden, false);
+  chip.listeners.click[0]();
+  assert.deepEqual([task.making, chip.hidden, nodes['#permission-button'].hidden], [undefined, true, false], 'one press leads back');
+  // Plan and Build are ways to chat: either one leads out of the picture.
+  task.making = 'image';
+  return setPlan(app, true).then(() => {
+    assert.deepEqual([task.making, task.plan, chip.hidden], [undefined, true, true]);
+  });
+});
+
+test('a chat whose picture model is gone is a chat again, for good, and says so once', () => {
+  const app = makeApp({ permission: 'basic', imageModel: 'i' });
+  const task = app.currentTask();
+  task.making = 'image';
+  app.provider = { ...app.provider, configured: true };
+  const painter = { id: 'i', displayName: 'Painter', output: 'image', media: { kind: 'image' } };
+  app.providerCatalog = [];
+  const toasts = [];
+  app.showToast = (message) => toasts.push(message);
+  nodes['#view-chat'] = { classList: { contains: (name) => name === 'active' } };
+  try {
+    renderModelButton(app);
+    app.providerCatalog = [painter];
+    renderModelButton(app);
+  } finally { delete nodes['#view-chat']; }
+  assert.deepEqual([task.making, nodes['#making-chip'].hidden, nodes['#permission-button'].hidden], [undefined, true, false]);
+  assert.deepEqual(toasts, ['The model that makes pictures is not here any more. This is a chat again.']);
 });
 
 test('a stricter choice is passed on to a reply that works; a looser one says that it holds for the next', async (t) => {

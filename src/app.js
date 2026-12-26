@@ -17,16 +17,16 @@ import {
 import { renderProductMark } from './pixel-characters.mjs';
 import {
   bindComposerContext, takeComposerContext, renderMessageImages, mentionBlocks, composerBusy, picturesAllowed,
-  composerContext, hasComposerContext, contextOnlyText, sendWhenReady, renderPending,
+  composerContext, hasComposerContext, contextOnlyText, fillComposerContext, sendWhenReady, renderPending, startFromWaiting,
 } from './context-ui.js';
-import { renderMessageFiles, pickFiles, addText } from './attachments-ui.js';
+import { renderMessageFiles, pickMaterial } from './attachments-ui.js';
 import { renderDictation } from './dictation-ui.js';
 import { renderVoice, voiceReady } from './voice-ui.js';
 import { pttLabel } from './voice.mjs';
 import { renderComposerHelp } from './composer-help.js';
 import { renderPersonalize } from './personalize-ui.js';
-import { keepDraft, showDraft, sentDraft } from './drafts.js';
-import { bindSlashUi, runSlashCommand } from './slash-ui.js';
+import { draftOf, keepDraft, noteDraft, showDraft, sentDraft } from './drafts.js';
+import { bindSlashUi, parseSlash, runSlashCommand } from './slash-ui.js';
 import { bindHooksUi, reviewProjectHooks } from './hooks-ui.js';
 import { bindSkillsUi } from './skills-ui.js';
 import { bindPluginsUi } from './plugins-ui.js';
@@ -83,9 +83,11 @@ import { bindMcpUi } from './mcp-ui.js';
 import { bindSandboxGuardUi } from './sandbox-guard-ui.js';
 import {
   bindComposerUi, renderModelButton, renderPermission, setPermission, refreshProfiles, renderFolderMenu,
-  syncApprovalPrompt, askBypassConsent, chatInPlan, commandSandbox, setPlan,
+  syncApprovalPrompt, askBypassConsent, chatInPlan, commandSandbox, setPlan, providerChanged, refreshCatalog,
 } from './composer-ui.js';
-import { bindMediaUi, mediaMode, generateFromComposer, cancelGeneration, renderMediaBar, renderWaiting, unfinishedJob } from './media-ui.js';
+import {
+  bindMediaUi, mediaMode, mediaPlaceholder, forgetMaking, generateFromComposer, cancelGeneration, renderMediaBar, renderWaiting, unfinishedJob,
+} from './media-ui.js';
 import { appendMessageMedia } from './media-chat.js';
 import {
   bindWorkspaceUi, renderTree, renderCrumb, resetCrawl, openFileInTab, saveActiveTab, resetTabs,
@@ -132,10 +134,22 @@ const PICKER_RECENT = 4;
 // waits before it says the endpoint did not answer.
 const DEFAULT_CUSTOM_BASE_URL = 'https://api.openai.com/v1';
 const TEST_TIMEOUT_MS = 20_000;
+// The form of a provider that is being added: nothing of it is saved yet (startAdding).
+const NEW_PROVIDER = Object.freeze({ profileId: 'new', kind: 'scalemax', baseUrl: '', model: '', models: [], configured: false, hasKey: false, keyStorage: 'none' });
+// Why a key that was saved is not there (lib/provider.cjs metadata keyStorage), and what to do.
+const LOST_KEYS = Object.freeze({
+  session: 'The key was kept only until ScaleMax closed. Paste it again.',
+  keychain: 'An earlier version kept your key in the macOS keychain, which ScaleMax no longer uses. Paste it again.',
+  unreadable: 'The saved key cannot be read on this computer. Paste it again.',
+});
 // Two base URLs name the same endpoint (spaces and trailing slashes aside).
 function sameBaseUrl(a, b) {
   const clean = (value) => String(value ?? '').trim().replace(/\/+$/, '');
   return clean(a) === clean(b);
+}
+// Whether two lists of models are the same one: their ids, and what decides if a chat can use them.
+function listKey(models) {
+  return JSON.stringify((Array.isArray(models) ? models : []).map((model) => [model.id, model.displayName, model.available !== false, model.chat]));
 }
 // "host:port" of a typed base URL, for messages.
 function hostOf(baseUrl) {
@@ -237,6 +251,17 @@ const app = {
   formEdited: false,
   formProfileId: null,
   formSavedKey: '',
+  // A new provider is being filled in (startAdding); chats keep the one in use until it is saved.
+  formAdding: false,
+  // What the form's list of models was read with (formRequest as JSON): the endpoint and the key.
+  formTestedFor: '',
+  // The test that still waits for its answer; a new press or a changed field takes its place.
+  testRun: null,
+  // What the provider in use last answered when it was asked for its models: 'ok', 'refused' (its
+  // key), 'none' (it did not answer), 'unlisted' (it has no list), '' while it was not asked.
+  providerAnswer: '',
+  // Why the saved provider could not be read at all.
+  providerError: '',
   // A custom endpoint's model typed as an exact ID ("Other model ID…") instead of picked.
   modelOther: false,
   enabledModels: new Set(),
@@ -544,9 +569,15 @@ const app = {
   async loadProvider() {
     const bridge = this.getProviderBridge();
     if (!bridge?.get) { this.provider = null; this.renderProviderStatus(); return; }
+    this.formAdding = false;
+    this.providerAnswer = '';
+    this.providerError = '';
     try {
-      const result = await bridge.get();
+      const [result, saved] = await Promise.all([bridge.get(), bridge.profiles?.()]);
       this.provider = result?.ok ? result.data : null;
+      // (All saved ones: the names of their models, and whether another one is connected.)
+      if (saved?.ok) this.providerProfiles = saved.data.profiles;
+      this.providerError = result?.ok === false ? result.error?.message || '' : '';
     } catch (error) {
       console.warn('[app] Could not read provider settings:', error);
       this.provider = null;
@@ -570,12 +601,29 @@ const app = {
   // provider again. What Test connection finds stays in the form (formCatalog) until it is
   // saved: the composer's model menu and the costs keep using the saved provider's models
   // (providerCatalog), so they never list models that cannot be chosen yet.
-  savedFormKey(meta = this.provider || {}) {
-    return [meta.profileId, meta.kind, meta.baseUrl, meta.model, Boolean(meta.configured), (meta.models || []).length].join('|');
+  savedFormKey(meta = this.formMeta()) {
+    return JSON.stringify([meta.profileId, meta.kind, meta.baseUrl, meta.model, Boolean(meta.configured), listKey(meta.models)]);
+  },
+
+  /** What the form is about: the provider in use, or the new one that is being added. */
+  formMeta() {
+    return this.formAdding ? NEW_PROVIDER : this.provider || {};
+  },
+
+  /** What the form asks the endpoint with; without `apiKey` main takes the saved key. */
+  formRequest() {
+    const kind = this.providerKindValue();
+    const apiKey = String($('#provider-api-key')?.value ?? '').trim();
+    return {
+      kind, ...(kind === 'custom' ? { baseUrl: $('#provider-base-url')?.value.trim() || '' } : {}),
+      ...(apiKey ? { apiKey } : {}), ...(this.formAdding ? { add: true } : {}),
+    };
   },
 
   syncProviderForm() {
-    const meta = this.provider || {};
+    const meta = this.formMeta();
+    this.dropTest();
+    this.formTestedFor = '';
     const kind = meta.kind === 'custom' ? 'custom' : 'scalemax';
     this.formEdited = false;
     this.formProfileId = meta.profileId ?? null;
@@ -601,6 +649,44 @@ const app = {
     this.formEdited = true;
   },
 
+  // Its type, address or key changed: a test that still runs asks about something else.
+  formChanged() {
+    this.markFormEdited();
+    this.dropTest();
+  },
+
+  /** Ends the test that still waits, without a word about it. */
+  dropTest() {
+    if (!this.testRun) return;
+    this.testRun = null;
+    $('#provider-test')?.removeAttribute('aria-busy');
+    this.setTestDot('');
+    this.renderFormStatus();
+  },
+
+  // "Add" under Another provider: an empty form. The provider in use, and every chat, stay as they
+  // are until the new one is saved; leaving the page, or Cancel, is enough to drop it.
+  startAdding() {
+    if (!this.formAdding) {
+      this.formAdding = true;
+      this.setTestDot('');
+      this.syncProviderForm();
+      this.renderProviderStatus();
+      if ($('#profile-name')) $('#profile-name').value = '';
+      this.renderProfiles();
+    }
+    $('#provider-api-key')?.focus();
+  },
+
+  stopAdding() {
+    if (!this.formAdding) return;
+    this.formAdding = false;
+    this.setTestDot('');
+    this.syncProviderForm();
+    this.renderProviderStatus();
+    this.renderProfiles();
+  },
+
   applyProviderKind() {
     const kind = this.providerKindValue();
     this.providerKind = kind;
@@ -616,7 +702,7 @@ const app = {
   renderKeyPlaceholder() {
     const input = $('#provider-api-key');
     if (!input) return;
-    const meta = this.provider || {};
+    const meta = this.formMeta();
     const kind = this.providerKindValue();
     const sameEndpoint = kind === (meta.kind === 'custom' ? 'custom' : 'scalemax')
       && (kind !== 'custom' || sameBaseUrl($('#provider-base-url')?.value, meta.baseUrl));
@@ -626,36 +712,52 @@ const app = {
 
   renderProviderStatus() {
     const meta = this.provider || {};
+    const form = this.formMeta();
     // The saved provider changed under the form (another provider chosen in the model menu, a
     // model switch, the catalog reloaded): show it, unless the user is editing this provider.
-    if ((meta.profileId ?? null) !== this.formProfileId
-      || (!this.formEdited && this.savedFormKey(meta) !== this.formSavedKey)) this.syncProviderForm();
+    if ((form.profileId ?? null) !== this.formProfileId
+      || (!this.formEdited && this.savedFormKey(form) !== this.formSavedKey)) this.syncProviderForm();
+    // Edited meanwhile: the list under it still is the newest one of that provider, not an older one.
+    else if (this.formEdited && !this.formTestedFor && listKey(form.models) !== listKey(this.formCatalog)) {
+      this.formCatalog = Array.isArray(form.models) ? form.models : [];
+      this.renderModelSelect();
+    }
     const configured = Boolean(meta.configured);
     const model = meta.model || '';
     const kindLabel = meta.kind === 'custom' ? 'Custom provider' : 'ScaleMax';
-    const catalog = Array.isArray(meta.models) ? meta.models : [];
-    const modelName = catalog.find((item) => item.id === model)?.displayName || model;
     // Read out when the provider changes; not shown (the message box names the model on screen).
     if ($('#app-status')) {
       $('#app-status').textContent = configured ? `${kindLabel}: ${model}` : NO_MODEL;
     }
-    if ($('#provider-status')) {
-      const count = catalog.length;
-      $('#provider-status').textContent = configured
-        ? `Connected with ${modelName}.${count > 1 ? ` The model menu lists all ${count}.` : ''}`
-        : meta.keyStorage === 'session'
-          ? 'The key was kept only until ScaleMax closed. Enter it again and save.'
-          : meta.keyStorage === 'keychain'
-            ? 'An earlier version kept your API key in the macOS keychain, which ScaleMax IDE no longer uses. Enter the key again and save.'
-            : `${NO_MODEL}. Paste your API key and save.`;
-    }
-    if ($('#provider-detected-base')) {
-      $('#provider-detected-base').textContent = this.providerBase ? `Requests go to ${this.providerBase}.` : '';
-    }
+    this.renderFormStatus();
     this.renderKeyPlaceholder();
     this.renderModelPill();
     // The Automation view's "Connect a model…" line follows the provider too.
     window.scalemaxScheduler?.refreshStatus?.();
+  },
+
+  // The line under the form. "Connected" only once the provider answered with the saved key.
+  renderFormStatus() {
+    if ($('#provider-detected-base')) {
+      $('#provider-detected-base').textContent = this.providerBase ? `Requests go to ${this.providerBase}.` : '';
+    }
+    const line = $('#provider-status');
+    if (!line || this.testRun) return;
+    const meta = this.provider || {};
+    const catalog = Array.isArray(meta.models) ? meta.models : [];
+    const name = catalog.find((item) => item.id === meta.model)?.displayName || meta.model || '';
+    if (this.formAdding) {
+      line.textContent = `Paste its key and save.${meta.configured ? ` Until then chats use ${name}.` : ''}`;
+    } else if (!meta.configured) {
+      line.textContent = LOST_KEYS[meta.keyStorage] || this.providerError || `${NO_MODEL}. Paste your API key and save.`;
+    } else {
+      line.textContent = {
+        ok: `Connected with ${name}.${catalog.length > 1 ? ` The model menu lists all ${catalog.length}.` : ''}`,
+        refused: 'Your key was not accepted. Paste another one and save.',
+        none: `Chats use ${name}. The provider could not be reached just now.`,
+        unlisted: `Chats use ${name}. This address gives no list of models, so your first message tests it.`,
+      }[this.providerAnswer] || `Chats use ${name}.`;
+    }
   },
 
   // The active model is the button in the message box (src/composer-ui.js).
@@ -677,6 +779,16 @@ const app = {
     if (account) {
       account.hidden = !missing;
       account.replaceChildren(...(missing ? [this.connectLink('Connect a model')] : []));
+    }
+    // What happened to a key that was there, and another saved provider that works.
+    const why = $('#connect-model-step-text');
+    if (why) why.textContent = LOST_KEYS[this.provider?.keyStorage] || this.providerError || 'Paste your ScaleMax key, or use another provider.';
+    const other = $('#connect-model-other');
+    if (other) {
+      const profile = missing ? (this.providerProfiles || []).find((item) => item.configured && item.id !== this.provider?.profileId) : null;
+      other.hidden = !profile;
+      other.textContent = profile ? `Use ${profile.name}` : '';
+      other.dataset.profileId = profile?.id || '';
     }
     this.renderFolderPicker();
     this.updateSendEnabled();
@@ -722,9 +834,11 @@ const app = {
     const select = $('#profile-select');
     if (!select) return;
     const profiles = Array.isArray(this.providerProfiles) ? this.providerProfiles : [];
+    const adding = this.formAdding;
     // One provider needs no choice between them.
     const group = $('#profile-group');
-    if (group) group.hidden = profiles.length < 2;
+    if (group) group.hidden = profiles.length < 2 && !adding;
+    for (const selector of ['#profile-add-row', '#provider-clear']) if ($(selector)) $(selector).hidden = adding;
     const activeId = this.provider?.profileId;
     select.replaceChildren(...profiles.map((profile) => {
       const option = document.createElement('option');
@@ -734,12 +848,23 @@ const app = {
       option.textContent = `${profile.name}, ${status}`;
       return option;
     }));
-    if (activeId) select.value = activeId;
+    if (adding) {
+      const option = document.createElement('option');
+      option.value = NEW_PROVIDER.profileId;
+      option.textContent = 'New provider, not saved yet';
+      select.append(option);
+      select.value = option.value;
+    } else if (activeId) select.value = activeId;
     const name = $('#profile-name');
     const active = profiles.find((profile) => profile.id === activeId);
-    if (name && document.activeElement !== name) name.value = active?.name || this.provider?.profileName || '';
+    if (name && document.activeElement !== name && !adding) name.value = active?.name || this.provider?.profileName || '';
     const remove = $('#profile-remove');
-    if (remove) remove.disabled = profiles.length < 2;
+    if (remove) {
+      remove.disabled = profiles.length < 2 && !adding;
+      remove.textContent = adding ? 'Cancel' : 'Remove…';
+      remove.classList.toggle('danger', !adding);
+      remove.classList.toggle('secondary', adding);
+    }
   },
 
   async afterProfileChange(result, message) {
@@ -750,21 +875,30 @@ const app = {
     await this.loadProvider();
     this.renderProfiles();
     if (message) this.showToast(message);
+    providerChanged(this);
   },
 
   bindProfiles() {
     const bridge = this.getProviderBridge();
-    window.addEventListener('scalemax:profiles-changed', () => this.renderProfiles());
-    $('#profile-select')?.addEventListener('change', async (event) => {
-      const result = await bridge?.selectProfile?.({ id: event.target.value });
-      await this.afterProfileChange(result, `Provider: ${this.providerProfiles?.find((item) => item.id === event.target.value)?.name || 'switched'}`);
+    window.addEventListener('scalemax:profiles-changed', () => {
+      this.renderProfiles();
+      this.renderModelSetup();
     });
-    $('#profile-add')?.addEventListener('click', async () => {
-      const result = await bridge?.addProfile?.({});
-      await this.afterProfileChange(result, 'Added. Choose what it is, paste its key and save.');
-      $('#provider-api-key')?.focus();
-    });
+    const use = async (id) => {
+      this.stopAdding();
+      if (!id || id === NEW_PROVIDER.profileId || id === this.provider?.profileId) return;
+      const result = await bridge?.selectProfile?.({ id });
+      await this.afterProfileChange(result, `Provider: ${this.providerProfiles?.find((item) => item.id === id)?.name || 'switched'}`);
+    };
+    $('#profile-select')?.addEventListener('change', (event) => void use(event.target.value));
+    $('#connect-model-other')?.addEventListener('click', (event) => void use(event.currentTarget.dataset.profileId));
+    $('#profile-add')?.addEventListener('click', () => this.startAdding());
     $('#profile-remove')?.addEventListener('click', async () => {
+      if (this.formAdding) {
+        this.stopAdding();
+        $('#profile-add')?.focus();
+        return;
+      }
       const active = this.providerProfiles?.find((item) => item.id === this.provider?.profileId);
       if (!active) return;
       const sure = await askConfirm({
@@ -778,6 +912,8 @@ const app = {
       await this.afterProfileChange(result, `Removed ${active.name}`);
     });
     const rename = async () => {
+      // (The name of a new one is saved with it.)
+      if (this.formAdding) return;
       const input = $('#profile-name');
       const id = this.provider?.profileId;
       const name = input?.value.trim();
@@ -792,6 +928,14 @@ const app = {
     };
     $('#profile-name')?.addEventListener('change', () => void rename());
     $('#profile-name')?.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); void rename(); } });
+    // A new provider nothing was filled in for is gone once the page is left. What could not be
+    // asked before is asked again when somebody looks, or is online again.
+    const askAgain = () => { if (this.provider?.configured && ['none', 'refused'].includes(this.providerAnswer)) void refreshCatalog(this); };
+    document.addEventListener('scalemax:view', (event) => {
+      if (event.detail === 'settings') askAgain();
+      else if (this.formAdding && !$('#provider-api-key')?.value.trim()) this.stopAdding();
+    });
+    window.addEventListener('online', askAgain);
     void refreshProfiles(this).then(() => this.renderProfiles());
   },
 
@@ -1070,41 +1214,50 @@ const app = {
     focus?.focus();
   },
 
+  /**
+   * Saves what the form says. A key, or another address, is saved only after it was tried (the test
+   * runs by itself), together with the list of models it gave; when it is refused nothing changes and
+   * the one that was saved stays. Only another model of the provider in use needs no test.
+   */
   async saveProvider() {
     const bridge = this.getProviderBridge();
     if (!bridge?.save) { this.showToast('Provider connections require the desktop app'); return; }
-    const kind = this.providerKindValue();
-    const options = this.formModelOptions();
-    const model = this.formModel();
-    // A key pasted and saved in one go: the test that loads the models runs first, by itself.
-    if (!model && kind === 'scalemax' && !options.length) {
-      await this.testProvider({ quiet: true });
-      if (this.formModel()) await this.saveProvider();
+    if (this.modelOther && !this.formModel() && this.formModelOptions().length) {
+      this.formProblem('Type the model ID, or pick one of the listed models.', $('#provider-model'));
       return;
     }
+    const request = this.formRequest();
+    const custom = request.kind === 'custom';
+    const saved = this.provider || {};
+    const sameConnection = !this.formAdding && Boolean(saved.configured) && !request.apiKey
+      && request.kind === (saved.kind === 'custom' ? 'custom' : 'scalemax') && (!custom || sameBaseUrl(request.baseUrl, saved.baseUrl));
+    const before = this.formModel() && !this.modelOther ? { id: this.formModel(), name: this.formModelName(this.formModel()) } : null;
+    let tested = this.formTestedFor === JSON.stringify(request);
+    let unlisted = false;
+    if (!tested && !(sameConnection && ['ok', 'none', 'unlisted'].includes(this.providerAnswer) && this.formModel())) {
+      const outcome = await this.testProvider({ quiet: true });
+      // (Its address answers and has no list: the exact id that was typed is all there is to go by.)
+      unlisted = outcome === 'NO_LIST' && custom && Boolean($('#provider-model')?.value.trim());
+      if (outcome !== 'ok' && !unlisted) return;
+      tested = !unlisted;
+    }
+    const model = unlisted ? $('#provider-model').value.trim() : this.formModel();
     if (!model) {
-      if (kind === 'custom' && !options.length) {
-        this.formProblem('Type the model ID, or Test connection to list the endpoint\'s models.', $('#provider-model'));
-      } else if (kind === 'custom' && this.modelOther) {
-        this.formProblem('Type the model ID, or pick one of the listed models.', $('#provider-model'));
-      } else {
-        this.formProblem('Choose a model to use for chat.', $('#model-picker-button'));
-      }
+      this.formProblem(this.formModelOptions().length ? 'Choose a model to use for chat.' : 'This key has no model for chat. Use another one.', $('#model-picker-button'));
       return;
     }
     const input = {
-      kind,
+      kind: request.kind,
       model,
       // Kept for the stored record's shape: the chat model is the only "enabled" one.
-      enabledModels: kind === 'custom' ? [] : [model],
-      // The list the form shows belongs to this endpoint (formModelOptions checked it).
-      models: options.length ? this.formCatalog : [],
+      enabledModels: custom ? [] : [model],
+      // The list that came with this key. Without a test main keeps the one it has.
+      ...(tested ? { models: this.formCatalog } : unlisted ? { models: [] } : {}),
+      ...(custom ? { baseUrl: request.baseUrl } : this.providerBase ? { baseUrl: this.providerBase } : {}),
+      // Omitted when the field is blank, so the stored key is retained.
+      ...(request.apiKey ? { apiKey: request.apiKey } : {}),
+      ...(this.formAdding ? { add: true, name: $('#profile-name')?.value.trim() || '' } : {}),
     };
-    if (kind === 'custom') input.baseUrl = $('#provider-base-url')?.value.trim() || '';
-    else if (this.providerBase) input.baseUrl = this.providerBase;
-    const apiKey = $('#provider-api-key')?.value ?? '';
-    // Omit the key when the field is blank so the stored key is retained.
-    if (apiKey.trim()) input.apiKey = apiKey.trim();
     const result = await bridge.save(input);
     if (!result?.ok) {
       const message = result?.error?.message || 'Provider settings could not be saved';
@@ -1112,17 +1265,25 @@ const app = {
       if ($('#provider-status')) $('#provider-status').textContent = message;
       return;
     }
-    const first = !this.provider?.configured;
+    const first = !saved.configured;
+    this.formAdding = false;
     this.provider = result.data;
     this.providerCatalog = Array.isArray(result.data.models) ? result.data.models : this.providerCatalog;
     this.enabledModels = new Set(Array.isArray(result.data.enabledModels) ? result.data.enabledModels : []);
+    if (tested || unlisted) this.providerAnswer = unlisted ? 'unlisted' : 'ok';
     this.syncProviderForm();
     this.renderProviderStatus();
     this.renderProviderModels();
-    this.showToast(`Saved. Chats use ${this.providerCatalog?.find((item) => item.id === result.data.model)?.displayName || result.data.model}`,
+    const name = this.providerCatalog?.find((item) => item.id === result.data.model)?.displayName || result.data.model;
+    this.showToast(before && before.id !== result.data.model ? `Saved. ${before.name} is no longer offered, so chats use ${name}` : `Saved. Chats use ${name}`,
       // The first one: on to what it was connected for.
       first ? { action: { label: 'Start a chat', run: () => this.focusComposer() } } : {});
+    if (!sameConnection) providerChanged(this, { fresh: true });
     void refreshProfiles(this).then(() => this.renderProfiles());
+  },
+
+  formModelName(id) {
+    return (this.formCatalog || []).find((model) => model.id === id)?.displayName || id;
   },
 
   // Green on success, red on failure or when the check takes too long.
@@ -1137,69 +1298,76 @@ const app = {
         : state === 'fail' ? 'Connection failed' : 'Connection status');
   },
 
-  // `quiet`: Save tests by itself and has its own words for the end.
+  /**
+   * Asks the endpoint in the form for its models, with the key in the form (or the saved one). A
+   * new press takes the place of a test that still waits. Resolves to 'ok', to the code of what went
+   * wrong, or to '' when another test took over or the form changed. `quiet`: Save tests by itself
+   * and has its own words for the end.
+   */
   async testProvider({ quiet = false } = {}) {
     const bridge = this.getProviderBridge();
-    if (!bridge?.discover) { this.showToast('Provider connections require the desktop app'); return; }
-    // The button stays enabled while it tests (aria-busy, and a second press waits), so the
-    // keyboard focus stays on it; disabling it dropped the focus to the page.
+    if (!bridge?.discover) { this.showToast('Provider connections require the desktop app'); return ''; }
+    // The button stays enabled while it tests, so the keyboard focus stays on it; disabling it
+    // dropped the focus to the page.
     const button = $('#provider-test');
-    if (this.testingProvider) return;
-    this.testingProvider = true;
+    const status = $('#provider-status');
+    const run = (this.testRun = {});
     button?.setAttribute('aria-busy', 'true');
     this.markFormEdited();
     this.setTestDot('pending');
-    if ($('#provider-status')) $('#provider-status').textContent = 'Testing the connection…';
-    try {
-      const input = { kind: this.providerKindValue() };
-      const apiKey = $('#provider-api-key')?.value ?? '';
-      if (apiKey.trim()) input.apiKey = apiKey.trim();
-      if (input.kind === 'custom') input.baseUrl = $('#provider-base-url')?.value.trim() || '';
-      const where = input.kind === 'custom' ? hostOf(input.baseUrl) : 'ScaleMax';
-      // What the user picked or typed before testing again stays chosen when the endpoint lists it.
-      const wanted = this.formModel() || this.selectedModel || this.provider?.model || '';
-      let slowTimer;
-      const result = await Promise.race([
-        bridge.discover(input),
-        new Promise((resolve) => {
-          slowTimer = setTimeout(() => resolve({ ok: false, error: {
-            message: `${where} didn't answer within ${TEST_TIMEOUT_MS / 1000} s. Check that the server is running and reachable.` } }), TEST_TIMEOUT_MS);
-        }),
-      ]).finally(() => clearTimeout(slowTimer));
-      if (!result?.ok) {
-        const message = result?.error?.message || 'Provider connection failed';
-        this.setTestDot('fail');
-        if ($('#provider-status')) $('#provider-status').textContent = message;
-        this.showToast(message);
-        return;
-      }
-      if (result.data.kind === 'scalemax') {
-        this.providerBase = result.data.baseUrl;
-        if ($('#provider-detected-base')) $('#provider-detected-base').textContent = `Requests go to ${result.data.baseUrl}.`;
-      }
-      this.formCatalog = Array.isArray(result.data.models) ? result.data.models : [];
-      this.formCatalogFor = { kind: result.data.kind, baseUrl: result.data.baseUrl };
-      // The previous choice when the endpoint still lists it, else its first chat model, so Save
-      // works right away. An exact ID typed for a custom endpoint that it does not list is kept.
-      const options = this.formModelOptions();
-      const keep = options.find((model) => model.id === wanted);
-      const typedOther = result.data.kind === 'custom' && !keep && Boolean($('#provider-model')?.value.trim());
-      const first = keep || (typedOther ? null : options.find((model) => model.chat === true) || options[0]);
-      this.modelOther = typedOther;
-      this.selectedModel = first ? first.id : '';
-      this.renderModelSelect();
-      const count = this.formCatalog.length;
-      const chosenName = first ? (first.displayName || first.id) : '';
-      if ($('#provider-status')) {
-        $('#provider-status').textContent = `It works: ${count} model${count === 1 ? '' : 's'} at ${result.data.baseUrl}.`
-          + (first ? ` Save to use ${chosenName}.` : typedOther ? ' Save to use the model ID you typed.' : '');
-      }
-      this.setTestDot('ok');
-      if (!quiet) this.showToast('The connection works');
-    } finally {
-      this.testingProvider = false;
-      button?.removeAttribute('aria-busy');
+    if (status) status.textContent = 'Testing the connection…';
+    const input = this.formRequest();
+    const typing = input.kind === 'custom' && (this.modelOther || !this.formModelOptions().length);
+    // What the user picked or typed before testing again stays chosen when the endpoint lists it.
+    const wanted = this.formModel() || this.selectedModel || this.formMeta().model || '';
+    const where = input.kind === 'custom' ? hostOf(input.baseUrl) : 'ScaleMax';
+    let slowTimer;
+    const result = await Promise.race([
+      Promise.resolve(bridge.discover(input)).catch((error) => ({ ok: false, error: { message: error?.message } })),
+      new Promise((resolve) => {
+        slowTimer = setTimeout(() => resolve({ ok: false, error: {
+          code: 'TIMEOUT', message: `${where} didn't answer within ${TEST_TIMEOUT_MS / 1000} s. Check that the server is running and reachable.` } }), TEST_TIMEOUT_MS);
+      }),
+    ]).finally(() => clearTimeout(slowTimer));
+    if (this.testRun !== run) return '';
+    this.testRun = null;
+    button?.removeAttribute('aria-busy');
+    if (!result?.ok) {
+      const code = result?.error?.code || 'FAILED';
+      const message = result?.error?.message || 'Provider connection failed';
+      // No list: Save goes on with the id that was typed, and says so itself.
+      if (code === 'NO_LIST' && quiet && $('#provider-model')?.value.trim()) return code;
+      this.setTestDot(code === 'NO_KEY' ? '' : 'fail');
+      if (status) status.textContent = message;
+      this.showToast(message);
+      if (code === 'NO_KEY' || code === 'UNAUTHORIZED') $('#provider-api-key')?.focus();
+      else if (code === 'NO_LIST') $('#provider-model')?.focus();
+      return code;
     }
+    this.formTestedFor = JSON.stringify(input);
+    if (result.data.kind === 'scalemax') {
+      this.providerBase = result.data.baseUrl;
+      if ($('#provider-detected-base')) $('#provider-detected-base').textContent = `Requests go to ${result.data.baseUrl}.`;
+    }
+    this.formCatalog = Array.isArray(result.data.models) ? result.data.models : [];
+    this.formCatalogFor = { kind: result.data.kind, baseUrl: result.data.baseUrl };
+    // The previous choice when the endpoint still lists it, else its first chat model, so Save
+    // works right away. An exact ID typed for a custom endpoint that it does not list is kept.
+    const options = this.formModelOptions();
+    const keep = options.find((model) => model.id === wanted);
+    const typedOther = typing && !keep && Boolean($('#provider-model')?.value.trim());
+    const first = keep || (typedOther ? null : options.find((model) => model.chat === true) || options[0]);
+    this.modelOther = typedOther;
+    this.selectedModel = first ? first.id : '';
+    this.renderModelSelect();
+    const count = this.formCatalog.length;
+    if (status) {
+      status.textContent = `It works: ${count} model${count === 1 ? '' : 's'} at ${result.data.baseUrl}.`
+        + (first ? ` Save to use ${first.displayName || first.id}.` : typedOther ? ' Save to use the model ID you typed.' : ' None of them is for chat.');
+    }
+    this.setTestDot('ok');
+    if (!quiet) this.showToast('The connection works');
+    return 'ok';
   },
 
   async clearProvider() {
@@ -1214,14 +1382,17 @@ const app = {
     if (!sure) return;
     const result = await bridge.clear();
     if (!result?.ok) { this.showToast(result?.error?.message || 'Provider could not be cleared'); return; }
+    // (Another connected one is in use now, if there is one.)
     this.provider = result.data;
-    this.providerCatalog = [];
-    this.enabledModels = new Set();
+    this.providerCatalog = Array.isArray(result.data.models) ? result.data.models : [];
+    this.enabledModels = new Set(Array.isArray(result.data.enabledModels) ? result.data.enabledModels : []);
+    this.providerAnswer = '';
     this.syncProviderForm();
     this.setTestDot('');
     this.renderProviderStatus();
     this.renderProviderModels();
-    this.showToast('Provider cleared');
+    this.showToast(result.data.configured ? `Provider cleared. Chats use ${result.data.profileName} now.` : 'Provider cleared');
+    providerChanged(this);
     void refreshProfiles(this).then(() => this.renderProfiles());
   },
 
@@ -1239,18 +1410,17 @@ const app = {
       void this.clearProvider();
     });
     $('#provider-kind')?.addEventListener('change', () => {
-      this.markFormEdited();
+      this.formChanged();
       this.applyProviderKind();
     });
     // A new base URL is another endpoint: its models are listed after a test of their own.
     $('#provider-base-url')?.addEventListener('input', () => {
-      this.markFormEdited();
+      this.formChanged();
       this.renderKeyPlaceholder();
       this.renderModelSelect();
     });
-    for (const selector of ['#provider-api-key', '#provider-model']) {
-      $(selector)?.addEventListener('input', () => this.markFormEdited());
-    }
+    $('#provider-api-key')?.addEventListener('input', () => this.formChanged());
+    $('#provider-model')?.addEventListener('input', () => this.markFormEdited());
     $('#model-picker-button')?.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -1271,16 +1441,6 @@ const app = {
     document.addEventListener('scroll', () => this.placeModelPicker(), { capture: true, passive: true });
     window.addEventListener('resize', () => this.placeModelPicker());
     $('#cancel-btn')?.addEventListener('click', (event) => this.pressStop(event));
-  },
-
-  // ---- Attachments ---------------------------------------------------------
-  // Attaches the file open in the editor (with its unsaved edits, which is what the user sees),
-  // otherwise asks for one. The message box has its own menu for it (src/attachments-ui.js).
-  async attachFile() {
-    const open = this.workspace.openPath;
-    const content = open && this.workspace.root ? activeTabContent() : null;
-    if (typeof content === 'string' && content.trim()) await addText(open.split('/').pop(), content);
-    else await pickFiles();
   },
 
   // ---- Workspace -----------------------------------------------------------
@@ -2026,7 +2186,8 @@ const app = {
     else if (command === 'recent-sessions') openSessions(this);
     else if (command === 'focus-composer') this.focusComposer();
     else if (command === 'toggle-plan') {
-      if ($('#view-chat')?.classList.contains('active')) void setPlan(this, !chatInPlan(this));
+      // (Out of a picture it leads to Plan, whatever the chat was in before.)
+      if ($('#view-chat')?.classList.contains('active')) void setPlan(this, Boolean(mediaMode(this)) || !chatInPlan(this));
     }
     // In the chat, the find bar of the conversation; anywhere else there is everything to search.
     else if (command === 'find') {
@@ -2114,6 +2275,7 @@ const app = {
       task.updatedAt = Date.now();
       // An empty task has no product of its own (one rewound to empty may still carry one).
       delete task.mode;
+      forgetMaking(this, task);
     } else {
       task = this.makeTask('New chat');
     }
@@ -2136,9 +2298,11 @@ const app = {
     if (other) {
       showDraft(this);
       renderPending();
-      // The picture that is being changed belongs to its chat (src/media-ui.js).
-      renderMediaBar(this);
     }
+    // Whether it chats or makes pictures, and the one being changed, belong to the chat (src/media-ui.js).
+    renderModelButton(this);
+    renderMediaBar(this);
+    if (other) startFromWaiting(this);
     // (Brought to the front behind Home, as another one was closed or put away, it is not seen yet.)
     const seen = show && this.unreadTasks.has(id);
     if (show) this.unreadTasks.delete(id);
@@ -2688,7 +2852,16 @@ const app = {
   // `given`: the words of an app-written message, so the user's draft stays where it is.
   async handleSend(options = {}) {
     // While a reply works the user's own message waits for its end; the app's own ones do not.
-    if (!options.internal && !options.command && canQueue(this)) return queueMessage(this);
+    if (!options.internal && !options.command) {
+      if (canQueue(this)) return queueMessage(this);
+      if (this.waitReason()) {
+        const text = $('#chat-input')?.value.trim() || '';
+        // A command is for the chat, whatever the box makes: it acts, or waits, as in any chat.
+        if (parseSlash(text)) return queueMessage(this);
+        if (text || hasComposerContext(this)) this.sayWait();
+        return false;
+      }
+    }
     // Before it is in the chat its folder may have to open, and that takes a while: Enter pressed
     // again meanwhile is the same message.
     const taskId = this.currentTaskId;
@@ -2707,8 +2880,25 @@ const app = {
     }
   },
 
-  /** handleSend without its guards. */
-  async sendNow({ internal = false, command = '', typed = null, given = null } = {}) {
+  /**
+   * Why what is in the message box cannot go or wait now, or '': a picture or a video is no message
+   * that waits for the end of a reply, and nothing waits for one that is being made.
+   */
+  waitReason() {
+    const reply = this.currentReply();
+    if (reply?.kind === 'media') return `Wait until the ${reply.mediaKind === 'video' ? 'video' : 'picture'} is finished.`;
+    return mediaMode(this) && (reply || this.compactingTasks.has(this.currentTaskId)) ? 'Wait until this reply ends.' : '';
+  },
+
+  /** Says it; false when there is nothing to wait for. */
+  sayWait() {
+    const why = this.waitReason();
+    if (why) this.showToast(why);
+    return Boolean(why);
+  },
+
+  /** handleSend without its guards. `files`: what goes with an app-written message ({ images, files }). */
+  async sendNow({ internal = false, command = '', typed = null, given = null, files: material = null } = {}) {
     const input = $('#chat-input');
     if (this.activeRequestId || this.demoBusy || this.compactingTasks.has(this.currentTaskId)) return false;
     // A picture or file still being read goes with this message, not silently with the next one.
@@ -2740,6 +2930,8 @@ const app = {
         return sent;
       }
     }
+    // What the box made as Send was pressed; a command is never a picture (runSlashCommand).
+    const making = internal || command ? null : mediaMode(this, task);
     // No model connected: nothing is sent and nothing changes. The draft stays in the message
     // box, the task keeps its title and folder, and the message box says how to connect one. Only
     // the browser preview answers with a labelled demo reply (src/web-shim.js has no model).
@@ -2761,11 +2953,16 @@ const app = {
       return false;
     }
     // Image / video mode: the text is the prompt for the selected generation model.
-    if (!internal && mediaMode(this)) {
-      if (input.value.trim() === text) input.value = '';
+    if (making) {
+      sentDraft(this, taskId, text);
       this.updateSendEnabled();
-      const sent = await generateFromComposer(this, text, taskId);
-      if (!sent && !input.value.trim()) input.value = text;
+      const sent = await generateFromComposer(this, text, taskId, making);
+      // Not sent: the words go back to their chat, which may not be the one on screen any more.
+      if (!sent && !draftOf(taskId).text.trim() && (taskId !== this.currentTaskId || !input.value.trim())) {
+        draftOf(taskId).text = text;
+        noteDraft(taskId);
+        if (taskId === this.currentTaskId) input.value = text;
+      }
       this.updateSendEnabled();
       return Boolean(sent);
     }
@@ -2788,10 +2985,10 @@ const app = {
         ...(images.length ? { images } : {}), ...(files.length ? { files } : {}),
       });
     }
-    if (live && !(await this.compactIfNeeded(task, text))) return false;
+    if (live && !(await this.compactIfNeeded(task, text, material?.files || []))) return false;
     if (!free()) return false;
     // Pictures waiting in the message box go with this message (src/context-ui.js).
-    const context = internal ? { images: [] } : takeComposerContext(this, taskId);
+    const context = internal ? { images: material?.images || [], files: material?.files } : takeComposerContext(this, taskId);
     // A custom command's name stays with its prompt, so a Retry asks main for the same command.
     // App-written text is never the user's words; a command keeps the line the user typed.
     if (!this.appendMessage('user', text, taskId, { images: context.images, files: context.files, command, ...(ownWords !== null ? { typed: ownWords } : {}) })) return false;
@@ -3022,6 +3219,9 @@ const app = {
         reason = `${reason} Pictures are left out for this model from now on: press Retry, or send your message again, to go on without them.`;
       }
       if (result?.error?.code === 'FOLDER_MISSING') this.folderGone(folder);
+      // The provider no longer has it (lib/failure-words.cjs): its list is read again now, and
+      // another model takes its place.
+      if (/^This model is not available\b/.test(reason)) void refreshCatalog(this);
       const failureMetrics = normalizeMetrics(result?.error?.metrics);
       // Stopped or failed: the message was sent with it all the same.
       if (question && typeof result?.error?.preamble === 'string' && result.error.preamble) question.preamble = result.error.preamble;
@@ -3245,8 +3445,12 @@ const app = {
       const something = input?.value.trim() || (!mediaMode(this) && (hasComposerContext(this) || composerBusy()));
       // (A message for after the running reply can go as soon as there is one.)
       const waits = canQueue(this);
-      send.disabled = (busy && !waits) || !ready || noModel || !something;
-      send.title = noModel ? 'Connect a model in Settings to send' : '';
+      // One that cannot even wait: Send looks off, and a press says why (handleSend).
+      const why = something && ready && !noModel ? this.waitReason() : '';
+      send.disabled = (busy && !waits && !why) || !ready || noModel || !something;
+      if (why) send.setAttribute('aria-disabled', 'true');
+      else send.removeAttribute?.('aria-disabled');
+      send.title = noModel ? 'Connect a model in Settings to send' : why;
     }
     // Connected now: the prompt to connect one has done its job.
     const connect = $('#connect-model-notice');
@@ -3271,13 +3475,13 @@ const app = {
   renderComposerHint() {
     const input = $('#chat-input');
     if (!input) return;
-    if (!mediaMode(this) && input.placeholder !== NEEDS_FOLDER_HINT && input.placeholder !== this.chatPlaceholder()) input.placeholder = this.chatPlaceholder();
+    const words = mediaMode(this) ? mediaPlaceholder(this) : this.chatPlaceholder();
+    if (input.placeholder !== NEEDS_FOLDER_HINT && input.placeholder !== words) input.placeholder = words;
     const needsFolder = taskFolderStatus(this.currentTask(), this.workspace.root) === 'none';
     if (needsFolder && input.placeholder !== NEEDS_FOLDER_HINT) {
-      input.dataset.modePlaceholder = input.placeholder;
       input.placeholder = NEEDS_FOLDER_HINT;
     } else if (!needsFolder && input.placeholder === NEEDS_FOLDER_HINT) {
-      input.placeholder = mediaMode(this) ? input.dataset.modePlaceholder || CHAT_PLACEHOLDER : this.chatPlaceholder();
+      input.placeholder = words;
     }
   },
 
@@ -3520,18 +3724,35 @@ const app = {
     return chip;
   },
 
-  // Runs a skill on real material: the file open in the editor, or one the
-  // user picks. The skill template is already applied to every request.
+  /**
+   * Runs a skill on real material: the files attached to an empty message box, else the file open in
+   * the editor, or one the user picks. It goes as a message the app wrote, so what the user is
+   * writing stays where it is, and it is always a chat message, never a picture. The skill template
+   * is already applied to every request.
+   */
   async runSkill(skill) {
-    if (this.activeRequestId || this.demoBusy || this.compactingTasks.has(this.currentTaskId)) return;
+    if (!this.canReply() && !this.isBrowserPreview()) {
+      this.switchView('chat');
+      this.showConnectModel();
+      return;
+    }
+    const task = this.currentTask();
+    if (this.retryBusy(task?.id)) {
+      this.showToast(`“${task.title}” is still working. ${skill.name} can run in a new chat.`, {
+        action: { label: 'New chat', run: () => { if (this.newChat({ folder: task.folder })) void this.runSkill(skill); } },
+      });
+      return;
+    }
     this.switchView('chat');
-    if (!hasComposerContext(this)) await this.attachFile();
-    if (!hasComposerContext(this)) return;
-    const input = $('#chat-input');
-    if (input) input.value = `Run the ${skill.name} skill on the attached file.`;
-    this.updateSendEnabled();
-    // The app wrote this message: none of it counts as the user's own words.
-    await this.handleSend({ typed: '' });
+    const attached = !$('#chat-input')?.value.trim() && hasComposerContext(this);
+    const open = this.workspace.openPath;
+    const content = open && this.workspace.root ? activeTabContent() : null;
+    const files = attached ? takeComposerContext(this) : await pickMaterial(typeof content === 'string' && content.trim() ? { name: open.split('/').pop(), text: content } : null);
+    if (!files) return;
+    // (Another chat came up while the file was chosen: it runs where Run was pressed, or not at all.)
+    const here = this.currentTaskId === task?.id;
+    const sent = here && await this.handleSend({ internal: true, given: `Run the ${skill.name} skill on the attached file.`, files });
+    if (!sent && attached && here) fillComposerContext(this, files);
   },
 
   renderAutomations() {

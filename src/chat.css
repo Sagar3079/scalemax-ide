@@ -516,11 +516,13 @@
   color: var(--on-accent);
 }
 
-.send-slot:hover:not(:disabled) {
+.send-slot:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--accent-fill-hover);
 }
 
-.send-slot:disabled {
+/* aria-disabled: it cannot go now, and a press says why (src/app.js waitReason). */
+.send-slot:disabled,
+.send-slot[aria-disabled='true'] {
   background: var(--press);
   color: var(--text-faint);
 }

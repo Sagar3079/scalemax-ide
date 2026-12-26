@@ -1197,7 +1197,7 @@ async function run(win) {
       return {
         hasBridge: Boolean(api.store && api.provider && api.connectors && api.mcp),
         reservedHidden: Object.values(reserved).every((value) => value === undefined),
-        providerMethods: ['get','save','test','discover','send','cancel','compact','clear','setModel','refreshModels','onProgress','profiles','addProfile','selectProfile','renameProfile','removeProfile'].filter((m) => typeof api.provider?.[m] === 'function'),
+        providerMethods: ['get','save','test','discover','send','cancel','compact','clear','setModel','refreshModels','onProgress','profiles','selectProfile','renameProfile','removeProfile'].filter((m) => typeof api.provider?.[m] === 'function'),
         workspaceMethods: ['select','current','list','read','find','write','gitStatus','gitDiff','run','cancel'].filter((m) => typeof api.workspace?.[m] === 'function'),
         dialogMethods: ['openFolder','openFile'].filter((m) => typeof api.dialog?.[m] === 'function'),
         connectorMethods: ['list','save','remove','test','fetch','saveOAuthConfig','getOAuthConfig','startOAuth','oauthStatus','disconnectOAuth','cliAvailable','cliConnect','cliWait','cliStatus','cliCancel'].filter((m) => typeof api.connectors?.[m] === 'function'),
@@ -2503,7 +2503,7 @@ async function run(win) {
       && report.found && report.fromSearch && report.fromSlash
       && report.slashText === 'Typed after the slash command.' && report.chatCleared && report.noMessage),
     reservedKeysHidden: probe.reservedHidden,
-    providerMethods: probe.providerMethods.length === 16,
+    providerMethods: probe.providerMethods.length === 15,
     mediaApi: probe.mediaMethods.length === 11 && probe.contextControls === true,
     approvalApi: probe.approvalMethods.length === 3,
     checkpointApi: probe.checkpointMethods.length === 5,

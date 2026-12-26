@@ -20,7 +20,7 @@
 import {
   cancelDictation, dictationPhase, finishDictation, onDictation, startDictation,
 } from './dictation-ui.js';
-import { chatPermission, renderModelButton } from './composer-ui.js';
+import { chatPermission, mediaMode, renderModelButton, setMaking } from './composer-ui.js';
 import { DEFAULT_VOICE_ID } from './voice-settings.mjs';
 import {
   PTT_SHORTCUTS, VOICE_SPEEDS, VOICE_TOP_UP, handsFreeWords, pttChoices, pttLabel, pttMatches, pttReleased, speakableAnswer, speechParts, speedLabel,
@@ -321,7 +321,6 @@ async function useComposerMode(mode) {
   app.settings.composerMode = mode;
   await app.persist?.('settings');
   window.dispatchEvent(new CustomEvent('scalemax:composer-mode'));
-  // The model button says Image or Video in those modes; voice mode answers with the chat model.
   renderModelButton(app);
 }
 
@@ -336,6 +335,8 @@ export async function setVoiceMode(on) {
     }
     audioContext();
     noteAttention();
+    // What is said goes to the chat model: a box that makes pictures is a chat again.
+    if (mediaMode(app)) setMaking(app, '');
     await useComposerMode('voice');
     state.loop = 'paused';
     listen();
@@ -380,7 +381,8 @@ function handleDictation(event) {
       if (handsFree) pause('Your words went to the other chat. Press Listen to go on here.');
       return;
     }
-    if (!handsFree && settings().voiceAutoSend !== true) return;
+    // (The words of a picture or a video wait for Send, always: each one costs.)
+    if (!handsFree && (settings().voiceAutoSend !== true || mediaMode(app))) return;
     const taskId = app.currentTaskId;
     if (handsFree) {
       // Not sent by itself: one word alone, Bypass permissions, or nobody at the computer for a while.
@@ -557,6 +559,11 @@ export function renderVoice(app) {
   if (!available(app) && (state.loop !== 'off' || state.speaking)) {
     state.loop = 'off';
     stopSpeaking({ quiet: true });
+  }
+  // On a chat that makes pictures what is said would be paid for as one: voice mode ends there.
+  if (app.settings?.composerMode === 'voice' && mediaMode(app)) {
+    app.settings.composerMode = 'chat';
+    void app.persist?.('settings');
   }
   // Another part of the app left voice mode (a model menu, an image): the loop stops too.
   if (state.loop !== 'off' && app.settings?.composerMode !== 'voice') {

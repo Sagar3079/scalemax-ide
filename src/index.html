@@ -164,8 +164,10 @@
               <section id="connect-model-step" class="connect-model" aria-labelledby="connect-model-step-title" hidden>
                 <div class="connect-model-text">
                   <h2 id="connect-model-step-title" class="connect-model-title">No model connected</h2>
-                  <p class="status-text">Paste your ScaleMax key, or use another provider.</p>
+                  <p id="connect-model-step-text" class="status-text">Paste your ScaleMax key, or use another provider.</p>
                 </div>
+                <!-- Another saved provider that is connected (src/app.js renderModelSetup). -->
+                <button id="connect-model-other" class="button secondary" type="button" hidden></button>
                 <button id="model-picker-open" class="button primary" type="button">Connect a model</button>
               </section>
               <!-- Messages that wait for the running reply (src/queue-ui.js). -->
@@ -620,7 +622,7 @@
                 <button id="provider-clear" class="button danger" type="button">Clear…</button>
               </div>
               <p id="provider-status" class="status-text" role="status" aria-live="polite" aria-atomic="true">No model connected.</p>
-              <div class="preference-row">
+              <div id="profile-add-row" class="preference-row">
                 <div class="preference-text">
                   <span>Another provider</span>
                   <p id="profile-hint" class="status-text">Each keeps its own key. The model menu lists the models of all.</p>

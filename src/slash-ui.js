@@ -9,7 +9,7 @@
  * to main as typed (main reviews the folder's changes read-only).
  * DOM is built with createElement and textContent only (no HTML).
  */
-import { chatInPlan, setPlan } from './composer-ui.js';
+import { chatInPlan, mediaMode, setMaking, setPlan } from './composer-ui.js';
 import { openReportDialog, reportAvailable } from './report-ui.js';
 import { RECIPES, recipeFor } from './recipes.js';
 
@@ -138,6 +138,8 @@ function openPopover(menuSelector, buttonSelector) {
  *   { prompt, command }             a custom command: send `prompt` instead, naming `command` so
  *                                   main applies its front matter;
  *   null                            not a command of ours: send the text as typed.
+ * A command is for the chat, never the words of a picture: a box that makes pictures or videos is a
+ * chat again before one of them acts or goes out. The ones that only show something leave it alone.
  */
 export async function runSlashCommand(app, text) {
   // The message is on its way: the menu for it is done.
@@ -145,7 +147,12 @@ export async function runSlashCommand(app, text) {
   const parsed = parseSlash(text);
   if (!parsed) return null;
   const key = parsed.name.toLowerCase();
-  if (PASSED_ON.has(key)) return null;
+  const making = Boolean(mediaMode(app));
+  const backToChat = () => { if (mediaMode(app)) setMaking(app, ''); };
+  if (PASSED_ON.has(key)) {
+    if (key !== 'compact') backToChat();
+    return null;
+  }
   const input = $('#chat-input');
   // An app command is not a message: the box empties as if it was sent.
   const handled = () => {
@@ -169,8 +176,8 @@ export async function runSlashCommand(app, text) {
     }
     case 'plan':
       handled();
-      // Typed again in Plan, it is the way back.
-      await setPlan(app, !chatInPlan(app));
+      // Typed again in Plan, it is the way back (out of a picture it is the way to Plan).
+      await setPlan(app, making || !chatInPlan(app));
       return { handled: true };
     case 'model':
       handled();
@@ -179,6 +186,7 @@ export async function runSlashCommand(app, text) {
     case 'mode': {
       const wanted = parsed.args.trim().toLowerCase();
       handled();
+      backToChat();
       if (wanted === 'plan' || wanted === 'build') await setPlan(app, wanted === 'plan');
       // The names of the two products there were ("/mode code"): there is one now, nothing to switch.
       else if (!['code', 'coding', 'cowork', 'working'].includes(wanted)) openPopover('#agent-menu', '#permission-button');
@@ -206,6 +214,7 @@ export async function runSlashCommand(app, text) {
   const recipe = () => {
     const found = recipeFor(parsed.name);
     if (!found) return null;
+    backToChat();
     if (parsed.args) return { prompt: `${found.prompt}${parsed.args}` };
     fill(found.prompt);
     return { handled: true };
@@ -226,6 +235,7 @@ export async function runSlashCommand(app, text) {
     return { handled: true };
   }
   closeMenu();
+  backToChat();
   return { prompt: result.data.prompt, command: typeof result.data.name === 'string' ? result.data.name : parsed.name };
 }
 

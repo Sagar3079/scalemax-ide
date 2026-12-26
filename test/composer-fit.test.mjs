@@ -216,6 +216,8 @@ test('without a model the button beside Send says "Connect a model" and is no me
   assert.equal(needsProvider(app), true);
   assert.equal(needsProvider({}), true);
   assert.equal(needsProvider({ provider: { configured: true } }), false);
+  // Another saved one is connected: the menu lists its models, which is a way back.
+  assert.equal(needsProvider({ provider: { configured: false }, providerProfiles: [{ configured: true }] }), false);
   renderModelButton(app);
   const button = nodes['#model-button'];
   assert.equal(nodes['#model-button-name'].textContent, 'Connect a model');
@@ -251,13 +253,16 @@ test('with a model it names the model; how it thinks has its own button, and Bui
   assert.equal(thinking.hidden, true);
   model.reasoning = true;
   // Making a picture is no work in the folder: "Picture ×" takes the place of Build / Plan.
-  app.settings.composerMode = 'image';
+  const task = { id: 't', messages: [], making: 'image' };
+  Object.assign(app, { currentTask: () => task, persist: async () => {} });
+  app.settings.imageModel = 'painter';
+  app.providerCatalog = [model, { id: 'painter', displayName: 'Painter', chat: false, output: 'image', media: { kind: 'image' } }];
   renderModelButton(app);
   assert.equal(build.hidden, true);
-  assert.equal(nodes['#model-button-name'].textContent, 'Choose a model');
+  assert.equal(nodes['#model-button-name'].textContent, 'Painter');
   assert.equal(thinking.hidden, true);
   assert.equal(button.classList.contains('needs-provider'), false);
-  app.settings.composerMode = 'chat';
+  delete task.making;
   renderModelButton(app);
   assert.equal(build.hidden, false);
   assert.equal(thinking.hidden, false);

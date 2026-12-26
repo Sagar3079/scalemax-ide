@@ -783,11 +783,10 @@ test('archiving the only open chat says so with Undo, and the next one of the li
   }
 });
 
-test('Test connection keeps the focus: busy, not disabled, and a second press waits for the first', async () => {
+test('Test connection keeps the focus: busy, not disabled, and a second press takes the place of the first', async () => {
   setup([task('t1', 'One')]);
-  let finish;
-  let calls = 0;
-  window.scalemaxAPI.provider = { discover: () => { calls += 1; return new Promise((resolve) => { finish = resolve; }); } };
+  const finish = [];
+  window.scalemaxAPI.provider = { discover: () => new Promise((resolve) => { finish.push(resolve); }) };
   const toasts = [];
   const saved = { showToast: app.showToast, markFormEdited: app.markFormEdited, renderModelSelect: app.renderModelSelect };
   Object.assign(app, { showToast: (message) => toasts.push(message), markFormEdited() {}, renderModelSelect() {} });
@@ -797,10 +796,14 @@ test('Test connection keeps the focus: busy, not disabled, and a second press wa
     assert.equal(providerTest.disabled, false);
     assert.equal(providerTest.getAttribute('aria-busy'), 'true');
     assert.equal(document.activeElement, providerTest);
-    await app.testProvider();
-    assert.equal(calls, 1, 'the second press did not start another test');
-    finish({ ok: false, error: { message: 'Connection refused' } });
-    await testing;
+    const again = app.testProvider();
+    assert.equal(finish.length, 2);
+    // The first one's answer says nothing any more.
+    finish[0]({ ok: false, error: { message: 'No answer' } });
+    assert.equal(await testing, '');
+    assert.deepEqual([toasts, providerTest.getAttribute('aria-busy')], [[], 'true']);
+    finish[1]({ ok: false, error: { message: 'Connection refused' } });
+    await again;
     assert.equal(providerTest.getAttribute('aria-busy'), null);
     assert.equal(document.activeElement, providerTest);
     assert.deepEqual(toasts, ['Connection refused']);

@@ -21,7 +21,9 @@ window.scalemaxAPI = {
 };
 globalThis.Event ||= class { constructor(type) { this.type = type; } };
 const { appendMessageMedia } = await import('../src/media-chat.js');
-const { bindMediaUi, effectiveOptions, generateFromComposer, renderMediaBar, renderWaiting, startFrom, startFromPicture, unfinishedJob } = await import('../src/media-ui.js');
+const {
+  bindMediaUi, effectiveOptions, forgetMaking, generateFromComposer, mediaMode, mediaPlaceholder, renderMediaBar, renderWaiting, startFrom, startFromPicture, unfinishedJob,
+} = await import('../src/media-ui.js');
 const { promptLimit, tooLong } = await import('../src/media-ui.js');
 const { conversationItems } = await import('../src/media-view.js');
 
@@ -35,7 +37,7 @@ const VIDEO = {
   media: { kind: 'video', aspectRatios: ['16:9', '9:16'], resolutions: ['720p'], durationMin: 1, durationMax: 10, defaultDuration: 6, textToVideo: true, imageToVideo: true, edit: false, extend: false, pricing: {} },
 };
 
-// An app with one task, as much of it as the pictures use.
+// An app with one task whose box makes pictures, as much of it as the pictures use.
 function makeApp(messages = [], catalog = [IMAGE, VIDEO]) {
   body.replaceChildren();
   for (const [tag, name] of [['div', 'media-bar'], ['textarea', 'chat-input'], ['button', 'send-btn'], ['span', 'send-label']]) {
@@ -44,12 +46,12 @@ function makeApp(messages = [], catalog = [IMAGE, VIDEO]) {
     node.dispatchEvent = () => true;
     body.append(node);
   }
-  const task = { id: 'task-1', messages };
+  const task = { id: 'task-1', messages, making: 'image' };
   return {
-    provider: { kind: 'scalemax' },
-    settings: { composerMode: 'image', imageModel: 'img-1', videoModel: 'vid-1' }, providerCatalog: catalog,
+    provider: { kind: 'scalemax', configured: true },
+    settings: { composerMode: 'chat', imageModel: 'img-1', videoModel: 'vid-1' }, providerCatalog: catalog,
     tasks: [task], task, currentTaskId: 'task-1', replies: new Map(), toasts: [], topUps: 0,
-    currentTask() { return this.task; }, currentReply() { return this.replies.get('task-1'); },
+    currentTask() { return this.tasks.find((item) => item.id === this.currentTaskId) || null; }, currentReply() { return this.replies.get('task-1'); },
     replyFor(requestId) { return [...this.replies.values()].find((reply) => reply.requestId === requestId); },
     beginReply(taskId, requestId, extra) { this.replies.set(taskId, { taskId, requestId, ...extra }); },
     endReply(taskId) { this.replies.delete(taskId); },
@@ -206,7 +208,10 @@ test('Make again asks the same as a new message, once at a time, with a model th
   app.providerCatalog = [VIDEO];
   press(draw(app, message), 'Make again');
   assert.equal(calls.length, 0);
-  assert.deepEqual(app.toasts, ['Image One is not here any more. Choose another one.']);
+  assert.deepEqual(app.toasts.splice(0), ['No model of this provider makes pictures. Another provider can be added in Settings.']);
+  app.providerCatalog = [{ ...IMAGE, id: 'img-2', displayName: 'Image Two' }];
+  press(draw(app, message), 'Make again');
+  assert.deepEqual([calls.length, app.toasts], [0, ['Image One is not here any more. Press +, then Make a picture, to use another one.']]);
 });
 
 test('Change the words puts them back in the message box, never over others', () => {
@@ -218,20 +223,74 @@ test('Change the words puts them back in the message box, never over others', ()
   assert.equal(input.value, 'something else');
   assert.equal(app.toasts.length, 1);
   input.value = '';
-  app.settings.composerMode = 'chat';
+  delete app.task.making;
   press(draw(app, message), 'Change the words');
   assert.equal(input.value, 'A lake at dawn');
-  assert.equal(app.settings.composerMode, 'image');
+  assert.equal(mediaMode(app), 'image');
   assert.equal(app.settings.imageOptions.size, '1536x1024');
   assert.equal(document.activeElement, input);
+});
+
+test('Change the words takes a model that is there; without one it says so and leaves the box alone', () => {
+  const message = { role: 'assistant', text: 'x', mediaJob: { ...JOB, model: 'gone', modelName: 'Old Painter', failed: true, code: 'PROVIDER_ERROR', error: 'no' } };
+  const app = makeApp([message]);
+  delete app.task.making;
+  const input = body.querySelector('#chat-input');
+  press(draw(app, message), 'Try again');
+  assert.deepEqual(app.toasts.splice(0), ['Old Painter is not here any more. Press Change the words to use another one.']);
+  press(draw(app, message), 'Change the words');
+  assert.deepEqual([mediaMode(app), app.settings.imageModel, input.value], ['image', 'img-1', 'A lake at dawn']);
+  assert.deepEqual(app.toasts, ['Old Painter is not here any more. Using Image One.']);
+  const none = makeApp([message], [VIDEO]);
+  delete none.task.making;
+  press(draw(none, message), 'Change the words');
+  assert.deepEqual([none.task.making, body.querySelector('#chat-input').value], [undefined, '']);
+  assert.deepEqual(none.toasts.splice(0), ['No model of this provider makes pictures. Another provider can be added in Settings.']);
+  // No key at all is another reason.
+  none.provider = { kind: 'scalemax', configured: false };
+  none.providerCatalog = [IMAGE];
+  press(draw(none, message), 'Change the words');
+  assert.deepEqual([none.task.making, none.toasts], [undefined, ['Connect a model first: open Settings.']]);
+});
+
+test('making pictures belongs to one chat, and ends with the model that makes them', () => {
+  const app = makeApp([one()]);
+  delete app.task.making;
+  app.tasks.push({ id: 'task-2', title: 'Other', messages: [], plan: true });
+  press(draw(app, app.task.messages[0]), 'Edit');
+  assert.equal(app.task.making, 'image');
+  const bar = body.querySelector('#media-bar');
+  assert.equal(bar.hidden, false);
+  // The next chat is what it was: a chat, in Plan.
+  app.currentTaskId = 'task-2';
+  renderMediaBar(app);
+  assert.deepEqual([mediaMode(app), bar.hidden, app.tasks[1]], [null, true, { id: 'task-2', title: 'Other', messages: [], plan: true }]);
+  assert.equal(mediaMode(app, app.task), 'image');
+  app.currentTaskId = 'task-1';
+  // Another provider, no provider, a model that is gone or not usable now: the box is a chat.
+  for (const change of [{ providerCatalog: [VIDEO] }, { provider: { configured: false } }, { settings: { ...app.settings, imageModel: 'gone' } },
+    { providerCatalog: [{ ...IMAGE, available: false }] }]) assert.equal(mediaMode({ ...app, ...change, currentTask: () => app.task }), null);
+  // The empty chat that is used again starts as a chat, with nothing left to change.
+  assert.equal(app.mediaState.image.source.id, id('a'));
+  forgetMaking(app, app.task);
+  assert.deepEqual([app.task.making, app.mediaState.image], [undefined, { mode: 'generate', source: null }]);
+});
+
+test('while something works in the chat, the box says that the picture is made after it', () => {
+  const app = makeApp();
+  assert.equal(mediaPlaceholder(app), 'Describe the picture');
+  app.waitReason = () => 'Wait until this reply ends.';
+  assert.equal(mediaPlaceholder(app), 'Describe the picture. It can be made when this reply ends.');
+  app.replies.set('task-1', { kind: 'media', mediaKind: 'image' });
+  assert.equal(mediaPlaceholder(app), 'Describe the picture. It can be made when this one is finished.');
 });
 
 test('Edit under a picture: the composer starts from it, in its shape, and says what to change', async () => {
   calls.length = 0;
   const app = makeApp([one()]);
-  app.settings.composerMode = 'chat';
+  delete app.task.making;
   press(draw(app, app.task.messages[0]), 'Edit');
-  assert.equal(app.settings.composerMode, 'image');
+  assert.equal(mediaMode(app), 'image');
   assert.equal(body.querySelector('#chat-input').placeholder, 'Say what to change in the picture');
   const bar = body.querySelector('#media-bar');
   assert.equal(bar.querySelector('.media-source img').src, `scalemax-media://${id('a')}/`);
@@ -251,7 +310,7 @@ test('what is changed belongs to its chat: another chat makes a new picture, and
   calls.length = 0;
   const app = makeApp([one()]);
   press(draw(app, app.task.messages[0]), 'Edit');
-  const second = { id: 'task-2', title: 'New chat', messages: [] };
+  const second = { id: 'task-2', title: 'New chat', messages: [], making: 'image' };
   app.tasks.push(second);
   let finish = null;
   answer = () => new Promise((resolve) => { finish = () => resolve({ ok: true, data: { items: [{ id: id('f'), kind: 'image', mime: 'image/png' }] } }); });
@@ -300,7 +359,7 @@ test('a change that was sent goes with the picture of its own chat, whichever ch
 test('Animate makes it the first picture of a video, in its shape', () => {
   const app = makeApp([{ ...one(), media: [{ id: id('a'), kind: 'image', mime: 'image/png', width: 600, height: 1000 }] }]);
   press(draw(app, app.task.messages[0]), 'Animate');
-  assert.equal(app.settings.composerMode, 'video');
+  assert.equal(mediaMode(app), 'video');
   assert.deepEqual([app.mediaState.video.mode, app.mediaState.video.source.id, app.mediaState.video.shape], ['animate', id('a'), { aspectRatio: '9:16' }]);
 });
 
@@ -308,11 +367,11 @@ test('a picture added to the message box is the one to start from, when a model 
   const app = makeApp();
   assert.equal(startFromPicture(app, { id: id('a'), name: 'cat.png', width: 10, height: 20 }), true);
   assert.deepEqual(app.mediaState.image.source, { id: id('a'), kind: 'image', label: 'cat.png', width: 10, height: 20 });
-  app.settings.composerMode = 'chat';
+  delete app.task.making;
   assert.equal(startFromPicture(app, { id: id('a') }), false);
   const other = makeApp([], [{ ...IMAGE, media: { ...IMAGE.media, edit: false } }]);
   assert.equal(startFromPicture(other, { id: id('a') }), false);
-  assert.deepEqual(other.toasts, ['No model here can change pictures']);
+  assert.deepEqual(other.toasts, ['No model of this provider can change pictures. Another provider can be added in Settings.']);
   assert.equal(startFrom(other, { id: id('a'), kind: 'image' }, 'video', 'animate'), false);
 });
 
@@ -322,9 +381,12 @@ test('nothing is sent that cannot work, and the words stay', async () => {
   assert.equal(await generateFromComposer(app, 'x'.repeat(4001), 'task-1'), false);
   app.mediaState = { image: { mode: 'edit', source: null }, video: { mode: 'generate', source: null } };
   assert.equal(await generateFromComposer(app, 'Add a boat', 'task-1'), false);
+  // The model went away while the chat's folder opened; and a chat never makes one.
   app.settings.imageModel = 'none';
-  assert.equal(await generateFromComposer(app, 'A lake', 'task-1'), false);
+  assert.equal(await generateFromComposer(app, 'A lake', 'task-1', 'image'), false);
   assert.equal(app.toasts.length, 3);
+  delete app.task.making;
+  assert.equal(await generateFromComposer(app, 'A lake', 'task-1'), false);
   assert.match(app.toasts[0], /^Too long for this model: 4,001 of 4,000 characters\.$/);
   assert.deepEqual([calls.length, app.task.messages.length], [0, 0]);
 });
@@ -335,7 +397,7 @@ test('while it is made: a frame for each, how far it is, and what is kept if the
   bindMediaUi(app);
   let finish;
   answer = () => new Promise((resolve) => { finish = resolve; });
-  app.settings.composerMode = 'video';
+  app.task.making = 'video';
   const done = generateFromComposer(app, 'Waves', 'task-1');
   const reply = app.replies.get('task-1');
   const card = renderWaiting(reply);
@@ -370,7 +432,7 @@ test('the choices above the message box are in words, and a model\'s own', () =>
   assert.deepEqual(bar.querySelectorAll('option').slice(0, 5).map((option) => option.textContent), ['Square · 1024 × 1024', 'Wide · 1536 × 1024', 'Tall · 1024 × 1536', 'Low', 'High']);
   assert.equal(bar.querySelector('.media-cost').textContent, '≈ $0.01–$0.02');
   assert.deepEqual(effectiveOptions(IMAGE, { size: 'gone', quality: 'high', n: 9 }), { size: '1024x1024', quality: 'high', n: 1 });
-  app.settings.composerMode = 'chat';
+  delete app.task.making;
   renderMediaBar(app);
   assert.equal(bar.hidden, true);
 });
@@ -387,7 +449,7 @@ test('each model has its own limits, as its entry names them', () => {
 
 test('the length of a long description shows before it is sent, and the seconds a clip may have', () => {
   const app = makeApp();
-  app.settings.composerMode = 'video';
+  app.task.making = 'video';
   renderMediaBar(app);
   const bar = body.querySelector('#media-bar');
   const input = body.querySelector('#chat-input');

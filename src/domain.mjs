@@ -50,10 +50,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   companion: true,
   // The permission to return to after a plan is run (Plan is read-only, so it cannot carry it out).
   prePlanPermission: 'basic',
-  // What the composer sends: chat, or an image / video generation with the chosen model. 'voice'
-  // is chat, hands-free: listen, write it down, send, read the answer aloud, listen again
-  // (src/voice-ui.js).
+  // 'voice' is hands-free: listen, write it down, send, read the answer aloud, listen again
+  // (src/voice-ui.js). Making a picture or a video belongs to a chat (task.making, src/composer-ui.js
+  // mediaMode); an earlier version kept that here, for all of them, and it is not taken over.
   composerMode: 'chat',
+  // The models and choices used last for a picture and a video, in every chat.
   imageModel: '',
   videoModel: '',
   imageOptions: {},
@@ -68,13 +69,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   voiceShortcut: 'default',
 });
 
-/** What the composer sends: 'chat', 'image', 'video' or 'voice' (chat, hands-free). */
-export const COMPOSER_MODES = Object.freeze(['chat', 'image', 'video', 'voice']);
-
-/** The model menu's tab for a composer mode: voice mode answers with the chat model. */
-export function composerTab(mode) {
-  return mode === 'image' || mode === 'video' ? mode : 'chat';
-}
+/** How the message box of a chat works: typed, or hands-free ('voice'). */
+export const COMPOSER_MODES = Object.freeze(['chat', 'voice']);
+/** What a chat's message box can make instead of asking the chat model (task.making). */
+export const MAKING_KINDS = Object.freeze(['image', 'video']);
 
 const MEDIA_OPTION = /^[A-Za-z0-9:x._-]{1,32}$/;
 const MODEL_ID = /^[^\x00-\x1f\x7f]{1,256}$/;

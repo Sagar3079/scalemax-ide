@@ -23,6 +23,7 @@ const nodes = {
   '#editor-tabs': fakeElement(),
 };
 globalThis.window = globalThis;
+globalThis.dispatchEvent ??= () => true;
 globalThis.document = {
   addEventListener() {},
   querySelector: (selector) => nodes[selector] || null,
@@ -1013,6 +1014,120 @@ test('files alone can be sent; each task keeps its own draft; the app\'s own wor
   input.value = '';
   app.selectTask(task.id, { show: false });
   assert.equal(input.value, 'half a thought');
+  input.value = '';
+});
+
+// ---- A chat whose message box makes pictures (task.making) --------------------------------------
+
+const PAINTER = { id: 'painter', displayName: 'Painter', chat: false, output: 'image', media: { kind: 'image', sizes: [], qualities: [], maxImages: 1, edit: true } };
+/** setup(), with a model that makes pictures; `painted`: what was asked of it. */
+function setupPictures(options) {
+  const made = setup(options);
+  const painted = [];
+  window.scalemaxAPI.media.generate = async (request) => { painted.push(request); return { ok: true, data: { items: [{ id: 'm-0123456789abcdef', kind: 'image', mime: 'image/png' }] } }; };
+  window.scalemaxAPI.slash = {
+    list: async () => ({ ok: true, data: { commands: [{ name: 'fix', source: 'project' }] } }),
+    expand: async ({ name }) => (name === 'fix' ? { ok: true, data: { name, source: 'project', prompt: 'Fix it carefully.' } } : { ok: false, error: { code: 'NO_COMMAND', message: 'no' } }),
+  };
+  app.providerCatalog = [PAINTER];
+  Object.assign(app.settings, { imageModel: 'painter' });
+  made.task.making = 'image';
+  return { ...made, painted };
+}
+
+test('making pictures stays with its chat: the next chat, and a new one, send a message', async () => {
+  const { task, sent, painted } = setupPictures();
+  const other = { id: 'task-2', title: 'Other', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: 0, folder: { name: 'project', path: ROOT } };
+  app.tasks.push(other);
+  input.value = 'a red chair';
+  assert.equal(await app.handleSend(), true);
+  assert.deepEqual([painted.length, painted[0].prompt, input.value], [1, 'a red chair', '']);
+  app.selectTask(other.id, { show: false });
+  input.value = 'short answer please';
+  assert.equal(await app.handleSend(), true);
+  assert.deepEqual([painted.length, sent.length, other.messages[1].text], [1, 1, 'short answer please']);
+  // The empty chat that is used again was making one: "+" starts a chat.
+  const draft = { id: 'task-3', title: 'New chat', messages: [], createdAt: 0, updatedAt: 0, making: 'image' };
+  app.tasks.push(draft);
+  const fresh = app.newChat();
+  assert.deepEqual([fresh === draft, 'making' in fresh], [true, false]);
+  assert.equal(task.making, 'image', 'the first one goes on as it was');
+});
+
+test('a command in a chat that makes pictures leads back to the chat, and never pays for one', async () => {
+  for (const [line, message] of [['/review the prices', '/review the prices'], ['/fix', 'Fix it carefully.'], ['/init', '/init']]) {
+    const { task, sent, painted } = setupPictures();
+    input.value = line;
+    assert.equal(await app.handleSend(), true, line);
+    assert.deepEqual([painted.length, sent.length, task.messages[0].text, task.making], [0, 1, message, undefined], line);
+  }
+  // /plan leads to Plan, also when the chat was in it before; words that only look like a command are the picture's.
+  const { task, painted, sent } = setupPictures();
+  task.plan = true;
+  input.value = '/plan';
+  assert.equal(await app.handleSend(), false);
+  assert.deepEqual([task.plan, task.making, input.value], [true, undefined, '']);
+  task.making = 'image';
+  input.value = '/cost';
+  assert.equal(await app.handleSend(), false);
+  assert.equal(task.making, 'image', 'one that only shows something leaves the box alone');
+  app.closeCostPanel();
+  input.value = '/tmp in watercolour';
+  assert.equal(await app.handleSend(), true);
+  assert.deepEqual([painted.length, sent.length], [1, 0]);
+});
+
+test('while a reply works a picture says that it waits, a command goes on, and nothing waits for a picture', async () => {
+  const { task, painted, toasts } = setupPictures();
+  app.replies.set(task.id, { taskId: task.id, kind: 'chat', requestId: 'r' });
+  input.value = 'a red chair';
+  assert.equal(await app.handleSend(), false);
+  assert.deepEqual([toasts, input.value, painted.length], [['Wait until this reply ends.'], 'a red chair', 0]);
+  const send = fakeElement({ setAttribute(name, value) { this[name] = value; }, removeAttribute(name) { delete this[name]; } });
+  nodes['#send-btn'] = send;
+  try {
+    realUpdateSendEnabled.call(app);
+    assert.deepEqual([send.disabled, send['aria-disabled'], send.title], [false, 'true', 'Wait until this reply ends.'], 'a press can say it');
+    assert.equal(input.placeholder, 'Describe the picture. It can be made when this reply ends.');
+    // A command is for the chat: it waits there like any other message.
+    input.value = '/review the prices';
+    assert.equal(await app.handleSend(), true);
+    assert.deepEqual([task.queue.map((item) => item.text), task.making], [['/review the prices'], undefined]);
+    // In a chat, too: a message does not wait for a picture, and is told so.
+    delete task.queue;
+    app.replies.set(task.id, { taskId: task.id, kind: 'media', mediaKind: 'image', requestId: 'r' });
+    input.value = 'and now the prices';
+    assert.equal(await app.handleSend(), false);
+    assert.deepEqual([toasts.at(-1), input.value], ['Wait until the picture is finished.', 'and now the prices']);
+  } finally {
+    delete nodes['#send-btn'];
+    app.replies.clear();
+    input.value = '';
+  }
+});
+
+test('a skill runs on a file beside the draft, as a message to the chat model, or says why it cannot', async () => {
+  const { task, sent, painted, toasts } = setupPictures();
+  const file = { id: 'a-00000000000000aa', name: 'prices.csv', bytes: 9, read: 9 };
+  let picked = [{ ticket: 't1', name: 'prices.csv', bytes: 9 }];
+  window.scalemaxAPI.attachments = { pick: async () => ({ ok: true, data: { files: picked } }), add: async ({ ticket }) => ({ ok: ticket === 't1', data: { file } }) };
+  input.value = 'a draft I worked on for ten minutes';
+  putFiles(task.id, [{ id: 'a-00000000000000bb', name: 'mine.txt', bytes: 3, read: 3 }]);
+  await app.runSkill({ name: 'Code review' });
+  assert.deepEqual([painted.length, sent.length], [0, 1]);
+  assert.deepEqual([task.messages[0].text, task.messages[0].files, task.messages[0].typed], ['Run the Code review skill on the attached file.', [file], '']);
+  assert.equal(input.value, 'a draft I worked on for ten minutes');
+  assert.deepEqual(composerContext(task.id).files.map((item) => item.name), ['mine.txt'], 'the draft keeps its own file');
+  // Nothing picked: nothing happens to anything.
+  picked = [];
+  await app.runSkill({ name: 'Code review' });
+  assert.equal(sent.length, 1);
+  // The chat works: said, with a way to run it now.
+  app.replies.set(task.id, { taskId: task.id, kind: 'chat', requestId: 'r' });
+  await app.runSkill({ name: 'Code review' });
+  assert.match(toasts.at(-1), /^“Run the Code .*” is still working\. Code review can run in a new chat\.$/);
+  app.replies.clear();
+  putFiles(task.id, []);
   input.value = '';
 });
 

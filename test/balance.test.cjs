@@ -166,3 +166,40 @@ test('the words for what is left', async () => {
   assert.equal(failureHelp({ text: 'not enough balance' }), '', 'only a reply that failed');
   assert.equal(failureHelp(null), '');
 });
+
+test('another provider or key in use: its balance, never the one of the provider used before', async () => {
+  const listeners = {};
+  const line = { hidden: true, dataset: {}, children: [], title: '', get lastElementChild() { return this.children.at(-1); }, replaceChildren(...nodes) { this.children = nodes; } };
+  const before = { window: globalThis.window, document: globalThis.document };
+  const answers = [];
+  globalThis.window = { scalemaxAPI: { account: { balance: () => new Promise((resolve) => { answers.push((left) => resolve({ ok: true, data: left === null ? null : { kind: 'credit', left } })); }) } },
+    addEventListener: (type, run) => { listeners[type] = run; }, setInterval() {} };
+  const credit = { dataset: {}, hidden: false, addEventListener() {} };
+  const app = { provider: { kind: 'scalemax', configured: true } };
+  globalThis.document = { getElementById: (id) => ({ 'user-balance': line, 'topup-btn': credit })[id] || null, createElement: () => ({ textContent: '' }), hasFocus: () => true };
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  const said = () => (line.hidden ? '' : line.children.map((node) => node.textContent).join(' '));
+  try {
+    const { bindBalance } = await import('../src/balance-ui.js');
+    bindBalance(app);
+    answers.shift()(12.4);
+    await settled();
+    assert.deepEqual([said(), credit.hidden], ['Balance $12.40', false]);
+    // The window comes to the front, and another key is chosen before the answer is there.
+    listeners.focus();
+    listeners['scalemax:provider-changed']();
+    assert.equal(said(), '', 'nothing until its own is known');
+    const [old, own] = answers.splice(0);
+    own(0.75);
+    await settled();
+    old(12.4);
+    await settled();
+    assert.equal(said(), 'Balance $0.75', 'an answer about the key before comes too late');
+    // A provider without a balance, and so without credit to add.
+    app.provider = { kind: 'custom', configured: true };
+    listeners['scalemax:provider-changed']();
+    answers.shift()(null);
+    await settled();
+    assert.deepEqual([said(), credit.hidden], ['', true]);
+  } finally { Object.assign(globalThis, before); }
+});

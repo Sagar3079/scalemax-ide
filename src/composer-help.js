@@ -81,7 +81,8 @@ export function recallStep(list, at, key) {
 
 // ---- The offer --------------------------------------------------------------------------
 
-const state = { app: null, kind: '', quiet: false, switched: '', timer: 0 };
+// `chat`: whose words are looked at; `quiet`: the chats whose words stay a chat, as the user said.
+const state = { app: null, chat: '', kind: '', quiet: new Set(), switched: '', timer: 0 };
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -119,7 +120,7 @@ function draw() {
   }
   strip.replaceChildren(element('span', 'composer-offer-text', `Make ${kind === 'image' ? 'a picture' : 'a video'} of this? A chat can only describe one.`),
     action('button secondary compact', kind === 'image' ? 'Make a picture' : 'Make a video', () => void accept()),
-    action('button compact', 'Keep as chat', () => { state.quiet = true; show(''); $('#chat-input')?.focus(); }));
+    action('button compact', 'Keep as chat', () => { state.quiet.add(state.chat); show(''); $('#chat-input')?.focus(); }));
 }
 
 function show(kind) {
@@ -140,7 +141,7 @@ async function accept() {
 }
 
 async function back() {
-  state.quiet = true;
+  state.quiet.add(state.chat);
   if (!(await switchComposer(state.app, 'chat'))) return;
   state.switched = '';
   draw();
@@ -151,13 +152,13 @@ async function back() {
 function look() {
   const { app } = state;
   const text = $('#chat-input')?.value || '';
-  if (!text.trim()) state.quiet = false;
+  if (!text.trim()) state.quiet.delete(state.chat);
   if (state.switched && mediaMode(app) !== state.switched) {
     state.switched = '';
     draw();
   }
   const draft = draftOf(app.currentTaskId);
-  const fits = app.provider?.configured && !state.quiet && !state.switched && !mediaMode(app) && !draft.files.length;
+  const fits = app.provider?.configured && !state.quiet.has(state.chat) && !state.switched && !mediaMode(app) && !draft.files.length;
   const kind = fits ? askedFor(text) : '';
   show(kind && offered(app, kind) ? kind : '');
 }
@@ -198,6 +199,7 @@ export function bindComposerHelp(app) {
   const bar = $('#dictation-bar');
   if (!input) return;
   state.app = app;
+  state.chat = app.currentTaskId;
   if (bar?.before && !$('#composer-offer')) {
     const strip = element('div', 'composer-offer');
     strip.id = 'composer-offer';
@@ -212,5 +214,11 @@ export function bindComposerHelp(app) {
 
 /** Something else emptied or filled the box: a message was sent, another task is on screen (src/app.js updateSendEnabled). */
 export function renderComposerHelp() {
-  if (state.app && (state.kind || state.switched)) lookSoon();
+  if (!state.app) return;
+  // The offer, and what became of it, belong to the chat they were made in.
+  if (state.chat !== state.app.currentTaskId) {
+    Object.assign(state, { chat: state.app.currentTaskId, kind: '', switched: '' });
+    draw();
+    lookSoon();
+  } else if (state.kind || state.switched) lookSoon();
 }
