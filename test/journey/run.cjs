@@ -199,6 +199,22 @@ async function journey(model) {
     await app.click('#side-btn');
   });
 
+  await check('under every answer: its model, speed and time, when the mouse is over it', async () => {
+    const lines = await app.page(`[...document.querySelectorAll('#chat-messages .chat-bubble.assistant')].map((bubble) =>
+      ['msg-model', 'msg-speed', 'msg-duration', 'msg-time'].map((name) => bubble.querySelector('.' + name)?.textContent || '').join(' | '))`);
+    assert.ok(lines.length > 3, 'several answers');
+    // (Some answers of the stand-in are there at once: no speed. One was stopped: no model.)
+    for (const line of lines) assert.match(line, /^(?:GPT-6\.3 Astra)? \| (?:\d[\d,]* tokens\/s \| [\d.]+ s| \| 0\.\d s) \| \d\d:\d\d$/);
+    const older = "[...document.querySelectorAll('#chat-messages .chat-bubble.assistant')].slice(0, -1).find((bubble) => bubble.querySelector('.msg-speed'))";
+    const seen = (bubble) => `getComputedStyle(${bubble}.querySelector('.msg-speed, .msg-duration')).opacity`;
+    assert.equal(await app.page(seen(LAST)), '1', 'always under the newest one');
+    assert.equal(await app.page(seen(older)), '0');
+    const spot = await app.page(`(() => { const bubble = ${older}; bubble.scrollIntoView({ block: 'center' }); const box = bubble.getBoundingClientRect(); return { x: box.x + 40, y: box.y + box.height / 2 }; })()`);
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...spot });
+    await app.until(`${seen(older)} === '1'`, 'the speed under the mouse');
+    await shoot('09-hover');
+  });
+
   await check('two chats work at once, and one goes on after its tab is closed', async () => {
     await app.say('Once more: tell me a long story');
     await app.until(WORKING, 'the first reply');

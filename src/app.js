@@ -44,7 +44,7 @@ import { bindReportUi, openReportDialog, reportAvailable, REPORT_ACTION } from '
 import { bindSpecsUi, renderSpecsChip, renderPlanCard } from './specs-ui.js';
 import { bindGitFlowUi, renderGitFlow, refreshGitHeader, wantsWorktree, prepareWorktree } from './gitflow-ui.js';
 import { bindSessionsUi, openSessions } from './sessions-ui.js';
-import { bindMessageUi, chatShown, editForm, modelName, renderMissingVersion, renderReplyActions, renderUserActions } from './message-actions-ui.js';
+import { bindMessageUi, chatShown, editForm, renderMissingVersion, renderReplyActions, renderUserActions, replyFacts } from './message-actions-ui.js';
 import { holdsPlace, keepReading, keepWritten, markBubble, renderNotice, renderSources, replyBody, showMessages, withDays } from './reading-ui.js';
 import { fullTime } from './reply-text.mjs';
 import { unpackVersions, versionMessages } from './versions.mjs';
@@ -54,7 +54,6 @@ import { appendMatches, bindTaskList, stepTask } from './task-menu-ui.js';
 import { TABS_KEY, closeTab, keepTabs, makeTabs, nextAfterClose, openTab, readTabs, reopenTab, stepTab, tabAt, tabsJson } from './tabs.mjs';
 import { bindTabs, renderTabs } from './tabs-ui.js';
 import { bindHome, focusHomeSearch, renderHome, renderPlaces, toggleGroup, updateMood } from './home-ui.js';
-import { spanText } from './reply-work.mjs';
 import { bindQueue, canQueue, queueMessage, renderQueue, sendAfterSummary, sendWaiting, takeBackQueue } from './queue-ui.js';
 import { drawChanges } from './changes-panel-ui.js';
 import { bindSidePanel, closeSide, openSide, sideTab, uncover } from './side-panel-ui.js';
@@ -2309,6 +2308,8 @@ const app = {
       when.title = fullTime(message.time);
       if (message.role === 'assistant') {
         const footer = element('div', 'msg-footer');
+        // Which model answered, how fast and how long it took (src/message-actions-ui.js).
+        footer.append(...replyFacts(this, message));
         if (usage) {
           const metric = element('span', 'msg-metrics', usage);
           // The title has the amounts in full ("<$0.01" is $0.003237 there).
@@ -2323,16 +2324,6 @@ const app = {
           }
           footer.append(metric);
         }
-        // How long the reply took.
-        const took = spanText(message.elapsedMs);
-        if (took) {
-          const duration = element('span', 'msg-duration', `took ${took}`);
-          duration.title = `This reply took ${took}, from Send to its end`;
-          footer.append(duration);
-        }
-        // Which model answered, when, and what can be done with the answer (src/message-actions-ui.js).
-        const model = modelName(this, message);
-        if (model) footer.append(element('span', 'msg-model', model));
         footer.append(when, renderReplyActions(this, task, index));
         bubble.append(footer);
       } else {

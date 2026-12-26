@@ -85,8 +85,18 @@
   white-space: nowrap;
 }
 
-/* The figures are for whoever asks for them (More > Show figures). */
-body:not(.show-reply-details) .msg-footer > :is(.msg-metrics, .msg-duration) {
+.msg-footer > .msg-model ~ :is(.msg-speed, .msg-duration, .msg-metrics, .msg-time) {
+  margin-left: 4px;
+}
+
+.msg-footer > :is(.msg-speed, .msg-duration) {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Tokens and price are for whoever asks for them (More > Show tokens and price). */
+body:not(.show-reply-details) .msg-footer > .msg-metrics {
   display: none;
 }
 

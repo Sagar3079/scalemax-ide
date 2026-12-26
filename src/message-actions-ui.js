@@ -17,7 +17,8 @@ import { runSlashCommand } from './slash-ui.js';
 import { changedReplies, rewindReport, undoOrder, unsharedChangeIds } from './sessions.mjs';
 import { forkFrom, openRewind, taskBusy } from './sessions-ui.js';
 import { isMediaMessage } from './media-job.mjs';
-import { modelTitle } from './meter-ui.js';
+import { modelTitle, speedText } from './meter-ui.js';
+import { spanText } from './reply-work.mjs';
 import { titleFromMessage } from './task-list.mjs';
 import { canKeepVersion, showVersion, startVersion, undoVersion, versionsAt } from './versions.mjs';
 import { bindFind } from './find-ui.js';
@@ -152,7 +153,7 @@ export function renderReplyActions(app, task, index) {
     ...(canAsk && chatModelOptions(app).length > 1 ? [{ label: 'Try again with another model…', run: (button) => openModels(app, task.id, message, button) }] : []),
     ...(message.text && !media ? [{ label: 'Copy for WhatsApp', run: (button) => copyFrom(app, button, 'more', 'More', () => copyRich(whatsappText(message.text))) }] : []),
     { label: 'New chat from here', session: 'fork', run: () => forkFrom(app, task.id, task.messages.indexOf(message)) },
-    ...(message.metrics || message.elapsedMs ? [{ label: () => (detailsShown() ? 'Hide figures' : 'Show figures'), run: () => showDetails(!detailsShown()) }] : []),
+    ...(message.metrics ? [{ label: () => (detailsShown() ? 'Hide tokens and price' : 'Show tokens and price'), run: () => showDetails(!detailsShown()) }] : []),
   ]));
   return row;
 }
@@ -175,6 +176,23 @@ export function modelName(app, message) {
   return typeof id === 'string' && id ? modelTitle(app, id) : '';
 }
 
+/** The line under a reply: the model, its speed, and how long it took, as far as they are known. */
+export function replyFacts(app, message) {
+  const facts = [];
+  const fact = (className, text, hint = '') => {
+    if (!text) return;
+    const node = element('span', className, text);
+    if (hint) node.title = hint;
+    facts.push(node);
+  };
+  const speed = speedText(message?.metrics?.tps);
+  const took = spanText(message?.elapsedMs);
+  fact('msg-model', modelName(app, message));
+  fact('msg-speed', speed && `${speed} tokens/s`, 'Average speed of this reply');
+  fact('msg-duration', took, `This reply took ${took}, from Send to its end`);
+  return facts;
+}
+
 function asksForMedia(task, index) {
   return isMediaMessage(task.messages[index]) || isMediaMessage(task.messages[index + 1]);
 }
@@ -185,7 +203,7 @@ function refuseBusy(app, taskId) {
   return true;
 }
 
-// ---- Tokens, cost and time: shown when asked for ------------------------------------------------
+// ---- Tokens and cost: shown when asked for ------------------------------------------------------
 
 function detailsShown() {
   return document.body.classList.contains('show-reply-details');

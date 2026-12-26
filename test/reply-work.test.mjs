@@ -24,6 +24,10 @@ test('the line says what was done, how often, and what did not work', () => {
   // Tools of connected apps count by app, whatever their names are.
   assert.equal(workLine({ calls: [{ server: 'GitHub', tool: 'list_issues', ok: true }, { server: 'GitHub', tool: 'get_issue', ok: true }, { server: 'Notes', tool: 'x', ok: true }] }), 'Used GitHub 2 times, used Notes');
   assert.equal(workLine({ calls: [{ server: 'Add-ons', tool: 'use_addon', ok: true }] }), 'Turned on an add-on');
+  // An app of the ScaleMax key is called by its own name.
+  const app = (title, tool) => callOf({ title, server: 'ScaleMax Connectors', tool, ok: true });
+  assert.equal(workLine({ calls: [app('CoinGecko · get-coin-info', 'coingecko__get-coin-info'), app('CoinGecko · compare-coins', 'coingecko__compare-coins'), app('Kiwi.com · search-flight', 'kiwi__search-flight')] }), 'Used CoinGecko 2 times, used Kiwi.com');
+  assert.equal(workLine({ calls: [app('Connected app', 'x__y')] }), 'Used a connected app');
   assert.equal(workLine({ calls: [{ server: '', tool: '', ok: true }, { server: '', tool: '', ok: true }] }), 'Did 2 steps');
   assert.equal(workLine(), '');
   assert.deepEqual(callOf({ title: 'Edited a.js', ok: false, server: 'Workspace', tool: 'edit_file', preview: 'Error: the user denied this tool call.' }), { server: 'Workspace', tool: 'edit_file', ok: false, outcome: 'denied' });

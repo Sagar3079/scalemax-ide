@@ -77,15 +77,16 @@ test('text that comes in one burst after a long silence is measured over the who
   near(slow.meter.snapshot().tps, 60, 1);
 });
 
-test('a short burst says nothing, and a fast model\'s figure rises without a jump', () => {
-  // Six tool calls of 120 tokens at 300 a second, each after three seconds: too short to say how fast.
+test('short bursts count with their waiting, and a fast model\'s figure rises without a jump', () => {
+  // Six tool calls of 120 tokens at 300 a second, each after three seconds: too short to say how fast
+  // they were written, so it is what the reply made in its time.
   const tools = bench();
   for (let call = 0; call < 6; call += 1) {
     tools.meter.start({ context: 2000 });
     tools.write(120, { tps: 300, wait: 3000 });
     tools.meter.end({ usage: usage(2000, 120) });
   }
-  assert.equal(tools.meter.snapshot().tps, null);
+  near(tools.meter.snapshot().tps, 720 / (6 * 3.4), 1);
   // A long answer of the same model: no step of the live figure is more than half as large again.
   const long = bench({ minMs: 0 });
   long.meter.start({ context: 2000 });
@@ -150,17 +151,39 @@ test('thinking nobody saw does not make the answer look fast', () => {
   near(shown.meter.snapshot().tps, 60);
 });
 
-test('an answer that comes in one piece, or all at once, has no speed', () => {
+test('an answer that comes in one piece, or all at once, is measured over its whole call', () => {
   const { meter, clock } = bench();
   meter.start({ context: 1000 });
   clock.at += 9000;
   meter.piece({ type: 'text', text: 'x'.repeat(8000) });
+  assert.equal(meter.snapshot().tps, null, 'nothing to say while it is there');
   meter.end({ usage: usage(1000, 2000), officialNanoUsd: 21_000_000 });
-  assert.equal(meter.snapshot().tps, null);
+  near(meter.snapshot().tps, 2000 / 9);
   meter.start({ context: 1000 });
   for (let index = 0; index < 50; index += 1) { meter.piece({ type: 'text', text: 'x'.repeat(400) }); clock.at += 1; }
   meter.end({ usage: usage(1000, 5000), officialNanoUsd: 51_000_000 });
-  assert.equal(meter.snapshot().tps, null);
+  near(meter.snapshot().tps, 2000 / 9, 0.5);
+});
+
+test('every reply of more than a few words has a speed, also a short one that comes in one go', () => {
+  // One sentence of 40 tokens, there within a tenth of a second after two seconds of silence.
+  const sentence = bench();
+  sentence.meter.start({ context: 2000 });
+  sentence.write(40, { tps: 600, wait: 1900 });
+  sentence.meter.end({ usage: usage(2000, 40) });
+  near(sentence.meter.snapshot().tps, 40 / 1.965, 0.5);
+  assert.equal(sentence.last().tps, sentence.meter.snapshot().tps, 'the header says the same');
+  // "Blue." says nothing about how fast a model is.
+  const word = bench();
+  word.meter.start({ context: 2000 });
+  word.write(3, { tps: 600, wait: 1900 });
+  word.meter.end({ usage: usage(2000, 3) });
+  assert.equal(word.meter.snapshot().tps, null);
+  // Once a part of the reply could be measured, that is the speed.
+  sentence.meter.start({ context: 2100 });
+  sentence.write(600);
+  sentence.meter.end({ usage: usage(2100, 600) });
+  near(sentence.meter.snapshot().tps, 60, 1);
 });
 
 test('the arguments and the name of a tool call count as output', () => {

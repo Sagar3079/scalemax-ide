@@ -72,10 +72,15 @@ export function workLine({ ms = 0, calls = [] } = {}) {
   return upperFirst(words.join(', '));
 }
 
+// The apps of the ScaleMax key all come through one server (lib/hub-connectors.cjs SERVER_ID). Which
+// one a call went to stands in its title: "CoinGecko · get-coin-info".
+const APPS_SERVER = 'ScaleMax Connectors';
+const appOf = (step) => /^(.{1,60}?) · /.exec(step.title || '')?.[1] || 'a connected app';
+
 /** The call of a kept step as `workLine` counts it. */
 export function callOf(step) {
   const outcome = stepOutcome(step);
-  return { server: step.server || '', tool: step.tool || '', ok: step.ok === true, ...(outcome ? { outcome } : {}), ...(step.stopped ? { stopped: true } : {}) };
+  return { server: step.server === APPS_SERVER ? appOf(step) : step.server || '', tool: step.tool || '', ok: step.ok === true, ...(outcome ? { outcome } : {}), ...(step.stopped ? { stopped: true } : {}) };
 }
 
 /**

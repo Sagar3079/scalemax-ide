@@ -15,7 +15,7 @@ Object.assign(FakeElement.prototype, {
 const late = [];
 const settle = () => { while (late.length) late.shift()(); };
 
-const { renderReplyActions } = await import('../src/message-actions-ui.js');
+const { renderReplyActions, replyFacts } = await import('../src/message-actions-ui.js');
 const { bindComposerUi, renderFolderMenu } = await import('../src/composer-ui.js');
 
 const chat = (messages) => ({ id: 't', title: 'Shop', messages, folder: { path: '/you/shop', name: 'shop' } });
@@ -34,11 +34,20 @@ const names = (menu) => menu.querySelectorAll('.composer-menu-option-name').map(
 const openList = () => body.querySelectorAll('.msg-menu').find((menu) => menu.shown);
 const question = { role: 'user', text: 'q' };
 
+test('under an answer: which model, how fast and how long, as far as it is known', () => {
+  const line = (message) => replyFacts(app, { role: 'assistant', ...message }).map((node) => [node.className, node.textContent]);
+  assert.deepEqual(line({ metrics: { model: 'b', tps: 71.4 }, elapsedMs: 12_300 }), [['msg-model', 'Model B'], ['msg-speed', '71 tokens/s'], ['msg-duration', '12 s']]);
+  // Saved by an older version, or one word: no speed, and no empty place for one.
+  assert.deepEqual(line({ metrics: { model: 'b' }, elapsedMs: 1900 }), [['msg-model', 'Model B'], ['msg-duration', '1.9 s']]);
+  assert.deepEqual(line({}), []);
+  assert.equal(replyFacts(app, { metrics: { tps: 71.4 } })[0].title, 'Average speed of this reply');
+});
+
 test('under an answer: four buttons, the rest under More', () => {
-  const row = actionsOf([question, { role: 'assistant', text: 'a', elapsedMs: 5 }]);
+  const row = actionsOf([question, { role: 'assistant', text: 'a', elapsedMs: 5, metrics: { model: 'a' } }]);
   assert.deepEqual(row.querySelectorAll('.msg-icon').map((node) => node.dataset.action), ['copy', 'read', 'again', 'more']);
   row.querySelector('[data-action="more"]').click();
-  assert.deepEqual(names(openList()), ['Try again with another model…', 'Copy for WhatsApp', 'New chat from here', 'Show figures']);
+  assert.deepEqual(names(openList()), ['Try again with another model…', 'Copy for WhatsApp', 'New chat from here', 'Show tokens and price']);
   row.querySelector('[data-action="more"]').click();
   settle();
   assert.equal(openList(), undefined);
