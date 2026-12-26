@@ -44,6 +44,11 @@ test('one word for one thing: no word of an earlier version in what the window s
   assert.deepEqual(said, []);
 });
 
+test('nobody is sent to a place that has no such name: what Git put aside is found in Changes', () => {
+  const said = [...files('src/', /\.m?js$/), ...files('lib/', /\.cjs$/), 'src/index.html', 'main.js'].filter((name) => /Git panel|Workspace (?:tab|view)/.test(spoken(name)));
+  assert.deepEqual(said, []);
+});
+
 test('style sheets name only platforms the page is marked with', () => {
   const marks = [.../dataset\.platform = ([^;]+);/.exec(read('src/app.js'))[1].matchAll(/'(\w+)'/g)].map((match) => match[1]);
   assert.deepEqual(marks.sort(), ['linux', 'mac', 'win']);

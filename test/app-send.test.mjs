@@ -172,6 +172,7 @@ test('"New task" never takes a scheduled task\'s empty task, and a leftover one 
   const done = { id: 'task-done', title: 'Done', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: 0, mode: 'working' };
   app.tasks = [running, leftover, done];
   app.currentTaskId = done.id;
+  input.value = '';
   // The first run of "Daily" is streaming into its placeholder.
   app.replies.set(running.id, { taskId: running.id, requestId: 'automation-daily-1' });
   try {
@@ -247,15 +248,15 @@ test('closing the window mid-reply keeps the reply in its task, marked as cut of
   assert.deepEqual(writes.slice(writes.indexOf(2)), [2], 'nothing older is written after it');
 });
 
-test('an automation made without a folder does not tie its task to the open folder', () => {
+test('a chat or a schedule without a folder is never tied to the open one', () => {
   setup();
   const output = { id: 'task-2', title: 'Automation · Digest', messages: [], createdAt: 0, updatedAt: 0, automationId: 'a1' };
   const chat = { id: 'task-3', title: 'Old chat', messages: [], createdAt: 0, updatedAt: 0 };
   app.tasks.push(output, chat);
-  app.appendMessage('user', 'Summarize', output.id, { bindFolder: false });
+  app.appendMessage('user', 'Summarize', output.id);
   assert.equal(output.folder, undefined);
   app.appendMessage('user', 'Hello', chat.id);
-  assert.deepEqual(chat.folder, { name: 'project', path: ROOT }, 'a chat is still fixed to the open folder');
+  assert.equal(chat.folder, undefined, 'nor does a message in a chat without one: its folder is chosen, never taken');
 });
 
 test('a refresh keeps open folders open with their contents read again', async () => {
@@ -876,10 +877,6 @@ test('a reply whose folder is gone says so, and the folder is no longer listed; 
   assert.match(task.messages.at(-1).notice, /no longer available/);
   assert.equal(app.missingFolders.has(ROOT), true);
   assert.deepEqual([app.workspace.root, app.workspace.files], ['', []]);
-  // Unsaved files are never dropped for it.
-  app.workspace = { ...app.workspace, root: ROOT, files: [{ path: 'a' }], dirty: true };
-  app.folderGone(ROOT);
-  assert.equal(app.workspace.files.length, 1);
   app.missingFolders.clear();
 
   const cut = setup({ send: () => ({ ok: true, data: { text: 'One two', cutBy: 'filter' } }) });

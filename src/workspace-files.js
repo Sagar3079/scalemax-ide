@@ -2,12 +2,13 @@
  * The Workspace tab's file tree as a place to keep files: a menu on every row ("…", a right-click,
  * Shift+F10) with Open, Show in folder, Download a copy, Copy path, Rename, Move to Trash, New
  * file and New folder; F2 renames and Delete bins; a file dragged out of the tree goes along, and
- * files dropped onto it are copied in. Main does the work in the open folder only
+ * files dropped onto it are copied in. Main does the work, in the folder of the chat on screen only
  * (lib/file-actions.cjs). DOM by createElement only.
  */
 import { baseName, folderOf, showsInWindow } from './file-kinds.mjs';
 import { canView } from './page-viewer.js';
-import { ask, bridge, copyWords, fullPath, openOutside, revealFile } from './file-bridge.js';
+import { bridge, copyWords, fullPath, inTask, openOutside, revealFile } from './file-bridge.js';
+import { placeOf } from './chat-folder.mjs';
 import { askName, iconButton, openMenu } from './file-menu.js';
 import { askConfirm } from './confirm-dialog.js';
 import { fileMenuItems, previewsOnly } from './workspace-preview.js';
@@ -37,10 +38,10 @@ export function renamedPaths(paths, from, to) {
   return new Set([...(paths || [])].map((path) => (path === from || path.startsWith(`${from}/`) ? to + path.slice(from.length) : path)));
 }
 
-// Asks main; the words why it could not, or '' when it worked.
-async function tryIt(method, input) {
+// Asks main, in the folder the question was asked for; the words why it could not, or '' when it worked.
+async function tryIt(method, input, place) {
   try {
-    const result = await bridge()[method](input);
+    const result = await bridge()[method](input, place);
     return result?.ok ? '' : result?.error?.message || 'That did not work. Try again.';
   } catch (error) {
     return error?.message || 'That did not work. Try again.';
@@ -57,9 +58,10 @@ async function refresh(app, path = '') {
 
 async function newFile(app, folder) {
   const root = app.workspace.root;
+  const place = placeOf(app);
   const name = await askName({
     title: folder ? `New file in ${baseName(folder)}` : 'New file', label: 'File name, like notes.md', confirmLabel: 'Create', problem: nameProblem,
-    submit: (value) => tryIt('newFile', { path: join(folder, value) }),
+    submit: (value) => tryIt('newFile', { path: join(folder, value) }, place),
   });
   if (!name || app.workspace.root !== root) return;
   await refresh(app, join(folder, name));
@@ -68,20 +70,22 @@ async function newFile(app, folder) {
 
 async function newFolder(app, folder) {
   const root = app.workspace.root;
+  const place = placeOf(app);
   const name = await askName({
     title: folder ? `New folder in ${baseName(folder)}` : 'New folder', label: 'Folder name', confirmLabel: 'Create', problem: nameProblem,
-    submit: (value) => tryIt('newFolder', { path: join(folder, value) }),
+    submit: (value) => tryIt('newFolder', { path: join(folder, value) }, place),
   });
   if (name && app.workspace.root === root) await refresh(app, join(folder, name));
 }
 
 async function rename(app, path, directory) {
   const root = app.workspace.root;
+  const place = placeOf(app);
   const name = baseName(path);
   const folder = folderOf(path);
   const wanted = await askName({
     title: `Rename ${name}`, label: 'New name', value: name, confirmLabel: 'Rename', select: directory ? name.length : nameSelection(name), problem: nameProblem,
-    submit: async (value) => (value === name ? '' : tryIt('rename', { from: path, to: join(folder, value) })),
+    submit: async (value) => (value === name ? '' : tryIt('rename', { from: path, to: join(folder, value) }, place)),
     returnFocus: rowOf(path),
   });
   if (!wanted || wanted === name || app.workspace.root !== root) return;
@@ -93,6 +97,7 @@ async function rename(app, path, directory) {
 
 async function trash(app, path, directory) {
   const root = app.workspace.root;
+  const place = placeOf(app);
   const name = baseName(path);
   const unsaved = unsavedIn(path);
   const sure = await askConfirm({
@@ -104,7 +109,9 @@ async function trash(app, path, directory) {
     returnFocus: () => rowOf(path),
   });
   if (!sure || app.workspace.root !== root) return;
-  if (!(await ask(app, 'trash', { path }, `${name} could not be moved to the ${trashName()}.`))) return;
+  const failed = await tryIt('trash', { path }, place);
+  if (failed) { app.showToast(failed); return; }
+  if (app.workspace.root !== root) return;
   moveTabs(app, path, null);
   await refresh(app);
   app.showToast(`${name} is in the ${trashName()}`);
@@ -171,7 +178,7 @@ async function dropFiles(app, folder, files) {
   // A folder may take a moment.
   const busy = window.setTimeout(() => app.showToast('Copying…'), 800);
   try {
-    result = await bridge().drop(folder, ...files);
+    result = await bridge().drop(folder, placeOf(app), ...files);
   } catch (error) {
     result = { ok: false, error };
   }
@@ -256,14 +263,14 @@ export function bindFileTree(app) {
     const row = event.target.closest?.('.tree-row[data-file-path]');
     if (!row || row.dataset.fileKind !== 'file') return;
     event.preventDefault();
-    void bridge()?.drag?.({ path: row.dataset.filePath });
+    void bridge()?.drag?.({ ...inTask(app, null), path: row.dataset.filePath });
   });
   bindDrop(app, tree);
   // Beside the search field: something new, and what can be done with the whole folder.
   const bar = $('.ws-filter');
   if (bar) {
     const make = iconButton('newfile', 'New', 'icon-button', (_event, button) => {
-      if (!app.workspace.root) { app.showToast('Open a folder first'); return; }
+      if (!app.workspace.root) { app.showToast('Choose a folder for this chat first.'); return; }
       const inside = placeAt(tree);
       openMenu({ anchor: button, label: 'New', items: [
         { label: 'New file…', run: () => void newFile(app, inside) },

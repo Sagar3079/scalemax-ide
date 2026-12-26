@@ -8,6 +8,7 @@
  * src/markdown.js, which also builds elements.
  */
 import { renderMarkdown } from './markdown.js';
+import { placeOf } from './chat-folder.mjs';
 import { taskFolderStatus } from './domain.mjs';
 import { reloadTabs } from './workspace-ui.js';
 
@@ -154,7 +155,7 @@ async function showSpec(slug, { focusTask = 0 } = {}) {
   if (host) host.replaceChildren(element('p', 'specs-empty', 'Loading…'));
   let result;
   try {
-    result = await bridge()?.read({ spec: slug });
+    result = await bridge()?.read({ ...placeOf(view.app), spec: slug });
   } catch (error) {
     result = { ok: false, error: { message: error?.message } };
   }
@@ -185,7 +186,7 @@ async function setTask(number, done) {
   try {
     // The revision the numbers were read from: a task list that changed since is refused rather
     // than having a different line ticked.
-    result = await api.setTask({ spec: view.slug, task: number, done, revision: view.spec?.tasksRevision || undefined });
+    result = await api.setTask({ ...placeOf(view.app), spec: view.slug, task: number, done, revision: view.spec?.tasksRevision || undefined });
   } catch (error) {
     result = { ok: false, error: { message: error?.message } };
   }
@@ -209,7 +210,7 @@ async function refresh() {
   const token = (view.listToken += 1);
   let result;
   try {
-    result = await bridge()?.list();
+    result = await bridge()?.list(placeOf(view.app));
   } catch {
     result = null;
   }
@@ -304,7 +305,7 @@ const SPECS_HINT = 'Specs are written plans for a feature (what it should do, ho
 
 // One list at a time: renderFolder runs on every message, and a second request would only race
 // the first for the same answer.
-let chipPending = null;
+let chipPending = { folder: '', answer: null };
 
 /** The chip in the composer: how many specs the folder the window has open holds. */
 export async function renderSpecsChip(app = view.app) {
@@ -314,14 +315,18 @@ export async function renderSpecsChip(app = view.app) {
   chip.hidden = !api || !app?.workspace?.root;
   if (chip.hidden) return;
   let result;
+  const { folder } = placeOf(app);
+  if (!chipPending.answer || chipPending.folder !== folder) chipPending = { folder, answer: api.list(placeOf(app)) };
+  const asked = chipPending;
   try {
-    chipPending = chipPending || api.list();
-    result = await chipPending;
+    result = await asked.answer;
   } catch {
     result = null;
   } finally {
-    chipPending = null;
+    if (chipPending === asked) chipPending = { folder: '', answer: null };
   }
+  // Another chat's folder is on screen now: its own answer is on the way.
+  if (app.workspace?.root !== folder) return;
   const specs = result?.ok && Array.isArray(result.data?.specs) ? result.data.specs : [];
   // Only the chip's own numbers: the dialog owns view.specs while it is open.
   if (!$('#specs-dialog')?.open) view.specs = specs;
@@ -385,7 +390,8 @@ async function runPlan(app, taskId, message = null) {
     const outcome = await app.openTaskFolder?.(task);
     if (status() !== 'ready') {
       // The switch already said why when it was refused or failed.
-      if (!['unsaved', 'missing', 'failed'].includes(outcome)) app.showToast(`This chat works in "${task.folder?.name}". Open it first, then run the plan.`);
+      if (outcome === 'missing') app.showToast(`"${task.folder?.name}" is no longer available, so the plan was not run.`);
+      else if (outcome !== 'failed') app.showToast(`This chat works in "${task.folder?.name}". Open it first, then run the plan.`);
       return;
     }
   }

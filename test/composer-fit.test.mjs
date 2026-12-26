@@ -181,7 +181,10 @@ test('the message box has few controls, in this order; the rest is in the + menu
   // The figures stand in the chat's header.
   const header = html.slice(at('chat-header'), at('worktree-bar'));
   assert.match(header, /<span id="context-meter"[^>]* hidden>/);
-  assert.ok(header.includes('id="chat-crumb"') && header.includes('id="side-btn"'));
+  assert.ok(header.includes('id="chat-crumb"'));
+  // The side panel's button stands at the end of the strip, for an empty chat too.
+  const strip = html.slice(at('titlebar'), html.indexOf('</header>'));
+  assert.ok(strip.indexOf('id="side-btn"') > strip.lastIndexOf('<button id="statusbar-update"'));
 });
 
 test('the row stays one row without the script: the styles it relies on are there', () => {

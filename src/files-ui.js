@@ -30,23 +30,25 @@ const MAX_KNOWN = 600;
 // Opening what a reply points at
 // ---------------------------------------------------------------------------
 
-/** Opens a file of a task's folder in the Workspace tab's editor. */
+/** Opens a file of a task's folder in the side panel's editor. */
 export async function openInEditor(app, taskId, path, place = {}) {
   const task = taskOf(app, taskId);
   if (task?.folder && task.folder.path !== app.workspace.root) {
     const outcome = await app.openTaskFolder(task);
     if (outcome !== 'ready') return false;
   }
+  if (!app.workspace.root) return false;
   app.switchView('workspace');
   return openFileInTab(app, path, place);
 }
 
 // "app.js" where the reply meant "src/app.js": the only file of that name in the folder.
 async function findByName(app, taskId, path) {
-  if (inTask(app, taskId).taskId || !window.scalemaxAPI?.workspace?.find) return null;
+  const { folder, taskId: chat } = inTask(app, taskId);
+  if (!folder || !window.scalemaxAPI?.workspace?.find) return null;
   const clean = path.replace(/\\/g, '/').replace(/^(?:\.?\/)+/, '');
   let result = null;
-  try { result = await window.scalemaxAPI.workspace.find(baseName(clean)); } catch { result = null; }
+  try { result = await window.scalemaxAPI.workspace.find(baseName(clean), { folder, chat }); } catch { result = null; }
   const files = (result?.ok && Array.isArray(result.data?.files) ? result.data.files : []).map((item) => (typeof item === 'string' ? item : item?.path)).filter(Boolean);
   const same = files.filter((item) => item === clean || item.endsWith(`/${clean}`));
   return same.length === 1 ? same[0] : null;

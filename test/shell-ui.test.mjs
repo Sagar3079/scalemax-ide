@@ -337,7 +337,7 @@ test('Files: the search says where it looks, open files fade at an end, a review
   const words = make('p', 'workspace-empty-text', files);
   Object.assign(app, { openWorkspace() {}, toggleFolder: async () => {} });
   bindWorkspaceUi(app);
-  assert.equal(words.textContent, 'Open a folder to see its files here.');
+  assert.equal(words.textContent, 'This chat has no folder yet.');
   renderCrumb('/you/my-shop');
   assert.deepEqual([filter.placeholder, filter.getAttribute('aria-label'), filter.disabled], ['Search in my-shop', 'Search in my-shop', false]);
   const buttons = review.querySelectorAll('button');

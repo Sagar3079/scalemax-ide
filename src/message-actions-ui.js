@@ -334,7 +334,7 @@ async function putBack(app, task, replies, files) {
   });
 }
 
-// What the app needs before it can ask a model: the folder, or '' when it cannot (and said why).
+// What the app needs before it can ask a model: the folder (null: the chat has none), or '' when it cannot (and said why).
 async function readyFolder(app, task) {
   if (!app.canReply() && !app.isBrowserPreview()) {
     app.showConnectModel();
@@ -411,7 +411,7 @@ export function tryAgain(app, taskId, message, { model = '', opener = null } = {
       return false;
     }
     const folder = await readyFolder(app, task);
-    if (!folder || !(await settleFiles(app, task, at, opener))) return false;
+    if (folder === '' || !(await settleFiles(app, task, at, opener))) return false;
     if (!app.tasks.includes(task) || app.leaving || taskBusy(app, taskId) || task.messages[index] !== message) return false;
     stopReading();
     const later = task.messages.length - 1 > index;
@@ -595,7 +595,7 @@ export function sendEdited(app, taskId, message, typed, opener = null) {
       return false;
     }
     const folder = await readyFolder(app, task);
-    if (!folder || !(await settleFiles(app, task, at, opener))) return false;
+    if (folder === '' || !(await settleFiles(app, task, at, opener))) return false;
     if (!app.tasks.includes(task) || app.leaving || taskBusy(app, taskId) || task.messages[at] !== message) return false;
     stopReading();
     const title = titledBy(task.title, message.text) ? '' : task.title;

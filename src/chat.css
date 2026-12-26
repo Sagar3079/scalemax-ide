@@ -9,7 +9,7 @@
   align-items: center;
   gap: 4px;
   height: 44px;
-  padding: 0 8px 0 16px;
+  padding: 0 4px 0 16px;
   border-bottom: 1px solid var(--line);
   user-select: none;
 }
@@ -44,14 +44,6 @@
   white-space: nowrap;
 }
 
-#chat-header > #side-btn {
-  margin-left: auto;
-}
-
-#chat-header > .chat-meter:not([hidden]) + #side-btn {
-  margin-left: 0;
-}
-
 /* --- The page: the empty chat, or the conversation over the message box ------------------------- */
 
 .chat-page {
@@ -73,8 +65,26 @@
   width: min(100%, calc(var(--chat-w) + 28px));
 }
 
-.chat-page.has-transcript :is(.chat-hello, .composer-under, .folder-picker, .chat-recent) {
+.chat-page.has-transcript :is(.chat-hello, .folder-picker, .chat-recent),
+.chat-page.has-transcript:not(.no-folder) .composer-under {
   display: none;
+}
+
+/* A chat that has messages and no folder can be given one (it goes on without, too): under the
+ * message box, on the edge of its words. */
+.no-folder .composer-under-word {
+  display: none;
+}
+
+.chat-page.has-transcript.no-folder .composer-under {
+  flex: none;
+  align-self: center;
+  width: min(100% - 76px, var(--chat-w));
+  margin: 8px 0 -8px;
+}
+
+.chat-page.has-transcript.no-folder #folder-chip {
+  margin-left: -5px;
 }
 
 .chat-hello {

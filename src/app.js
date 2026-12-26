@@ -25,7 +25,7 @@ import { renderVoice, voiceReady } from './voice-ui.js';
 import { pttLabel } from './voice.mjs';
 import { renderComposerHelp } from './composer-help.js';
 import { renderPersonalize } from './personalize-ui.js';
-import { keepDraft, showDraft, sentDraft } from './drafts.js';
+import { hasDraft, keepDraft, showDraft, sentDraft } from './drafts.js';
 import { bindSlashUi, runSlashCommand } from './slash-ui.js';
 import { bindHooksUi, reviewProjectHooks } from './hooks-ui.js';
 import { bindSkillsUi } from './skills-ui.js';
@@ -52,7 +52,7 @@ import { shortcutCommand, isCommand, shortcutList, otherKeys } from './shortcuts
 import { UnreadTasks, autoTitle, isArchived, startTask } from './task-list.mjs';
 import { appendMatches, bindTaskList, stepTask } from './task-menu-ui.js';
 import { TABS_KEY, closeTab, keepTabs, makeTabs, nextAfterClose, openTab, readTabs, reopenTab, stepTab, tabAt, tabsJson } from './tabs.mjs';
-import { bindTabs, renderTabs } from './tabs-ui.js';
+import { bindTabs, chatState, renderTabs } from './tabs-ui.js';
 import { bindHome, focusHomeSearch, renderHome, renderPlaces, toggleGroup, updateMood } from './home-ui.js';
 import { bindQueue, canQueue, queueMessage, renderQueue, sendAfterSummary, sendWaiting, takeBackQueue } from './queue-ui.js';
 import { drawChanges } from './changes-panel-ui.js';
@@ -64,7 +64,7 @@ import { bindBalance } from './balance-ui.js';
 import { normalizeWorktree, unsharedChangeIds, worktreeName } from './sessions.mjs';
 import { messageFields, readTasks, requestAddOns } from './task-fields.mjs';
 import { dropFallback, keepFallback, newestState, readFallback } from './saved-state.mjs';
-import { bindTerminal } from './terminal.js';
+import { bindTerminal, runningCommands, showTerminal } from './terminal.js';
 import { bindCatalogUi, openResourceDetail } from './catalog-ui.js';
 import { bindHubUi } from './hub-ui.js';
 import { askConfirm } from './confirm-dialog.js';
@@ -88,9 +88,10 @@ import {
 import { bindMediaUi, mediaMode, generateFromComposer, cancelGeneration, renderMediaBar, renderWaiting, unfinishedJob } from './media-ui.js';
 import { appendMessageMedia } from './media-chat.js';
 import {
-  bindWorkspaceUi, renderTree, renderCrumb, resetCrawl, openFileInTab, saveActiveTab, resetTabs,
-  activeTabContent, setGitDecorations, reloadTabs, refreshedTree,
+  bindWorkspaceUi, renderTree, renderCrumb, openFileInTab, saveActiveTab, showFolderTabs, saveUnsaved,
+  activeTabContent, setGitDecorations, reloadTabs, refreshedTree, searchFiles, showChatSearch, unsavedFiles,
 } from './workspace-ui.js';
+import { folderState, placeOf } from './chat-folder.mjs';
 
 const DEFAULTS = { ...DEFAULT_SETTINGS };
 // Selecting an expert seeds the composer with the work that expert is for.
@@ -121,7 +122,6 @@ const CHAT_PLACEHOLDER = 'Describe a task or ask a question';
 const NEXT_PLACEHOLDER = 'Write a message';
 const WAITING_PLACEHOLDER = 'Write your next message. It is sent when this reply ends.';
 const PLAN_PLACEHOLDER = 'Ask or plan. Nothing in the folder changes.';
-const UNSAVED_FILES = 'Save or close your unsaved files first.';
 // Error codes main reports for a folder that was moved or deleted (lib/workspace.cjs).
 const FOLDER_GONE = ['ENOENT', 'NOT_DIRECTORY', 'FOLDER_MISSING'];
 // So long after Stop came up a mouse press on it still belongs to what stood there before.
@@ -243,7 +243,8 @@ const app = {
   selectedModel: '',
   // Models that refused a picture this session: pictures are no longer pasted or sent to them.
   noPictureModels: new Set(),
-  // recent: folders main remembers, newest first ({ name, path }; the open one included).
+  // The folder of the chat on screen (root, '' while it has none or it is not open): never another
+  // chat's. recent: folders main remembers, newest first ({ name, path }; the open one included).
   workspace: { root: '', files: [], recent: [], openPath: '', revision: '', dirty: false },
   // Folder switches run one after another (runFolderJob); a newer selection or pick wins.
   folderSequence: 0,
@@ -256,6 +257,8 @@ const app = {
   startFolderSettled: false,
   // The open chats of the strip (src/tabs.mjs), kept in localStorage (saveTabs).
   tabs: makeTabs(),
+  // When each chat was last brought to the front, in this session (a full strip closes the oldest one).
+  frontAt: new Map(),
   // Home: the folder whose chats it lists ('' for all), the groups that are folded (the archived
   // chats start so) and the long ones shown whole; this session only.
   homeFolder: '',
@@ -799,12 +802,14 @@ const app = {
   // for one while there is none, and a notice in the message box says so when the task's folder is
   // not the open one.
   renderFolder() {
+    $('.chat-page')?.classList.toggle('no-folder', !this.currentTask()?.folder);
     this.renderFolderChip();
     this.renderChatCrumb();
     this.renderFolderPicker();
     this.renderTaskFolderNotice();
     this.renderBranch();
     renderJobsBar(this);
+    showTerminal(this);
     void renderSpecsChip(this);
     renderGitFlow(this);
     this.updateSendEnabled();
@@ -889,8 +894,7 @@ const app = {
     const action = $('#task-folder-notice-action');
     if (!notice || !text || !action) return;
     const task = this.currentTask();
-    const show = this.startFolderSettled && isTaskLocked(task) && this.switchingTo !== task.folder.path
-      && (task.folder.path !== this.workspace.root || this.missingFolders.has(task.folder.path));
+    const show = isTaskLocked(task) && ['missing', 'removed', 'closed'].includes(folderState(this));
     notice.hidden = !show;
     if (!show) return;
     const { name, path } = task.folder;
@@ -900,7 +904,7 @@ const app = {
     notice.classList.toggle('is-missing', missing);
     notice.title = path;
     text.textContent = removed ? `This chat's separate copy was removed. Its branch ${worktree.branch} is kept.`
-      : missing ? `This chat's folder "${name}" is no longer available.` : `This chat works in "${name}".`;
+      : missing ? `This chat's folder "${name}" is no longer available.` : `This chat works in "${name}", which is not open.`;
     action.hidden = false;
     action.textContent = missing ? 'New chat' : 'Open it';
     action.dataset.noticeAction = missing ? 'new-task' : 'open';
@@ -1288,16 +1292,15 @@ const app = {
     return window.scalemaxAPI?.workspace || null;
   },
 
-  // The native folder dialog (folder chip, chat folder picker, Workspace view, MCP presets).
-  async openWorkspace() {
+  // The native folder dialog (folder chip, chat folder picker, side panel; Home and MCP presets, which
+  // are not about the chat on screen: `here` false).
+  async openWorkspace({ here = true } = {}) {
     const dialog = window.scalemaxAPI?.dialog;
     if (!dialog?.openFolder || !this.workspaceBridge()?.select) { this.showToast('Opening folders requires the desktop app'); return null; }
-    // Asked before the dialog: whatever the user picks, unsaved edits would be lost.
-    if (this.refuseFolderChange()) return null;
     const picked = await dialog.openFolder();
     if (!picked?.ok) { this.showToast(picked?.error?.message || 'Could not open that folder'); return null; }
     if (!picked.data?.path) return null;
-    return this.openFolderForTask(picked.data.path);
+    return this.openFolderForTask(picked.data.path, { here });
   },
 
   // A remembered folder (Recent in the folder menu and in the chat's folder picker).
@@ -1307,42 +1310,52 @@ const app = {
     return this.openFolderForTask(path);
   },
 
-  // Every folder the user opens goes through here. A task stays in the folder its first message
-  // was sent in: while the current task is fixed to another folder, the folder opens in a new
-  // task instead (the existing empty task when there is one). Otherwise it becomes the current
-  // task's folder (a draft until its first message).
-  async openFolderForTask(path) {
-    if (path === this.workspace.root) {
-      const folder = this.rootFolder();
-      if (this.lockedElsewhere(folder.path)) {
-        this.startTaskIn(folder, { show: false });
-        this.showToast(`New chat in "${folder.name}"`);
-      } else {
-        this.settleCurrentTask();
-        this.showToast(`"${folder.name}" is already open`);
-      }
+  // Every folder the user opens goes through here. A chat stays in the folder its first message
+  // was sent in: while the chat on screen is fixed to one, the picked folder opens in a new chat
+  // (the empty one when nothing waits in it). Otherwise it becomes this chat's folder: of a new
+  // chat, until its first message, and of one that has messages and never had a folder (`here`: it
+  // was asked for in this chat).
+  async openFolderForTask(path, { here = true } = {}) {
+    const now = this.currentTask();
+    if (path === this.workspace.root && now?.folder?.path === path && !this.missingFolders.has(path)) {
+      this.showToast(`"${this.folderLabel(path)}" is already open`);
       this.refocusAfterFolder();
-      return { ok: true, data: { root: folder.path } };
+      return { ok: true, data: { root: path } };
     }
-    if (this.refuseFolderChange()) return null;
-    // The folder the user picked wins over a task's folder that is still waiting to open.
+    // The folder the user picked wins over a chat's folder that is still waiting to open.
     const sequence = (this.folderSequence += 1);
     this.switchingTo = '';
     const result = await this.runFolderJob(() => this.selectFolderNow(path));
     if (!result?.ok) {
       this.showToast(this.folderErrorText(result, path));
-      if (sequence === this.folderSequence) this.settleCurrentTask();
+      if (sequence === this.folderSequence) {
+        // The chat's own folder may have been about to open: it does now.
+        if (now?.folder && now.folder.path !== this.workspace.root && !this.missingFolders.has(now.folder.path)) void this.openTaskFolder();
+        else this.settleCurrentTask();
+      }
       return result;
     }
     // A newer selection or pick came after this one; its switch runs next and settles the task.
     if (sequence !== this.folderSequence) return result;
-    const folder = this.rootFolder();
-    if (this.lockedElsewhere(folder.path)) {
+    const folder = { name: this.folderLabel(result.data.root), path: result.data.root };
+    const task = this.currentTask();
+    this.missingFolders.delete(folder.path);
+    if (!task || (isTaskLocked(task) && task.folder.path !== folder.path) || (!here && !task.folder && task.messages.length)) {
       this.startTaskIn(folder, { show: false });
       this.showToast(`New chat in "${folder.name}"`);
+      // (Its folder comes on screen like that of any chat: selectTask.)
+      await this.folderQueue;
     } else {
+      task.folder = folder;
+      // The new chat leads its folder on Home; one with messages keeps its place.
+      if (!task.messages.length) task.updatedAt = Date.now();
+      const saved = this.persist('tasks');
+      // Main looks up whose folder it is (lib/chat-folders.cjs): it has to know this one first.
+      if (task.messages.length) await saved;
+      if (sequence !== this.folderSequence || this.currentTask() !== task) return result;
+      this.applyWorkspace(result.data);
       this.settleCurrentTask();
-      // The empty chat says where it works, right under the message box.
+      // The chat says where it works, right under its message box.
       if (!$('#view-chat')?.classList.contains('active')) this.showToast(`Opened ${folder.name}`);
     }
     this.refocusAfterFolder();
@@ -1364,21 +1377,21 @@ const app = {
     else $('#main-content')?.focus();
   },
 
-  // The locked menu's "New task in another folder…": a new task, then the folder dialog.
-  async newTaskInAnotherFolder() {
-    if (this.refuseFolderChange()) return;
-    this.newTask();
-    await this.openWorkspace();
+  // "New chat in another folder…": the folder dialog. A chat that is fixed to its folder stays as it
+  // is and the picked one opens in a new chat; cancelled, nothing happened.
+  newTaskInAnotherFolder() {
+    return this.openWorkspace();
   },
 
   /**
-   * The folder at `path` went away while it was open (renamed, its drive unplugged): the chat says so,
-   * and nothing of it is listed any more. Unsaved files stay in the editor.
+   * The folder at `path` is not there any more (renamed, deleted, its drive unplugged): its chat says
+   * so, and nothing is listed in place of it. Unsaved files of it stay in the editor.
    */
   folderGone(path) {
     if (!path) return;
     this.missingFolders.add(path);
-    if (path === this.workspace.root && !this.hasUnsavedEdits()) this.applyWorkspace({ root: '', files: [] });
+    const keep = unsavedFiles().some((file) => file.root === path);
+    if (this.currentTask()?.folder?.path === path) this.applyWorkspace({ root: keep ? path : '', files: [], gone: true });
     else this.renderFolder();
     drawChanges(this);
   },
@@ -1419,75 +1432,55 @@ const app = {
     return record ? worktreeName(record) : '';
   },
 
-  // The open folder as a task folder ({ name, path }), or null. A task worktree is named after
-  // its project and branch, not the generated folder name it has on disk.
+  // The folder on screen as a chat's folder ({ name, path }), or null: what a new chat starts in. A
+  // task worktree is named after its project and branch, not the generated folder name it has on disk.
   rootFolder() {
     const root = this.workspace.root;
-    return root ? { name: this.folderLabel(root), path: root } : null;
+    return root && !this.missingFolders.has(root) ? { name: this.folderLabel(root), path: root } : null;
   },
 
-  // The folder the chip, the chat header and the sidebar footer show: the task's own folder (fixed
-  // or draft), otherwise the open one that its next message takes. A task made in a worktree
-  // before its name was known shows the worktree's name.
+  // The folder a chat's row, header and message box show: its own, or none. A task made in a
+  // worktree before its name was known shows the worktree's name.
   taskFolderShown(task = this.currentTask()) {
     const folder = task?.folder;
-    if (!folder) return this.rootFolder();
+    if (!folder) return null;
     const label = this.worktreeLabel(folder.path);
     return label && label !== folder.name ? { ...folder, name: label } : folder;
   },
 
-  // True when the current task is fixed to a folder other than `path`.
-  lockedElsewhere(path) {
-    const task = this.currentTask();
-    return isTaskLocked(task) && task.folder.path !== path;
-  },
-
+  /** Whether the folder on screen has files with changes that were not saved. */
   hasUnsavedEdits() {
-    return Boolean(this.workspace.dirty || this.workspace.tabs?.some((tab) => tab.dirty));
+    const { root } = this.workspace;
+    return Boolean(root) && unsavedFiles().some((file) => file.root === root);
   },
 
-  // Says why and returns true when the open folder must not change now. A running reply does not
-  // hold the folder: main gives every reply a session of its own in its task's folder.
-  refuseFolderChange() {
-    const reason = this.hasUnsavedEdits() ? UNSAVED_FILES : '';
-    if (reason) this.showToast(reason);
-    return Boolean(reason);
-  },
-
-  // After a folder change: an empty task's draft folder follows the open folder, and the sidebar,
-  // chip, header, footer and Send follow the task.
+  // After a folder change: Home, the chip, the header and Send follow the chat on screen.
   settleCurrentTask() {
-    const task = this.currentTask();
-    if (task && !task.messages.length) {
-      const folder = this.rootFolder();
-      if ((task.folder?.path || '') !== (folder?.path || '')) {
-        if (folder) task.folder = folder;
-        else delete task.folder;
-        // The new task leads its project in the sidebar.
-        task.updatedAt = Date.now();
-        void this.persist('tasks');
-      }
-    }
     this.renderTasks();
     this.renderFolder();
   },
 
-  // At start the current task's folder opens (main reopened the folder of the last run, which can
-  // be another one); an empty task without a folder takes the open one.
+  // At start the folder of the chat on screen opens. Main reopened the one of the last run, which can
+  // be another one: only a new, empty chat without a folder starts in that.
   async settleStartFolder() {
     const task = this.currentTask();
     try {
-      if (task?.folder && task.folder.path !== this.workspace.root) await this.openTaskFolder(task);
+      if (task && !task.folder && !task.messages.length && this.workspace.root) {
+        task.folder = this.rootFolder();
+        void this.persist('tasks');
+      } else if (task?.folder && task.folder.path !== this.workspace.root) await this.openTaskFolder(task);
+      else if (!task?.folder && this.workspace.root) this.applyWorkspace({ root: '', files: [] });
     } catch (error) {
       console.warn('[app] Could not open the task folder:', error);
     } finally {
       this.startFolderSettled = true;
       this.settleCurrentTask();
+      this.renderFileTree();
     }
   },
 
   // Opens the task's folder (the chat card's "Open it", handleSend, the start-up folder).
-  // Resolves to what happened: 'ready' | 'unsaved' | 'missing' | 'failed' | 'superseded'.
+  // Resolves to what happened: 'ready' | 'missing' | 'failed' | 'superseded'.
   openTaskFolder(task = this.currentTask()) {
     if (!task?.folder || !this.workspaceBridge()?.select) return Promise.resolve('ready');
     return this.queueTaskFolder(task);
@@ -1509,28 +1502,21 @@ const app = {
     return run;
   },
 
-  // Only from inside runFolderJob. The folder on screen is always the one main has open, so chat
-  // never runs in a folder other than the one shown.
+  // Only from inside runFolderJob: main opens the folder (and remembers it for the next start) and
+  // says what is in it; showing it is the caller's.
   async selectFolderNow(path) {
     const bridge = this.workspaceBridge();
-    const previous = this.workspace.root;
     let result;
     try {
       result = await bridge.select(path);
     } catch (error) {
       result = { ok: false, error };
     }
-    if (result?.ok) {
-      this.applyWorkspace(result.data);
-      return result;
-    }
-    // A refused folder leaves main's open folder as it was (lib/workspace.cjs switches only once
-    // the new one passes every check), so there is nothing to reopen: selecting it again would
-    // restart main's workspace session and stop a running command. Show what main has open.
+    if (result?.ok) return result;
+    // A folder that is gone is not offered under Recent any more.
     try {
       const open = await bridge.current?.();
-      if (open?.ok && (open.data?.root || '') !== previous) this.applyWorkspace(open.data);
-      else if (open?.ok && Array.isArray(open.data?.recent)) this.workspace.recent = open.data.recent;
+      if (open?.ok && Array.isArray(open.data?.recent)) this.workspace.recent = open.data.recent;
     } catch (error) {
       console.warn('[app] Could not read the open folder:', error);
     }
@@ -1551,25 +1537,42 @@ const app = {
     else this.renderFolder();
   },
 
-  async refreshWorkspace() {
+  /** Reads the files of the folder on screen again; its open folders, the search and the place stay. */
+  refreshWorkspace() {
+    // Asked again while it reads: once more afterwards, for all who asked.
+    if (this.refreshing) {
+      this.refreshing.again ||= this.refreshing.done.then(() => this.refreshWorkspace());
+      return this.refreshing.again;
+    }
+    const run = { again: null, done: null };
+    this.refreshing = run;
+    run.done = this.readWorkspace().finally(() => { this.refreshing = null; });
+    return run.done;
+  },
+
+  async readWorkspace() {
     const bridge = this.workspaceBridge();
-    if (!bridge || !this.workspace.root) return;
-    const root = this.workspace.root;
-    const result = await bridge.list();
+    if (!bridge || !this.workspace.root || this.missingFolders.has(this.workspace.root)) return;
+    const place = placeOf(this);
+    const root = place.folder;
+    const result = await bridge.list('', place);
+    if (this.workspace.root !== root) return;
     if (!result?.ok) {
-      if (result?.error?.code === 'FOLDER_MISSING' && this.workspace.root === root) this.folderGone(root);
+      if (result?.error?.code === 'FOLDER_MISSING') this.folderGone(root);
       return;
     }
     // Keep the open tabs and the open folders: each open folder's contents are read again (one
     // that is gone closes), the cached contents of closed ones are dropped.
     const open = [...(this.workspace.expanded || [])];
+    const totals = {};
     const listings = new Map(await Promise.all(open.map(async (path) => {
       let listing = null;
       try {
-        listing = await bridge.list(path);
+        listing = await bridge.list(path, place);
       } catch {
         listing = null;
       }
+      if (listing?.ok) totals[path] = listing.data?.total;
       return [path, listing?.ok && Array.isArray(listing.data?.files) ? listing.data.files : null];
     })));
     // Another folder opened meanwhile: its own listing is already on screen.
@@ -1577,9 +1580,18 @@ const app = {
     const { expanded, tree } = refreshedTree(this.workspace.expanded || new Set(), listings, this.workspace.tree);
     this.workspace.expanded = expanded;
     this.workspace.tree = tree;
-    resetCrawl();
+    this.workspace.totals = totals;
     this.applyWorkspace(result.data);
+    void searchFiles(this);
     void this.refreshGit({ quiet: true });
+  },
+
+  /** Something else than the editor may have changed the folder on screen: its list, the open files and Git follow. */
+  folderChanged() {
+    if (!this.workspace.root) return;
+    void this.refreshWorkspace();
+    const open = (this.workspace.tabs || []).map((tab) => tab.path);
+    if (open.length) void reloadTabs(this, open);
   },
 
   // A reply worked in the folder that is open: the tree and Git status reload, and open editor
@@ -1600,33 +1612,34 @@ const app = {
     if (paths.length) void reloadTabs(this, paths, { review });
   },
 
+  // Shows a folder beside the chat: { root, files, total, recent }, root '' for none. `gone`: it is
+  // not there any more, and only its unsaved files are shown.
   applyWorkspace(data) {
-    const rootChanged = this.workspace.root !== (data?.root || '');
-    this.workspace.root = data?.root || '';
+    const root = data?.root || '';
+    const rootChanged = this.workspace.root !== root;
+    // The files that are open, the open folders and the search stay with their folder.
+    if (rootChanged) showFolderTabs(this, root);
+    this.workspace.root = root;
     this.workspace.files = Array.isArray(data?.files) ? data.files : [];
+    this.workspace.total = Number.isSafeInteger(data?.total) ? data.total : this.workspace.files.length;
     // A folder that opens is there again.
-    if (this.workspace.root) this.missingFolders.delete(this.workspace.root);
+    if (root && !data.gone) this.missingFolders.delete(root);
     // select() and current() report the remembered folders; list() does not.
     if (Array.isArray(data?.recent)) this.workspace.recent = data.recent;
-    if (rootChanged) {
-      // Open tabs belong to the previous project; close them before the
-      // editor can save stale content into the new root.
-      this.workspace.tree = {};
-      this.workspace.expanded = new Set();
-      resetTabs(this);
-      this.workspace.branch = '';
-    }
-    renderCrumb(this.workspace.root, this.folderLabel(this.workspace.root));
+    if (rootChanged) this.workspace.branch = '';
+    renderCrumb(root, this.folderLabel(root));
     this.renderFolder();
     if ($('#workspace-status')) {
-      const count = this.workspace.files.length;
-      $('#workspace-status').textContent = this.workspace.root
-        ? `${count} entr${count === 1 ? 'y' : 'ies'}${count >= 1000 ? ' (list truncated)' : ''}`
-        : 'Open a local folder to begin.';
+      const count = this.workspace.total;
+      $('#workspace-status').textContent = root ? `${count.toLocaleString('en-US')} ${count === 1 ? 'entry' : 'entries'}` : 'No folder is open.';
     }
     this.renderFileTree();
     // A Git repository gets its branch and changed files straight away.
-    if (rootChanged && this.workspace.root) void this.refreshGit({ quiet: true });
+    if (rootChanged && root && !data.gone) {
+      void this.refreshGit({ quiet: true });
+      // Folders that were open when this one was last on screen are read again.
+      if (this.workspace.expanded.size) void this.refreshWorkspace();
+    }
   },
 
   // Tree, tabs and editor chrome live in workspace-ui.js.
@@ -1645,9 +1658,16 @@ const app = {
     if (!this.workspace.tree[path]) {
       const bridge = this.workspaceBridge();
       if (!bridge?.list) { this.showToast('Folders require the desktop app'); return; }
-      const result = await bridge.list(path);
-      if (!result?.ok) { this.showToast(result?.error?.message || 'Could not open that folder'); return; }
+      const { root } = this.workspace;
+      const result = await bridge.list(path, placeOf(this));
+      if (this.workspace.root !== root) return;
+      if (!result?.ok) {
+        this.showToast(result?.error?.code === 'ENOENT' ? `${path.split('/').pop()} was moved or deleted.` : result?.error?.message || 'Could not open that folder');
+        void this.refreshWorkspace();
+        return;
+      }
       this.workspace.tree[path] = Array.isArray(result.data?.files) ? result.data.files : [];
+      this.workspace.totals = { ...this.workspace.totals, [path]: result.data?.total };
     }
     this.workspace.expanded.add(path);
     this.renderFileTree();
@@ -1664,11 +1684,11 @@ const app = {
 
   async refreshGit({ quiet = false } = {}) {
     const bridge = this.workspaceBridge();
-    if (!bridge || !this.workspace.root) { if (!quiet) this.showToast('Open a folder first'); return; }
-    const root = this.workspace.root;
+    const { root } = this.workspace;
+    if (!bridge || !root || this.missingFolders.has(root)) { if (!quiet) this.showToast('Choose a folder for this chat first'); return; }
     // The branch and ahead / behind in the side panel (src/gitflow-ui.js).
     void refreshGitHeader(this);
-    const status = await bridge.gitStatus();
+    const status = await bridge.gitStatus(placeOf(this));
     if (this.workspace.root !== root) return;
     if (status?.error?.code === 'FOLDER_MISSING') {
       this.folderGone(root);
@@ -1858,7 +1878,7 @@ const app = {
     if (!$('#view-chat')?.classList.contains('active')) this.switchView('chat');
     openSide(this, tab);
   },
-  closeSide() { closeSide(); },
+  closeSide() { closeSide(this); },
 
   // ---- Open chats (the strip, src/tabs-ui.js) ----------------------------------------------
 
@@ -2012,7 +2032,7 @@ const app = {
     else if (command === 'close-tab') this.closeFront();
     else if (command === 'reopen-tab') this.reopenTab();
     else if (command === 'toggle-side') {
-      if (sideTab() && $('#view-chat')?.classList.contains('active')) closeSide();
+      if (sideTab() && $('#view-chat')?.classList.contains('active')) closeSide(this);
       else this.openSide();
     } else if (command.startsWith('tab:')) {
       const id = tabAt(this.tabs, Number(command.slice('tab:'.length)));
@@ -2064,7 +2084,7 @@ const app = {
   focusComposer() {
     if (!$('#view-chat')?.classList.contains('active')) this.switchView('chat');
     // In a narrow window the side panel may lie over it.
-    uncover();
+    uncover(this);
     const input = $('#chat-input');
     if (input && !input.disabled) input.focus();
   },
@@ -2094,21 +2114,24 @@ const app = {
     return { id: `task-${now}-${suffix}`, title, messages: [], createdAt: now, updatedAt: now };
   },
 
-  // The strip's "+": the empty chat, in the open folder until the user picks another one. With
-  // { folder } (a project on Home), that folder opens for it.
+  // The strip's "+": an empty chat, in the folder of the chat on screen until the user picks another
+  // one. With { folder } (a project on Home), that folder opens for it.
   newTask({ folder } = {}) {
-    const target = normalizeTaskFolder(folder);
-    if (target && target.path !== this.workspace.root && this.refuseFolderChange()) return null;
-    // A typed-but-unsent draft stays with the task it was written in (src/drafts.js).
-    return this.startTaskIn(target || this.rootFolder());
+    // (The one of the chat on screen may still be opening.)
+    const own = this.taskFolderShown();
+    const here = own && !this.missingFolders.has(own.path) ? own : this.rootFolder();
+    // A typed-but-unsent draft stays with the chat it was written in (src/drafts.js).
+    return this.startTaskIn(normalizeTaskFolder(folder) || here);
   },
 
-  // Makes the empty task current with `folder` as its draft folder. There is never more than one
-  // empty task of the user's: the existing one is reused and moves to the top. A scheduled task's
+  // Makes an empty task current with `folder` as its draft folder: the one there is, while nothing
+  // waits in its message box, else a new one. So there is never more than one that is really empty,
+  // and a draft stays in its own tab and in the folder it was written for. A scheduled task's
   // empty task is never taken (it keeps its schedule); one no reply works in any more goes.
   startTaskIn(folder, { show = true } = {}) {
-    let task = this.tasks.find((item) => isUserDraft(item));
-    this.tasks = withOneDraft(this.tasks, task, (id) => this.replies.has(id));
+    keepDraft(this);
+    let task = this.tasks.find((item) => isUserDraft(item) && !hasDraft(item.id));
+    this.tasks = withOneDraft(this.tasks, task, (id) => this.replies.has(id), hasDraft);
     if (task) {
       task.title = 'New chat';
       task.updatedAt = Date.now();
@@ -2134,23 +2157,32 @@ const app = {
     if (other) keepDraft(this);
     this.currentTaskId = id;
     if (other) {
+      const said = $('#toast')?.dataset.chat;
+      if (said && said !== id) this.hideToast();
       showDraft(this);
       renderPending();
       // The picture that is being changed belongs to its chat (src/media-ui.js).
       renderMediaBar(this);
+      showChatSearch(this);
     }
+    // What stands beside the chat belongs to it from the first moment on: the folder of the chat
+    // before goes now, not when this one's has opened.
+    const own = task.folder?.path || '';
+    if (this.workspace.root !== own) {
+      if (this.workspaceBridge()?.select) this.switchingTo = own;
+      this.applyWorkspace({ root: '', files: [] });
+    }
+    showTerminal(this);
     // (Brought to the front behind Home, as another one was closed or put away, it is not seen yet.)
     const seen = show && this.unreadTasks.has(id);
     if (show) this.unreadTasks.delete(id);
     // An archived chat that is looked at stays on Home, without a tab of its own to come back to.
-    this.setTabs(openTab(this.tabs, id));
+    this.setTabs(openTab(this.tabs, id, {
+      usedAt: (item) => this.frontAt.get(item) || this.tasks.find((other) => other.id === item)?.updatedAt || 0,
+      busy: (item) => Boolean(chatState(this, item)) || hasDraft(item),
+    }));
+    this.frontAt.set(id, Date.now());
     if (seen) void this.persist('tasks');
-    // An empty task without a folder takes the open one as its draft.
-    if (!task.messages.length && !task.folder && this.workspace.root) {
-      task.folder = this.rootFolder();
-      task.updatedAt = Date.now();
-      void this.persist('tasks');
-    }
     if (show) this.switchView('chat');
     // A task opens its folder. The switch waits for one still in flight, so its check sees the
     // folder that switch left open; the newest selection wins. Queued before rendering, so the
@@ -2169,44 +2201,55 @@ const app = {
   // Runs inside runFolderJob (see selectTask): opens the task's folder unless a newer selection or
   // pick came after it, then settles the current task. Resolves like openTaskFolder.
   async switchToTaskFolder(task, sequence) {
-    if (sequence !== this.folderSequence) return 'superseded';
-    const folder = task?.folder;
-    let outcome = 'ready';
-    // The user removed this task's worktree (the bar says so): its folder is gone on purpose, so
-    // it is not tried and no error is shown; the notice offers a new task.
-    const worktree = normalizeWorktree(task?.worktree);
-    if (folder && worktree?.removed && folder.path === worktree.path) {
-      this.missingFolders.add(folder.path);
+    // Only the chat on screen has its folder beside it.
+    const superseded = () => {
+      if (sequence !== this.folderSequence) return true;
+      if (task?.id === this.currentTaskId) return false;
+      this.switchingTo = '';
+      return true;
+    };
+    if (superseded()) return 'superseded';
+    const settle = (outcome) => {
       this.switchingTo = '';
       this.settleCurrentTask();
-      return 'missing';
+      this.renderFileTree();
+      return outcome;
+    };
+    const { folder } = task;
+    if (!folder) return settle('ready');
+    // The user removed this task's worktree (the bar says so): its folder is gone on purpose, so
+    // it is not tried and no error is shown; the notice offers a new task.
+    const worktree = normalizeWorktree(task.worktree);
+    if (worktree?.removed && folder.path === worktree.path) {
+      this.switchingTo = '';
+      this.folderGone(folder.path);
+      return settle('missing');
     }
-    if (folder && folder.path !== this.workspace.root) {
-      const current = task.id === this.currentTaskId;
-      if (this.hasUnsavedEdits()) {
-        outcome = 'unsaved';
-        if (current) this.showToast(UNSAVED_FILES);
-      } else {
-        // selectFolderNow applies the result even if the user moved on meanwhile: main has that
-        // folder open now. Only the newest selection reports anything.
-        const result = await this.selectFolderNow(folder.path);
-        const missing = !result?.ok && FOLDER_GONE.includes(result?.error?.code);
-        if (missing) this.missingFolders.add(folder.path);
-        else this.missingFolders.delete(folder.path);
-        if (sequence !== this.folderSequence) return 'superseded';
-        if (!result?.ok) {
-          outcome = missing ? 'missing' : 'failed';
-          // (Behind Home nobody asked for it; the chat says so itself when it is opened.)
-          if (current && $('#view-chat')?.classList.contains('active') !== false) {
-            this.showToast(missing && isTaskLocked(task) ? `This chat's folder "${this.taskFolderShown(task).name}" is no longer available.`
-              : this.folderErrorText(result, folder.path));
-          }
-        }
-      }
+    if (folder.path === this.workspace.root && !this.missingFolders.has(folder.path)) return settle('ready');
+    const result = await this.selectFolderNow(folder.path);
+    if (superseded()) return 'superseded';
+    if (result?.ok) {
+      this.applyWorkspace(result.data);
+      return settle('ready');
+    }
+    const missing = FOLDER_GONE.includes(result?.error?.code);
+    if (!task.messages.length) {
+      // A new chat is not bound to it yet: it says so and asks for another one.
+      delete task.folder;
+      void this.persist('tasks');
+      this.applyWorkspace({ root: '', files: [] });
+      this.showToast(this.folderErrorText(result, folder.path), { chat: task.id });
+      return settle(missing ? 'missing' : 'failed');
     }
     this.switchingTo = '';
-    this.settleCurrentTask();
-    return outcome;
+    // (The message box and the side panel say so for as long as it is true: no toast besides.)
+    if (missing) this.folderGone(folder.path);
+    else {
+      this.missingFolders.delete(folder.path);
+      this.applyWorkspace({ root: '', files: [] });
+      if ($('#view-chat')?.classList.contains('active') !== false) this.showToast(this.folderErrorText(result, folder.path), { chat: task.id });
+    }
+    return settle(missing ? 'missing' : 'failed');
   },
 
   // Home, the project folders, the strip and the empty chat's recent chats (src/home-ui.js).
@@ -2541,11 +2584,8 @@ const app = {
       task.title = autoTitle(task, text, { pictures: extra.images?.length }) || task.title;
       delete task.archived;
     }
-    // A message fixes the task to its folder: its draft, else the open one (a chat from before
-    // tasks had folders is bound by its next message). Selecting the task later opens it again.
-    // `bindFolder: false`: the run of an automation made without a folder (src/scheduler.js),
-    // which worked in no folder at all.
-    if (role === 'user' && !task.folder && this.workspace.root && extra.bindFolder !== false) task.folder = this.rootFolder();
+    // (A message fixes the task to its folder, isTaskLocked. One without a folder never takes one by
+    // itself: the user chooses it, openFolderForTask.)
     // Every field that is kept with a message, with its check: src/task-fields.mjs.
     const message = { role, text, time: Date.now(), ...messageFields(extra, role) };
     // The reply that just ended in this task (endReply) is this message: it keeps how long the
@@ -2752,7 +2792,7 @@ const app = {
     // The reply works in this folder, through a session of its own in main, even if another
     // task's folder is opened while it runs. main refuses folders never opened (FOLDER_NOT_OPENED).
     const folder = await this.replyFolder(task);
-    if (!folder) return false;
+    if (folder === '') return false;
     // `/compact` is an exact app command, not a prompt: never append or send it as a user turn.
     if (text === '/compact') {
       const compacted = await this.compactCurrentTask();
@@ -2771,7 +2811,7 @@ const app = {
     }
     const live = this.canReply();
     // A project's own hooks run only once the user allowed them as they are (src/hooks-ui.js asks).
-    if (live) await reviewProjectHooks(this, folder);
+    if (live && folder) await reviewProjectHooks(this, folder);
     // Deleted, or something else started in it, meanwhile: nothing is sent and the draft stays in
     // the message box.
     const free = () => this.tasks.includes(task) && !this.leaving && !this.replies.has(taskId) && !this.compactingTasks.has(taskId);
@@ -2825,23 +2865,22 @@ const app = {
   },
 
   /**
-   * Whether leaving the page is held back (main then asks "Leave anyway?"): unsaved editor tabs,
-   * a compaction, or a reply still running here. A reply kept working in the background (the
+   * Whether leaving the page is held back (main then asks "Leave anyway?"): unsaved files, a command
+   * in Terminal, a compaction, or a reply still running here. A reply kept working in the background (the
    * window let go of it, src/background-ui.js) or one main runs never holds it back.
    */
   holdsUnload() {
-    const dirty = this.workspace?.dirty || (Array.isArray(this.workspace?.tabs) && this.workspace.tabs.some((tab) => tab.dirty));
     const working = [...this.replies.values()].some((reply) => !reply.detached && !reply.mainOwned);
-    return Boolean(dirty || working || this.compactingTasks.size);
+    return Boolean(unsavedFiles().length || runningCommands().length || working || this.compactingTasks.size);
   },
 
   /** What holds the unload back, for the question about leaving: the same things holdsUnload counts. */
   leaveState() {
-    const tabs = Array.isArray(this.workspace?.tabs) ? this.workspace.tabs : [];
-    const unsaved = tabs.filter((tab) => tab?.dirty && typeof tab.path === 'string').map((tab) => tab.path);
-    if (!unsaved.length && this.workspace?.dirty && this.workspace.openPath) unsaved.push(this.workspace.openPath);
     return {
-      unsaved,
+      // Of every folder, whichever chat is on screen: with the folder's name.
+      unsaved: unsavedFiles().map((file) => `${file.path} in ${this.folderLabel(file.root)}`),
+      save: () => saveUnsaved(this),
+      commands: runningCommands().length,
       replies: [...this.replies.values()].filter((reply) => !reply.detached && !reply.mainOwned).length,
       compacting: this.compactingTasks.size,
     };
@@ -2862,28 +2901,34 @@ const app = {
   },
 
   /**
-   * The folder a reply of `task` works in, once it is the open one: a task without a folder asks
-   * for one, and a task whose folder is not open opens it first. '' when nothing can be sent
-   * (the reason was already shown).
+   * The folder a reply of `task` works in, once it is open: its path, or null for a chat with
+   * messages that has no folder and goes on without one. A new chat without one asks for it, and a
+   * task whose folder is not open opens it first. '' when nothing can be sent (it said why).
    */
   async replyFolder(task) {
-    // No chat without a folder, and a task only sends from its own folder.
-    if (taskFolderStatus(task, this.workspace.root) === 'none') {
+    const status = () => taskFolderStatus(task, this.workspace.root);
+    if (status() === 'without') return null;
+    if (status() === 'none') {
       this.showToast('Choose a folder first.');
       this.focusFolderChoice();
       return '';
     }
-    if (taskFolderStatus(task, this.workspace.root) === 'mismatch') {
+    const { name, path } = task.folder;
+    // Beside another chat its folder is not shown; main opens it for the reply and checks it there.
+    if (task.id !== this.currentTaskId) return path;
+    if (status() === 'mismatch' || this.missingFolders.has(path)) {
       const outcome = await this.openTaskFolder(task);
       // Deleted while its folder opened: nothing is sent for a task that is gone.
-      if (!this.tasks.includes(task) || this.leaving) return '';
-      if (taskFolderStatus(task, this.workspace.root) !== 'ready' || this.replies.has(task.id) || this.demoBusy) {
-        // The switch already said why when it was refused or failed.
-        if (!['unsaved', 'missing', 'failed'].includes(outcome)) this.showToast(`This chat works in "${task.folder.name}". Open it first.`);
+      if (!this.tasks.includes(task) || this.leaving || this.replies.has(task.id) || this.demoBusy) return '';
+      if (task.id !== this.currentTaskId) return path;
+      if (status() !== 'ready' || this.missingFolders.has(path)) {
+        // (A folder that could not be opened said why; one that is gone names the way on.)
+        if (outcome === 'missing') this.showToast(`"${name}" is no longer available, so nothing was sent.`, { action: { label: task.folder ? 'New chat in another folder…' : 'Choose a folder…', run: () => void this.newTaskInAnotherFolder() }, chat: task.id });
+        else if (outcome !== 'failed') this.showToast(`This chat works in "${name}". Open it first.`);
         return '';
       }
     }
-    return task.folder?.path || this.workspace.root;
+    return path;
   },
 
   /** What Retry asks for again: the reply that failed last, or the message no reply followed. */
@@ -2906,8 +2951,8 @@ const app = {
       return false;
     }
     const folder = await this.replyFolder(task);
-    if (!folder) return false;
-    await reviewProjectHooks(this, folder);
+    if (folder === '') return false;
+    if (folder) await reviewProjectHooks(this, folder);
     if (!(await this.compactIfNeeded(task))) return false;
     // Something else started meanwhile (another Retry, a message), or the task is gone.
     if (!this.tasks.includes(task) || this.leaving || this.replies.has(taskId) || this.demoBusy
@@ -2947,7 +2992,7 @@ const app = {
       const messages = taskHistoryMessages(task, { images: picturesAllowed(this, model || undefined), retry });
       // Files named with @ in the message go along as their text (read through the workspace
       // service, so secret files and links are refused there).
-      const mentioned = await mentionBlocks(this, text, folder);
+      const mentioned = await mentionBlocks(this, text, folder, taskId);
       if (mentioned) {
         const last = messages[messages.length - 1];
         if (last && last.role === 'user') last.content = `${last.content}\n\n${mentioned}`;
@@ -3231,8 +3276,6 @@ const app = {
     const input = $('#chat-input');
     const send = $('#send-btn');
     const busy = Boolean(this.activeRequestId || this.demoBusy || this.compactingTasks.has(this.currentTaskId) || this.sendingTasks.has(this.currentTaskId));
-    // No chat (or image / video) without a folder, and a task only sends from its own folder.
-    const ready = taskFolderStatus(this.currentTask(), this.workspace.root) === 'ready';
     // Nor without a model (the browser preview answers with its demo reply instead).
     const noModel = !this.canReply() && !this.isBrowserPreview();
     if (input) input.disabled = false;
@@ -3245,7 +3288,8 @@ const app = {
       const something = input?.value.trim() || (!mediaMode(this) && (hasComposerContext(this) || composerBusy()));
       // (A message for after the running reply can go as soon as there is one.)
       const waits = canQueue(this);
-      send.disabled = (busy && !waits) || !ready || noModel || !something;
+      // (Without a folder, or when it is gone, the press says what to do: replyFolder.)
+      send.disabled = (busy && !waits) || noModel || !something;
       send.title = noModel ? 'Connect a model in Settings to send' : '';
     }
     // Connected now: the prompt to connect one has done its job.
@@ -3258,7 +3302,7 @@ const app = {
       // never do anything on a short conversation is not shown at all.
       const nothing = !this.provider?.configured || !compactionBoundary(this.currentTask());
       compact.hidden = nothing;
-      compact.disabled = busy || !ready || nothing;
+      compact.disabled = busy || nothing;
       // What Compact does, in plain words.
       compact.title = COMPACT_HINT;
       compact.setAttribute('aria-description', COMPACT_HINT);
@@ -4138,9 +4182,11 @@ const app = {
 
   // `action` (or `actions`): buttons on it, { label, run } ("Undo", "Show in folder"). `stay`: until
   // one of them is pressed, for something the user must not miss.
-  showToast(message, { action = null, actions = action ? [action] : [], stay = false } = {}) {
+  // `chat`: it is about this chat, and goes as another one comes on screen (selectTask).
+  showToast(message, { action = null, actions = action ? [action] : [], stay = false, chat = '' } = {}) {
     const toast = $('#toast');
     if (!toast) return;
+    toast.dataset.chat = chat;
     window.clearTimeout(this.toastTimer);
     // The one before, if there was no time to read it, stays under this one (src/toast-ui.js).
     if (toast.dataset.message !== String(message)) keepToast(toast);

@@ -354,7 +354,7 @@ export function friendlyFolderName(target, tasks = []) {
  * with its branch). `tasks`: every task (another may work in the same worktree); `running`: a
  * reply works in it now.
  */
-export function deleteTaskQuestion(task, { tasks = [], running = false } = {}) {
+export function deleteTaskQuestion(task, { tasks = [], running = false, command = false } = {}) {
   // The whole title, never one cut mid-word ("…my projec…"): at most 80 characters, between words.
   const name = flat(task?.title) ? cutAtWord(fullTaskTitle(task), 80).replace(/\s+…$/, '…') : 'this chat';
   const where = friendlyFolderName(task, tasks);
@@ -364,6 +364,7 @@ export function deleteTaskQuestion(task, { tasks = [], running = false } = {}) {
   const shared = inWorktree && (Array.isArray(tasks) ? tasks : []).some((item) => item !== task && normalizeWorktree(item?.worktree)?.path === own.path);
   const notes = [];
   if (running) notes.push('Its reply that is still running is stopped.');
+  if (command) notes.push('The command still running in its Terminal is stopped.');
   if (inWorktree && !shared) notes.push('Its separate copy stays on this computer, with its branch. To remove it too, first choose More, Remove copy.');
   const gone = Boolean(own?.removed && (!folder || folder.path === own.path));
   let message = 'The chat is removed. No files are touched.';

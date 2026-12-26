@@ -11,6 +11,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const usedAt = (task) => (Number.isFinite(task.updatedAt) ? task.updatedAt : 0);
 const newestFirst = (left, right) => usedAt(right) - usedAt(left);
 const shown = (task) => isRecord(task) && typeof task.id === 'string' && Array.isArray(task.messages) && task.messages.length > 0;
+const never = () => false;
 const pathOf = (task) => (typeof task.folder?.path === 'string' ? task.folder.path : '');
 
 /** How many days ago `time` was, by the calendar: 0 today (and anything later), 1 yesterday. */
@@ -90,13 +91,13 @@ export function nearMatch(text, query, before = 18) {
 
 /**
  * The groups of the list: [{ id, name, tasks }], pinned chats first (in the order they were pinned),
- * then by day, the archived ones last. Groups without a chat are left out; an empty chat is listed
- * nowhere (it is a tab).
- * @param {{ folder?: string, query?: string, now?: number }} options only the chats of one folder, or that match
+ * then by day, the archived ones last. Groups without a chat are left out; so is an empty chat (it is
+ * a tab), but for one whose tab was closed on a message that was not sent (`drafted`).
+ * @param {{ folder?: string, query?: string, now?: number, drafted?: (task: object) => boolean }} options only the chats of one folder, or that match
  */
-export function homeSections(tasks, { folder = '', query = '', now = Date.now() } = {}) {
+export function homeSections(tasks, { folder = '', query = '', now = Date.now(), drafted = never } = {}) {
   const has = finder(query);
-  const list = (Array.isArray(tasks) ? tasks : []).filter((task) => shown(task) && (!folder || pathOf(task) === folder) && chatMatches(task, query, has));
+  const list = (Array.isArray(tasks) ? tasks : []).filter((task) => (shown(task) || drafted(task)) && (!folder || pathOf(task) === folder) && chatMatches(task, query, has));
   const live = list.filter((task) => !isArchived(task));
   const pinned = live.filter(isPinned).sort((left, right) => left.pinned - right.pinned);
   const rest = live.filter((task) => !isPinned(task)).sort(newestFirst);

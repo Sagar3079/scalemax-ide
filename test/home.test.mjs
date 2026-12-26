@@ -29,6 +29,12 @@ test('chats stand under the day they were last used, newest first, whatever orde
   assert.deepEqual(homeSections([null, 3, { id: 4 }]), []);
 });
 
+test('a chat whose tab was closed on a message that was not sent is listed, any other empty one is not', () => {
+  const chats = [{ id: 'draft', title: 'New chat', messages: [], updatedAt: NOW - 1000 }, { id: 'empty', title: 'New chat', messages: [], updatedAt: NOW - 1000 }];
+  assert.deepEqual(homeSections(chats, { now: NOW }), []);
+  assert.deepEqual(homeSections(chats, { now: NOW, drafted: (task) => task.id === 'draft' }).map((group) => [group.id, group.tasks.map((task) => task.id)]), [['today', ['draft']]]);
+});
+
 test('one folder, and what a search finds: in the name, the folder or the messages', () => {
   const tasks = [chat('a', NOW), chat('b', NOW, { folder: WEB }), chat('c', NOW, { folder: undefined })];
   assert.deepEqual(ids(homeSections(tasks, { now: NOW, folder: WEB.path })), [['today', ['b']]]);

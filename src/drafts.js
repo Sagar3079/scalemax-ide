@@ -35,6 +35,15 @@ export function ownerOf(entry) {
   return '';
 }
 
+/** Whether something waits in a task's message box: words, pictures or files. */
+export const hasDraft = (taskId) => drafts.has(taskId) && !isEmpty(drafts.get(taskId));
+
+/** A name for a chat that has nothing but a draft: the first line of its words. */
+export function draftTitle(taskId) {
+  const line = draftOf(taskId).text.split('\n').map((part) => part.trim()).find(Boolean) || '';
+  return line ? (line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line) : 'New chat';
+}
+
 /** The drafts worth keeping, newest first, as the JSON that is stored. */
 export function draftsJson(map) {
   const kept = [...map].filter(([id, draft]) => id && !isEmpty(draft)).sort((one, two) => two[1].at - one[1].at).slice(0, MAX_DRAFTS);

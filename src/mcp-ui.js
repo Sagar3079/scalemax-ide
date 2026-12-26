@@ -497,7 +497,7 @@ async function addPreset(app, preset) {
       folder = app.workspace?.root || '';
       if (!folder) {
         app.showToast(`Choose the folder ${preset.name} may use`);
-        await app.openWorkspace();
+        await app.openWorkspace({ here: false });
         folder = app.workspace?.root || '';
         if (!folder) return;
       }

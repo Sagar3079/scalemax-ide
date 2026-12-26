@@ -19,6 +19,7 @@ import {
 import { plainPreview, taskTitleParts, asUserDraft, withOneDraft } from './domain.mjs';
 import { reloadTabs } from './workspace-ui.js';
 import { fillComposerContext } from './context-ui.js';
+import { hasDraft } from './drafts.js';
 import { showSaved } from './file-bridge.js';
 import { transcriptHtml } from './transcript-html.mjs';
 import { keyLabel } from './shortcuts.mjs';
@@ -182,7 +183,7 @@ async function runRewind({ undoFiles = false } = {}) {
   // message fixes one again (F3 I1).
   if (!task.messages.length) {
     asUserDraft(task);
-    app.tasks = withOneDraft(app.tasks, task, (id) => Boolean(app.replies?.has?.(id)));
+    app.tasks = withOneDraft(app.tasks, task, (id) => Boolean(app.replies?.has?.(id)), hasDraft);
   }
   app.updateTask(task, next.updatedAt);
   // The removed replies' recorded changes go with them (unless a fork still shows them).

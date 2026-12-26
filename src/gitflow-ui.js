@@ -1,12 +1,12 @@
 /**
  * Git the way coding agents hand work back (Codex, Claude Code):
- *   - the commit dialog (#commit-dialog), from a reply's changes card, the Workspace Git panel and a
+ *   - the commit dialog (#commit-dialog), from a reply's changes card, the side panel's Changes and a
  *     worktree task's header: the changed files with checkboxes (a reply's own files ticked), a
  *     message the current provider writes from the diff (editable; without a provider it describes
  *     the files), commit to the branch or to a new one first, then Push and Create pull request
  *     (GitHub CLI) with a link to it;
- *   - the Git panel's Pull (fast-forward only) and Switch branch (#branch-dialog, stashing on
- *     request); the Workspace header shows the branch and how far it is ahead of / behind its
+ *   - Pull (fast-forward only) and Switch branch (#branch-dialog, stashing on
+ *     request), behind ⋯ in Changes; the message box shows the branch and how far it is ahead of / behind its
  *     upstream;
  *   - worktrees: an empty task in a repository offers "Separate worktree"; its first message then
  *     makes <userData>/worktrees/<repo>-<task> on a branch scalemax/<slug> and the task works
@@ -17,13 +17,14 @@
  * textContent only (no HTML).
  */
 import { slugify, normalizeWorktree, friendlyFolderName, fullTaskTitle, worktreeName } from './sessions.mjs';
-import { reloadTabs } from './workspace-ui.js';
+import { reloadTabs, settleUnsaved } from './workspace-ui.js';
 import { askConfirm } from './confirm-dialog.js';
 import { modelTitle } from './meter-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
-const UNSAVED = 'Save or close your unsaved files first.';
 const INFO_MAX_AGE_MS = 15_000;
+// Asked before Git changes files that are open with unsaved words.
+const BEFORE_GIT = 'Git is about to change the files of this folder. Without saving, what you typed is lost.';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 function element(tag, className, text) {
@@ -95,7 +96,7 @@ export function uniqueBranchName(base, taken) {
 const infos = new Map();
 const reading = new Set();
 
-/** The open folder (if it is `folder`) shows what Git changed: tree, Git panel, open tabs. */
+/** The open folder (if it is `folder`) shows what Git changed: tree, Changes, open tabs. */
 async function afterGitChange(app, folder, { files = false } = {}) {
   for (const task of app.tasks) if (task.folder?.path === folder || normalizeWorktree(task.worktree)?.mainRoot === folder) infos.delete(task.id);
   if (folder !== app.workspace.root) {
@@ -204,7 +205,7 @@ const FETCH_ERRORS = {
   GIT_TIMEOUT: 'no answer within 20 seconds',
 };
 
-/** The Git panel's line about fetching ("Fetched 3 min ago"), or '' when there is nothing to say. */
+/** The line in Changes about fetching ("Fetched 3 min ago"), or '' when there is nothing to say. */
 export function fetchStateText(view, now = Date.now()) {
   if (!view) return '';
   if (view.running) return 'Fetching…';
@@ -257,7 +258,7 @@ async function fetchQuietly(app) {
 // The dialog's state: which folder and task, Git's view of it, the message suggestion in flight
 // (requestId), whether the user typed a message, the base for a pull request, the opener.
 const commit = {
-  app: null, folder: '', taskId: null, state: null, requestId: '', touched: false, busy: false,
+  app: null, folder: '', chat: '', taskId: null, state: null, requestId: '', touched: false, busy: false,
   base: null, opener: null, token: 0, mode: 'commit', committed: null, branchNames: new Set(), branchTaken: false,
 };
 
@@ -554,7 +555,7 @@ export async function openCommitDialog(app, { folder = '', taskId = null, paths 
   cancelSuggestion();
   commit.token += 1;
   Object.assign(commit, {
-    app, folder: target, taskId, state: result.data, touched: false, busy: false, base, mode, committed: null,
+    app, folder: target, chat: taskId || app.currentTaskId, taskId, state: result.data, touched: false, busy: false, base, mode, committed: null,
     opener: opener || (document.activeElement instanceof HTMLElement ? document.activeElement : null),
     branchNames: new Set(listed?.ok && Array.isArray(listed.data?.branches) ? listed.data.branches.map((item) => item.name) : []),
     branchTaken: false,
@@ -627,7 +628,7 @@ async function submitCommit() {
   setCommitStatus(skipHooks ? 'Committing…' : 'Committing… The project\'s own checks run first.');
   // In a task's worktree, its base branch: the branch left behind by a new one can be tidied away.
   const own = worktreeAt(app, commit.folder);
-  const result = await call(api.commit, { folder: commit.folder, paths, message, branch, skipHooks, ...(own?.base ? { base: own.base } : {}) });
+  const result = await call(api.commit, { folder: commit.folder, chat: commit.chat, paths, message, branch, skipHooks, ...(own?.base ? { base: own.base } : {}) });
   commit.busy = false;
   if (!result.ok) {
     setCommitStatus(errorText(result, 'The commit did not go through.'), { error: true });
@@ -658,7 +659,7 @@ async function pushCommits() {
   commit.busy = true;
   renderAfter();
   setCommitStatus('Pushing…');
-  const result = await call(api.push, { folder: commit.folder });
+  const result = await call(api.push, { folder: commit.folder, chat: commit.chat });
   commit.busy = false;
   if (!result.ok) {
     setCommitStatus(errorText(result, 'The push did not go through.'), { error: true });
@@ -685,6 +686,7 @@ async function createPullRequest() {
   renderAfter();
   setCommitStatus('Pushing the branch and asking GitHub for a pull request…');
   const result = await call(api.createPr, {
+    chat: commit.chat,
     folder: commit.folder, title, body: $('#commit-pr-body').value, base: $('#commit-pr-base').value.trim() || null,
   });
   commit.busy = false;
@@ -710,20 +712,17 @@ async function createPullRequest() {
   void afterGitChange(commit.app, commit.folder);
 }
 
-// ---- Pull and Switch branch (the Workspace Git panel) ---------------------------------------
+// ---- Pull and Switch branch (behind ⋯ in Changes) ---------------------------------------
 
 async function pullBranch(app) {
   const api = gitApi();
   const folder = app.workspace.root;
   if (!api?.pull || !folder) return;
-  if (app.hasUnsavedEdits()) {
-    app.showToast(UNSAVED);
-    return;
-  }
+  if (!(await settleUnsaved(app, { message: BEFORE_GIT })) || app.workspace.root !== folder) return;
   const button = $('#git-pull');
   if (button) button.disabled = true;
   app.showToast('Pulling…');
-  const result = await call(api.pull, { folder });
+  const result = await call(api.pull, { folder, chat: app.currentTaskId });
   if (button) button.disabled = false;
   if (!result.ok) {
     app.showToast(errorText(result, 'The pull did not go through.'));
@@ -742,13 +741,10 @@ async function restoreStashed(app) {
   const data = repoHere(app);
   const stash = Array.isArray(data?.stashes) ? data.stashes[0] : null;
   if (!api?.restoreStash || !folder || !stash) return;
-  if (app.hasUnsavedEdits()) {
-    app.showToast(UNSAVED);
-    return;
-  }
+  if (!(await settleUnsaved(app, { message: BEFORE_GIT })) || app.workspace.root !== folder) return;
   const button = $('#git-stash-restore');
   if (button) button.disabled = true;
-  const result = await call(api.restoreStash, { folder, id: stash.id });
+  const result = await call(api.restoreStash, { folder, chat: app.currentTaskId, id: stash.id });
   if (button) button.disabled = false;
   if (!result.ok) {
     app.showToast(errorText(result, 'The stashed changes could not be restored.'));
@@ -760,23 +756,20 @@ async function restoreStashed(app) {
   await afterGitChange(app, folder, { files: result.ok });
 }
 
-const branchView = { app: null, folder: '', data: null, busy: false, opener: null };
+const branchView = { app: null, folder: '', chat: '', data: null, busy: false, opener: null };
 
 async function openBranchDialog(app, opener = null) {
   const dialog = $('#branch-dialog');
   const api = gitApi();
   const folder = app.workspace.root;
   if (!dialog || !api?.branches || !folder) return;
-  if (app.hasUnsavedEdits()) {
-    app.showToast(UNSAVED);
-    return;
-  }
+  if (!(await settleUnsaved(app, { message: BEFORE_GIT, returnFocus: opener })) || app.workspace.root !== folder) return;
   const result = await call(api.branches, { folder });
   if (!result.ok) {
     app.showToast(errorText(result, 'Git could not list the branches.'));
     return;
   }
-  Object.assign(branchView, { app, folder, data: result.data, busy: false, opener });
+  Object.assign(branchView, { app, folder, chat: app.currentTaskId, data: result.data, busy: false, opener });
   const data = result.data;
   $('#branch-subtitle').textContent = data.current ? `On ${data.current}` : 'Not on a branch';
   const list = $('#branch-list');
@@ -829,14 +822,10 @@ async function switchBranch() {
   const { app, folder } = branchView;
   const branch = chosenBranch();
   if (!api?.switchBranch || branchView.busy || !branch) return;
-  if (app.hasUnsavedEdits()) {
-    $('#branch-status').textContent = UNSAVED;
-    return;
-  }
   branchView.busy = true;
   renderBranchControls();
   $('#branch-status').textContent = `Switching to ${branch}…`;
-  const result = await call(api.switchBranch, { folder, branch, stash: $('#branch-stash').checked });
+  const result = await call(api.switchBranch, { folder, chat: branchView.chat, branch, stash: $('#branch-stash').checked });
   branchView.busy = false;
   if (!result.ok) {
     $('#branch-status').textContent = errorText(result, 'Could not switch branch.');
@@ -844,8 +833,11 @@ async function switchBranch() {
     return;
   }
   $('#branch-dialog').close();
-  app.showToast(result.data.stashed ? `On ${branch} now. Your changes are stashed: “Restore stashed changes” in the Git panel brings them back.` : `On ${branch} now`);
   await afterGitChange(app, folder, { files: true });
+  if (result.data.stashed) {
+    app.showToast(`On ${branch} now. Your changes are stashed: “Restore stashed changes”, behind ⋯ in Changes, brings them back.`,
+      { action: { label: 'Restore them', run: () => { if (app.workspace.root === folder) void restoreStashed(app); } } });
+  } else app.showToast(`On ${branch} now`);
 }
 
 // ---- Worktrees ---------------------------------------------------------------------------------
@@ -863,7 +855,7 @@ function repoHere(app) {
 // The empty task works in the open folder, a repository with commits that is no worktree itself.
 function offerable(app, task) {
   if (!task || task.messages.length || !worktreeApi()?.create) return false;
-  const folder = task.folder || app.rootFolder();
+  const { folder } = task;
   const data = repoHere(app);
   return Boolean(folder && folder.path === app.workspace.root && data && !data.unborn && !data.worktree?.linked);
 }
@@ -913,13 +905,9 @@ export async function prepareWorktree(app, task, text) {
     return true;
   }
   const api = worktreeApi();
-  const source = task.folder || app.rootFolder();
+  const source = task.folder;
   if (!api?.create || !source?.path || source.path !== app.workspace.root) return true;
   if (making.has(task.id)) return false;
-  if (app.hasUnsavedEdits()) {
-    app.showToast(UNSAVED);
-    return false;
-  }
   making.add(task.id);
   try {
     app.showToast('Making a separate copy for this chat…');
@@ -940,6 +928,8 @@ export async function prepareWorktree(app, task, text) {
     });
     void app.persist('tasks');
     const outcome = await app.openTaskFolder(task);
+    // Another chat is on screen meanwhile: this one works in its copy all the same.
+    if (task.id !== app.currentTaskId) return true;
     if (outcome !== 'ready' || app.workspace.root !== made.path) {
       if (outcome === 'ready') app.showToast('The separate copy was made, but its folder did not open. Nothing was sent.');
       return false;
@@ -1105,7 +1095,7 @@ async function mergeWorktree(app, task, current) {
   const { worktree, info } = await freshWorktree(app, task, current);
   if (!(await askConfirm({ ...mergeQuestion(worktree, info), returnFocus: moreButton }))) return;
   app.showToast(`Merging into ${worktree.base}…`);
-  const result = await call(api.merge, { folder: worktree.path, base: worktree.base, into: worktree.mainRoot });
+  const result = await call(api.merge, { folder: worktree.path, chat: task.id, base: worktree.base, into: worktree.mainRoot });
   infos.delete(task.id);
   if (!result.ok) {
     const commitFirst = result.error?.code === 'WORKTREE_DIRTY' && await askConfirm({
@@ -1157,10 +1147,7 @@ async function removeWorktree(app, task, current) {
     app.showToast('Wait for the reply to finish, or stop it, then remove the copy.');
     return;
   }
-  if (app.workspace.root === current.path && app.hasUnsavedEdits()) {
-    app.showToast(UNSAVED);
-    return;
-  }
+  if (app.workspace.root === current.path && !(await settleUnsaved(app, { message: 'The copy is about to be removed.', returnFocus: moreButton }))) return;
   const { worktree, info } = await freshWorktree(app, task, current);
   const others = app.tasks.filter((item) => item !== task && item.folder?.path === worktree.path).length;
   const question = removeQuestion(worktree, info, { others });
@@ -1168,7 +1155,7 @@ async function removeWorktree(app, task, current) {
   // What the prompt said would be lost (uncommitted changes) or kept (unmerged commits) was
   // agreed to: the removal goes ahead without asking again.
   const agreed = Boolean(info && (info.changed > 0 || info.unmerged > 0));
-  let result = await call(api.remove, { folder: worktree.path, ...(worktree.base ? { base: worktree.base } : {}), ...(agreed ? { force: true } : {}) });
+  let result = await call(api.remove, { folder: worktree.path, chat: task.id, ...(worktree.base ? { base: worktree.base } : {}), ...(agreed ? { force: true } : {}) });
   if (!result.ok && ['WORKTREE_DIRTY', 'UNMERGED'].includes(result.error?.code)) {
     const dirty = result.error.code === 'WORKTREE_DIRTY';
     const anyway = await askConfirm({
@@ -1181,7 +1168,7 @@ async function removeWorktree(app, task, current) {
       returnFocus: moreButton,
     });
     if (!anyway) return;
-    result = await call(api.remove, { folder: worktree.path, ...(worktree.base ? { base: worktree.base } : {}), force: true });
+    result = await call(api.remove, { folder: worktree.path, chat: task.id, ...(worktree.base ? { base: worktree.base } : {}), force: true });
   }
   if (!result.ok) {
     app.showToast(errorText(result, 'The separate copy could not be removed.'));
@@ -1196,9 +1183,10 @@ async function removeWorktree(app, task, current) {
   infos.delete(task.id);
   void app.persist('tasks');
   app.missingFolders.add(worktree.path);
-  // The window leaves the deleted folder for the checkout the worktree came from; the task stays
-  // (its notice says its folder is gone).
-  if (app.workspace.root === worktree.path) await app.runFolderJob(() => app.selectFolderNow(worktree.mainRoot));
+  // The chat stays, with nothing beside it (its notice says its folder is gone); the folder the copy
+  // came from is the one the next chats start in.
+  app.folderGone(worktree.path);
+  await app.runFolderJob(() => app.selectFolderNow(worktree.mainRoot));
   app.settleCurrentTask();
   app.showToast(`Removed the copy; the branch ${kept} is kept`);
 }
@@ -1278,7 +1266,7 @@ export function bindGitFlowUi(app) {
   // The task on screen names the branch and the pull request when it works in the open folder.
   $('#git-commit')?.addEventListener('click', (event) => {
     const task = app.currentTask();
-    const taskId = task && (task.folder?.path || app.workspace.root) === app.workspace.root ? task.id : null;
+    const taskId = task && task.folder?.path === app.workspace.root ? task.id : null;
     void openCommitDialog(app, { folder: app.workspace.root, taskId, opener: event.currentTarget });
   });
   $('#git-pull')?.addEventListener('click', () => void pullBranch(app));

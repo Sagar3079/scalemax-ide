@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import {
   extOf, languageFor, languageLabel, languageIds, fenceLanguage, lineBreakOf, indentFor, cursorPosition, locationText,
-  originalFromHunks, reviewTargets, visibleTreeRows, refreshedTree,
+  originalFromHunks, reviewTargets, visibleTreeRows, refreshedTree, cutWords, foundRows,
 } from '../src/workspace-ui.js';
 
 const { diffLines } = createRequire(import.meta.url)('../lib/line-diff.cjs');
@@ -174,7 +174,7 @@ test('a reply\'s changes are reviewed in clean open tabs only', () => {
   assert.deepEqual(reviewTargets(null, tabs), []);
 });
 
-test('visible tree rows follow expansion and filtering', () => {
+test('visible tree rows follow expansion', () => {
   const files = [
     { name: 'src', path: 'src', type: 'directory' },
     { name: 'README.md', path: 'README.md', type: 'file' },
@@ -191,10 +191,7 @@ test('visible tree rows follow expansion and filtering', () => {
     ['0:src', '1:src/app.js', '1:src/lib', '0:README.md']);
   assert.deepEqual(paths(visibleTreeRows(files, { expanded: new Set(['src', 'src/lib']), tree })),
     ['0:src', '1:src/app.js', '1:src/lib', '2:(empty)', '0:README.md']);
-  // Filtering searches loaded folders even when collapsed and keeps ancestors.
-  assert.deepEqual(paths(visibleTreeRows(files, { tree, query: 'APP' })), ['0:src', '1:src/app.js']);
-  assert.deepEqual(paths(visibleTreeRows(files, { tree, query: 'readme' })), ['0:README.md']);
-  assert.deepEqual(visibleTreeRows(files, { tree, query: 'zzz' }), []);
+  assert.deepEqual(visibleTreeRows(undefined), []);
 });
 
 test('a refresh keeps the open folders open, closes the ones that are gone', () => {
@@ -210,4 +207,26 @@ test('a refresh keeps the open folders open, closes the ones that are gone', () 
   assert.deepEqual([...expanded], ['src', 'lib']);
   assert.deepEqual(tree, { src: fresh, lib: loaded });
   assert.deepEqual(refreshedTree(new Set(), new Map(), { src: [] }), { expanded: new Set(), tree: {} });
+});
+
+test('a list that was cut says so under its last entry, in every folder of its own', () => {
+  assert.equal(cutWords(1000, 5213), '1,000 of 5,213 shown. Search finds the others.');
+  assert.equal(cutWords(3, 3), '');
+  assert.equal(cutWords(3, undefined), '');
+  const files = [{ name: 'src', path: 'src', type: 'directory' }, { name: 'a.js', path: 'a.js', type: 'file' }];
+  const tree = { src: [{ name: 'b.js', path: 'src/b.js', type: 'file' }] };
+  const rows = visibleTreeRows(files, { expanded: new Set(['src']), tree, total: 2000, totals: { src: 1500 } });
+  assert.deepEqual(rows.map((row) => `${row.depth}:${row.words || row.entry.path}`),
+    ['0:src', '1:src/b.js', '1:1 of 1,500 shown. Search finds the others.', '0:a.js', '0:2 of 2,000 shown. Search finds the others.']);
+});
+
+test('what a search found stands under the folders it is in, folders first', () => {
+  const found = [
+    { path: 'src/lib', name: 'lib', type: 'directory' }, { path: 'z-lib.js', name: 'z-lib.js', type: 'file' },
+    { path: 'docs/a/lib.md', name: 'lib.md', type: 'file' }, { path: 'src/lib/lib.js', name: 'lib.js', type: 'file' },
+  ];
+  assert.deepEqual(foundRows(found).map((row) => `${row.depth}:${row.entry.type === 'directory' ? `${row.entry.path}/` : row.entry.path}`),
+    ['0:docs/', '1:docs/a/', '2:docs/a/lib.md', '0:src/', '1:src/lib/', '2:src/lib/lib.js', '0:z-lib.js']);
+  assert.deepEqual(foundRows([]), []);
+  assert.deepEqual(foundRows(null), []);
 });

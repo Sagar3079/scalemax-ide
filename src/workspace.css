@@ -227,6 +227,10 @@
   color: var(--bad);
 }
 
+.tree-git.is-unsaved {
+  color: var(--text);
+}
+
 .tree-message {
   padding: 4px 16px 4px calc(34px + var(--depth, 0) * 16px);
   color: var(--text-muted);
@@ -1149,7 +1153,7 @@
   color: var(--text-muted);
 }
 
-/* Cancel is for a command that runs, Clear for output that is there. */
+/* Stop is for a command that runs, Clear for output that is there. */
 .side-terminal:not(:has(.ws-term-run.is-running)) #terminal-cancel,
 .side-terminal:has(.ws-term-run.is-running) :is(#terminal-run, #terminal-clear),
 .side-terminal:has(.ws-terminal-output:empty) #terminal-clear {

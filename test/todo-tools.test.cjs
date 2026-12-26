@@ -69,6 +69,21 @@ test('the finder walks the open folder through the workspace guards and skips bu
   assert.deepEqual((await createFileFinder({ getWorkspace: () => empty }).find('app')).files, []);
 });
 
+test('every name is looked at, what a build made last; a walk that ends early says so', async () => {
+  const folders = {
+    '': [{ name: 'build', type: 'directory' }, { name: 'src', type: 'directory' }, { name: 'a.js', type: 'file' }],
+    src: [{ name: 'app.js', type: 'file' }], build: [{ name: 'app.js', type: 'file' }, { name: 'deep', type: 'directory' }], 'build/deep': [{ name: 'app.map', type: 'file' }],
+  };
+  const workspace = { current: () => ({ path: '/w' }), names: async (folder) => ({ entries: folders[folder], more: false }) };
+  assert.deepEqual(await listFiles(workspace), { files: ['a.js', 'src/app.js', 'build/app.js', 'build/deep/app.map'], folders: ['build', 'src', 'build/deep'], lateFrom: 2, complete: true });
+  const finder = createFileFinder({ getWorkspace: () => workspace });
+  assert.deepEqual((await finder.find('app')).files, ['src/app.js', 'build/app.js', 'build/deep/app.map'], 'the source before what was built from it');
+  assert.deepEqual((await finder.search('deep')).entries, [{ path: 'build/deep', name: 'deep', type: 'directory' }]);
+  const limits = { folders: 2, files: 100, ms: 1000 };
+  assert.equal((await listFiles(workspace, { limits })).complete, false);
+  assert.equal((await listFiles({ names: async () => ({ entries: [], more: true }) })).complete, false, 'one directory with too many names');
+});
+
 test('a retry resets what the round showed, then says so', () => {
   const sent = [];
   const forward = createProgressForwarder({ send: (event) => sent.push(event), setTimer: () => 1, clearTimer: () => {} });

@@ -5,6 +5,7 @@
 //
 //   node test/journey/run.cjs [--pictures <folder>]      (Linux without a screen: xvfb-run -a …)
 //
+// `--only places` (or `moments`, `update`) runs that part alone, with nothing but a connected key before it.
 // Prints one line a check and ends with 1 when one failed.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -16,6 +17,8 @@ const { openApp, wait } = require('./app.cjs');
 
 const at = process.argv.indexOf('--pictures');
 const PICTURES = at > 0 ? path.resolve(process.argv[at + 1]) : '';
+const only = process.argv.indexOf('--only');
+const ONLY = only > 0 ? process.argv[only + 1] : '';
 const HOME = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'scalemax-journey-')));
 const FOLDER = path.join(HOME, 'my-shop');
 fs.mkdirSync(FOLDER);
@@ -203,8 +206,8 @@ async function journey(model) {
     const lines = await app.page(`[...document.querySelectorAll('#chat-messages .chat-bubble.assistant')].map((bubble) =>
       ['msg-model', 'msg-speed', 'msg-duration', 'msg-time'].map((name) => bubble.querySelector('.' + name)?.textContent || '').join(' | '))`);
     assert.ok(lines.length > 3, 'several answers');
-    // (Some answers of the stand-in are there at once: no speed. One was stopped: no model.)
-    for (const line of lines) assert.match(line, /^(?:GPT-6\.3 Astra)? \| (?:\d[\d,]* tokens\/s \| [\d.]+ s| \| 0\.\d s) \| \d\d:\d\d$/);
+    // (Some answers of the stand-in are there at once, or in a second on a busy machine: no speed. One was stopped: no model.)
+    for (const line of lines) assert.match(line, /^(?:GPT-6\.3 Astra)? \| (?:\d[\d,]* tokens\/s \| [\d.]+ s| \| [01]\.\d s) \| \d\d:\d\d$/);
     const older = "[...document.querySelectorAll('#chat-messages .chat-bubble.assistant')].slice(0, -1).find((bubble) => bubble.querySelector('.msg-speed'))";
     const seen = (bubble) => `getComputedStyle(${bubble}.querySelector('.msg-speed, .msg-duration')).opacity`;
     assert.equal(await app.page(seen(LAST)), '1', 'always under the newest one');
@@ -512,12 +515,292 @@ async function badMoments(model) {
   app = null;
 }
 
+/** A profile with a key and nothing else, for one part alone. */
+async function connected(model) {
+  app = await openApp({ profile: path.join(HOME, 'profile'), folder: FOLDER, port: model.port });
+  await app.click('#model-picker-open');
+  await app.type('#provider-api-key', 'sm_live_journey_not_a_real_key');
+  await app.click('#provider-save');
+  await app.until('document.querySelector("#model-button-name").textContent.includes("GPT-6.3 Astra")', 'the key');
+  await app.close();
+  app = null;
+}
+
+// Whose folder stands beside a chat: its own or none, never another chat's; and what goes on, or waits
+// with its folder, while another chat is on screen.
+async function places(model) {
+  const profile = path.join(HOME, 'places');
+  fs.cpSync(path.join(HOME, 'profile'), profile, { recursive: true });
+  const make = (name, files) => {
+    const folder = path.join(HOME, name);
+    fs.mkdirSync(folder);
+    for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(folder, file), content);
+    return folder;
+  };
+  const A = make('shop-a', { 'products.js': 'all\n', 'prices.txt': 'chair 40\n' });
+  const B = make('shop-b', { 'bread.txt': 'rye\n' });
+  const BIG = make('shop-big', {});
+  for (let index = 0; index < 1200; index += 1) fs.writeFileSync(path.join(BIG, `file-${String(index).padStart(4, '0')}.js`), '');
+  const file = path.join(profile, 'scalemax-state.json');
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const chat = (id, title, folder) => ({
+    id, title, named: true, createdAt: 1, updatedAt: Date.now(), ...(folder ? { folder: { name: path.basename(folder), path: folder } } : {}),
+    messages: [{ role: 'user', text: `Hello from ${title}`, time: 1 }, { role: 'assistant', text: 'Hello.', time: 2 }],
+  });
+  state.tasks = [chat('in-a', 'Chat in A', A), chat('in-b', 'Chat in B', B), chat('gone', 'Old project', path.join(HOME, 'old-project')), chat('ping', 'ping', ''), chat('big', 'Big folder', BIG)];
+  state.workspaceFolders = { current: A, recent: [A, B, BIG] };
+  state.settings = { ...state.settings, permission: 'bypass', bypassConsent: true };
+  fs.writeFileSync(file, JSON.stringify(state));
+  const start = async () => { app = await openApp({ profile, folder: B, port: model.port }); };
+  await start();
+  const open = async (id) => {
+    await app.click('#home-btn');
+    await app.click(`#tasks-list .task-item[data-task-id="${id}"]`);
+    await app.until(`document.querySelector('#tabs .tab.is-front')?.dataset.taskId === ${JSON.stringify(id)}`, id);
+  };
+  const side = async (tab) => {
+    if (!(await app.shown('#side-panel'))) await app.click('#side-btn');
+    await app.click(`#side-tab-${tab}`);
+  };
+  const files = () => app.page('[...document.querySelectorAll("#file-tree .tree-row")].map((row) => row.dataset.filePath)');
+  const list = (folder) => fs.readdirSync(folder).filter((name) => !name.startsWith('.')).sort();
+  const command = async (words) => { await app.type('#terminal-command', words); await app.click('#terminal-run'); };
+  const ran = (words) => app.until(`/${words}/.test(document.querySelector('#terminal-output').innerText)`, words);
+
+  await check('a chat whose folder is gone lists, runs and changes nothing in the folder of the chat before', async () => {
+    await open('in-a');
+    await side('files');
+    await app.until('document.querySelectorAll("#file-tree .tree-row").length === 2', 'the files of shop-a');
+    await open('gone');
+    await side('files');
+    await app.until('/no longer available/.test(document.querySelector("#workspace-empty-text").innerText)', 'Files to say so');
+    assert.deepEqual(await files(), []);
+    assert.equal(await app.read('#workspace-open-empty'), 'New chat in another folder…');
+    await shoot('20-gone-files');
+    await app.click('#side-tab-terminal');
+    assert.equal(await app.shown('#terminal-form'), false, 'no field to type a command in');
+    assert.match(await app.read('#terminal-none'), /^The folder of this chat is no longer available\. New chat in another folder…$/);
+    await shoot('21-gone-terminal');
+    await app.click('#side-tab-changes');
+    assert.match(await app.read('#changes-list'), /^The folder of this chat is no longer available\./);
+    // Asked for all the same, past the window: main refuses.
+    const refused = await app.page(`(async () => {
+      const api = window.scalemaxAPI;
+      const wrong = { folder: ${JSON.stringify(A)}, chat: 'gone' };
+      return [await api.workspace.run({ ...wrong, id: 'x', command: 'rm products.js' }), await api.workspace.list('', wrong), await api.files.newFile({ path: 'made.txt' }, wrong),
+        await api.files.trash({ path: 'products.js' }, { folder: ${JSON.stringify(A)}, chat: 'in-b' }), await api.workspace.run({ command: 'rm products.js' })].map((answer) => answer.error?.code);
+    })()`);
+    assert.deepEqual(refused, ['OTHER_FOLDER', 'OTHER_FOLDER', 'OTHER_FOLDER', 'OTHER_FOLDER', 'NO_FOLDER']);
+    assert.deepEqual(list(A), ['prices.txt', 'products.js']);
+    // Send answers, too.
+    await app.type('#chat-input', 'Go on');
+    await app.click('#send-btn');
+    await app.until('/is no longer available, so nothing was sent/.test(document.querySelector("#toast").innerText)', 'the reason');
+  });
+
+  await check('an old chat without a folder takes none, can be written in, and gets the one that is chosen', async () => {
+    await open('in-a');
+    await open('ping');
+    assert.equal(await app.shown('.chat-crumb-folder'), false, 'its header names no folder');
+    assert.equal(await app.read('#folder-chip'), 'Choose a folder');
+    await shoot('22-no-folder');
+    const before = model.requests.length;
+    await app.type('#chat-input', 'Hello again');
+    await app.click('#send-btn');
+    await app.until(`${IDLE} && document.querySelectorAll('#chat-messages .chat-bubble.assistant').length === 2`, 'an answer');
+    const { body } = model.requests.at(-1);
+    assert.equal(model.requests.length, before + 1);
+    assert.doesNotMatch(JSON.stringify(body.messages), /shop-a/);
+    assert.equal((await app.saved()).find((task) => task.id === 'ping').folder, undefined);
+    await app.click('#folder-chip');
+    await app.click('#folder-menu button', { text: 'shop-b' });
+    await app.until('document.querySelector(".chat-crumb-folder")?.innerText === "shop-b"', 'the folder in the header');
+    await side('terminal');
+    await command('pwd');
+    await ran('shop-b');
+  });
+
+  await check('a command in Terminal goes on while another chat is on screen, and its output is there again', async () => {
+    await open('in-a');
+    await side('terminal');
+    await command('for i in 1 2 3; do echo shop $i; sleep 1; done; rm prices.txt; echo x > brand-new.txt');
+    await open('in-b');
+    await app.until('Boolean(document.querySelector("#terminal-command")?.getClientRects().length)', 'the Terminal of the other chat');
+    assert.doesNotMatch(await app.read('#terminal-output'), /shop 1/, 'nothing of it here');
+    await command('echo from b; pwd');
+    await ran('shop-b');
+    await wait(2500);
+    await open('in-a');
+    await ran('shop 3');
+    assert.match(await app.read('#terminal-output'), /Exit code 0/);
+    assert.deepEqual(list(A), ['brand-new.txt', 'products.js']);
+    // Files knows what the command did.
+    await app.click('#side-tab-files');
+    await app.until('[...document.querySelectorAll("#file-tree .tree-row")].map((row) => row.dataset.filePath).join() === "brand-new.txt,products.js"', 'the files as they are');
+    // Stop, and what was printed stays.
+    await app.click('#side-tab-terminal');
+    await command('echo printed; sleep 25');
+    await wait(400);
+    await app.click('#terminal-cancel');
+    await ran('Stopped');
+    assert.match(await app.read('#terminal-output'), /printed Stopped · /);
+  });
+
+  await check('Files follows what changes outside the app', async () => {
+    await app.click('#side-tab-files');
+    fs.writeFileSync(path.join(A, 'from-outside.txt'), 'x');
+    await app.page('window.dispatchEvent(new Event("focus"))');
+    await app.until('[...document.querySelectorAll("#file-tree .tree-row")].some((row) => row.dataset.filePath === "from-outside.txt")', 'the new file');
+    fs.unlinkSync(path.join(A, 'from-outside.txt'));
+    await app.click('#file-tree .tree-row[data-file-path="from-outside.txt"]');
+    await app.until('![...document.querySelectorAll("#file-tree .tree-row")].some((row) => row.dataset.filePath === "from-outside.txt")', 'the row to go');
+  });
+
+  await check('an unsaved file blocks no other chat: it says so in the list, and is there again', async () => {
+    await app.click('#file-tree .tree-row[data-file-path="products.js"]');
+    await app.until('Boolean(document.querySelector("#editor-view .cm-content"))', 'the editor');
+    await app.click('#editor-view .cm-content');
+    await app.send('Input.insertText', { text: 'changed ' });
+    await app.until('Boolean(document.querySelector("#editor-save")?.getClientRects().length)', 'Save');
+    await app.click('#files-back');
+    assert.match(await app.read('#file-tree .tree-row[data-file-path="products.js"]'), /products\.js not saved/);
+    await shoot('23-not-saved');
+    await open('in-b');
+    assert.equal(await app.shown('#task-folder-notice'), false);
+    await app.say('Hello');
+    await app.until(`${IDLE} && document.querySelectorAll('#chat-messages .chat-bubble.assistant').length === 2`, 'an answer in the other chat');
+    await app.until('[...document.querySelectorAll("#file-tree .tree-row")].map((row) => row.dataset.filePath).join() === "bread.txt"', 'its own files');
+    await open('in-a');
+    await app.click('#file-tree .tree-row[data-file-path="products.js"]');
+    await app.until('/changed/.test(document.querySelector("#editor-view .cm-content").innerText)', 'the unsaved words');
+    assert.equal(fs.readFileSync(path.join(A, 'products.js'), 'utf8'), 'all\n');
+  });
+
+  await check('a folder of 1,200 files: in order, with the count, and the search finds the ones not shown', async () => {
+    await open('big');
+    await side('files');
+    await app.until('document.querySelectorAll("#file-tree .tree-row").length === 1000', 'the first thousand');
+    const rows = await files();
+    assert.deepEqual([rows[0], rows.at(-1)], ['file-0000.js', 'file-0999.js']);
+    assert.equal(await app.page('document.querySelector("#file-tree").lastElementChild.innerText'), '1,000 of 1,200 shown. Search finds the others.');
+    await app.page('document.querySelector("#file-tree").lastElementChild.scrollIntoView()');
+    await shoot('24-big-folder');
+    await app.type('#workspace-filter', 'file-1199');
+    await app.until('document.querySelectorAll("#file-tree .tree-row").length === 1', 'the one that is not in the list');
+    assert.deepEqual(await files(), ['file-1199.js']);
+    await app.type('#chat-input', 'look at @file-1199');
+    await app.until('/file-1199\\.js/.test(document.querySelector("#mention-menu").innerText)', 'it under @, too');
+    await app.press('Escape');
+    await app.type('#chat-input', ' ');
+    // The words of the search belong to that chat.
+    await open('in-b');
+    assert.equal(await app.page('document.querySelector("#workspace-filter").value'), '');
+    await app.until('[...document.querySelectorAll("#file-tree .tree-row")].map((row) => row.dataset.filePath).join() === "bread.txt"', 'its own files');
+  });
+
+  await check('the button of the side panel is there for every chat, at the same place; a new chat starts without the panel', async () => {
+    const spot = () => app.page('(() => { const box = document.querySelector("#side-btn").getBoundingClientRect(); return [box.right, box.top, innerWidth].map(Math.round); })()');
+    const inChat = await spot();
+    assert.equal(inChat[2] - inChat[0], 8, 'at the right end of the strip');
+    assert.equal(await app.shown('#side-panel'), true);
+    await shoot('25-side-open');
+    await app.click('#new-task-btn');
+    assert.equal(await app.shown('#side-panel'), false);
+    assert.deepEqual(await spot(), inChat);
+    await shoot('26-new-chat');
+    await app.click('#side-btn');
+    assert.equal(await app.shown('#side-panel'), true);
+    await shoot('27-new-chat-side');
+    await app.click('#side-hide');
+    assert.equal(await app.shown('#side-panel'), false);
+    await app.click('#tabs .tab[data-task-id="in-b"] .tab-open');
+    assert.equal(await app.shown('#side-panel'), true, 'the other chat still has it');
+    await app.click('#home-btn');
+    assert.equal(await app.shown('#side-btn'), false, 'on Home there is nothing beside');
+  });
+
+  await check('in a narrow window the panel does not hide that another chat waits for an answer', async () => {
+    await open('in-b');
+    await app.resize(720, 560);
+    await wait(300);
+    if (!(await app.shown('#side-panel'))) await app.click('#side-btn');
+    // (As a question of another chat shows it: src/composer-ui.js syncApprovalPrompt.)
+    const seen = await app.page(`(() => {
+      const notice = document.querySelector('#approval-notice');
+      document.querySelector('#approval-notice-text').textContent = '"Chat in A" waits for your answer';
+      notice.hidden = false;
+      const box = document.querySelector('#approval-notice-review').getBoundingClientRect();
+      const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return [Boolean(top?.closest('#approval-notice-review')), Boolean(top?.closest('[inert]')), notice.getBoundingClientRect().bottom <= document.querySelector('#side-panel').getBoundingClientRect().top];
+    })()`);
+    await shoot('29-notice-narrow');
+    await app.page('document.querySelector("#approval-notice").hidden = true');
+    assert.deepEqual(seen, [true, false, true]);
+    await app.resize();
+    await wait(300);
+  });
+
+  await check('Commit… stands at the right end of Changes, whether there is something to undo or not', async () => {
+    require('node:child_process').execFileSync('git', ['init', '-q', B]);
+    await open('in-b');
+    await side('changes');
+    await app.until('Boolean(document.querySelector("#git-commit")?.getClientRects().length)', 'Commit…');
+    const right = () => app.page('(() => { const foot = document.querySelector("#changes-foot"); return Math.round(foot.getBoundingClientRect().right - document.querySelector("#git-commit").getBoundingClientRect().right); })()');
+    assert.equal(await app.shown('#changes-undo-all'), false);
+    const alone = await right();
+    await shoot('30-commit');
+    await app.page('document.querySelector("#changes-undo-all").hidden = false');
+    assert.deepEqual([alone, await right()], [16, 16]);
+    await app.page('document.querySelector("#changes-undo-all").hidden = true');
+  });
+
+  await check('+ on a message that was not sent opens another chat; the message keeps its folder', async () => {
+    await open('in-b');
+    await app.click('#new-task-btn');
+    await app.type('#chat-input', 'List the rye breads');
+    await open('in-a');
+    await app.click('#new-task-btn');
+    assert.equal(await app.page('document.querySelector("#chat-input").value'), '');
+    assert.equal(await app.read('#folder-chip-label'), 'shop-a');
+    await app.click('#home-btn');
+    const draft = await app.page('window.scalemaxAPI.store.get("tasks").then((value) => (typeof value === "string" ? JSON.parse(value) : value).filter((task) => !task.messages.length).map((task) => [task.id, task.folder.name]))');
+    assert.deepEqual(draft.map(([, name]) => name).sort(), ['shop-a', 'shop-b']);
+    const [id] = draft.find(([, name]) => name === 'shop-b');
+    await app.click(`#tabs .tab[data-task-id="${id}"] .tab-open`);
+    assert.equal(await app.page('document.querySelector("#chat-input").value'), 'List the rye breads');
+    assert.equal(await app.read('#folder-chip-label'), 'shop-b');
+    // Its tab closed: it is found on Home.
+    await app.press('w', { mod: true });
+    await app.click('#home-btn');
+    assert.match(await app.read(`#tasks-list .task-item[data-task-id="${id}"]`), /^List the rye breads shop-b Not sent$/);
+  });
+
+  await check('closing with an unsaved file and a running command: it names them, and Save saves', async () => {
+    await open('in-b');
+    await side('terminal');
+    await command('sleep 25');
+    app.kill('SIGUSR2');
+    await app.until('document.querySelector("#confirm-dialog").open', 'the question');
+    const words = await app.read('#confirm-dialog');
+    assert.match(words, /1 file has changes you have not saved, and a command is still running in Terminal\. The command will be stopped\. products\.js in shop-a/);
+    assert.match(words, /Don't save/);
+    await shoot('28-close-question');
+    assert.deepEqual(app.errors, []);
+    await app.click('#confirm-accept', { text: 'Save' });
+    assert.equal(await app.ends(), true, 'it ends');
+    assert.match(fs.readFileSync(path.join(A, 'products.js'), 'utf8'), /changed /);
+    app = null;
+  });
+  if (app) await app.close();
+  app = null;
+}
+
 (async () => {
   const model = await startModel();
   try {
-    await journey(model);
-    await badMoments(model);
-    await update(model);
+    if (!ONLY) await journey(model);
+    else await connected(model);
+    for (const [name, run] of [['places', places], ['moments', badMoments], ['update', update]]) if (!ONLY || ONLY === name) await run(model);
   } catch (error) {
     checks.push(['the journey itself', false]);
     console.error(error);

@@ -280,7 +280,7 @@ test('/cost opens Usage; closing it any way ends it', () => {
 
 test('nothing here is read out by itself, and the script and the page agree', () => {
   const html = fs.readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
-  const block = html.slice(html.indexOf('id="chat-meter"'), html.indexOf('id="side-btn"')) + html.slice(html.indexOf('id="usage-tab"'), html.indexOf('</aside>', html.indexOf('id="usage-tab"')));
+  const block = html.slice(html.indexOf('id="chat-meter"'), html.indexOf('id="export-menu"')) + html.slice(html.indexOf('id="usage-tab"'), html.indexOf('</aside>', html.indexOf('id="usage-tab"')));
   assert.doesNotMatch(block, /aria-live|role="status"|role="log"/);
   for (const id of ['chat-meter-figures', 'context-meter', 'context-meter-label', 'price-meter']) assert.ok(block.includes(`id="${id}"`), id);
   const css = fs.readFileSync(new URL('../src/meter.css', import.meta.url), 'utf8');

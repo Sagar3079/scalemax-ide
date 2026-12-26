@@ -13,6 +13,7 @@ import { baseName, folderOf } from './file-kinds.mjs';
 import { copyWords, fullPath, revealFile, saveTextFile } from './file-bridge.js';
 import { iconButton, openMenu } from './file-menu.js';
 import { replyTime } from './home.mjs';
+import { folderState, folderWords, placeOf, takeWayOut } from './chat-folder.mjs';
 
 const $ = (selector) => document.querySelector(selector);
 // More lines than this of one file are not drawn; the editor has them all.
@@ -34,8 +35,8 @@ const view = { shown: false, chat: '', open: new Set(), touched: false, git: nul
 // Lines already loaded: what names a file's change -> its node.
 const loaded = new Map();
 
-const chatFolder = (app) => app.currentTask()?.folder?.path || app.workspace?.root || '';
-// Git answers for the open folder; a chat of another folder has its own list only.
+const chatFolder = (app) => app.currentTask()?.folder?.path || '';
+// Git answers for the folder on screen, which is this chat's own or none (src/chat-folder.mjs).
 const gitHere = (app) => (view.git && view.git.root === app.workspace?.root && view.git.root === chatFolder(app) ? view.git : null);
 
 /** Whether a reply works in the folder of the chat on screen: nothing is undone or committed under it. */
@@ -67,7 +68,7 @@ async function loadGitDiff(app) {
   const token = (view.gitToken += 1);
   if (git?.isRepo && git.files.length && !git.diff) {
     let result = null;
-    try { result = await window.scalemaxAPI?.workspace?.gitDiff?.(''); } catch { result = null; }
+    try { result = await window.scalemaxAPI?.workspace?.gitDiff?.('', placeOf(app)); } catch { result = null; }
     if (token !== view.gitToken || view.git !== git) return;
     git.text = result?.ok ? result.data?.diff || '' : '';
     git.diff = parseGitDiff(git.text);
@@ -151,7 +152,7 @@ async function gitLines(app, entry) {
   if (diff) return diffNodes(diff);
   if (entry.status !== '??') return [note('This change is marked for the next version in Git. Commit… takes it along.')];
   let result = null;
-  try { result = await window.scalemaxAPI?.workspace?.read?.(entry.path); } catch { result = null; }
+  try { result = await window.scalemaxAPI?.workspace?.read?.(entry.path, placeOf(app)); } catch { result = null; }
   if (result?.ok) return diffNodes({ kind: 'created', ...addedText(result.data.content) });
   return [note(result?.error?.code === 'BINARY_FILE' || result?.error?.code === 'INVALID_UTF8' ? 'This file has no lines of text to show.' : 'This is new. Open Files to look into it.')];
 }
@@ -271,11 +272,22 @@ function oneStop(list, path = '') {
 }
 
 function emptyWords(app, git) {
-  const folder = chatFolder(app);
-  if (!folder) return 'Choose a folder for this chat first.';
-  if (app.missingFolders?.has(folder)) return 'The folder of this chat is no longer available.';
+  const { text } = folderWords(app);
+  if (text || folderState(app) === 'opening') return text;
   if (git?.error) return gitTrouble(git);
   return git?.isRepo ? 'Nothing has changed since the last commit.' : 'Files this chat changes are listed here. You can look at the lines and undo them.';
+}
+
+// With no folder to look into: why, and the way out.
+function emptyNodes(app, git) {
+  const words = element('p', 'panel-empty', emptyWords(app, git));
+  const { action, label } = folderWords(app);
+  if (!action) return [words];
+  const button = element('button', 'button secondary', label);
+  button.addEventListener('click', () => void takeWayOut(app, action));
+  const box = element('div', 'panel-way-out');
+  box.append(button);
+  return [words, box];
 }
 
 /** Draws the list again when it is on screen; the place, the open files and the keyboard stay. */
@@ -294,7 +306,7 @@ export function drawChanges(app) {
   // The first file is open to start with, so the panel says something at once.
   if (!view.touched) view.open = new Set(all.length ? [all[0].path] : []);
   // The same files with the same numbers: the lines being read are left alone.
-  const drawn = JSON.stringify([view.chat, git?.error, git?.isRepo, chatFolder(app), app.missingFolders?.has(chatFolder(app)), [...view.open], all.map((entry) => [keyOf(entry), entry.kind, entry.added, entry.removed])]);
+  const drawn = JSON.stringify([view.chat, git?.error, git?.isRepo, chatFolder(app), folderState(app), [...view.open], all.map((entry) => [keyOf(entry), entry.kind, entry.added, entry.removed])]);
   if (drawn !== view.drawn) {
     view.drawn = drawn;
     const active = list.contains(document.activeElement) ? document.activeElement : null;
@@ -305,7 +317,7 @@ export function drawChanges(app) {
     list.replaceChildren(
       ...(chat.length && other.length ? [head('This chat')] : []), ...chat.map((entry) => makeRow(app, entry)),
       ...(chat.length && other.length ? [head('Also in this folder')] : []), ...other.map((entry) => makeRow(app, entry)),
-      ...(!all.length ? [element('p', 'panel-empty', emptyWords(app, git))] : git?.error ? [element('p', 'change-note git-trouble', gitTrouble(git))] : []),
+      ...(!all.length ? emptyNodes(app, git) : folderWords(app).text ? [element('p', 'change-note git-trouble', folderWords(app).text)] : git?.error ? [element('p', 'change-note git-trouble', gitTrouble(git))] : []),
     );
     oneStop(list, held);
     list.scrollTop = top;
@@ -461,8 +473,6 @@ export function bindChangesPanel(app) {
   }, true);
   $('#changes-undo-all').addEventListener('click', () => void undoAll(app));
   $('#changes-more').addEventListener('click', (event) => openMenu({ anchor: event.currentTarget, items: moreItems(app), label: 'More' }));
-  // Git may have been used in another app meanwhile.
-  window.addEventListener('focus', () => { if (view.shown && app.workspace?.root) void app.refreshGit?.({ quiet: true }); });
   document.addEventListener('scalemax:side', (event) => show(app, event.detail.tab === 'changes'));
 }
 

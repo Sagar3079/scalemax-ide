@@ -1,11 +1,15 @@
 /**
- * ScaleMax IDE: Workspace tab behaviour.
+ * ScaleMax IDE: the side panel's Files, for the folder of the chat on screen (src/chat-folder.mjs).
  *
  * Tabbed code editor (CodeMirror 6, set up in src/editor.js: each tab keeps its own editor
  * state, so switching tabs keeps its undo history, selection and scroll position), dirty state
  * from the text itself, revision-checked saves, the review of a reply's changes inside the
  * editor (Keep / Undo per change), ARIA file tree with filtering and Git decorations, a resizable
  * explorer and keyboard shortcuts. It lives in the side panel's Files (src/side-panel-ui.js).
+ *
+ * The open files, the open folders and the place in the list stay with their folder while a chat of
+ * another one is on screen (showFolderTabs), unsaved words included; the words of the search stay
+ * with their chat (showChatSearch).
  *
  * app.workspace.openPath / revision / dirty always describe the active tab,
  * so attachFile(), runSkill() and saveFile() keep their meaning.
@@ -14,8 +18,9 @@
  * is bound, and until it has loaded (or when it cannot) the plain #editor-input textarea is the
  * editor. The pure helpers are unit-tested in Node.
  */
-import { showTerminalFolder } from './terminal.js';
-import { askConfirm } from './confirm-dialog.js';
+import { askChoice } from './confirm-dialog.js';
+import { folderState, folderWords, placeOf, takeWayOut } from './chat-folder.mjs';
+import { saveTextFile } from './file-bridge.js';
 import { fileKind } from './file-kinds.mjs';
 import { iconButton, openMenu } from './file-menu.js';
 import { previewReason, previewsOnly, renderPreview } from './workspace-preview.js';
@@ -23,6 +28,9 @@ import { showGitFiles } from './changes-panel-ui.js';
 
 const LAYOUT_KEY = 'scalemax-workspace-layout';
 const MAX_TABS = 12;
+// The folders whose open files are kept while they are not on screen (those with unsaved ones always are).
+const MAX_KEPT = 20;
+const SEARCH_WAIT_MS = 120;
 const EXPLORER_MIN = 160;
 const EXPLORER_MAX = 480;
 const KEY_STEP = 16;
@@ -239,38 +247,57 @@ export function reviewTargets(changes, tabs, paths = null) {
     .map((file) => file.path);
 }
 
+const many = (count) => count.toLocaleString('en-US');
+/** The line under a list that was cut ("1,000 of 5,213 shown. Search finds the others."), or ''. */
+export function cutWords(shown, total) {
+  return Number.isSafeInteger(total) && total > shown ? `${many(shown)} of ${many(total)} shown. Search finds the others.` : '';
+}
+
 /**
- * Rows for the tree: [{ entry, depth, kind: 'entry'|'empty' }]. With a
- * query, only loaded entries whose names match (and their ancestors) show.
+ * What the search over the files found (main's { entries, total, complete }) as rows for the tree:
+ * each match under the folders it is in, which are not matches themselves unless they were found.
  */
-export function visibleTreeRows(files, { expanded = new Set(), tree = {}, query = '' } = {}) {
-  const needle = String(query || '').trim().toLowerCase();
+export function foundRows(entries) {
+  const root = { children: new Map() };
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    let node = root;
+    const parts = String(entry.path).split('/');
+    parts.forEach((name, index) => {
+      if (!node.children.has(name)) node.children.set(name, { name, path: parts.slice(0, index + 1).join('/'), type: 'directory', children: new Map() });
+      node = node.children.get(name);
+      if (index === parts.length - 1) node.type = entry.type === 'directory' ? 'directory' : 'file';
+    });
+  }
   const rows = [];
-  const walk = (entries, depth) => {
-    let any = false;
-    for (const entry of Array.isArray(entries) ? entries : []) {
-      const directory = entry.type === 'directory';
-      const children = tree[entry.path];
-      const selfMatch = !needle || String(entry.name).toLowerCase().includes(needle);
-      if (!needle) {
-        rows.push({ entry, depth, kind: 'entry' });
-        any = true;
-        if (directory && expanded.has(entry.path)) {
-          if (Array.isArray(children) && children.length) walk(children, depth + 1);
-          else rows.push({ entry: null, depth: depth + 1, kind: 'empty', parent: entry.path, loading: !Array.isArray(children) });
-        }
-        continue;
-      }
-      // Filtering: descend into every loaded folder, keep ancestors of matches.
-      const mark = rows.length;
-      rows.push({ entry, depth, kind: 'entry' });
-      const childMatch = directory && Array.isArray(children) ? walk(children, depth + 1) : false;
-      if (selfMatch || childMatch) any = true;
-      else rows.length = mark;
+  const walk = (node, depth) => {
+    const sorted = [...node.children.values()].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'directory' ? -1 : 1));
+    for (const child of sorted) {
+      rows.push({ entry: { path: child.path, name: child.name, type: child.type }, depth, kind: 'entry' });
+      walk(child, depth + 1);
     }
-    return any;
   };
-  walk(files, 0);
+  walk(root, 0);
+  return rows;
+}
+
+/**
+ * Rows for the tree: [{ entry, depth, kind: 'entry'|'empty'|'cut' }]. `total` and `totals` (by
+ * folder) say how many entries there really are: a list that was cut ends with a line that says so.
+ */
+export function visibleTreeRows(files, { expanded = new Set(), tree = {}, total = 0, totals = {} } = {}) {
+  const rows = [];
+  const walk = (entries, depth, all) => {
+    for (const entry of entries) {
+      rows.push({ entry, depth, kind: 'entry' });
+      if (entry.type !== 'directory' || !expanded.has(entry.path)) continue;
+      const children = tree[entry.path];
+      if (Array.isArray(children) && children.length) walk(children, depth + 1, totals?.[entry.path]);
+      else rows.push({ entry: null, depth: depth + 1, kind: 'empty', parent: entry.path, loading: !Array.isArray(children) });
+    }
+    const words = cutWords(entries.length, all);
+    if (words) rows.push({ entry: null, depth, kind: 'cut', words });
+  };
+  walk(Array.isArray(files) ? files : [], 0, total);
   return rows;
 }
 
@@ -303,11 +330,17 @@ const state = {
   tabs: [],
   active: null,
   focusedPath: null,
+  // The words of the search, and what main found for them ({ query, entries, total, complete }).
   query: '',
+  found: null,
   git: new Map(),
   // The tab whose text the editor holds: the active one, once it is drawn.
   shown: null,
 };
+// By folder: what was open in it as another one came on screen ({ tabs, active, focusedPath, expanded, view, top }).
+const kept = new Map();
+// By chat: the words it searches its files for.
+const searches = { chat: '', words: new Map(), token: 0, timer: 0 };
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -357,8 +390,6 @@ export function activeTabContent() {
 
 /** Names the open folder in the search field over its files; its path is the field's hint. */
 export function renderCrumb(root, label = '') {
-  // The Terminal shows the runs and ↑ / ↓ history of the folder now open.
-  showTerminalFolder(root || '');
   // A task worktree goes by its task's name ("app (fix-login)"), not its generated folder name.
   const name = label || root.split(/[\\/]/).filter(Boolean).pop() || root;
   setText('#workspace-path', root || 'No folder is open');
@@ -369,68 +400,69 @@ export function renderCrumb(root, label = '') {
     filter.setAttribute?.('aria-label', filter.placeholder);
     filter.disabled = !root;
   }
-  const command = $('#terminal-command');
-  if (command) command.placeholder = root ? `Run a command in ${name}` : 'Open a folder to run commands';
 }
 
-// ---- Filter crawl ------------------------------------------------------------
-// The tree loads one folder level at a time. When the user filters, a bounded
-// breadth-first crawl loads more folders so matches deeper in the project show.
+// ---- Search over the files ---------------------------------------------------
+// The tree loads one folder level at a time, and a very large one only in part, so main looks through
+// every name (workspace.find with `names`). Until it answers, what it found before is narrowed down.
 
-const CRAWL_SKIP = new Set([
-  'node_modules', '.git', 'dist', 'build', 'out', '.next', '.nuxt', 'coverage', '.cache', 'target',
-  'vendor', '__pycache__', '.venv', 'venv', '.turbo', '.parcel-cache',
-]);
-const CRAWL_MAX_FOLDERS = 200;
-const CRAWL_MAX_ENTRIES = 5000;
-let crawlTimer = 0;
-let crawl = null;
-
-function scheduleCrawl(app) {
-  window.clearTimeout(crawlTimer);
-  crawlTimer = window.setTimeout(() => void crawlForFilter(app), 180);
-}
-
-async function crawlForFilter(app) {
+/** Asks main again for the words in the search field (the files changed, or another chat is on screen). */
+export async function searchFiles(app) {
+  window.clearTimeout(searches.timer);
+  const token = (searches.token += 1);
+  const query = state.query.trim();
+  const place = placeOf(app);
   const bridge = window.scalemaxAPI?.workspace;
-  const root = app.workspace.root;
-  if (!bridge?.list || !root || !state.query.trim()) return;
-  if (crawl && crawl.root === root && (crawl.running || crawl.done)) return;
-  crawl = { root, running: true, done: false, folders: 0, entries: 0, truncated: false };
-  const current = crawl;
-  const queue = [...(app.workspace.files || [])];
-  try {
-    while (queue.length) {
-      if (app.workspace.root !== root || crawl !== current) return;
-      const entry = queue.shift();
-      if (entry.type !== 'directory' || CRAWL_SKIP.has(entry.name)) continue;
-      let children = app.workspace.tree?.[entry.path];
-      if (!Array.isArray(children)) {
-        if (current.folders >= CRAWL_MAX_FOLDERS || current.entries >= CRAWL_MAX_ENTRIES) {
-          current.truncated = true;
-          break;
-        }
-        const result = await bridge.list(entry.path);
-        if (app.workspace.root !== root || crawl !== current) return;
-        children = result?.ok && Array.isArray(result.data?.files) ? result.data.files : [];
-        if (!app.workspace.tree) app.workspace.tree = {};
-        app.workspace.tree[entry.path] = children;
-        current.folders += 1;
-        current.entries += children.length;
-        if (current.folders % 10 === 0 && state.query.trim()) renderTree(app);
-      }
-      queue.push(...children);
-    }
-    current.done = true;
-  } finally {
-    current.running = false;
-    if (crawl === current && state.query.trim()) renderTree(app);
+  if (!query || !place.folder || !bridge?.find) {
+    state.found = null;
+    return;
   }
+  let result = null;
+  try { result = await bridge.find(query, { ...place, names: true }); } catch { result = null; }
+  if (token !== searches.token || app.workspace.root !== place.folder || state.query.trim() !== query) return;
+  const data = result?.ok ? result.data : null;
+  state.found = { query, entries: Array.isArray(data?.entries) ? data.entries : [], total: data?.total || 0, complete: data?.complete === true };
+  renderTree(app);
 }
 
-/** Forgets crawl progress (a refresh or another folder). */
-export function resetCrawl() {
-  crawl = null;
+function typeSearch(app, words) {
+  state.query = words;
+  window.clearTimeout(searches.timer);
+  searches.token += 1;
+  if (!words.trim()) state.found = null;
+  else searches.timer = window.setTimeout(() => void searchFiles(app), SEARCH_WAIT_MS);
+  renderTree(app);
+}
+
+function clearSearch(app) {
+  const filter = $('#workspace-filter');
+  if (filter) filter.value = '';
+  typeSearch(app, '');
+}
+
+/** Another chat is on screen (src/app.js selectTask): the words it searches for, not the other one's. */
+export function showChatSearch(app) {
+  const chat = app.currentTaskId || '';
+  if (searches.chat === chat) return;
+  if (state.query.trim()) searches.words.set(searches.chat, state.query);
+  else searches.words.delete(searches.chat);
+  searches.chat = chat;
+  state.query = searches.words.get(chat) || '';
+  state.found = null;
+  const filter = $('#workspace-filter');
+  if (filter) filter.value = state.query;
+  if (state.query) void searchFiles(app);
+}
+
+// The rows of the search: main's answer to these words, or meanwhile the part of the last one that
+// still fits. Null while there is nothing to show yet.
+function searchRows() {
+  const query = state.query.trim();
+  if (!state.found) return null;
+  if (state.found.query === query) return foundRows(state.found.entries);
+  const needle = query.toLowerCase();
+  const rows = foundRows(state.found.entries.filter((entry) => entry.name.toLowerCase().includes(needle)));
+  return rows.length ? rows : null;
 }
 
 function syncApp(app) {
@@ -483,23 +515,33 @@ export function setRowButton(make) {
 export function renderTree(app) {
   const tree = $('#file-tree');
   if (!tree) return;
+  renderEmptyState(app);
   const files = app.workspace.files || [];
-  if (!app.workspace.root) {
-    tree.replaceChildren(element('p', 'tree-message', 'No folder is open.'));
+  const say = (words) => tree.replaceChildren(...(words ? [element('p', 'tree-message', words)] : []));
+  // Not the chat's folder, or none: nothing is listed. The editor's place says why (renderEmptyState).
+  if (!app.workspace.root || folderState(app) !== 'open') {
+    say(app.workspace.root ? folderWords(app).text : '');
     return;
   }
-  if (!files.length) {
-    tree.replaceChildren(element('p', 'tree-message', 'This folder is empty.'));
+  const query = state.query.trim();
+  if (!files.length && !query) {
+    say('This folder is empty.');
     return;
   }
-  const rows = visibleTreeRows(files, {
+  const rows = query ? searchRows() : visibleTreeRows(files, {
     expanded: app.workspace.expanded || new Set(),
     tree: app.workspace.tree || {},
-    query: state.query,
+    total: app.workspace.total,
+    totals: app.workspace.totals,
   });
-  const searching = Boolean(state.query.trim()) && crawl?.root === app.workspace.root && crawl.running;
+  if (!rows) {
+    say('Searching…');
+    return;
+  }
+  const settled = query && state.found?.query === query;
   if (!rows.length) {
-    tree.replaceChildren(element('p', 'tree-message', searching ? 'Searching folders…' : 'No file has that in its name.'));
+    // (Never "there is none" of a folder that was too big to look through.)
+    say(settled && !state.found.complete ? 'Not found so far. This folder is too big to look through all of it.' : 'No file has that in its name.');
     return;
   }
   const paths = rows.filter((row) => row.kind === 'entry').map((row) => row.entry.path);
@@ -507,9 +549,11 @@ export function renderTree(app) {
   // Drawn again under the keyboard (Git's status came in): it stays on its row.
   const active = document.activeElement;
   const held = Boolean(active?.dataset?.filePath) && active !== tree && tree.contains?.(active);
+  const top = tree.scrollTop;
+  const unsaved = state.tabs.filter((tab) => tab.dirty).map((tab) => tab.path);
   tree.replaceChildren(...rows.map((row) => {
-    if (row.kind === 'empty') {
-      const message = element('p', 'tree-message', row.loading ? 'Loading…' : 'Empty folder');
+    if (row.kind !== 'entry') {
+      const message = element('p', 'tree-message', row.kind === 'cut' ? row.words : row.loading ? 'Loading…' : 'Empty folder');
       message.style.setProperty('--depth', String(row.depth));
       return message;
     }
@@ -522,10 +566,8 @@ export function renderTree(app) {
     item.dataset.fileKind = directory ? 'directory' : 'file';
     item.style.setProperty('--depth', String(depth));
     item.tabIndex = entry.path === state.focusedPath ? 0 : -1;
-    // While filtering, every loaded folder is shown open.
-    const expandedNow = directory && (state.query.trim()
-      ? Array.isArray(app.workspace.tree?.[entry.path])
-      : Boolean(app.workspace.expanded?.has(entry.path)));
+    // In a search every folder stands open over what was found in it.
+    const expandedNow = directory && (query ? paths.some((path) => path.startsWith(`${entry.path}/`)) : Boolean(app.workspace.expanded?.has(entry.path)));
     if (directory) item.setAttribute('aria-expanded', String(Boolean(expandedNow)));
     const selected = !directory && entry.path === state.active;
     item.setAttribute('aria-selected', String(selected));
@@ -533,22 +575,24 @@ export function renderTree(app) {
     const chevron = element('span', directory ? 'tree-chevron' : 'tree-chevron is-leaf');
     chevron.setAttribute('aria-hidden', 'true');
     item.append(chevron, nameNode(entry.name));
-    const status = state.git.get(entry.path);
-    if (status) {
-      item.append(element('span', `tree-git ${gitClass(status)}`, gitWord(status)));
-    }
+    // What is not saved comes before what Git knows; a closed folder says it for the files in it.
+    const waits = directory ? !expandedNow && unsaved.some((path) => path.startsWith(`${entry.path}/`)) : unsaved.includes(entry.path);
+    const status = waits ? '' : state.git.get(entry.path);
+    if (waits) item.append(element('span', 'tree-git is-unsaved', 'not saved'));
+    else if (status) item.append(element('span', `tree-git ${gitClass(status)}`, gitWord(status)));
     // (Its name alone needs no hint; where it is does.)
-    if (state.query.trim() && entry.path !== entry.name) item.title = entry.path;
+    if (query && entry.path !== entry.name) item.title = entry.path;
     const button = rowButton?.(entry, item);
     if (button) item.append(button);
     return item;
   }));
-  if (held) treeRows().find((row) => row.dataset.filePath === state.focusedPath)?.focus({ preventScroll: true });
-  if (state.query.trim() && crawl?.root === app.workspace.root && (searching || crawl.truncated)) {
-    tree.append(element('p', 'tree-message', searching
-      ? 'Searching more folders…'
-      : `Showing matches from the first ${CRAWL_MAX_FOLDERS} folders.`));
+  if (settled && state.found.total > state.found.entries.length) {
+    tree.append(element('p', 'tree-message', `${many(state.found.entries.length)} of ${many(state.found.total)} shown. Type more of the name.`));
+  } else if (settled && !state.found.complete) {
+    tree.append(element('p', 'tree-message', 'There may be more: this folder is too big to look through all of it.'));
   }
+  if (tree.scrollTop !== top) tree.scrollTop = top;
+  if (held) treeRows().find((row) => row.dataset.filePath === state.focusedPath)?.focus({ preventScroll: true });
 }
 
 // ---- Editor ----------------------------------------------------------------
@@ -595,13 +639,13 @@ export function useEditor(app, module, create) {
 }
 
 function shownTab() {
-  return state.tabs.find((tab) => tab.path === state.shown) || null;
+  return state.tabs.includes(state.shown) ? state.shown : null;
 }
 
 // The CodeMirror state of a tab: the editor's while it is shown, else the one it keeps.
 function editorState(tab) {
   if (!codemirror) return null;
-  return tab.path === state.shown ? codemirror.editor.view.state : tab.view?.state || null;
+  return tab === state.shown ? codemirror.editor.view.state : tab.view?.state || null;
 }
 
 /** A tab's text including unsaved edits ('' for a file the editor cannot show: tab.preview). */
@@ -612,7 +656,7 @@ function tabText(tab) {
     return current ? codemirror.module.textOf(current) : tab.content;
   }
   const input = $('#editor-input');
-  return tab.path === state.shown && input ? input.value : tab.content;
+  return tab === state.shown && input ? input.value : tab.content;
 }
 
 function markSaved(tab, text) {
@@ -631,7 +675,7 @@ function isDirty(tab) {
 // Applies a transaction to a tab's editor state, on screen or kept (its scroll snapshot follows).
 function updateTab(tab, spec) {
   if (!codemirror) return;
-  if (tab.path === state.shown) {
+  if (tab === state.shown) {
     codemirror.editor.dispatch(spec);
   } else if (tab.view) {
     const transaction = tab.view.state.update(spec);
@@ -661,11 +705,11 @@ function loadText(tab, text) {
     }
     tab.review = null;
     tab.view = { state: codemirror.module.createTabState(text, { path: tab.path }), scroll: null };
-    if (tab.path === state.shown) codemirror.editor.show(tab.view.state);
+    if (tab === state.shown) codemirror.editor.show(tab.view.state);
     return;
   }
   const input = $('#editor-input');
-  if (tab.path === state.shown && input) input.value = text;
+  if (tab === state.shown && input) input.value = text;
 }
 
 // The tab on screen keeps its editor state (or the textarea's text, selection and scroll).
@@ -689,7 +733,7 @@ function captureShown() {
 function showActive() {
   // A preview (src/workspace-preview.js) has no text: the editor under it is empty.
   const tab = activeTab()?.preview ? null : activeTab();
-  state.shown = tab ? tab.path : null;
+  state.shown = tab;
   if (codemirror) {
     const { module, editor } = codemirror;
     if (tab && !tab.view) {
@@ -725,6 +769,7 @@ function onEditorUpdate(app, update) {
     if (dirty !== tab.dirty) {
       tab.dirty = dirty;
       renderTabs(app);
+      renderTree(app);
     }
     setStatus(dirty ? 'Unsaved changes.' : 'Ready.');
     // An undone change of a reply is saved straight away (after this update).
@@ -745,7 +790,7 @@ function updateLocation() {
   if (!node) return;
   const tab = activeTab();
   node.hidden = Boolean(tab?.preview || tab?.previewing);
-  if (!tab || tab.path !== state.shown) { node.textContent = locationText(); return; }
+  if (!tab || tab !== state.shown) { node.textContent = locationText(); return; }
   if (codemirror) {
     node.textContent = locationText(codemirror.module.location(codemirror.editor.view.state));
     return;
@@ -756,17 +801,23 @@ function updateLocation() {
   node.textContent = locationText({ line, column, selected: Math.abs(input.selectionEnd - input.selectionStart) });
 }
 
+// What stands in the editor's place while no file is open: how to open one, or, where the chat has no
+// folder to show, why and the way out.
 function renderEmptyState(app) {
   const empty = $('#workspace-empty');
   if (!empty) return;
-  const hasRoot = Boolean(app.workspace.root);
+  const words = folderWords(app);
   empty.hidden = Boolean(activeTab());
   // One sentence says it; the title would say it again.
   const title = $('#workspace-empty-title');
   if (title) title.hidden = true;
-  setText('#workspace-empty-text', hasRoot ? 'Choose a file from the list.' : 'Open a folder to see its files here.');
+  setText('#workspace-empty-text', words.text || (app.workspace.root ? 'Choose a file from the list.' : ''));
   const open = $('#workspace-open-empty');
-  if (open) open.hidden = hasRoot;
+  if (open) {
+    open.hidden = !words.action;
+    open.textContent = words.label;
+    open.dataset.wayOut = words.action;
+  }
 }
 
 function renderTabs(app) {
@@ -833,7 +884,7 @@ function drawPreview(app) {
 // The cursor at a line of the open file ("src/app.js:12" in a reply).
 function goTo({ line = 0, column = 0 } = {}) {
   const tab = activeTab();
-  if (!(line > 0) || !tab || tab.preview || tab.path !== state.shown) return;
+  if (!(line > 0) || !tab || tab.preview || tab !== state.shown) return;
   if (codemirror) {
     const { doc } = codemirror.editor.view.state;
     const at = doc.line(Math.min(line, doc.lines));
@@ -875,8 +926,10 @@ function activate(app, path) {
 export async function openFileInTab(app, path, { line = 0, column = 0 } = {}) {
   const bridge = window.scalemaxAPI?.workspace;
   if (!bridge || !path) return false;
+  const root = app.workspace.root;
   // The first file waits for the editor, so it opens straight in CodeMirror.
   await loadCodeMirror(app);
+  if (app.workspace.root !== root) return false;
   const open = state.tabs.find((tab) => tab.path === path);
   if (open) {
     activate(app, path);
@@ -899,22 +952,27 @@ export async function openFileInTab(app, path, { line = 0, column = 0 } = {}) {
     if (!candidates.length) { app.showToast(`Save or close a tab first (at most ${MAX_TABS} open files)`); return false; }
     state.tabs = state.tabs.filter((tab) => tab !== candidates[0]);
   }
-  const root = app.workspace.root;
   const only = Boolean(window.scalemaxAPI.files) && previewsOnly(path);
-  const result = only ? null : await bridge.read(path);
+  const result = only ? null : await bridge.read(path, placeOf(app));
   const reason = only ? 'file' : window.scalemaxAPI.files ? previewReason(result?.error?.code) : '';
   // The folder may have changed while the file was loading.
   if (app.workspace.root !== root) return false;
   if (reason) {
-    if (!state.tabs.some((tab) => tab.path === path)) state.tabs.push({ ...blankTab(path), preview: true, reason });
+    if (!state.tabs.some((tab) => tab.path === path)) state.tabs.push({ ...blankTab(path, root), preview: true, reason });
     activate(app, path);
     setStatus('Ready.');
     focusEditor();
     return true;
   }
-  if (!result?.ok) { app.showToast(result?.error?.code === 'ENOENT' ? `${path.split('/').pop()} was moved or deleted.` : result?.error?.message || 'Could not open that file'); return false; }
+  if (!result?.ok) {
+    const gone = result?.error?.code === 'ENOENT';
+    app.showToast(gone ? `${path.split('/').pop()} was moved or deleted.` : result?.error?.message || 'Could not open that file');
+    // The list still had it.
+    if (gone) void app.refreshWorkspace?.();
+    return false;
+  }
   if (!state.tabs.some((tab) => tab.path === result.data.path)) {
-    state.tabs.push({ ...blankTab(result.data.path), content: result.data.content, saved: result.data.content, revision: result.data.revision });
+    state.tabs.push({ ...blankTab(result.data.path, root), content: result.data.content, saved: result.data.content, revision: result.data.revision });
   }
   activate(app, result.data.path);
   setStatus('Loaded.');
@@ -925,9 +983,10 @@ export async function openFileInTab(app, path, { line = 0, column = 0 } = {}) {
   return true;
 }
 
-function blankTab(path) {
+function blankTab(path, root) {
   return {
-    path, name: path.split('/').pop(), content: '', saved: '', revision: '', dirty: false, usedAt: Date.now(), view: null, review: null, undos: [], undoText: null,
+    // root: the folder it is in, wherever it is saved from.
+    root, path, name: path.split('/').pop(), content: '', saved: '', revision: '', dirty: false, usedAt: Date.now(), view: null, review: null, undos: [], undoText: null,
     // preview: a file the editor cannot show; previewing: a text file seen as a page or a table.
     preview: false, previewing: false,
   };
@@ -993,13 +1052,13 @@ export async function reloadTabs(app, paths, { review = null } = {}) {
   let changed = false;
   let closed = false;
   for (const tab of [...state.tabs]) {
-    if (!wanted.has(tab.path) || tab.dirty) continue;
+    if (!wanted.has(tab.path) || tab.dirty || !state.tabs.includes(tab)) continue;
     if (tab.preview) {
       // Drawn again as the file is now.
       if (tab.path === state.active) drawPreview(app);
       continue;
     }
-    const result = await bridge.read(tab.path);
+    const result = await bridge.read(tab.path, placeOf(app));
     if (app.workspace.root !== root) return;
     // Typed into while the file was read: the user's edits win.
     if (tab.dirty || !state.tabs.includes(tab)) continue;
@@ -1024,19 +1083,50 @@ export async function reloadTabs(app, paths, { review = null } = {}) {
   if (review) await reviewReplyChanges(app, review);
 }
 
+/**
+ * Asks about files that are not saved, by name: Save, Don't save or Cancel. True once nothing of them
+ * waits any more; false when the user cancelled, or a file could not be saved (it said why).
+ */
+async function settleTabs(app, tabs, { message = '', returnFocus = null } = {}) {
+  const waiting = tabs.filter((tab) => tab.dirty);
+  if (!waiting.length) return true;
+  const [first] = waiting;
+  const choice = await askChoice({
+    title: waiting.length === 1 ? `Save ${first.name}?` : `Save ${waiting.length} files?`,
+    context: waiting.length === 1 && first.path !== first.name ? first.path : '',
+    message: message || 'Without saving, what you changed is lost.',
+    details: waiting.length > 1 ? waiting.map((tab) => tab.path) : [],
+    confirmLabel: 'Save',
+    otherLabel: "Don't save",
+    returnFocus,
+  });
+  if (choice === 'confirm') {
+    for (const tab of waiting) if (tab.dirty && !(await saveTab(app, tab))) return false;
+    return true;
+  }
+  if (choice !== 'other') return false;
+  // As they are on disk.
+  for (const tab of waiting) {
+    loadText(tab, tab.saved);
+    tab.dirty = false;
+  }
+  if (waiting.some((tab) => state.tabs.includes(tab))) {
+    renderTabs(app);
+    renderTree(app);
+    if (activeTab()) setStatus('Ready.');
+  }
+  return true;
+}
+
+/** The same for every unsaved file of the folder on screen, before Git changes what is on disk. */
+export function settleUnsaved(app, options = {}) {
+  return settleTabs(app, state.tabs, options);
+}
+
 export async function closeTab(app, path) {
   const open = state.tabs.find((tab) => tab.path === path);
   if (!open) return;
-  if (open.dirty) {
-    const sure = await askConfirm({
-      title: 'Discard unsaved changes?',
-      context: open.path,
-      message: 'What you changed in this file since it was last saved is lost.',
-      confirmLabel: 'Discard changes',
-      danger: true,
-    });
-    if (!sure) return;
-  }
+  if (open.dirty && !(await settleTabs(app, [open]))) return;
   // Looked up again: tabs may have opened or closed while the question was showing.
   const index = state.tabs.indexOf(open);
   if (index === -1) return;
@@ -1066,23 +1156,47 @@ export async function saveActiveTab(app) {
   const tab = activeTab();
   if (!bridge || !tab) { app.showToast('Open a file first'); return false; }
   if (tab.preview) return false;
-  const root = app.workspace.root;
-  const saving = (tab.saving || Promise.resolve()).then(() => writeTab(app, bridge, tab, root));
+  return saveTab(app, tab);
+}
+
+function saveTab(app, tab) {
+  const saving = (tab.saving || Promise.resolve()).then(() => writeTab(app, window.scalemaxAPI?.workspace, tab));
   tab.saving = saving.catch(() => false);
   return saving;
 }
 
-async function writeTab(app, bridge, tab, root) {
-  // Another folder opened while an earlier save of this tab ran: its tabs are gone.
-  if (app.workspace.root !== root) return false;
+// A chat that works in the folder: the one on screen, or any other one.
+function chatIn(app, root) {
+  const current = app.currentTask?.();
+  if (current && current.folder?.path === root) return current.id;
+  return (app.tasks || []).find((task) => task.folder?.path === root)?.id || 'none';
+}
+
+const FOLDER_LOST = new Set(['FOLDER_MISSING', 'ENOENT', 'NOT_DIRECTORY']);
+
+// Its folder, or its place in it, is gone: what was typed can still be kept elsewhere.
+async function saveElsewhere(app, tab) {
+  const content = tabText(tab);
+  const saved = await saveTextFile(app, tab.name, content);
+  if (!saved?.saved) return;
+  markSaved(tab, content);
+  tab.dirty = isDirty(tab);
+  if (state.tabs.includes(tab)) renderTabs(app);
+}
+
+// A file is written into its own folder, also while a chat of another one is on screen.
+async function writeTab(app, bridge, tab) {
+  const root = tab.root || app.workspace.root;
   const content = tabText(tab);
   const from = tab.revision;
   // Changes of a reply undone in the review that this save writes (and nothing else).
   const undone = takeEditorUndos(tab, content);
-  const result = await bridge.write({ path: tab.path, content, revision: from });
+  const result = await bridge.write({ path: tab.path, content, revision: from, folder: root, chat: chatIn(app, root) });
   if (!result?.ok) {
-    app.showToast(result?.error?.message || 'Could not save that file');
-    setStatus(result?.error?.message || 'Save failed.');
+    const lost = FOLDER_LOST.has(result?.error?.code);
+    const words = lost ? `${tab.name} is not there any more, so it was not saved.` : result?.error?.message || 'Could not save that file';
+    app.showToast(words, lost ? { action: { label: 'Save a copy…', run: () => void saveElsewhere(app, tab) }, chat: app.currentTaskId } : {});
+    if (activeTab() === tab) setStatus(words);
     return false;
   }
   tab.revision = result.data.revision;
@@ -1090,10 +1204,13 @@ async function writeTab(app, bridge, tab, root) {
   // Edits typed while the write was in flight keep the tab dirty, also when the user switched to
   // another tab meanwhile: what the tab holds now is compared with what was written.
   tab.dirty = isDirty(tab);
-  renderTabs(app);
-  setStatus('Saved.');
+  if (state.tabs.includes(tab)) {
+    renderTabs(app);
+    renderTree(app);
+    if (activeTab() === tab) setStatus('Saved.');
+    if (typeof app.refreshGit === 'function') void app.refreshGit({ quiet: true });
+  }
   app.showToast('File saved');
-  if (typeof app.refreshGit === 'function') void app.refreshGit({ quiet: true });
   // The reply's changes card, its review and the note to the model learn what was undone. Waited
   // for, so the next save of this tab is recorded after this one.
   if (undone && from !== tab.revision) await recordEditorUndo(app, tab, undone, from, tab.revision);
@@ -1163,15 +1280,60 @@ async function recordEditorUndo(app, tab, undone, from, revision) {
   }
 }
 
-/** Closes every tab; used when another folder is opened. */
+/** Closes every tab of the folder on screen. */
 export function resetTabs(app) {
   state.tabs = [];
   state.active = null;
   state.focusedPath = null;
-  resetCrawl();
   state.git = new Map();
   setStatus('Choose a file before editing or saving.');
   loadActive(app);
+}
+
+/**
+ * Another folder comes on screen (`root`, '' for none; src/app.js applyWorkspace): what is open in the
+ * one before stays with it, and what was open in this one is there again.
+ */
+export function showFolderTabs(app, root) {
+  captureShown();
+  const { workspace } = app;
+  const files = $('#side-files');
+  const tree = $('#file-tree');
+  if (workspace.root) {
+    kept.delete(workspace.root);
+    kept.set(workspace.root, {
+      tabs: state.tabs, active: state.active, focusedPath: state.focusedPath, expanded: workspace.expanded || new Set(),
+      view: files?.dataset.files || 'tree', top: tree?.scrollTop || 0,
+    });
+    for (const [folder, item] of kept) {
+      if (kept.size <= MAX_KEPT) break;
+      if (!item.tabs.some((tab) => tab.dirty)) kept.delete(folder);
+    }
+  }
+  const own = kept.get(root) || null;
+  kept.delete(root);
+  Object.assign(state, { tabs: own?.tabs || [], active: own?.active || null, focusedPath: own?.focusedPath || null, git: new Map(), found: null, shown: null });
+  Object.assign(workspace, { root, files: [], total: 0, tree: {}, totals: {}, expanded: own?.expanded || new Set() });
+  loadActive(app);
+  showEditor(app, own?.view === 'editor' && Boolean(activeTab()));
+  setStatus(activeTab()?.dirty ? 'Unsaved changes.' : activeTab() ? 'Ready.' : 'Choose a file before editing or saving.');
+  // Its files may have changed meanwhile; unsaved words stay (reloadTabs).
+  if (state.tabs.length) void reloadTabs(app, state.tabs.map((tab) => tab.path));
+  if (state.query.trim()) void searchFiles(app);
+  if (own?.top) window.requestAnimationFrame?.(() => { if (tree && workspace.root === root) tree.scrollTop = own.top; });
+}
+
+const everyTab = () => [...state.tabs, ...[...kept.values()].flatMap((item) => item.tabs)];
+
+/** The files with unsaved words, of every folder: [{ root, path }]. */
+export function unsavedFiles() {
+  return everyTab().filter((tab) => tab.dirty).map((tab) => ({ root: tab.root || '', path: tab.path }));
+}
+
+/** Saves them all (leaving the app); false as soon as one could not be saved. */
+export async function saveUnsaved(app) {
+  for (const tab of everyTab()) if (tab.dirty && !(await saveTab(app, tab))) return false;
+  return true;
 }
 
 /** What Git says about the open folder: the marks in the tree and the side panel's Changes. */
@@ -1233,7 +1395,7 @@ export async function reviewReplyChanges(app, changes, paths = null) {
     // A tab never shown yet gets it with its first editor state (showActive).
     const current = editorState(tab);
     if (current) updateTab(tab, codemirror.module.reviewSpec(current, original));
-    if (tab.path === state.shown) renderReview(app);
+    if (tab === state.shown) renderReview(app);
   }
 }
 
@@ -1265,7 +1427,7 @@ function renderReview(app) {
   const bar = $('#editor-review');
   if (!bar) return;
   const tab = activeTab();
-  const changes = tab?.review && tab.path === state.shown && codemirror
+  const changes = tab?.review && tab === state.shown && codemirror
     ? codemirror.module.reviewChanges(codemirror.editor.view.state) : null;
   if (!changes?.length) {
     bar.hidden = true;
@@ -1301,7 +1463,7 @@ function finishReview(app, tab) {
  */
 export async function reviewAction(app, action) {
   const tab = activeTab();
-  if (!tab?.review || !codemirror || tab.path !== state.shown) return;
+  if (!tab?.review || !codemirror || tab !== state.shown) return;
   const { module, editor } = codemirror;
   const current = editor.view.state;
   if (action === 'next' || action === 'previous') {
@@ -1325,7 +1487,7 @@ export async function reviewAction(app, action) {
       ? await keepEditorReview(app, id, tab.path)
       : await undoEditorReview(app, id, tab.path, { unsaved: tab.dirty });
     if (done && action === 'keep-all' && tab.review?.id === id) endReview(app, tab);
-    if (state.tabs.includes(tab) && tab.path === state.shown) focusEditor();
+    if (state.tabs.includes(tab) && tab === state.shown) focusEditor();
   } else if (action === 'open') {
     void openFullReview(app, tab);
   }
@@ -1434,8 +1596,17 @@ async function activateRow(app, row) {
   if (!row) return;
   state.focusedPath = row.dataset.filePath;
   if (row.dataset.fileKind === 'directory') {
-    if (state.query.trim()) return;
-    await app.toggleFolder(row.dataset.filePath);
+    if (state.query.trim()) {
+      // A folder that was found opens in the whole list.
+      const path = row.dataset.filePath;
+      const parts = path.split('/');
+      clearSearch(app);
+      for (let depth = 1; depth <= parts.length; depth += 1) {
+        const folder = parts.slice(0, depth).join('/');
+        if (!app.workspace.expanded?.has(folder)) await app.toggleFolder(folder);
+      }
+      state.focusedPath = path;
+    } else await app.toggleFolder(row.dataset.filePath);
     focusRow(treeRows().find((item) => item.dataset.filePath === state.focusedPath));
   } else {
     await openFileInTab(app, row.dataset.filePath);
@@ -1484,16 +1655,12 @@ function bindTree(app) {
   });
   const filter = $('#workspace-filter');
   filter?.addEventListener('input', () => {
-    state.query = filter.value;
-    renderTree(app);
-    if (state.query.trim()) scheduleCrawl(app);
+    typeSearch(app, filter.value);
   });
   filter?.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && filter.value) {
       event.preventDefault();
-      filter.value = '';
-      state.query = '';
-      renderTree(app);
+      clearSearch(app);
     } else if (event.key === 'ArrowDown') {
       event.preventDefault();
       focusRow(treeRows()[0]);
@@ -1571,6 +1738,7 @@ function bindEditor(app) {
     if (dirty !== tab.dirty) {
       tab.dirty = dirty;
       renderTabs(app);
+      renderTree(app);
     }
     setStatus(dirty ? 'Unsaved changes.' : 'Ready.');
     updateLocation();
@@ -1640,7 +1808,7 @@ export function bindWorkspaceUi(app) {
   bindSplitters();
   bindTree(app);
   bindEditor(app);
-  $('#workspace-open-empty')?.addEventListener('click', () => void app.openWorkspace());
+  $('#workspace-open-empty')?.addEventListener('click', (event) => void takeWayOut(app, event.currentTarget.dataset.wayOut));
   loadActive(app);
   // CodeMirror loads in the background; the first file opened waits for it (openFileInTab).
   void loadCodeMirror(app);

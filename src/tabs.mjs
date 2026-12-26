@@ -34,11 +34,21 @@ export function readTabs(text) {
 
 export const tabsJson = (tabs) => JSON.stringify(makeTabs(tabs));
 
-/** `id` in front: its own tab when it has one, else a new one at the right end. */
-export function openTab(tabs, id) {
+/**
+ * `id` in front: its own tab when it has one, else a new one at the right end. In a full strip the
+ * tab that was not used for the longest time (`usedAt(id)`) closes for it, as if the user had closed
+ * it, so reopenTab brings it back: one that `busy` names (it works, asks something or has news) only
+ * when they all are.
+ */
+export function openTab(tabs, id, { usedAt = () => 0, busy = () => false } = {}) {
   if (typeof id !== 'string' || !id) return tabs;
-  const open = tabs.open.includes(id) ? tabs.open : [...tabs.open, id];
-  return makeTabs({ open, active: id, closed: tabs.closed.filter((item) => item !== id) });
+  const closed = tabs.closed.filter((item) => item !== id);
+  if (tabs.open.includes(id)) return makeTabs({ open: tabs.open, active: id, closed });
+  const full = tabs.open.length >= MAX_OPEN;
+  const oldest = full ? [...tabs.open].sort((left, right) => Number(busy(left)) - Number(busy(right)) || usedAt(left) - usedAt(right))[0] : '';
+  return makeTabs({
+    open: [...tabs.open.filter((item) => item !== oldest), id], active: id, closed: oldest ? [...closed, oldest] : closed,
+  });
 }
 
 /** The tab to show once `id` is closed: the one at its right, else at its left, else ''. */

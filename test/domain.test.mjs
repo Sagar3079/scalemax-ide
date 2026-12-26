@@ -489,7 +489,8 @@ test('a task is locked once it has a folder and a message from the user', () => 
 
 test('task folder status: ready, waiting for a folder, or another folder', () => {
   assert.equal(taskFolderStatus({ folder: ALPHA, messages: [] }, '/work/alpha'), 'ready');
-  assert.equal(taskFolderStatus({ messages: [] }, '/work/alpha'), 'ready', 'a task without a folder takes the open one');
+  assert.equal(taskFolderStatus({ messages: [] }, '/work/alpha'), 'none', 'a chat without a folder never takes the open one by itself');
+  assert.equal(taskFolderStatus({ messages: [said('hi')] }, '/work/alpha'), 'without', 'one that has messages goes on without');
   assert.equal(taskFolderStatus({ messages: [] }, ''), 'none');
   assert.equal(taskFolderStatus(undefined, ''), 'none');
   assert.equal(taskFolderStatus({ folder: ALPHA, messages: [said('hi')] }, '/work/beta'), 'mismatch');
@@ -865,6 +866,9 @@ test('a rewound scheduled task leaves its schedule; a running placeholder stays,
   const full = { id: 'e', messages: [{ role: 'user', text: 'x' }], automationId: 'daily' };
   const kept = withOneDraft([rewound, other, running, leftover, full], rewound, (id) => id === 'c');
   assert.deepEqual(kept.map((task) => task.id), ['a', 'c', 'e']);
+  // One in which something was written and not sent is not swept away with the empty ones.
+  const drafted = withOneDraft([rewound, other, running, leftover, full], rewound, (id) => id === 'c', (id) => id === 'b');
+  assert.deepEqual(drafted.map((task) => task.id), ['a', 'b', 'c', 'e']);
 });
 
 // Final review F3 I2: steps of the Google, browser, documents and skills tools read wrong while

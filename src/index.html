@@ -60,22 +60,25 @@
       </button>
       <!-- Only while a newer version waits or downloads (src/updates-ui.js). -->
       <button id="statusbar-update" class="button secondary titlebar-update" type="button" hidden>Update available</button>
+      <!-- Opens and closes the side panel (src/side-panel-ui.js), at the same place for every chat, an empty one too. -->
+      <button id="side-btn" class="icon-button side-button" type="button" aria-label="Side panel" title="Side panel" aria-controls="side-panel" aria-expanded="false"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M3.75 3h8.5A1.75 1.75 0 0 1 14 4.75v6.5A1.75 1.75 0 0 1 12.25 13h-8.5A1.75 1.75 0 0 1 2 11.25v-6.5A1.75 1.75 0 0 1 3.75 3ZM10 3v10" /><path class="side-button-part" d="M10 3h2.25A1.75 1.75 0 0 1 14 4.75v6.5A1.75 1.75 0 0 1 12.25 13H10Z" /></svg></button>
       <!-- Said to screen readers when the provider changes; on screen the message box names the model. -->
       <span id="app-status" class="status-label sr-only" role="status" aria-live="polite" aria-atomic="true">No model connected</span>
     </header>
+
+    <!-- A tool call of a chat that is not on screen (or of a schedule) waits here until the
+         user reviews it (src/composer-ui.js syncApprovalPrompt). It never takes the keyboard focus. -->
+    <div id="approval-notice" class="approval-notice" role="status" hidden>
+      <span class="sm-state-tag approval-notice-tag" data-state="waiting" aria-hidden="true">Waiting for you</span>
+      <span id="approval-notice-text" class="approval-notice-text"></span>
+      <button id="approval-notice-review" class="button secondary compact approval-notice-review" type="button" aria-haspopup="dialog" aria-controls="tool-approval-dialog" aria-describedby="approval-notice-text">Review</button>
+    </div>
 
     <main id="main-content" tabindex="-1">
       <!-- One card holds every page: the places at the left of Home, Add-ons and Schedule, and one
            .view beside them (src/app.js switchView marks the card with the view's name). -->
       <div id="page-card" class="page-card" data-view="chat">
         <div id="global-error" class="notice danger-notice" role="alert" aria-atomic="true" hidden></div>
-        <!-- A tool call of a chat that is not on screen (or of a schedule) waits here until the
-             user reviews it (src/composer-ui.js syncApprovalPrompt). It never takes the keyboard focus. -->
-        <div id="approval-notice" class="approval-notice" role="status" hidden>
-          <span class="sm-state-tag approval-notice-tag" data-state="waiting" aria-hidden="true">Waiting for you</span>
-          <span id="approval-notice-text" class="approval-notice-text"></span>
-          <button id="approval-notice-review" class="button secondary compact approval-notice-review" type="button" aria-haspopup="dialog" aria-controls="tool-approval-dialog" aria-describedby="approval-notice-text">Review</button>
-        </div>
         <div class="page-row">
 
         <!-- The places, the folders and the account (src/home-ui.js). -->
@@ -136,7 +139,6 @@
               <span id="context-meter" class="context-meter" hidden><span id="context-meter-label" class="context-meter-label"></span></span>
               <span id="price-meter" class="price-meter" hidden></span>
             </button>
-            <button id="side-btn" class="icon-button" type="button" aria-label="Side panel" title="Side panel" aria-controls="side-panel" aria-expanded="false"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M2.5 3h11v10h-11ZM10 3v10" /></svg></button>
             <div id="export-menu" class="composer-menu export-menu" popover role="menu" aria-label="This chat">
               <button id="copy-chat-btn" class="composer-menu-option" type="button" role="menuitem"><span class="composer-menu-option-name">Copy chat</span></button>
               <button id="export-transcript-btn" class="composer-menu-option" type="button" role="menuitem"><span class="composer-menu-option-name">Save as Markdown…</span></button>
@@ -851,7 +853,7 @@
            commands in it, and what the chat used. .ws carries the editor's colours (workspace.css). -->
       <aside id="side-panel" class="ws page-card side-panel" aria-label="Side panel" hidden>
         <div class="word-tabs side-tabs">
-          <!-- Only where the panel lies over the chat (shell.css); beside it, the header's button closes it. -->
+          <!-- Only where the panel lies over the chat (shell.css); beside it, "Hide" closes it, as the button in the strip does. -->
           <button id="side-back" class="icon-button side-back" type="button" aria-label="Back to chat" title="Back to chat"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M13 8H3M7 4 3 8l4 4" /></svg></button>
           <div class="side-tablist" role="tablist" aria-label="Side panel">
             <button id="side-tab-files" class="word-tab" type="button" role="tab" data-side="files" aria-controls="side-files" aria-selected="true">Files</button>
@@ -859,6 +861,7 @@
             <button id="side-tab-terminal" class="word-tab" type="button" role="tab" data-side="terminal" aria-controls="side-terminal" aria-selected="false" tabindex="-1">Terminal</button>
             <button id="side-tab-usage" class="word-tab" type="button" role="tab" data-side="usage" aria-controls="usage-tab" aria-selected="false" tabindex="-1">Usage</button>
           </div>
+          <button id="side-hide" class="side-hide" type="button" aria-label="Hide the side panel"><span>Hide</span><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4" /></svg></button>
         </div>
 
         <!-- One at a time in a narrow panel: the tree, or the file open from it. -->
@@ -895,8 +898,8 @@
                 </div>
                 <div id="workspace-empty" class="ws-empty">
                   <h3 id="workspace-empty-title">No folder is open</h3>
-                  <p id="workspace-empty-text">Open a folder to see its files here.</p>
-                  <button id="workspace-open-empty" class="button secondary" type="button">Open folder</button>
+                  <p id="workspace-empty-text"></p>
+                  <button id="workspace-open-empty" class="button secondary" type="button" hidden>Choose a folder…</button>
                 </div>
               </div>
             </section>
@@ -936,12 +939,14 @@
 
         <section id="side-terminal" class="side-view side-terminal" role="tabpanel" aria-labelledby="side-tab-terminal" data-side-view="terminal" hidden>
           <pre id="terminal-output" class="ws-terminal-output" role="log" aria-label="Command output" aria-live="polite" aria-relevant="additions text" tabindex="0"></pre>
+          <!-- Instead, where the chat has no folder to run in (src/terminal.js). -->
+          <div id="terminal-none" class="panel-none" hidden><p></p><button class="button secondary" type="button"></button></div>
           <form id="terminal-form" class="ws-terminal-form" novalidate>
             <span class="ws-prompt" aria-hidden="true">$</span>
             <label for="terminal-command" class="sr-only">Command</label>
             <input id="terminal-command" type="text" placeholder="Run a non-interactive command in the project folder" autocomplete="off" autocapitalize="off" spellcheck="false" required />
             <button id="terminal-run" class="button secondary compact" type="submit">Run</button>
-            <button id="terminal-cancel" class="button secondary compact" type="button">Cancel</button>
+            <button id="terminal-cancel" class="button secondary compact" type="button">Stop</button>
           </form>
         </section>
 
@@ -1352,7 +1357,7 @@
     </div>
     <div class="dialog-body">
       <div id="branch-list" class="branch-list" role="radiogroup" aria-label="Branches"></div>
-      <label id="branch-stash-row" class="commit-check" hidden><input id="branch-stash" type="checkbox" /> <span class="commit-check-text">Stash my uncommitted changes first. “Restore stashed changes” in the Git panel brings them back.</span></label>
+      <label id="branch-stash-row" class="commit-check" hidden><input id="branch-stash" type="checkbox" /> <span class="commit-check-text">Stash my uncommitted changes first. “Restore stashed changes”, behind ⋯ in Changes, brings them back.</span></label>
       <p id="branch-status" class="commit-status" role="status" aria-live="polite"></p>
       <div class="button-row consent-actions">
         <button id="branch-cancel" class="button secondary" type="button">Cancel</button>

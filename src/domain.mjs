@@ -123,10 +123,13 @@ export function isLeftoverScheduledTask(task, busy = false) {
     && (Boolean(task.automationId) || task.placeholder === true) && !busy;
 }
 
-/** The tasks once `draft` is the user's one empty task: other empty tasks of theirs and leftovers go. */
-export function withOneDraft(tasks, draft, busy = () => false) {
+/**
+ * The tasks once `draft` is the user's one empty task: other empty tasks of theirs and leftovers go,
+ * but never one in which something waits to be sent (`written`: its message box is not empty).
+ */
+export function withOneDraft(tasks, draft, busy = () => false, written = () => false) {
   return (Array.isArray(tasks) ? tasks : []).filter((item) => item.messages.length || item === draft
-    || (!isUserDraft(item) && !isLeftoverScheduledTask(item, busy(item.id))));
+    || (isUserDraft(item) ? written(item.id) : !isLeftoverScheduledTask(item, busy(item.id))));
 }
 
 /**
@@ -334,16 +337,16 @@ export function isTaskLocked(task) {
 }
 
 /**
- * How a task relates to the open folder (root, '' when none):
- *   'ready'    its folder is open, or it has none yet and takes the open one
- *   'none'     neither the task nor the app has a folder, so chat waits for one
- *   'mismatch' it works in another folder than the open one
+ * How a chat relates to the folder on screen (root, '' when none). It never takes that one:
+ *   'ready'    its own folder is open
+ *   'mismatch' it works in another folder than the open one, or its own is not open
+ *   'none'     a new chat without a folder: it waits until one was chosen
+ *   'without'  a chat that has messages and no folder: it goes on without one
  */
 export function taskFolderStatus(task, root) {
   const folder = taskFolder(task);
-  const open = typeof root === 'string' ? root : '';
-  if (!folder) return open ? 'ready' : 'none';
-  return folder.path === open ? 'ready' : 'mismatch';
+  if (!folder) return hasUserMessage(task) ? 'without' : 'none';
+  return folder.path === root ? 'ready' : 'mismatch';
 }
 
 /**

@@ -7,7 +7,8 @@
  * The list is drawn while another page shows, too: the window's title (drawTaskList), the badge
  * (src/window-ui.js) and the chat that follows a deleted one read it.
  */
-import { taskTitleParts, folderName } from './domain.mjs';
+import { taskTitleParts, folderName, isUserDraft } from './domain.mjs';
+import { draftTitle, hasDraft } from './drafts.js';
 import { foundInside, homeSections, listTime, nearMatch, projectsOf, recentChats, recentTime } from './home.mjs';
 import { drawChanges } from './changes-panel-ui.js';
 import { sessionPreview } from './sessions-ui.js';
@@ -66,7 +67,8 @@ export function renderRow(app, task, { query = '', dated = true } = {}) {
   if (current) row.setAttribute('aria-current', 'true');
   // Its name has a hint only where the row cuts it (bindHome) or shows it another way.
   // A copy says so before its name: at the end, "(fork)" was the first thing the row cut off.
-  const parts = taskTitleParts(task.title);
+  const unsent = !task.messages.length;
+  const parts = taskTitleParts(unsent ? draftTitle(task.id) : task.title);
   const title = element('span', 'task-title');
   if (parts.fork) title.append(element('span', 'task-fork-tag', 'fork'), ' ');
   if (parts.fork) row.title = task.title;
@@ -74,7 +76,7 @@ export function renderRow(app, task, { query = '', dated = true } = {}) {
   // Found in what was written, not in its name: the words around it.
   if (query && foundInside(task, query)) title.append(appendMatches(element('span', 'task-found'), nearMatch(sessionPreview(task, query), query), query));
   row.append(title, element('span', 'task-folder', path ? app.taskFolderShown(task).name : ''),
-    stateNode(app, task) || element('span', 'task-time', (dated ? listTime : recentTime)(task.updatedAt)));
+    stateNode(app, task) || element('span', 'task-time', unsent ? 'Not sent' : (dated ? listTime : recentTime)(task.updatedAt)));
   return row;
 }
 
@@ -203,7 +205,9 @@ export function renderHome(app) {
   const list = $('#tasks-list');
   const query = $('#home-search')?.value?.trim() || '';
   renderProjects(app);
-  const groups = homeSections(app.tasks, { folder: app.homeFolder || '', query });
+  // A message that was written and not sent, in a chat whose tab was closed, is found here again.
+  const drafted = (task) => isUserDraft(task) && hasDraft(task.id) && !app.tabs?.open.includes(task.id);
+  const groups = homeSections(app.tasks, { folder: app.homeFolder || '', query, drafted });
   if (list) {
     // Drawing the list again must not drop the keyboard focus from the row or button it is on.
     const focus = list.contains(document.activeElement) ? listFocus(document.activeElement) : '';
@@ -309,7 +313,7 @@ export function bindHome(app) {
     renderHome(app);
     $('#home-search')?.focus();
   });
-  $('#add-folder-btn')?.addEventListener('click', () => void app.openWorkspace());
+  $('#add-folder-btn')?.addEventListener('click', () => void app.openWorkspace({ here: false }));
   for (const id of ['#tasks-list', '#chat-recent-list']) {
     for (const type of ['pointerover', 'focusin']) $(id)?.addEventListener(type, hintCut);
   }

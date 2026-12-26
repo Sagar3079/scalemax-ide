@@ -63,6 +63,30 @@
   text-align: center;
 }
 
+/* The button of the side panel: the right part of a window, filled while the panel is open. It is
+ * there while a chat is on screen, an empty one too, always at the same place. */
+#titlebar > .side-button {
+  color: var(--text);
+}
+
+#titlebar > .side-button.is-on,
+#titlebar > .side-button.is-on:hover {
+  background: var(--press-deep);
+}
+
+.side-button-part {
+  display: none;
+  fill: currentColor;
+}
+
+.side-button.is-on .side-button-part {
+  display: inline;
+}
+
+#app-shell:has(#page-card:not([data-view="chat"])) .side-button {
+  display: none;
+}
+
 /* The house and its word; the word goes where the window is narrow. */
 .home-button {
   display: inline-flex;
@@ -358,10 +382,15 @@
   min-height: 0;
 }
 
-#global-error,
-.approval-notice {
+#global-error {
   flex: none;
   margin: 8px 12px 0;
+}
+
+/* Over the page and the side panel alike, so that neither hides it. */
+.approval-notice {
+  flex: none;
+  margin: 0 var(--gap) var(--gap);
 }
 
 .approval-notice {
@@ -782,6 +811,52 @@
   height: 44px;
 }
 
+.side-hide {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  margin-right: -8px;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--text-muted);
+}
+
+.side-hide:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.side-hide > svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* A panel that has no folder to show: one line why, and the way out. */
+.panel-none {
+  flex: 1;
+  padding: 16px;
+  color: var(--text-muted);
+}
+
+.panel-none > .button,
+.panel-way-out > .button {
+  margin-top: 12px;
+}
+
+.panel-way-out {
+  margin-top: -16px;
+  padding: 0 16px 16px;
+}
+
 /* What stands in a view that has nothing to show, on the edge of its rows. */
 .panel-empty {
   padding: 16px;
@@ -808,9 +883,13 @@
   white-space: nowrap;
 }
 
-.panel-foot > .icon-button + .button,
-.panel-foot > .panel-foot-words + .button {
+/* The first button that is there takes the space before it: the others end at the right edge. */
+.panel-foot > .button:not([hidden]) {
   margin-left: auto;
+}
+
+.panel-foot > .button:not([hidden]) ~ .button {
+  margin-left: 0;
 }
 
 .panel-foot > .button[aria-disabled="true"],
@@ -846,6 +925,10 @@
 
   .side-back {
     display: inline-grid;
+  }
+
+  .side-hide {
+    display: none;
   }
 }
 

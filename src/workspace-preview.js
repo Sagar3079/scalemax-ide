@@ -9,7 +9,7 @@
  * the open folder. DOM by createElement only.
  */
 import { extensionOf, fileKind, parseCsv, showsInWindow, sizeText } from './file-kinds.mjs';
-import { copyWords, bridge, downloadFiles, fullPath, openOutside, revealFile, viewPictures, viewerItem } from './file-bridge.js';
+import { copyWords, bridge, downloadFiles, fullPath, inTask, openOutside, revealFile, viewPictures, viewerItem } from './file-bridge.js';
 import { element, fileIcon, iconButton, openMenu } from './file-menu.js';
 import { renderMarkdown } from './markdown.js';
 import { canView, createFrame, pagesBridge } from './page-viewer.js';
@@ -125,7 +125,7 @@ async function mount(app, tab, host, token, kind, text) {
   // Asked for again later, it is the text of then.
   const load = () => {
     const words = mounted?.path === tab.path ? mounted.text : text;
-    return kind === 'page' ? pagesBridge().web({ path: tab.path, ...(typeof words === 'string' ? { text: words } : {}) }) : pagesBridge().document({ path: tab.path });
+    return kind === 'page' ? pagesBridge().web({ ...inTask(app, null), path: tab.path, ...(typeof words === 'string' ? { text: words } : {}) }) : pagesBridge().document({ ...inTask(app, null), path: tab.path });
   };
   let result = null;
   try { result = await load(); } catch { result = null; }
@@ -293,7 +293,7 @@ async function drawFile(app, tab, host, token, framed) {
   if (framed && await mount(app, tab, host, token, framed)) return;
   if (token !== drawn || !host.isConnected) return;
   let result = null;
-  try { result = await bridge()?.info({ paths: [tab.path], preview: true }); } catch { result = null; }
+  try { result = await bridge()?.info({ ...inTask(app, null), paths: [tab.path], preview: true }); } catch { result = null; }
   if (token !== drawn || !host.isConnected) return;
   const info = result?.ok ? result.data.files[0] : null;
   const preview = info?.exists ? info.preview : null;

@@ -339,7 +339,7 @@ export function bindTabs(app) {
     // (No autoscroll under the middle button.)
     if (event.button === 1) event.preventDefault();
     else if (event.button === 0 && event.target.closest('.tab-open')) {
-      uncover();
+      uncover(app);
       app.openTask(id);
     }
   });
@@ -348,7 +348,7 @@ export function bindTabs(app) {
     if (!id) return;
     if (event.target.closest('.tab-close')) app.closeTab(id);
     else if (event.detail === 0) {
-      uncover();
+      uncover(app);
       app.openTask(id);
     // The press put the keyboard on the tab; what is typed next is for the chat.
     } else if (event.target.closest('.tab-open')) app.focusComposer?.();

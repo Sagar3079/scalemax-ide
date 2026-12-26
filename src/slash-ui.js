@@ -104,9 +104,9 @@ function withRecipes(commands) {
   return [...commands, ...RECIPES.filter((recipe) => !commands.some((command) => command.name.toLowerCase() === recipe.name))];
 }
 
-// The folder of the task on screen, or the open folder its first message takes.
+// The folder of the chat on screen, or '' while it has none.
 function folderOf(app) {
-  return app?.currentTask?.()?.folder?.path || app?.workspace?.root || '';
+  return app?.currentTask?.()?.folder?.path || '';
 }
 
 /** The commands for the menu: the app's own and the folder's and user's custom ones (cached briefly). */

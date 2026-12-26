@@ -39,9 +39,11 @@ test('the preview offers an in-memory folder, shaped like preload.js answers', a
   assert.deepEqual(src.data, {
     root: '/preview/demo-project',
     files: [{ name: 'index.js', path: 'src/index.js', type: 'file' }, { name: 'styles.css', path: 'src/styles.css', type: 'file' }],
+    total: 2,
   });
   assert.equal((await api.workspace.list('nope')).error.code, 'ENOENT');
   assert.deepEqual((await api.workspace.find('STYLE')).data, { files: ['src/styles.css'], complete: true });
+  assert.deepEqual((await api.workspace.find('STYLE', { names: true })).data, { entries: [{ path: 'src/styles.css', name: 'styles.css', type: 'file' }], total: 1, complete: true });
   assert.deepEqual((await api.workspace.gitStatus()).data, { isRepo: false, branch: null, files: [] });
   assert.deepEqual((await api.workspace.gitDiff('')).data, { diff: '' });
 });

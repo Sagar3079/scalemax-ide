@@ -21,6 +21,7 @@ import { bindVoice } from './voice-ui.js';
 import { bindComposerHelp } from './composer-help.js';
 import { bindPersonalize } from './personalize-ui.js';
 import { activeTabContent } from './workspace-ui.js';
+import { placeOf } from './chat-folder.mjs';
 import { mediaMode, startFromPicture } from './media-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -306,7 +307,9 @@ function renderMenu() {
   if (!state.results.length) {
     const jobs = /^job:/i.test(state.menu.query);
     menu.replaceChildren(element('div', 'mention-empty', state.menu.loading ? 'Looking for files…'
-      : jobs ? 'No background command in this folder' : 'No file or background command by that name in this folder'));
+      : jobs ? 'No background command in this folder'
+        // (Never "there is none" of a folder that was too big to look through.)
+        : state.complete === false ? 'Not found so far. This folder is too big to look through all of it.' : 'No file or background command by that name in this folder'));
     input.removeAttribute('aria-activedescendant');
     placeMentionMenu(menu, input);
     return;
@@ -399,28 +402,31 @@ async function listJobs() {
 }
 
 // What the menu offers for `query`: background commands of this folder only after "job:";
-// otherwise its running commands that fit, then folders and files of the open folder.
-async function mentionSuggestions(query, root) {
+// otherwise its running commands that fit, then folders and files of it (`place`: src/chat-folder.mjs).
+async function mentionSuggestions(query, place) {
   const details = new Map();
   const running = new Set();
   const jobsOnly = /^job:/i.test(query);
+  let complete = true;
   const findFiles = async () => {
     if (jobsOnly) return [];
     try {
-      const result = await window.scalemaxAPI?.workspace?.find?.(query);
+      const result = await window.scalemaxAPI?.workspace?.find?.(query, place);
+      complete = result?.ok === true && result.data?.complete !== false;
       return result?.ok && Array.isArray(result.data?.files) ? result.data.files : [];
     } catch {
+      complete = false;
       return [];
     }
   };
   const [jobs, files] = await Promise.all([listJobs(), findFiles()]);
-  const commands = jobSuggestions(jobs, query, root);
+  const commands = jobSuggestions(jobs, query, place.folder);
   for (const job of commands) {
     details.set(job.path, job.detail);
     if (job.running) running.add(job.path);
   }
   const found = [...commands.map((job) => job.path), ...(jobsOnly ? [] : [...folderSuggestions(files, query), ...files])];
-  return { found, details, running };
+  return { found, details, running, complete };
 }
 
 function updateMention() {
@@ -436,14 +442,15 @@ function updateMention() {
   const token = (state.token += 1);
   clearTimeout(state.timer);
   state.timer = setTimeout(async () => {
-    let suggestions = { found: [], details: new Map(), running: new Set() };
+    let suggestions = { found: [], details: new Map(), running: new Set(), complete: false };
     try {
-      suggestions = await mentionSuggestions(query, app.workspace.root);
+      suggestions = await mentionSuggestions(query, placeOf(app));
     } catch { /* shown as no results */ }
     if (token !== state.token || !state.menu) return;
     state.results = suggestions.found;
     state.details = suggestions.details;
     state.running = suggestions.running;
+    state.complete = suggestions.complete;
     state.active = 0;
     state.menu.loading = false;
     renderMenu();
@@ -557,9 +564,11 @@ async function otherMention(app, target, folder, room) {
  * text, a folder as its listing, a web page as its text, a background command as its output.
  * Paths that are not files of the folder are left alone (an e-mail address, a handle).
  */
-export async function mentionBlocks(app, text, folder) {
+export async function mentionBlocks(app, text, folder, chat = '') {
   const api = window.scalemaxAPI?.workspace;
-  if (!api?.read || !folder || folder !== app.workspace?.root) return '';
+  if (!api?.read || !folder) return '';
+  // (The chat the message is sent in may not be the one on screen any more.)
+  const place = { folder, chat: chat || app.currentTaskId || '' };
   const blocks = [];
   let room = MAX_MENTIONS_BYTES;
   for (const target of mentionTargets(text)) {
@@ -575,7 +584,7 @@ export async function mentionBlocks(app, text, folder) {
     const path = target.value;
     let result;
     try {
-      result = await api.read(path);
+      result = await api.read(path, place);
     } catch {
       continue;
     }

@@ -87,12 +87,13 @@ Inter, bundled, for everything but code. 13 / 20 for controls and rows, 14 / 23 
 
 ## 4. The window
 
-- **Strip:** 36 high, 40 on Windows, no line under it. Home, the tabs as wide as their titles (120 to 260), +. On Windows the menu button stands first and the system's buttons at the right.
+- **Strip:** 36 high, 40 on Windows, no line under it. Home, the tabs as wide as their titles (120 to 260), +. At its right end, 8 from the edge, the button of the side panel: there while a chat is on screen, an empty one too, always at the same place; its right part is filled, on a pressed ground, while the panel is open. On Windows the menu button stands first and the system's buttons at the right.
 - **A tab's state** has its own slot: a hollow ring works, a violet dot is a new reply, "Needs you", "Failed". Home uses the same signs and words.
 - **Page card:** 8 from the edge, corner 8. Places at the left, 232 wide; content starts at the left, at most 968 wide, 720 in Settings. Never centred.
 - **Chat:** header 44, column 680, message box 708. The figures in the header are plain text and open Usage. A stretch of work is one muted line that opens: "Thought 6 s, read 3 files, searched once".
 - **Message box:** Send stands at the right and keeps its place, grey while the box is empty. While a reply works, Stop, a line button, stands at its left; what is sent then waits above the box.
-- **Side panel:** a second card, 400 wide, 8 apart. Under 780px it lies over the chat, with an arrow back.
+- **Side panel:** a second card, 400 wide, 8 apart, with "Hide ›" at the right end of its head. Each chat remembers whether it is open; a new one starts without it. Under 780px it lies over the chat, with an arrow back.
+- **Files, Changes and Terminal** show the folder of the chat on screen or, when it has none or it is gone, one line that says so and a button with the way out; never another folder. A list that is cut says so under its last row. What is not saved says "not saved" at the end of its row.
 - **Settings:** one section at a time. A row has a second line only when it says something the first does not.
 
 ## 5. Controls

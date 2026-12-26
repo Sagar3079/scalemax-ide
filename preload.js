@@ -497,7 +497,7 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
    * main: inside the task's folder, no links out, nothing that would run is opened.
    */
   files: {
-    /** @param {{taskId?: string, path: string}} input */
+    /** @param {{taskId?: string, folder?: string, path: string}} input the chat, and the folder it works in */
     open: (input) => ipcRenderer.invoke('files:open', input),
     reveal: (input) => ipcRenderer.invoke('files:reveal', input),
     /** @param {{taskId?: string, paths: string[], preview?: boolean}} input */
@@ -513,13 +513,16 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     /** @param {{id: string}} input the id a save answered with */
     openSaved: (input) => ipcRenderer.invoke('files:open-saved', input),
     revealSaved: (input) => ipcRenderer.invoke('files:reveal-saved', input),
-    /** The file tree's own actions, in the open folder. */
-    newFile: (input) => ipcRenderer.invoke('files:new-file', input),
-    newFolder: (input) => ipcRenderer.invoke('files:new-folder', input),
-    rename: (input) => ipcRenderer.invoke('files:rename', input),
-    trash: (input) => ipcRenderer.invoke('files:trash', input),
-    /** Files the user dropped onto the tree, copied into `folder`. */
-    drop: (folder, ...files) => ipcRenderer.invoke('files:drop', { folder, sources: files.map((file) => require('electron').webUtils.getPathForFile(file)).filter(Boolean) }),
+    /**
+     * The file tree's own actions. `where`: { folder, chat }, the folder it shows and the chat it
+     * belongs to; main refuses any other folder than that chat's own (lib/chat-folders.cjs).
+     */
+    newFile: (input, where) => ipcRenderer.invoke('files:new-file', input, where),
+    newFolder: (input, where) => ipcRenderer.invoke('files:new-folder', input, where),
+    rename: (input, where) => ipcRenderer.invoke('files:rename', input, where),
+    trash: (input, where) => ipcRenderer.invoke('files:trash', input, where),
+    /** Files the user dropped onto the tree, copied into `into`, a directory of it ('' for the folder itself). */
+    drop: (into, where, ...files) => ipcRenderer.invoke('files:drop', { folder: into, sources: files.map((file) => require('electron').webUtils.getPathForFile(file)).filter(Boolean) }, where),
     /** Starts dragging a file out of the window. */
     drag: (input) => ipcRenderer.invoke('files:drag', input),
     /** A download the page itself started is in Downloads. */
@@ -579,57 +582,67 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     current: () => ipcRenderer.invoke('workspace:current'),
 
     /**
-     * Lists one directory level of the workspace.
-     * @param {string} [path] optional project-relative path; the workspace root when omitted
-     * @returns {Promise<{ok: boolean, data?: {root: string, files: Array<{path: string, name: string, type: string}>}, error?: object}>}
-     *          data.root is always the project root
+     * Every call below names its place, `where`: { folder, chat }, the folder it is about and the chat
+     * that folder belongs to. Main refuses a call without one, and any other folder than the chat's
+     * own (lib/chat-folders.cjs).
+     *
+     * Lists one directory level.
+     * @param {string} path project-relative path ('' for the folder itself)
+     * @param {{folder: string, chat: string}} where
+     * @returns {Promise<{ok: boolean, data?: {root: string, files: Array<{path: string, name: string, type: string}>, total: number}, error?: object}>}
+     *          at most 1,000 files, folders first; total says how many there are
      */
-    list: (path) => ipcRenderer.invoke('workspace:list', path),
+    list: (path, where) => ipcRenderer.invoke('workspace:list', path, where),
 
     /**
      * @param {string} path project-relative path
      * @returns {Promise<{ok: boolean, data?: {path: string, content: string, revision: string}, error?: object}>}
      */
-    read: (path) => ipcRenderer.invoke('workspace:read', path),
-    /** Files of the open folder whose names match `query` (for @-mentions): { files, complete }. */
-    find: (query) => ipcRenderer.invoke('workspace:find', query),
+    read: (path, where) => ipcRenderer.invoke('workspace:read', path, where),
+    /**
+     * Files whose names match `query` (for @-mentions): { files, complete }. With `where.names`, every
+     * file and folder that has it in its name: { entries: [{ path, name, type }], total, complete }.
+     */
+    find: (query, where) => ipcRenderer.invoke('workspace:find', query, where),
 
     /**
-     * @param {{path: string, content: string, revision: string}} input
+     * @param {{path: string, content: string, revision: string, folder: string, chat: string}} input
      * @returns {Promise<{ok: boolean, data?: {path: string, revision: string}, error?: object}>}
      */
     write: (input) => ipcRenderer.invoke('workspace:write', input),
 
     /** @returns {Promise<{ok: boolean, data?: {isRepo: boolean, branch: string|null, files: Array<object>}, error?: object}>} */
-    gitStatus: () => ipcRenderer.invoke('workspace:git-status'),
+    gitStatus: (where) => ipcRenderer.invoke('workspace:git-status', where),
 
     /**
-     * @param {string} [path] optional project-relative path
+     * @param {string} path project-relative path ('' for everything)
      * @returns {Promise<{ok: boolean, data?: {diff: string}, error?: object}>}
      */
-    gitDiff: (path) => ipcRenderer.invoke('workspace:git-diff', path),
+    gitDiff: (path, where) => ipcRenderer.invoke('workspace:git-diff', path, where),
 
     /**
-     * @param {{command: string}} input
-     * @returns {Promise<{ok: boolean, data?: {stdout: string, stderr: string, exitCode: number|null}, error?: object}>}
+     * Runs one Terminal command of a chat. It goes on while another chat is on screen.
+     * @param {{command: string, id: string, folder: string, chat: string}} input
+     * @returns {Promise<{ok: boolean, data?: {stdout: string, stderr: string, exitCode: number|null, ended?: {code: string, message: string}}, error?: object}>}
+     *          ended: it was stopped, or ran into a limit
      */
     run: (input) => ipcRenderer.invoke('workspace:run', input),
 
-    /** @returns {Promise<{ok: boolean, data?: boolean, error?: object}>} true when an active command was cancelled */
-    cancel: () => ipcRenderer.invoke('workspace:cancel')
+    /** Stops the command `id`, or the one of `chat`. @returns data: true when there was one */
+    cancel: (input) => ipcRenderer.invoke('workspace:cancel', input)
   },
 
   /**
-   * Feature specs of the open folder (lib/specs.cjs): requirements, design and a task list as
+   * Feature specs of a chat's folder (lib/specs.cjs): requirements, design and a task list as
    * Markdown files in .scalemax/specs. The model writes them; the window reads them and ticks
    * tasks off.
    */
   specs: {
     /** @returns {Promise<{ok: boolean, data?: {folder: object|null, specs: Array<object>}}>} */
-    list: () => ipcRenderer.invoke('spec:list'),
-    /** @param {{spec: string, doc?: 'requirements'|'design'|'tasks'}} input */
+    list: (where) => ipcRenderer.invoke('spec:list', where),
+    /** @param {{spec: string, doc?: 'requirements'|'design'|'tasks', folder: string, chat: string}} input */
     read: (input) => ipcRenderer.invoke('spec:read', input),
-    /** @param {{spec: string, task: number, done: boolean, revision?: string}} input
+    /** @param {{spec: string, task: number, done: boolean, revision?: string, folder: string, chat: string}} input
      *    revision is the tasksRevision read() returned, so a task list that changed is refused. */
     setTask: (input) => ipcRenderer.invoke('spec:task', input)
   },
@@ -794,6 +807,7 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
    * and hooks; never tools the model can call. `folder` is a folder opened in ScaleMax (or a
    * task's worktree); paths must be among the changes Git lists.
    */
+  // (What changes something also names its chat, `chat`: main refuses any other folder than that chat's own.)
   git: {
     /** @param {{folder: string}} input @returns {Promise<{ok: boolean, data?: {isRepo: boolean, branch?: string|null, detached?: boolean, upstream?: string|null, ahead?: number, behind?: number, files?: Array<{path: string, from?: string, index: string, worktree: string, kind: string, secret: boolean}>, conflicts?: number, operation?: string|null, identity?: {name: string, email: string}, remotes?: string[], worktree?: {linked: boolean, main: string|null}, stashes?: Array<{id: string, from: string|null, to: string, at: number}>}}>} */
     status: (input) => ipcRenderer.invoke('git:status', input),

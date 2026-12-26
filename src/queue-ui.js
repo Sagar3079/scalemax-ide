@@ -131,14 +131,14 @@ async function sendNext(app, taskId, id = '') {
   let folder = '';
   try {
     if (ready(app, task)) {
-      // A chat in the background works on in its own folder; the one on screen opens it if need be.
-      folder = taskId === app.currentTaskId ? await app.replyFolder(task) : task.folder?.path || '';
+      // (Null: a chat with no folder goes on without one.)
+      folder = await app.replyFolder(task);
       if (folder) await reviewProjectHooks(app, folder);
-      if (folder && !(await app.compactIfNeeded(task, item.text, item.files || []))) folder = '';
+      if (folder !== '' && !(await app.compactIfNeeded(task, item.text, item.files || []))) folder = '';
     }
     // Removed or taken back meanwhile: nothing to send, and nothing went wrong.
     if (!queueOf(task).includes(item)) return false;
-    if (!folder || !ready(app, task)) {
+    if (folder === '' || !ready(app, task)) {
       hold(app, taskId);
       return false;
     }
