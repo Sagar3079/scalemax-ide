@@ -139,6 +139,15 @@ test('typing "@job" shows the running command as "job:j1 · npm run dev" in a po
   const escape = key('Escape');
   assert.equal(escape.stopped, true);
   assert.equal(menu.hidden, true);
+  // The box is left for a moment and "@" typed in it at once: that list stays, one that was open closes.
+  const leave = () => { for (const listener of input.listeners.blur) listener(); };
+  leave();
+  await type('@job');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(menu.hidden, false);
+  leave();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(menu.hidden, true);
   // No jobs bridge: files still work.
   window.scalemaxAPI.jobs = undefined;
   await type('@');

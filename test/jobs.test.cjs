@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { createJobManager } = require('../lib/jobs.cjs');
-const { commandLine, cleanOutput, shellArgv, watchTerminalGroup, ttySupported } = require('../lib/commands.cjs');
+const { commandLine, cleanOutput, shellArgv, watchTerminalGroup, ttySupported, windowsKillTree, windowsSettled } = require('../lib/commands.cjs');
 const sandbox = require('../lib/sandbox.cjs');
 const { createWorkspace } = require('../lib/workspace.cjs');
 const { createWorkspaceTools } = require('../lib/workspace-tools.cjs');
@@ -455,9 +455,9 @@ test('with the sandbox on, the tools say so and outside-sandbox jobs always ask 
   assert.equal(open.parameters.properties.sandbox, undefined);
   assert.equal(plain.resolve('workspace_run').alwaysAsk({ sandbox: false }), '');
   for (const definition of boxed.definitions()) assert.ok(definition.function.description.length <= 1024, definition.function.name);
-  // Ended before the folder is removed: Windows keeps a folder busy while a process works in it.
-  jobs.stop(outsideJob.id);
-  await until(() => jobs.list().every((job) => job.status !== 'running'));
+  // Ended, with what it started, before the folder is removed: Windows keeps a folder busy while a process works in it.
+  await jobs.stop(outsideJob.id);
+  await windowsSettled(60_000);
 });
 
 test('on a computer without the sandbox (Windows) every command asks, whatever the setting', async (t) => {
@@ -483,4 +483,58 @@ test('a sandboxed command that is refused tells the model what the sandbox allow
   assert.match(fine.text, /Exit code: 0/);
   const outside = await tool.call('run_command', { command: 'echo x > .git/hooks/pre-commit && echo done', sandbox: false });
   assert.match(outside.text, /done/, 'outside the sandbox (after the user agreed) it works');
+});
+
+// (The last test of this file: the ones before it meet a computer that has not started ping yet.)
+// Windows: every program of the next test that is still there, by a number no other test uses.
+function pings() {
+  const found = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    "Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | Where-Object CommandLine -match '-n 977 127' | ForEach-Object { $_.ProcessId }"], { encoding: 'utf8' });
+  return String(found.stdout || '').split(/\r?\n/).filter(Boolean);
+}
+
+test('what slipped through Stop is found and ended, and nothing else (Windows)', { skip: process.platform !== 'win32' && 'Windows processes' }, async (t) => {
+  const root = folder(t);
+  t.after(() => { for (const pid of pings()) spawnSync('taskkill.exe', ['/pid', pid, '/F']); });
+  const start = () => spawn('cmd.exe', ['/d', '/s', '/c', 'ping -n 977 127.0.0.1 >nul'], { cwd: root, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true });
+  const from = Date.now();
+  const stopped = start();
+  const other = start();
+  assert.ok(await until(() => pings().length === 2, 20_000));
+  // taskkill without /T: it ends the command alone, as if its program had begun a moment later.
+  let first = true;
+  const spawnImpl = (file, args, options) => {
+    const own = first ? args.filter((arg) => arg !== '/T') : args;
+    first = false;
+    return spawn(file, own, options);
+  };
+  let asked = 0;
+  assert.equal(await windowsKillTree(stopped.pid, { slipped: true, spawnImpl, now: () => { asked += 1; return asked === 1 ? from : Date.now(); } }), true);
+  await windowsSettled(60_000);
+  assert.equal(pings().length, 1, 'the program of the other command goes on');
+  await windowsKillTree(other.pid);
+  assert.deepEqual(pings(), []);
+});
+
+test('Stop ends what a command starts while it is being stopped (Windows)', { skip: process.platform !== 'win32' && 'Windows processes' }, async (t) => {
+  const root = folder(t);
+  const jobs = manager(t);
+  const endAll = () => { for (const pid of pings()) spawnSync('taskkill.exe', ['/pid', pid, '/F']); };
+  t.after(endAll);
+  // It starts one program after the other, at most 25: taskkill looks once, and ends the one that starts them last.
+  fs.writeFileSync(path.join(root, 'busy.cjs'), "let n=0;(function more(){if(n++>=25)return;require('child_process').spawn('ping',['-n','977','127.0.0.1'],{stdio:'ignore'}).on('error',()=>{});if(n===3)require('fs').writeFileSync(process.argv[2],'');setTimeout(more,5)})();setTimeout(()=>process.exit(),45000)");
+  const begun = (name) => until(() => fs.existsSync(path.join(root, name)), 20_000);
+  const child = spawn('cmd.exe', ['/d', '/s', '/c', 'node busy.cjs one'], { cwd: root, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true });
+  assert.ok(await begun('one'));
+  await windowsKillTree(child.pid);
+  // (Not the same on every computer: said, not asked for.)
+  t.diagnostic(`taskkill alone left ${pings().length}`);
+  endAll();
+  const job = jobs.start({ root, command: 'node busy.cjs two' });
+  assert.ok(await begun('two'));
+  const from = Date.now();
+  await jobs.stop(job.id);
+  t.diagnostic(`Stop took ${Date.now() - from} ms`);
+  await windowsSettled(60_000);
+  assert.deepEqual(pings(), []);
 });

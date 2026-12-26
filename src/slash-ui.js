@@ -409,7 +409,11 @@ export function bindSlashUi(app) {
   if (!input) return;
   input.addEventListener('input', updateMenu);
   input.addEventListener('click', updateMenu);
-  input.addEventListener('blur', () => window.setTimeout(() => { if (state.open) closeMenu(); }, 150));
+  // (Only the list that was open when the box was left, not one opened by what was typed since.)
+  input.addEventListener('blur', () => {
+    const { token } = state;
+    window.setTimeout(() => { if (state.open && state.token === token) closeMenu(); }, 150);
+  });
   input.parentElement?.addEventListener('keydown', onKeydown, true);
   // (Its words stay in their chat's message box; typed on, it opens again.)
   onCloseMenus(() => { if (state.open) closeMenu(); });

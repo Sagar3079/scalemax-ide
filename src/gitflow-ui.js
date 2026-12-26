@@ -1168,6 +1168,8 @@ async function removeWorktree(app, task, current) {
   // What the prompt said would be lost (uncommitted changes) or kept (unmerged commits) was
   // agreed to: the removal goes ahead without asking again.
   const agreed = Boolean(info && (info.changed > 0 || info.unmerged > 0));
+  // (On Windows it can take some seconds: what a command left there ends first.)
+  app.showToast('Removing the copy…');
   let result = await call(api.remove, { folder: worktree.path, chat: task.id, ...(worktree.base ? { base: worktree.base } : {}), ...(agreed ? { force: true } : {}) });
   if (!result.ok && ['WORKTREE_DIRTY', 'UNMERGED'].includes(result.error?.code)) {
     const dirty = result.error.code === 'WORKTREE_DIRTY';

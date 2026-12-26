@@ -627,7 +627,11 @@ export function bindComposerContext(app) {
   // @-mentions.
   input.addEventListener('input', updateMention);
   input.addEventListener('click', updateMention);
-  input.addEventListener('blur', () => window.setTimeout(closeMenu, 150));
+  // (Only the list that was open when the box was left, not one opened by what was typed since.)
+  input.addEventListener('blur', () => {
+    const { menu: left } = state;
+    window.setTimeout(() => { if (left && state.menu === left) closeMenu(); }, 150);
+  });
   input.parentElement?.addEventListener('keydown', onKeydown, true);
   onCloseMenus(() => { if (state.menu) closeMenu(); });
   const menu = $('#mention-menu');
