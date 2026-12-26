@@ -316,6 +316,30 @@ test('a job ends when its command ends, even if it left a program behind', { ski
   assert.equal(jobs.get(job.id).status, 'exited');
 });
 
+// Windows: every ping of this test that is still there, by a number no other test uses.
+function pings() {
+  const found = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    "Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }"], { encoding: 'utf8' });
+  return String(found.stdout || '').split(/\r?\n/).filter((line) => /-n 9\d\d 127/.test(line));
+}
+
+test('Stop in the first moment of a command leaves nothing of it running (Windows)', { skip: process.platform !== 'win32' && 'Windows processes' }, async (t) => {
+  const root = folder(t);
+  t.after(() => { for (const line of pings()) spawnSync('taskkill.exe', ['/pid', line.split(' ')[0], '/F']); });
+  // cmd.exe starts the program a moment after it was started itself: Stop comes before, at and after it.
+  const slipped = [];
+  for (let round = 0; round < 4; round += 1) {
+    const jobs = manager(t);
+    await Promise.all(Array.from({ length: 8 }, async (_, index) => {
+      const job = jobs.start({ root, command: `ping -n ${900 + round * 8 + index} 127.0.0.1 >nul` });
+      await sleep(index * 12 + round * 3);
+      await jobs.stop(job.id);
+    }));
+    slipped.push(...pings());
+  }
+  assert.deepEqual(slipped, []);
+});
+
 test('limits: eight running jobs, the output keeps its end', async (t) => {
   const root = folder(t);
   const jobs = manager(t);
