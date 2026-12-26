@@ -375,6 +375,42 @@ test('a picture added to the message box is the one to start from, when a model 
   assert.equal(startFrom(other, { id: id('a'), kind: 'image' }, 'video', 'animate'), false);
 });
 
+test('pictures made with another key are made again, changed and asked after with the same', async () => {
+  calls.length = 0;
+  const app = makeApp([], [{ id: 'a', displayName: 'Astra' }]);
+  Object.assign(app, { provider: { kind: 'scalemax', configured: true, profileId: 'luna', model: 'a' }, providerProfiles: [{ id: 'luna', name: 'Small', configured: true, models: [] }, { id: 'main', name: 'ScaleMax', configured: true, models: [IMAGE, VIDEO] }] });
+  app.task.makingBy = { profileId: 'main', model: 'img-1' };
+  assert.equal(mediaMode(app), 'image');
+  answer = () => ({ ok: true, data: { items: [{ id: id('d'), kind: 'image', mime: 'image/png' }] } });
+  await generateFromComposer(app, 'A lake', 'task-1');
+  const paid = () => calls.splice(0).filter(([name]) => name === 'generate').map(([, input]) => [input.model, input.profileId]);
+  assert.deepEqual(paid(), [['img-1', 'main']]);
+  const message = app.task.messages.at(-1);
+  assert.deepEqual([message.mediaJob.profileId, message.mediaJob.apart], ['main', true]);
+  // Back to a chat: what is done with that picture goes on with its key, and the chats keep theirs.
+  delete app.task.making;
+  delete app.task.makingBy;
+  press(draw(app, message), 'Make again');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([paid(), app.task.making], [[['img-1', 'main']], undefined]);
+  press(draw(app, message), 'Edit');
+  assert.deepEqual([app.task.making, app.task.makingBy, app.provider.profileId], ['image', { profileId: 'main', model: 'img-1' }, 'luna']);
+  assert.equal(app.toasts.at(-1), 'Pictures in this chat are made with “ScaleMax”. Your chats stay with Astra.');
+  // A picture the provider in use made, and chats went to another one since: that one is asked, as ever.
+  const own = { role: 'assistant', text: 'x', media: [{ id: id('e'), kind: 'image', mime: 'image/png' }], mediaJob: { ...JOB, profileId: 'main' } };
+  app.task.messages.push(own);
+  delete app.task.making;
+  delete app.task.makingBy;
+  press(draw(app, own), 'Make again');
+  assert.deepEqual([paid(), app.toasts.at(-1)], [[], 'No model of this provider makes pictures. Another provider can be added in Settings.']);
+  // A video that was started is asked after with the key it was started with.
+  const late = { role: 'assistant', text: 'x', mediaJob: { kind: 'video', model: 'vid-1', modelName: 'Clip One', mode: 'generate', prompt: 'waves', options: {}, profileId: 'main', taskId: 'v1', failed: true, code: 'TIMEOUT', error: '' } };
+  app.task.messages.push(late);
+  press(draw(app, late), 'Get the video');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(paid(), [['vid-1', 'main']]);
+});
+
 test('nothing is sent that cannot work, and the words stay', async () => {
   calls.length = 0;
   const app = makeApp();

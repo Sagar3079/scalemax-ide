@@ -28,6 +28,8 @@ export const COMMAND_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(?::[A-Za-z0-9][A-Z
 // The request id main saved a reply or a run under (lib/automations.cjs).
 export const RUN_MARKER = /^[A-Za-z0-9._:-]{1,160}$/;
 const AUTOMATION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+// A saved provider (lib/provider.cjs PROFILE_ID).
+const PROVIDER_ID = /^[a-z0-9-]{1,40}$/;
 
 // ---- Checks ------------------------------------------------------------------------------------
 // Each gives the value to keep, or undefined for nothing.
@@ -211,6 +213,9 @@ export const TASK_FIELDS = Object.freeze({
   plan: { fork: true, read: yes },
   // Its message box makes pictures ('image') or videos ('video'); a new chat, a copy too, is a chat.
   making: { read: (value) => (MAKING_KINDS.includes(value) ? value : undefined) },
+  // …with a model of another saved provider than the one chats use: { profileId, model }.
+  makingBy: { read: (value) => (isRecord(value) && PROVIDER_ID.test(value.profileId) && typeof value.model === 'string' && value.model
+    ? { profileId: value.profileId, model: value.model.slice(0, 256) } : undefined) },
   addOns: { fork: true, read: (value) => present(normalizeAddOnChoice(value)) },
   // Messages waiting for the reply that runs (only the window has them; none of it is sent yet).
   queue: { read: (value) => some(normalizeQueue(value)) },

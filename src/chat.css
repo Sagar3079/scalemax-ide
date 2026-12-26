@@ -114,6 +114,11 @@
   padding-bottom: 15px;
 }
 
+/* A picture made with another key is not paid from this balance. */
+.makes-elsewhere #tray-balance {
+  visibility: hidden;
+}
+
 /* --- The shelf: on the lower edge of an empty chat --------------------------------------------------- */
 
 /* One height, with a model and without, so the box stays where it is when one is connected. */

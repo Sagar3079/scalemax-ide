@@ -152,19 +152,21 @@ test('the list is read again for the provider in use: a gone model is told once,
   } finally { window.scalemaxAPI = before; }
 });
 
-test('a picture model of another provider: the box goes from one to the other, without a word about the first', async () => {
-  const { switchComposer, mediaMode, renderModelButton } = await import('../src/composer-ui.js');
+test('a picture model of another provider makes the pictures of this chat, and chats stay with theirs', async () => {
+  const { currentMediaModel, makingElsewhere, switchComposer, mediaMode, renderModelButton } = await import('../src/composer-ui.js');
   const before = window.scalemaxAPI;
   const painter = (id) => ({ id, displayName: id, chat: false, output: 'image', media: { kind: 'image' } });
   const toasts = [];
   const task = { id: 't', messages: [], making: 'image' };
+  const saved = [{ id: 'one', name: 'ScaleMax', configured: true, models: [painter('p1')] }, { id: 'two', name: 'Mine', configured: true, models: [painter('p2')] }];
+  const switched = [];
   const shop = {
-    provider: { profileId: 'one', kind: 'scalemax', model: 'a', configured: true }, providerCatalog: [painter('p1')], providerProfiles: [], settings: { imageModel: 'p1' }, replies: new Map(), tasks: [task],
+    provider: { profileId: 'one', kind: 'scalemax', model: 'a', configured: true }, providerCatalog: [{ id: 'a', displayName: 'Astra' }, painter('p1')], providerProfiles: saved, settings: { imageModel: 'p1' }, replies: new Map(), tasks: [task],
     currentTask: () => task, renderProviderStatus() { renderModelButton(shop); }, renderProviderModels() {}, showToast: (text) => toasts.push(text), persist: async () => {}, updateSendEnabled() {},
   };
   const other = { profileId: 'two', profileName: 'Mine', kind: 'custom', model: 'b', configured: true, models: [painter('p2')] };
   window.scalemaxAPI = { ...before, provider: {
-    selectProfile: async () => ({ ok: true, data: { profiles: [] } }), get: async () => ({ ok: true, data: other }), refreshModels: async () => ({ ok: false, error: { code: 'NETWORK' } }),
+    selectProfile: async (input) => { switched.push(input); return { ok: true, data: { profiles: saved } }; }, profiles: async () => ({ ok: true, data: { profiles: saved } }), get: async () => ({ ok: true, data: other }), refreshModels: async () => ({ ok: false, error: { code: 'NETWORK' } }),
   } };
   for (const [tag, id, className] of [['div', 'view-chat', 'active'], ['div', 'model-menu-list', ''], ['button', 'model-button', ''], ['span', 'model-button-name', '']]) {
     if (body.querySelector(`#${id}`)) continue;
@@ -174,13 +176,34 @@ test('a picture model of another provider: the box goes from one to the other, w
   }
   bindComposerUi(shop);
   try {
-    const picked = { disabled: false, dataset: { modelId: 'p2', profileId: 'two', tab: 'image' } };
-    body.querySelector('#model-menu-list').listeners.click.at(-1).listener({ target: { closest: () => picked } });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    const pick = async (dataset) => {
+      body.querySelector('#model-menu-list').listeners.click.at(-1).listener({ target: { closest: () => ({ disabled: false, dataset }) } });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+    await pick({ modelId: 'p2', profileId: 'two', tab: 'image' });
     assert.deepEqual([task.making, mediaMode(shop), body.querySelector('#model-button-name').textContent], ['image', 'image', 'p2']);
-    assert.deepEqual(toasts, ['Provider: Mine']);
+    assert.deepEqual([switched, shop.provider.profileId, shop.provider.model, shop.settings.imageModel], [[], 'one', 'a', 'p1'], 'the provider of the chats, and the picture model of the others, stay');
+    assert.deepEqual([task.makingBy, makingElsewhere(shop)?.name], [{ profileId: 'two', model: 'p2' }, 'Mine']);
+    assert.deepEqual(toasts.splice(0), ['Pictures in this chat are made with “Mine”. Your chats stay with Astra.']);
+    // The next chat that makes one does so with the provider in use.
+    assert.equal(currentMediaModel(shop, 'image', { making: 'image' }).id, 'p1');
+    // Chats go to that provider: it is the one in use then. And the other one is taken away: a chat again.
+    shop.provider = other;
+    assert.equal(makingElsewhere(shop), null);
+    shop.provider = { ...other, profileId: 'three' };
+    shop.providerProfiles = saved.slice(0, 1);
+    renderModelButton(shop);
+    assert.deepEqual([task.making, task.makingBy], [undefined, undefined]);
+    // One press on "Picture ×" is enough, and nothing of it is left.
+    shop.providerProfiles = saved;
+    shop.provider = { profileId: 'one', kind: 'scalemax', model: 'a', configured: true };
+    await pick({ modelId: 'p2', profileId: 'two', tab: 'image' });
     assert.equal(await switchComposer(shop, 'chat'), true);
-    assert.equal(task.making, undefined);
+    assert.deepEqual([task.making, task.makingBy], [undefined, undefined]);
+    // A model to chat with is another matter: every chat goes there, and is told so.
+    toasts.length = 0;
+    await pick({ modelId: 'b', profileId: 'two', tab: 'chat' });
+    assert.deepEqual([switched, toasts], [[{ id: 'two', model: 'b' }], ['Chats use b from “Mine” now.']]);
   } finally { window.scalemaxAPI = before; }
 });
 

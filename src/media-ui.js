@@ -11,7 +11,7 @@
  * Results are stored by the main process; src/media-chat.js shows them in the chat, src/media-job.mjs
  * says what a message keeps of them. DOM is built with textContent and CSSOM only (CSP).
  */
-import { currentMediaModel, keepMaking, mediaMode, mediaModels, renderModelButton } from './composer-ui.js';
+import { currentMediaModel, keepMaking, makingElsewhere, mediaMode, mediaModels, modelsOf, renderModelButton, sayMakingElsewhere } from './composer-ui.js';
 import { element, mediaBridge, mediaButton, mediaUrl } from './media-actions.js';
 import { failureText, nearestShape, normalizeMediaJob, qualityLabel, sizeLabel, sizeParts, sourceKind } from './media-job.mjs';
 import { pictureButton, setViewerActions } from './media-view.js';
@@ -72,6 +72,7 @@ export function hasSource(app, chat) {
 /** A new chat starts as a chat, also in the empty one that is used again: nothing is left to make in it. */
 export function forgetMaking(app, task) {
   delete task.making;
+  delete task.makingBy;
   app.mediaKept?.delete(task.id);
   if (app.mediaChat === task.id) app.mediaState = { image: { mode: 'generate', source: null }, video: { mode: 'generate', source: null } };
 }
@@ -381,11 +382,36 @@ export function renderMediaBar(app) {
 
 const connected = (app) => Boolean(app.provider?.configured || app.isBrowserPreview?.());
 
-function ableModel(app, kind, mode) {
+/**
+ * A model that can do `mode` here, and whose it is: { model, by }, or null. The one the chat makes them
+ * with comes first, then those of the provider in use. `by`: the id of another saved provider ('' for
+ * none), which is only ever one the user chose for this chat, or for the picture it is about (`first`).
+ */
+function ableModel(app, kind, mode, first = '') {
   if (!connected(app)) return null;
-  return [currentMediaModel(app, kind), ...mediaModels(app.providerCatalog, kind)]
-    .find((model) => model && model.available !== false && !modeProblem(model, kind, mode)) || null;
+  const now = makingElsewhere(app)?.id || '';
+  const can = (model) => model && model.available !== false && !modeProblem(model, kind, mode);
+  const own = currentMediaModel(app, kind);
+  if (can(own)) return { model: own, by: mediaMode(app) === kind ? now : '' };
+  for (const by of new Set([first, now, ''])) {
+    const model = mediaModels(modelsOf(app, by), kind).find(can);
+    if (model) return { model, by: by === app.provider?.profileId ? '' : by };
+  }
+  return null;
 }
+
+/** The other provider a picture or video of this chat was made with, or ''. */
+function madeBy(app, id) {
+  const message = (app.currentTask?.()?.messages || []).find((item) => item.media?.some((one) => one.id === id));
+  const job = normalizeMediaJob(message?.mediaJob);
+  return job?.apart ? job.profileId : '';
+}
+
+/** What a job keeps about whose key it was made with. */
+const paidBy = (app, by) => {
+  const profileId = by || app.provider?.profileId;
+  return { profileId: profileId || undefined, apart: by ? true : undefined };
+};
 
 /** Why nothing here can do `mode`, in one sentence. */
 function noModelWords(app, kind, mode) {
@@ -399,14 +425,16 @@ function noModelWords(app, kind, mode) {
 
 /** The composer works from `source` ({ id, kind, label, width?, height? }) now; false when no model here can. */
 export function startFrom(app, source, kind, mode) {
-  const model = ableModel(app, kind, mode);
-  if (!model) {
+  const found = ableModel(app, kind, mode, madeBy(app, source.id));
+  if (!found) {
     app.showToast(noModelWords(app, kind, mode));
     return false;
   }
-  const switched = app.settings[modelSetting(kind)] !== model.id;
-  keepMaking(app, kind);
-  app.settings[modelSetting(kind)] = model.id;
+  const { model, by } = found;
+  const elsewhere = makingElsewhere(app)?.id || '';
+  const switched = !by && app.settings[modelSetting(kind)] !== model.id;
+  keepMaking(app, kind, undefined, by ? { profileId: by, model: model.id } : null);
+  if (!by) app.settings[modelSetting(kind)] = model.id;
   // What comes out has the shape of what goes in, until another is chosen.
   const size = kind === 'image' && nearestShape(model.media.sizes, source);
   const aspectRatio = kind === 'video' && mode === 'animate' && nearestShape(model.media.aspectRatios, source);
@@ -417,6 +445,7 @@ export function startFrom(app, source, kind, mode) {
   app.updateSendEnabled?.();
   $('#chat-input')?.focus();
   if (switched) app.showToast(`Using ${model.displayName || model.id}`);
+  if (by && by !== elsewhere) sayMakingElsewhere(app);
   return true;
 }
 
@@ -447,14 +476,14 @@ export function startFromPicture(app, picture) {
  * one that was started before. Resolves to true once it ended, however it ended.
  */
 export async function runMediaJob(app, taskId, job, { resume = '' } = {}) {
-  const { kind, model, prompt, mode, options, sourceId } = job;
+  const { kind, model, prompt, mode, options, sourceId, profileId } = job;
   const requestId = `media-${taskId}-${Date.now()}`;
   const kept = normalizeMediaJob({ ...job, failed: false, ...(resume ? { taskId: resume } : { taskId: '' }) });
   running.set(requestId, kept);
   app.beginReply(taskId, requestId, { kind: 'media', mediaKind: kind });
   let result;
   try {
-    result = await mediaBridge().generate({ requestId, kind, model, prompt, mode, options, ...(sourceId ? { sourceId } : {}), ...(resume ? { resume } : {}) });
+    result = await mediaBridge().generate({ requestId, kind, model, prompt, mode, options, ...(profileId ? { profileId } : {}), ...(sourceId ? { sourceId } : {}), ...(resume ? { resume } : {}) });
   } catch (error) {
     result = { ok: false, error: { message: error?.message || '' } };
   }
@@ -492,7 +521,8 @@ export async function generateFromComposer(app, text, taskId, kind = mediaMode(a
   if (!mediaBridge()?.generate) { app.showToast('Pictures and videos need the desktop app'); return false; }
   // Of the chat it was sent in: another one may be on screen by now.
   const media = stateOf(app, taskId)?.[kind] || { mode: 'generate', source: null };
-  const model = currentMediaModel(app, kind);
+  const task = (app.tasks || []).find((item) => item.id === taskId) || null;
+  const model = currentMediaModel(app, kind, task);
   if (!model) { app.showToast(`Choose a model for the ${kind === 'image' ? 'picture' : 'video'} first`); return false; }
   const problem = tooLong(model, text);
   if (problem) { app.showToast(problem); return false; }
@@ -502,7 +532,7 @@ export async function generateFromComposer(app, text, taskId, kind = mediaMode(a
     return false;
   }
   const options = needs === 'video' && media.mode === 'edit' ? {} : optionsFor(app, kind, model, media);
-  const job = { kind, model: model.id, modelName: model.displayName || model.id, mode: media.mode, prompt: text, options, ...(needs ? { sourceId: media.source.id } : {}) };
+  const job = { kind, model: model.id, modelName: model.displayName || model.id, mode: media.mode, prompt: text, options, ...paidBy(app, makingElsewhere(app, task)?.id), ...(needs ? { sourceId: media.source.id } : {}) };
   return startJob(app, taskId, job, model);
 }
 
@@ -512,16 +542,26 @@ async function startJob(app, taskId, job, model) {
   return runMediaJob(app, taskId, job);
 }
 
-// The model of a job, when the task can start one now; otherwise says why and returns null.
+// The model of a job, and whose it is ({ model, by }), when the task can start one now; otherwise says
+// why and returns null. One made with another provider's key is made again with the same.
 function readyFor(app, task, job, { failed = false } = {}) {
   if (!task || !job) return null;
   if (!mediaBridge()?.generate) { app.showToast('Pictures and videos need the desktop app'); return null; }
   if (app.replies.has(task.id)) { app.showToast('Wait until this one is finished'); return null; }
-  const model = connected(app) && mediaModels(app.providerCatalog, job.kind).find((entry) => entry.id === job.model && entry.available !== false);
-  if (model) return model;
+  const found = connected(app) && sameModel(app, job);
+  if (found) return found;
   const how = failed ? 'Change the words' : `+, then ${job.kind === 'image' ? 'Make a picture' : 'Make a video'},`;
-  app.showToast(ableModel(app, job.kind, job.mode) ? `${job.modelName || 'That model'} is not here any more. Press ${how} to use another one.`
+  app.showToast(ableModel(app, job.kind, job.mode, job.apart ? job.profileId : '') ? `${job.modelName || 'That model'} is not here any more. Press ${how} to use another one.`
     : noModelWords(app, job.kind, job.mode));
+  return null;
+}
+
+// The model a job was made with, where it is now: { model, by }, or null.
+function sameModel(app, job, fits = () => true) {
+  for (const by of new Set([job.apart && job.profileId !== app.provider?.profileId ? job.profileId : '', ''])) {
+    const model = mediaModels(modelsOf(app, by), job.kind).find((entry) => entry.id === job.model && entry.available !== false && fits(entry));
+    if (model) return { model, by };
+  }
   return null;
 }
 
@@ -529,21 +569,23 @@ function readyFor(app, task, job, { failed = false } = {}) {
 export async function makeAgain(app, message) {
   const task = app.currentTask();
   const job = normalizeMediaJob(message.mediaJob);
-  const model = readyFor(app, task, job);
-  return model ? startJob(app, task.id, { ...job, taskId: undefined, failed: false }, model) : false;
+  const found = readyFor(app, task, job);
+  return found ? startJob(app, task.id, { ...job, taskId: undefined, failed: false, ...paidBy(app, found.by) }, found.model) : false;
 }
 
 /** Another try in the place of one that failed; with `resume`, the video it started is asked after. */
 export async function tryAgain(app, message, { resume = false } = {}) {
   const task = app.currentTask();
   const job = normalizeMediaJob(message.mediaJob);
-  if (resume ? !task || !job?.taskId || app.replies.has(task.id) : !readyFor(app, task, job, { failed: true })) return false;
+  // (A video that was started is asked after with the key it was started with.)
+  const found = resume ? null : readyFor(app, task, job, { failed: true });
+  if (resume ? !task || !job?.taskId || app.replies.has(task.id) : !found) return false;
   // Something was said after it: the prompt is asked anew at the end.
   if (task.messages.at(-1) !== message) {
     if (!resume) return makeAgain(app, message);
   } else task.messages.pop();
   app.updateTask(task);
-  return runMediaJob(app, task.id, job, resume ? { resume: job.taskId } : {});
+  return resume ? runMediaJob(app, task.id, job, { resume: job.taskId }) : runMediaJob(app, task.id, { ...job, ...paidBy(app, found.by) });
 }
 
 /** Puts the words and the settings of a job back in the message box, to change them. */
@@ -556,14 +598,15 @@ export function changeWords(app, message) {
     return;
   }
   // The model it was asked of, or another one that can do the same; without one the box stays as it is.
-  const model = connected(app) && (mediaModels(app.providerCatalog, job.kind).find((entry) => entry.id === job.model && entry.available !== false && !modeProblem(entry, job.kind, job.mode))
-    || ableModel(app, job.kind, job.mode));
-  if (!model) {
+  const found = connected(app) && (sameModel(app, job, (entry) => !modeProblem(entry, job.kind, job.mode))
+    || ableModel(app, job.kind, job.mode, job.apart ? job.profileId : ''));
+  if (!found) {
     app.showToast(noModelWords(app, job.kind, job.mode));
     return;
   }
-  keepMaking(app, job.kind);
-  app.settings[modelSetting(job.kind)] = model.id;
+  const { model, by } = found;
+  keepMaking(app, job.kind, undefined, by ? { profileId: by, model: model.id } : null);
+  if (!by) app.settings[modelSetting(job.kind)] = model.id;
   app.settings[optionSetting(job.kind)] = { ...app.settings[optionSetting(job.kind)], ...job.options };
   const media = state(app)[job.kind];
   media.mode = job.mode;
@@ -608,8 +651,9 @@ export async function cancelGeneration(app) {
 /** [{ label, icon, hint, disabled, run }]: Edit, Animate, Make it longer. */
 export function makeActions(app, item) {
   const label = item.kind === 'image' ? 'From this chat' : 'Video from this chat';
+  const by = madeBy(app, item.id);
   const action = (words, icon, kind, mode, hint, none) => {
-    const able = Boolean(ableModel(app, kind, mode));
+    const able = Boolean(ableModel(app, kind, mode, by));
     return { label: words, icon, hint: able ? hint : none, disabled: !able, run: () => startFrom(app, { id: item.id, kind: item.kind, label, width: item.width, height: item.height }, kind, mode) };
   };
   if (item.kind === 'image') {

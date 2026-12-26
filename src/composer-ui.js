@@ -114,20 +114,47 @@ export function needsProvider(app) {
 /**
  * 'image' or 'video' while the message box of a chat (the one on screen) makes one, null while it is
  * a chat. It belongs to the chat (task.making), and only counts while the model that makes it is
- * there: with another provider, or without one, the box is a chat.
+ * there: with another provider, or without one, the box is a chat. A chat can make them with another
+ * saved provider than the one chats use: task.makingBy ({ profileId, model }).
  */
 export function mediaMode(app, task = app?.currentTask?.() || null) {
   const kind = task?.making;
   if (!MAKING_KINDS.includes(kind) || (!app.provider?.configured && !app.isBrowserPreview?.())) return null;
-  const model = currentMediaModel(app, kind);
+  const model = currentMediaModel(app, kind, task);
   return model && model.available !== false ? kind : null;
 }
 
-/** Notes what a chat's message box makes ('image', 'video', or '' for a chat); draws nothing. */
-export function keepMaking(app, kind, task = app.currentTask?.() || null) {
+/** The models of a saved provider ('' or its id: the one in use); none while it is not connected. */
+export function modelsOf(app, profileId = '') {
+  if (!profileId || profileId === app.provider?.profileId) return app.providerCatalog || [];
+  const profile = (app.providerProfiles || []).find((item) => item.id === profileId);
+  return profile?.configured && Array.isArray(profile.models) ? profile.models : [];
+}
+
+/** The other saved provider a chat's pictures or videos are made with now, or null: the one in use. */
+export function makingElsewhere(app, task = app?.currentTask?.() || null) {
+  const id = mediaMode(app, task) && task.makingBy?.profileId;
+  return id && id !== app.provider?.profileId ? (app.providerProfiles || []).find((item) => item.id === id) || null : null;
+}
+
+/** Said once, as a chat begins to make pictures with another provider: the chats stay with theirs. */
+export function sayMakingElsewhere(app) {
+  const other = makingElsewhere(app);
+  if (!other) return;
+  const chat = currentModel(app);
+  app.showToast(`${mediaMode(app) === 'video' ? 'Videos' : 'Pictures'} in this chat are made with “${other.name}”. Your chats stay with ${chat?.displayName || chat?.id || 'their own model'}.`);
+}
+
+/**
+ * Notes what a chat's message box makes ('image', 'video', or '' for a chat); draws nothing. `by`: with
+ * a model of another saved provider ({ profileId, model }).
+ */
+export function keepMaking(app, kind, task = app.currentTask?.() || null, by = null) {
   if (!task) return;
   if (MAKING_KINDS.includes(kind)) task.making = kind;
   else delete task.making;
+  if (task.making && by) task.makingBy = by;
+  else delete task.makingBy;
   // Hands-free answers with the chat model: it ends where a picture is made.
   if (kind && app.settings.composerMode === 'voice') {
     app.settings.composerMode = 'chat';
@@ -137,8 +164,8 @@ export function keepMaking(app, kind, task = app.currentTask?.() || null) {
 }
 
 /** The same, and the message box follows. One press leads back to a chat: setMaking(app, ''). */
-export function setMaking(app, kind, task = app.currentTask?.() || null) {
-  keepMaking(app, kind, task);
+export function setMaking(app, kind, task = app.currentTask?.() || null, by = null) {
+  keepMaking(app, kind, task, by);
   renderModelButton(app);
   window.dispatchEvent(new CustomEvent('scalemax:composer-mode'));
   app.updateSendEnabled?.();
@@ -218,11 +245,14 @@ export function renderModelButton(app) {
     setConnectState(button, false);
     renderMaking(app, mode);
     renderThinkingButton('');
-    button.title = `Makes the ${what}: ${media.id}`;
+    const other = makingElsewhere(app);
+    $('.chat-page')?.classList.toggle('makes-elsewhere', Boolean(other));
+    button.title = `Makes the ${what}: ${media.id}${other ? `, with “${other.name}”` : ''}`;
     button.setAttribute('aria-label', `Model for the ${what}: ${media.displayName || media.id}. Change model`);
     if ($('#model-menu')?.matches(':popover-open')) renderModelMenu(app);
     return;
   }
+  $('.chat-page')?.classList.toggle('makes-elsewhere', false);
   // The context meter beside this button reads the model's published window.
   app.renderContextMeter?.();
   const model = currentModel(app);
@@ -250,8 +280,10 @@ export function mediaModels(catalog, kind) {
   return (Array.isArray(catalog) ? catalog : []).filter((model) => model.output === kind && model.media);
 }
 
-/** The selected image or video model of the active provider, or null. */
-export function currentMediaModel(app, kind) {
+/** The image or video model a chat (the one on screen) makes them with, else the one used last, or null. */
+export function currentMediaModel(app, kind, task = app.currentTask?.() || null) {
+  const by = task?.making === kind ? task.makingBy : null;
+  if (by) return mediaModels(modelsOf(app, by.profileId), kind).find((model) => model.id === by.model) || null;
   const id = kind === 'image' ? app.settings.imageModel : app.settings.videoModel;
   return mediaModels(app.providerCatalog, kind).find((model) => model.id === id) || null;
 }
@@ -286,7 +318,10 @@ function modelsForTab(app, group, tab) {
 }
 
 function isChecked(app, group, model, tab) {
-  if (!group.active || (mediaMode(app) || 'chat') !== tab) return false;
+  if ((mediaMode(app) || 'chat') !== tab) return false;
+  const by = tab === 'chat' ? null : app.currentTask?.()?.makingBy;
+  if (by) return group.id === by.profileId && model.id === by.model;
+  if (!group.active) return false;
   if (tab === 'chat') return model.id === app.provider?.model;
   return model.id === (tab === 'image' ? app.settings.imageModel : app.settings.videoModel);
 }
@@ -601,7 +636,8 @@ async function useProfile(app, profileId, chatModel) {
   app.providerAnswer = '';
   if (meta?.ok) applyProviderMeta(app, meta.data);
   window.dispatchEvent(new CustomEvent('scalemax:profiles-changed'));
-  app.showToast(`Provider: ${app.provider?.profileName || 'switched'}`);
+  const name = currentModel(app)?.displayName || app.provider?.model;
+  app.showToast(`Chats use ${name}${app.provider?.profileName ? ` from “${app.provider.profileName}”` : ''} now.`);
   providerChanged(app);
   return true;
 }
@@ -623,10 +659,15 @@ async function noteChoice(app, id, profileId, tab) {
   // Of the chat it was chosen in: another one may be on screen once the provider answered.
   const task = app.currentTask?.() || null;
   if (tab !== 'chat') {
-    if (!(await useProfile(app, profileId))) return;
-    app.settings[tab === 'image' ? 'imageModel' : 'videoModel'] = id;
-    await app.persist('settings');
-    setMaking(app, tab, task);
+    // Made with another provider, this chat's pictures are its own matter: chats go on with theirs.
+    const by = profileId && profileId !== app.provider?.profileId ? { profileId, model: id } : null;
+    if (!by) {
+      app.settings[tab === 'image' ? 'imageModel' : 'videoModel'] = id;
+      await app.persist('settings');
+    }
+    const before = makingElsewhere(app, task)?.id;
+    setMaking(app, tab, task, by);
+    if (by && before !== profileId && task === app.currentTask?.()) sayMakingElsewhere(app);
     return;
   }
   const switching = profileId && profileId !== app.provider?.profileId;

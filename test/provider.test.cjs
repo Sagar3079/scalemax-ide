@@ -1282,6 +1282,29 @@ test('switching provider or model leaves running replies alone; their snapshot k
   assert.equal(JSON.parse(calls.at(-1).options.body).model, 'a-1');
 });
 
+test('a picture or video keeps to one saved provider, in use or not, and never goes out with a removed key', async () => {
+  const { provider, calls } = heldProviders();
+  await provider.save(A);
+  const idA = provider.get().profileId;
+  await provider.save({ ...B, add: true, name: 'B' });
+  // One that is not in use, and the one that is; chats go to the other one meanwhile.
+  const first = provider.mediaAccount(idA);
+  const second = provider.mediaAccount();
+  assert.deepEqual([first.get().baseUrl, second.get().baseUrl, first.get().configured], ['https://a.example/v1', 'https://b.example/v1', true]);
+  await provider.selectProfile({ id: idA });
+  const sentTo = async (account) => { await account.mediaFetch('videos/v1'); return [calls.at(-1).url, calls.at(-1).options.headers.Authorization]; };
+  assert.deepEqual(await sentTo(second), ['https://b.example/v1/videos/v1', `Bearer ${B.apiKey}`]);
+  assert.deepEqual(await sentTo(first), ['https://a.example/v1/videos/v1', `Bearer ${A.apiKey}`]);
+  assert.equal(second.redact(`no ${B.apiKey} here`), 'no [redacted] here');
+  assert.equal(Object.hasOwn(first.get(), 'key'), false);
+  const sent = calls.length;
+  await provider.removeProfile({ id: second.id });
+  assert.throws(() => second.mediaFetch('videos/v1'), (error) => error.code === 'PROVIDER_CHANGED');
+  assert.equal(second.get().configured, false);
+  assert.throws(() => provider.mediaAccount('p-nobody').mediaFetch('models'), (error) => error.code === 'PROVIDER_CHANGED');
+  assert.equal(calls.length, sent);
+});
+
 test('removing or clearing a provider, or replacing its key, stops the replies using it', async () => {
   const { provider, calls, holdRequests } = heldProviders();
   await provider.save(A);

@@ -5,6 +5,7 @@
 
 const MEDIA_ID = /^m-[a-f0-9]{16}$/;
 const TASK_ID = /^[A-Za-z0-9._:-]{1,200}$/;
+const PROFILE_ID = /^[a-z0-9-]{1,40}$/;
 const MODES = ['generate', 'edit', 'animate', 'extend'];
 /** As much of a description as is kept with a message: more than any model takes (src/media-ui.js promptLimit). */
 export const MAX_PROMPT = 32_000;
@@ -35,7 +36,8 @@ function normalizeOptions(value) {
 
 /**
  * What was asked for, kept with the message: enough to make it again, or to say why it failed.
- * { kind, model, modelName, mode, prompt, options, sourceId?, taskId?, failed?, code?, error? }, or null.
+ * { kind, model, modelName, mode, prompt, options, profileId?, apart?, sourceId?, taskId?, failed?, code?, error? },
+ * or null. profileId: the saved provider it was made with; apart: another one than chats used then.
  */
 export function normalizeMediaJob(value) {
   if (!isRecord(value) || !['image', 'video'].includes(value.kind) || !text(value.model, 200)) return null;
@@ -44,6 +46,10 @@ export function normalizeMediaJob(value) {
     mode: MODES.includes(value.mode) ? value.mode : 'generate',
     prompt: text(value.prompt, MAX_PROMPT), options: normalizeOptions(value.options),
   };
+  if (typeof value.profileId === 'string' && PROFILE_ID.test(value.profileId)) {
+    job.profileId = value.profileId;
+    if (value.apart === true) job.apart = true;
+  }
   if (typeof value.sourceId === 'string' && MEDIA_ID.test(value.sourceId)) job.sourceId = value.sourceId;
   // The video's own number at the API: an unfinished one can be asked after.
   if (value.kind === 'video' && typeof value.taskId === 'string' && TASK_ID.test(value.taskId)) job.taskId = value.taskId;
