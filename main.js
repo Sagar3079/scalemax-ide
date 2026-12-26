@@ -11,6 +11,7 @@ const { createMetrics } = require('./lib/metrics.cjs');
 const { createConnectorStore } = require('./lib/connectors.cjs');
 const { createWorkspace, folderMissing } = require('./lib/workspace.cjs');
 const { createChatFolders } = require('./lib/chat-folders.cjs');
+const { GRACE_MS } = require('./lib/end-tree.cjs');
 const { createStore } = require('./lib/state.cjs');
 const { sayPlainly } = require('./lib/failure-words.cjs');
 const { requestPermission, createRunningPermission, settingsToSave } = require('./lib/permissions.cjs');
@@ -3038,6 +3039,7 @@ const chatFolders = createChatFolders({
   // The user's own actions: the chat's permission governs what the model does, not these.
   createSession: () => createWorkspace({ approve: async () => true, getPermission: () => 'ask' }),
   createFinder: (session) => createFileFinder({ getWorkspace: () => session }),
+  ready: shellPathReady,
 });
 const listed = (root, listing) => ({ root, files: normaliseEntries(listing.entries), total: listing.total });
 
@@ -3088,12 +3090,9 @@ ipcMain.handle('workspace:git-diff', wrap(async (_event, relative, where) => {
 // Terminal: one command at a time in each chat. It goes on while another chat is on screen, until it
 // ends or is stopped; what it prints goes to the window as it comes.
 ipcMain.handle('workspace:run', wrap(
-  async (event, request) => {
-    await shellPathReady;
-    return chatFolders.run(request, event.sender.id, (output) => {
-      if (!event.sender.isDestroyed()) event.sender.send('workspace:output', { id: request.id, output });
-    });
-  },
+  (event, request) => chatFolders.run(request, event.sender.id, (output) => {
+    if (!event.sender.isDestroyed()) event.sender.send('workspace:output', { id: request.id, output });
+  }),
   WORKSPACE_FALLBACK
 ));
 
@@ -3415,11 +3414,11 @@ const gitFlowChannels = {
     const folder = await gitFolder(input, { changes: true });
     requireNoReplyIn(folder);
     if (!isManagedWorktree(folder)) throw bridgeError('NOT_MANAGED', 'Only separate copies that ScaleMax made can be removed here.');
-    const result = await gitFlow.removeWorktree(folder, { base: typeof input.base === 'string' ? input.base : null, force: input.force === true });
-    // A command in Terminal, and background commands the model left running there, end with their folder.
-    chatFolders.stopIn(folder);
+    // A command in Terminal (the question said so), and background commands the model left running there,
+    // end before their folder goes: Windows does not remove one that is in use.
+    await chatFolders.stopIn(folder);
     await Promise.all(jobs.list(folder).filter((job) => job.status === 'running').map((job) => Promise.resolve(jobs.stop(job.id)).catch(() => {})));
-    return result;
+    return gitFlow.removeWorktree(folder, { base: typeof input.base === 'string' ? input.base : null, force: input.force === true });
   },
   'worktree:reveal': async (_event, input) => {
     shell.showItemInFolder(await gitFolder(input));
@@ -3652,9 +3651,10 @@ app.whenReady().then(() => {
 // after every window agreed to close: a quit the user cancels (unsaved editor tabs) must leave
 // the workspace, replies, commands and servers exactly as they were.
 // Closing MCP servers takes time (a stdio server gets SIGTERM, then SIGKILL after 2 s; an HTTP
-// session gets its DELETE), so the first will-quit holds the quit until they are closed, at most
-// MCP_CLOSE_WAIT_MS, and then quits again; the second will-quit lets it through.
-const MCP_CLOSE_WAIT_MS = 3_500;
+// session gets its DELETE), and so does ending a command with all it started, so the first will-quit
+// holds the quit until they are closed, at most QUIT_WAIT_MS, and then quits again; the second
+// will-quit lets it through.
+const QUIT_WAIT_MS = 3_500;
 let quitting = false;
 app.on('will-quit', (event) => {
   if (quitting) return;
@@ -3666,17 +3666,18 @@ app.on('will-quit', (event) => {
     console.error('[ScaleMax] MCP servers could not all be closed:', error?.message);
   });
   // Commands run in their own process group and would outlive the app: end them, and the
-  // background commands too.
-  for (const session of [...chatSessions]) session.dispose();
+  // background commands too. They get the time a Stop gives them (lib/end-tree.cjs), a task runner needs
+  // it to end what it started, and the quit is held until they have ended.
+  const commands = [...chatSessions, workspace].map((session) => session?.dispose({ gently: true }));
   chatSessions.clear();
-  workspace?.dispose();
-  chatFolders.dispose();
-  jobs.stopAll();
+  commands.push(chatFolders.dispose());
+  for (const job of jobs.list()) if (job.status === 'running') commands.push(jobs.stop(job.id, { graceMs: GRACE_MS }));
   let timer = null;
-  void Promise.race([closing, new Promise((resolve) => { timer = setTimeout(resolve, MCP_CLOSE_WAIT_MS); })])
+  void Promise.race([Promise.allSettled([closing, ...commands]), new Promise((resolve) => { timer = setTimeout(resolve, QUIT_WAIT_MS); })])
     .finally(() => {
       clearTimeout(timer);
-      // Quit again from a new task. With no MCP server the race settles in a microtask, still
+      jobs.stopAll();
+      // Quit again from a new task. With nothing to wait for the race settles in a microtask, still
       // inside the will-quit Electron is dispatching; a quit asked for there is dropped when the
       // prevented will-quit unwinds, and the app (Cmd+Q included) never quit.
       setImmediate(() => app.quit());

@@ -107,6 +107,7 @@ test('Merge and Remove prompts name the worktree by project and branch and say w
   assert.equal(busy.message, 'Its folder is deleted. 2 uncommitted changes are lost with it: src/a.js, src/b.js. The branch feat/health is kept, with its 3 commits not merged into main.');
   assert.equal(busy.note, 'ScaleMax\'s project notes there go with it. 1 other chat also works there.');
   assert.equal(busy.confirmLabel, 'Remove and lose changes');
+  assert.equal(removeQuestion(worktree, null, { command: true }).note, 'The command still running in its Terminal is stopped.');
   const merge = mergeQuestion(worktree, { unmerged: 2 });
   assert.equal(merge.title, 'Merge 2 commits into main?');
   assert.equal(merge.context, 'api (feat/health)');

@@ -8,7 +8,8 @@
  * Output and command history belong to a chat and its folder and last for the app session
  * (showTerminal, called as the chat or its folder changes). A command goes on while another chat is on
  * screen, and is there again with its output: only Stop ends it, or deleting its chat (stopTerminal),
- * or leaving the app, which asks first (runningCommands). While it runs it is never out of sight in
+ * or leaving the app, which asks first (runningCommands). So does what a command that ended left at work
+ * (`server > log &`): its last line says so, and Stop stands beside Run. While it runs it is never out of sight in
  * its own chat, also when that chat works in another folder by now or its folder is gone. A chat whose
  * folder is not there starts nothing: a line says why and offers the way out. Main checks the folder again for each command
  * (lib/chat-folders.cjs). Output is always written with textContent, never as HTML.
@@ -21,8 +22,11 @@ const $ = (selector) => document.querySelector(selector);
 const MAX_RUNS = 100;
 const MAX_CHARS = 1_000_000;
 const MAX_HISTORY = 200;
-// Of a command that still runs, so that one that never stops printing leaves the window its breath.
+// Of a command that still runs, so that one that never stops printing leaves the window its breath. A line
+// is drawn on its own, however short: it counts as so many characters more (as in lib/chat-folders.cjs).
 const MAX_LIVE = 48_000;
+const LINE = 16;
+const MAX_LIVE_PARTS = 1000;
 // Within this many pixels of the end counts as "at the end": the panel keeps following it.
 const FOLLOW_SLACK = 24;
 const TRIMMED_NOTE = 'Earlier output was removed to keep the terminal fast.';
@@ -97,9 +101,10 @@ function sessionFor({ folder, chat }) {
   const key = keyOf({ folder, chat });
   if (!term.sessions.has(key)) {
     // draft: what stands in the command field; running: the id of the command under way, or ''; live:
-    // what it printed so far (printing); stays: where the chat was when a command of another folder
+    // what it printed so far (printing); behind: commands that ended and left something at work, id ->
+    // { block, line }; stays: where the chat was when a command of another folder
     // ended here: its output stays in sight there until something else is asked for.
-    term.sessions.set(key, { chat, folder, node: element('span', 'ws-term-session'), history: createHistory(), chars: 0, draft: '', running: '', live: null, stays: '' });
+    term.sessions.set(key, { chat, folder, node: element('span', 'ws-term-session'), history: createHistory(), chars: 0, draft: '', running: '', live: null, behind: new Map(), stays: '' });
   }
   return term.sessions.get(key);
 }
@@ -124,7 +129,7 @@ function drawButtons() {
     term.run.disabled = running || off;
     term.run.hidden = running;
   }
-  if (term.stop) term.stop.hidden = !running;
+  if (term.stop) term.stop.hidden = !running && !term.shown?.behind.size;
   if (term.clear) term.clear.hidden = off || !term.shown.node.childNodes.length;
 }
 
@@ -183,16 +188,18 @@ export function showTerminal(app) {
   drawButtons();
 }
 
-/** The commands under way, in every chat: [{ id, chat, folder }]. */
+const idsOf = (session) => [...(session?.behind.keys() || []), session?.running].filter(Boolean);
+
+/** The commands under way, in every chat, and what others left at work: [{ id, chat, folder }]. */
 export function runningCommands() {
-  return [...term.sessions.values()].filter((session) => session.running).map(({ running, chat, folder }) => ({ id: running, chat, folder }));
+  return [...term.sessions.values()].flatMap((session) => idsOf(session).map((id) => ({ id, chat: session.chat, folder: session.folder })));
 }
 
 /** A chat is deleted: its command stops, and its Terminal goes with it. */
 export function stopTerminal(chat) {
   for (const [key, session] of [...term.sessions]) {
     if (session.chat !== chat || !chat) continue;
-    if (session.running) void window.scalemaxAPI?.workspace?.cancel?.({ id: session.running });
+    for (const id of idsOf(session)) void window.scalemaxAPI?.workspace?.cancel?.({ id });
     if (session !== term.shown) term.sessions.delete(key);
   }
 }
@@ -213,6 +220,7 @@ function trim(session) {
   let trimmed = false;
   while (list.length > 1 && (list.length > MAX_RUNS || session.chars > MAX_CHARS)) {
     const oldest = list.shift();
+    if (oldest.classList.contains('is-behind')) continue;
     session.chars -= Number(oldest.dataset.chars) || 0;
     oldest.remove();
     trimmed = true;
@@ -228,7 +236,7 @@ function clearShown() {
   const session = term.shown;
   if (!session) return;
   for (const node of [...session.node.children]) {
-    if (node.classList.contains('ws-term-run') && node.classList.contains('is-running')) continue;
+    if (node.classList.contains('is-running') || node.classList.contains('is-behind')) continue;
     session.chars -= Number(node.dataset?.chars) || 0;
     node.remove();
   }
@@ -260,11 +268,12 @@ function printing(session, output) {
     }
     const piece = document.createTextNode(text);
     part.node.append(piece);
-    part.texts.push({ piece, size: text.length });
-    live.chars += text.length;
+    const size = text.length + (text.split('\n').length - 1) * LINE;
+    part.texts.push({ piece, size });
+    live.chars += size;
   }
   // The oldest of a command that never stops printing goes.
-  while (live.chars > MAX_LIVE && (live.parts.length > 1 || live.parts[0].texts.length > 1)) {
+  while ((live.chars > MAX_LIVE || live.parts.length > MAX_LIVE_PARTS) && (live.parts.length > 1 || live.parts[0].texts.length > 1)) {
     const [part] = live.parts;
     const { piece, size } = part.texts.shift();
     piece.remove();
@@ -274,7 +283,20 @@ function printing(session, output) {
   if (follow) toEnd(term.output);
 }
 
-function finishRun(session, block, { stdout = '', stderr = '', output: printed = null, cut = false, line, kind }) {
+const BEHIND = ' · still running in the background';
+// What a command had left at work has ended.
+function endBehind(id) {
+  for (const session of term.sessions.values()) {
+    const left = session.behind.get(id);
+    if (!left) continue;
+    session.behind.delete(id);
+    left.block.classList.remove('is-behind');
+    left.block.querySelector('.ws-term-result').textContent = left.line;
+    if (session === term.shown) drawButtons();
+  }
+}
+
+function finishRun(session, block, { stdout = '', stderr = '', output: printed = null, cut = false, behind = '', line, kind }) {
   const output = term.output;
   const shown = term.shown === session && output;
   const follow = shown && atEnd(output);
@@ -291,7 +313,11 @@ function finishRun(session, block, { stdout = '', stderr = '', output: printed =
     block.append(spanFor(stream, words));
     chars += words.length;
   }
-  block.append(element('span', `ws-term-result is-${kind}`, line));
+  block.append(element('span', `ws-term-result is-${kind}`, behind ? `${line}${BEHIND}` : line));
+  if (behind) {
+    block.classList.add('is-behind');
+    session.behind.set(behind, { block, line });
+  }
   block.dataset.chars = String(chars);
   session.chars += chars;
   trim(session);
@@ -338,6 +364,7 @@ export function bindTerminal(app) {
   term.clear = clearButton;
   showTerminal(app);
   window.scalemaxAPI?.workspace?.onOutput?.(({ id, output: printed } = {}) => {
+    if (printed === null) endBehind(id);
     const session = [...term.sessions.values()].find((item) => item.live && item.running === id);
     if (session) printing(session, printed);
   });
@@ -390,9 +417,11 @@ export function bindTerminal(app) {
     session.live = { block, parts: [], chars: 0 };
     drawButtons();
     const started = now();
+    const id = session.running;
     let outcome;
     try {
-      outcome = outcomeOf(await workspace.run({ command, id: session.running, folder: session.folder, chat: session.chat }), formatDuration(now() - started));
+      const result = await workspace.run({ command, id, folder: session.folder, chat: session.chat });
+      outcome = { ...outcomeOf(result, formatDuration(now() - started)), behind: result?.data?.behind ? id : '' };
     } catch (error) {
       outcome = { line: `${error?.message || 'Command failed'} · ${formatDuration(now() - started)}`, kind: 'failed' };
     } finally {
@@ -440,7 +469,8 @@ export function bindTerminal(app) {
   stopButton.addEventListener('click', async (event) => {
     event.preventDefault();
     const workspace = bridge();
-    const id = term.shown?.running;
+    // (The one under way before what an earlier one left.)
+    const id = idsOf(term.shown).at(-1);
     if (!id || !workspace?.cancel) return;
     const result = await workspace.cancel({ id });
     if (!result?.ok) app.showToast(result?.error?.message || 'The command could not be stopped. Try again.');

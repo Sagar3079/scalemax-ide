@@ -403,6 +403,31 @@ test('what a command prints shows while it runs, in the order it came, and Enter
   assert.match(runBlocks()[0].querySelector('.ws-term-note').textContent, /^Earlier output was removed/);
 });
 
+test('what a command left at work is said at its end, has a Stop beside Run, and counts until it is gone', async () => {
+  await clearPanel();
+  const stops = [];
+  window.scalemaxAPI.workspace.cancel = async (request) => { stops.push(request.id); return { ok: true, data: true }; };
+  const shown = () => runBlocks().map((block) => block.querySelector('.ws-term-result').textContent.replace(/\d+ ms/, 'n ms'));
+  await runCommand('npm run dev > log &', { ok: true, data: { stdout: 'started', stderr: '', exitCode: 0, behind: true } });
+  const server = asked.at(-1).id;
+  assert.deepEqual(shown(), ['Exit code 0 · n ms · still running in the background']);
+  assert.deepEqual([run.hidden, run.disabled, cancel.hidden], [false, false, false]);
+  assert.deepEqual(terminal.runningCommands().map(({ id, chat }) => [id, chat]), [[server, 'one']]);
+  // Another one beside it; Clear leaves what still runs.
+  await runCommand('curl localhost', ok('hello'));
+  await clearPanel();
+  assert.equal(shown().length, 1);
+  await cancel.fire('click');
+  assert.deepEqual(stops, [server]);
+  hear({ id: server, output: null });
+  assert.deepEqual([shown(), cancel.hidden, terminal.runningCommands()], [['Exit code 0 · n ms'], true, []]);
+  // Its chat is deleted.
+  await runCommand('npm run dev > log &', { ok: true, data: { stdout: '', stderr: '', exitCode: 0, behind: true } });
+  terminal.stopTerminal('one');
+  assert.deepEqual(stops, [server, asked.at(-1).id]);
+  hear({ id: asked.at(-1).id, output: null });
+});
+
 test('a running command stays in sight in its chat: when another folder was chosen, and when its folder went', async () => {
   const none = element('div', 'terminal-none');
   none.append(new Node('p'), new Node('button'));

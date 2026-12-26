@@ -1181,8 +1181,8 @@
   color: var(--text-muted);
 }
 
-/* Stop is for a command that runs, Clear for output that is there. */
-.side-terminal:not(:has(.ws-term-run.is-running)) #terminal-cancel,
+/* Stop is for a command that runs, or left something running; Clear for output that is there. */
+.side-terminal:not(:has(.ws-term-run:is(.is-running, .is-behind))) #terminal-cancel,
 .side-terminal:has(.ws-term-run.is-running) :is(#terminal-run, #terminal-clear),
 .side-terminal:has(.ws-terminal-output:empty) #terminal-clear {
   display: none;

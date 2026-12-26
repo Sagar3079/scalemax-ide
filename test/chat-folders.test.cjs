@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
+const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const { createChatFolders } = require('../lib/chat-folders.cjs');
 const { createFileFinder } = require('../lib/file-find.cjs');
@@ -12,6 +13,7 @@ const { createWorkspace } = require('../lib/workspace.cjs');
 
 const said = { role: 'user', text: 'hi' };
 const windows = process.platform === 'win32';
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function setup(t) {
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-own-')));
@@ -122,7 +124,9 @@ test('a command goes on while other folders are looked at, and keeps what it pri
   // The folder is removed (a chat's separate copy).
   const last = folders.run({ id: 'seven', folder: a, chat: 'in-a', command: 'sleep 20' }, 7);
   await new Promise((resolve) => setTimeout(resolve, 200));
-  assert.deepEqual([folders.stopIn(b), folders.stopIn(a)], [0, 1]);
+  assert.equal(await folders.stopIn(b), 0);
+  assert.equal(await folders.stopIn(a), 1);
+  assert.equal(folders.running(), 0, 'it waits for the end of it');
   await last;
 });
 
@@ -150,10 +154,13 @@ test('a command of the user has no time limit and may print as much as it likes;
   assert.ok(lots.stdout.length <= 1024 * 1024 + 65_536 && lots.stdout.endsWith('the end\n'));
 });
 
-test('a command that prints without end does not keep the app from answering, and Stop ends it at once', { skip: windows }, async (t) => {
+// (first: until what is kept of it is full, and the oldest has to go.)
+for (const [how, command, first] of [['in lines', 'yes chair', 0], ['in turn on both', 'while :; do echo a; echo b >&2; done', 3000]]) {
+test(`a command that prints without end, ${how}, does not keep the app from answering, and Stop ends it at once`, { skip: windows }, async (t) => {
   const { a, folders } = setup(t);
   let told = 0;
-  const flood = folders.run({ id: 'flood', folder: a, chat: 'in-a', command: 'yes chair' }, 7, (output) => { told = Math.max(told, output.reduce((sum, [, text]) => sum + text.length, 0)); });
+  const flood = folders.run({ id: 'flood', folder: a, chat: 'in-a', command }, 7, (output) => { told = Math.max(told, output.reduce((sum, [, text]) => sum + text.length, 0)); });
+  await wait(first);
   // How late a timer comes: what every other request of the window would wait.
   let late = 0;
   for (let step = 0; step < 40; step += 1) {
@@ -165,8 +172,167 @@ test('a command that prints without end does not keep the app from answering, an
   assert.ok(told > 0 && told <= 20_000, `${told} characters at once`);
   const at = Date.now();
   folders.cancel({ id: 'flood' });
-  assert.equal((await flood).ended.code, 'COMMAND_CANCELLED');
+  const { ended, output } = await flood;
+  assert.equal(ended.code, 'COMMAND_CANCELLED');
   assert.ok(Date.now() - at < 3000);
+  assert.ok(output.length <= 2500, `${output.length} pieces to draw`);
+});
+}
+
+test('a command that prints a word at a time costs no more once its oldest output has to go', async (t) => {
+  const { a } = setup(t);
+  const stream = () => Object.assign(new EventEmitter(), { rests: 0, pause() { this.rests += 1; }, resume() {}, destroy() {} });
+  const child = Object.assign(new EventEmitter(), { stdout: stream(), stderr: stream() });
+  const session = createWorkspace({ approve: async () => true, spawnImpl: () => child });
+  await session.select(a);
+  let last = '';
+  const over = session.run({ command: 'npm run dev', endless: true, onOutput: (text) => { last = text; } });
+  while (!child.stdout.listenerCount('data')) await wait(10);
+  const word = Buffer.from('a\n');
+  const say = (count) => {
+    const at = Date.now();
+    for (let step = 0; step < count; step += 1) child[step % 2 ? 'stderr' : 'stdout'].emit('data', word);
+    return Date.now() - at;
+  };
+  say(540_000);
+  const late = say(20_000);
+  assert.ok(late < 1000, `${late} ms`);
+  assert.ok(child.stdout.rests >= 1000, `${child.stdout.rests} rests, in which the app answers`);
+  assert.equal(last, 'a\n');
+  child.emit('close', 0);
+  const { stdout, stderr } = await over;
+  assert.ok(stdout.length >= 500_000 && stdout.length <= 1024 * 1024 && stderr.endsWith('a\na\n'));
+});
+
+// ---- What a command started ends with it ---------------------------------------------------------
+
+const lives = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const node = (script) => `"${process.execPath}" -e "${script}"`;
+// A program that starts another one in a process group of its own and says its number, as the runner of a
+// project's scripts does. `tail`: what else it does; `end`: how it answers a request to end.
+const runner = (tail = 'setInterval(()=>{},1000)', stdio = 'inherit') => node(`const c=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'${stdio}'});console.log('worker '+c.pid);${tail}`);
+/** Runs `command` until it has said the number of its worker: { pid, over, news }. */
+async function begin(t, folders, folder, command, { id = 'dev', chat = 'in-a' } = {}) {
+  const news = [];
+  let pid = 0;
+  const over = folders.run({ id, folder, chat, command }, 7, (output) => {
+    news.push(output);
+    pid ||= Number(/worker (\d+)/.exec((output || []).map(([, text]) => text).join(''))?.[1] || 0);
+  });
+  over.catch(() => {});
+  for (let tries = 0; !pid && tries < 200; tries += 1) await wait(50);
+  assert.ok(pid && lives(pid), 'the worker runs');
+  t.after(() => { try { process.kill(pid, 'SIGKILL'); } catch { /* it has ended */ } });
+  return { pid, over, news };
+}
+const within = async (promise, ms, what) => {
+  const at = Date.now();
+  let timer;
+  const result = await Promise.race([promise, new Promise((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`${what} took more than ${ms} ms`)), ms); })]);
+  clearTimeout(timer);
+  return { result, ms: Date.now() - at };
+};
+
+test('Stop ends what a command started in a group of its own, and a runner may end it itself first', async (t) => {
+  const { a, folders } = setup(t);
+  const dev = await begin(t, folders, a, runner());
+  folders.cancel({ id: 'dev' });
+  assert.equal((await within(dev.over, 8000, 'the end')).result.ended.code, 'COMMAND_CANCELLED');
+  assert.equal(lives(dev.pid), false, 'nothing is left once Terminal says "Stopped"');
+  if (windows) return;
+  // Asked, not killed: it says goodbye.
+  const kind = await begin(t, folders, a, runner("process.on('SIGTERM',()=>{require('fs').writeFileSync('bye.txt','');c.kill('SIGKILL');process.exit(0)});setInterval(()=>{},1000)"));
+  folders.cancel({ id: 'dev' });
+  const { ms } = await within(kind.over, 8000, 'the end');
+  assert.deepEqual([lives(kind.pid), fs.existsSync(path.join(a, 'bye.txt'))], [false, true]);
+  assert.ok(ms < 1200, `it does not wait for longer than it takes: ${ms} ms`);
+});
+
+test('closing the app right after a Stop still ends a command that does not listen; a second Stop does at once', { skip: windows }, async (t) => {
+  const { a, folders } = setup(t);
+  const deaf = "for(const s of ['SIGTERM','SIGINT','SIGHUP'])process.on(s,()=>{});setInterval(()=>{},1000)";
+  const first = await begin(t, folders, a, runner(deaf));
+  folders.cancel({ id: 'dev' });
+  await wait(100);
+  assert.ok(lives(first.pid), 'it has a moment');
+  folders.cancel({ id: 'dev' });
+  assert.ok((await within(first.over, 1000, 'a second Stop')).result.ended);
+  assert.equal(lives(first.pid), false);
+  const last = await begin(t, folders, a, runner(deaf));
+  await within(folders.dispose(), 3400, 'the end of all');
+  assert.equal(lives(last.pid), false);
+  assert.equal(folders.running(), 0);
+});
+
+test('Stop and the time limit end a run also when a program that went off on its own holds its output', { skip: windows }, async (t) => {
+  const { a, folders } = setup(t);
+  const daemon = runner('c.unref()');
+  const dev = await begin(t, folders, a, daemon);
+  await wait(300);
+  assert.equal(folders.running(), 1);
+  folders.cancel({ id: 'dev' });
+  assert.equal((await within(dev.over, 3400, 'the end')).result.ended.code, 'COMMAND_CANCELLED');
+  assert.equal((await folders.run({ folder: a, chat: 'in-a', command: 'echo again' })).stdout, 'again\n', 'the Terminal of the chat works on');
+  // The model's commands go the same way.
+  const session = createWorkspace({ approve: async () => true, getPermission: () => 'ask' });
+  t.after(() => session.dispose());
+  await session.select(a);
+  let pid = 0;
+  await within(assert.rejects(session.run({ command: daemon, timeoutMs: 1000 }), (error) => { pid = Number(/worker (\d+)/.exec(error.stdout)[1]); return error.code === 'COMMAND_TIMEOUT'; }), 5000, 'the time limit');
+  process.kill(pid, 'SIGKILL');
+  assert.equal((await session.run({ command: 'echo next' })).stdout, 'next\n');
+});
+
+test('what a command leaves at work in the background is known, does not hold the next one, and ends with a Stop, its chat and the app', { skip: windows }, async (t) => {
+  const { a, folders } = setup(t);
+  const server = async (id) => {
+    const news = [];
+    const result = await folders.run({ id, folder: a, chat: 'in-a', command: 'sleep 60 > server.log 2>&1 & echo worker $!' }, 7, (output) => news.push(output));
+    return { ...result, news, pid: Number(/worker (\d+)/.exec(result.stdout)[1]) };
+  };
+  const first = await server('first');
+  assert.deepEqual([first.exitCode, first.behind, lives(first.pid), folders.running()], [0, true, true, 1]);
+  const next = await folders.run({ id: 'next', folder: a, chat: 'in-a', command: 'echo beside it' });
+  assert.deepEqual([next.stdout, next.behind], ['beside it\n', undefined]);
+  assert.equal(folders.cancel({ id: 'first' }), true);
+  for (let tries = 0; folders.running() && tries < 60; tries += 1) await wait(50);
+  assert.deepEqual([lives(first.pid), first.news.at(-1), folders.running()], [false, null, 0], 'the window hears of its end');
+  // It ends by itself.
+  const short = [];
+  assert.equal((await folders.run({ id: 'short', folder: a, chat: 'in-a', command: 'sleep 1 > /dev/null 2>&1 & echo started' }, 7, (output) => short.push(output))).behind, true);
+  for (let tries = 0; short.at(-1) !== null && tries < 60; tries += 1) await wait(50);
+  assert.equal(folders.running(), 0);
+  // Its chat is deleted; the app is closed.
+  const second = await server('second');
+  assert.equal(folders.cancel({ chat: 'in-a' }), true);
+  const third = await server('third');
+  await within(folders.dispose(), 3400, 'the end of all');
+  assert.deepEqual([lives(second.pid), lives(third.pid)], [false, false]);
+});
+
+test('a command that still waits for the first moments of the app is stopped before it starts', async (t) => {
+  const { a } = setup(t);
+  let ready;
+  const folders = createChatFolders({
+    chats: () => [], requireOpened: () => {}, createSession: () => createWorkspace({ approve: async () => true }), ready: new Promise((resolve) => { ready = resolve; }),
+  });
+  const over = folders.run({ id: 'early', folder: a, chat: 'new', command: 'echo ran > ran.txt' }, 7);
+  over.catch(() => {});
+  assert.equal(folders.cancel({ chat: 'new' }), true);
+  const second = folders.run({ id: 'waits', folder: a, chat: 'other', command: 'echo ran > waited.txt' }, 7);
+  await wait(500);
+  assert.equal(fs.existsSync(path.join(a, 'waited.txt')), false, 'none starts before');
+  ready();
+  await assert.rejects(over, code('COMMAND_CANCELLED'));
+  assert.equal((await second).exitCode, 0);
+  assert.deepEqual([fs.existsSync(path.join(a, 'ran.txt')), fs.existsSync(path.join(a, 'waited.txt'))], [false, true]);
+  assert.equal(folders.running(), 0);
+  // main.js gives it the login shell's PATH to wait for, and does not wait for it anywhere before.
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  assert.match(main, /createChatFolders\(\{[^]*?ready: shellPathReady,\n\}\);/);
+  // A separate copy goes only once what runs in it has ended.
+  assert.match(main, /await chatFolders\.stopIn\(folder\);[^]*?return gitFlow\.removeWorktree\(/);
+  assert.match(main, /'workspace:run', wrap\(\n {2}\(event, request\) => chatFolders\.run\(/);
 });
 
 test('a folder of 1,300 entries: folders first, then names in order, the count, and a search in all of them', async (t) => {

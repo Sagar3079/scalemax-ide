@@ -20,6 +20,7 @@ import { slugify, normalizeWorktree, friendlyFolderName, fullTaskTitle, worktree
 import { reloadTabs, settleUnsaved } from './workspace-ui.js';
 import { askConfirm } from './confirm-dialog.js';
 import { modelTitle } from './meter-ui.js';
+import { runningCommands } from './terminal.js';
 
 const $ = (selector) => document.querySelector(selector);
 const INFO_MAX_AGE_MS = 15_000;
@@ -1131,7 +1132,7 @@ async function mergeWorktree(app, task, current) {
  * the worktree by its project and branch, what goes (the folder, uncommitted changes) and what is
  * kept (the branch and its commits), from its state (lib/git-flow.cjs worktreeInfo) when known.
  */
-export function removeQuestion(worktree, info = null, { others = 0 } = {}) {
+export function removeQuestion(worktree, info = null, { others = 0, command = false } = {}) {
   const changed = Number.isInteger(info?.changed) ? info.changed : 0;
   const unmerged = Number.isInteger(info?.unmerged) ? info.unmerged : 0;
   const lost = changed ? ` ${plural(changed, 'uncommitted change')} ${changed === 1 ? 'is' : 'are'} lost with it${info?.changedNames ? `: ${info.changedNames}` : ''}.` : '';
@@ -1139,6 +1140,7 @@ export function removeQuestion(worktree, info = null, { others = 0 } = {}) {
     ? `The branch ${worktree.branch} is kept, with its ${plural(unmerged, 'commit')} not merged into ${worktree.base}.`
     : `The branch ${worktree.branch} and its commits are kept.`;
   const notes = [];
+  if (command) notes.push('The command still running in its Terminal is stopped.');
   if (info?.notes) notes.push('ScaleMax\'s project notes there go with it.');
   if (others) notes.push(`${plural(others, 'other chat')} also ${others === 1 ? 'works' : 'work'} there.`);
   return {
@@ -1161,7 +1163,7 @@ async function removeWorktree(app, task, current) {
   if (app.workspace.root === current.path && !(await settleUnsaved(app, { message: 'The copy is about to be removed.', returnFocus: moreButton }))) return;
   const { worktree, info } = await freshWorktree(app, task, current);
   const others = app.tasks.filter((item) => item !== task && item.folder?.path === worktree.path).length;
-  const question = removeQuestion(worktree, info, { others });
+  const question = removeQuestion(worktree, info, { others, command: runningCommands().some((item) => item.folder === worktree.path) });
   if (!(await askConfirm({ ...question, returnFocus: moreButton }))) return;
   // What the prompt said would be lost (uncommitted changes) or kept (unmerged commits) was
   // agreed to: the removal goes ahead without asking again.

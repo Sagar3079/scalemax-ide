@@ -46,6 +46,7 @@ async function shoot(name) {
   fs.mkdirSync(PICTURES, { recursive: true });
   fs.writeFileSync(path.join(PICTURES, `${name}.png`), await app.picture());
 }
+const lives = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const content = (message) => (typeof message.content === 'string' ? message.content : JSON.stringify(message.content));
 
 const WORKING = 'Boolean(document.querySelector("#cancel-btn")?.getClientRects().length)';
@@ -732,6 +733,20 @@ async function places(model) {
     assert.match(await app.read('#terminal-output'), /printed Stopped · /);
   });
 
+  await check('a server that a command left in the background: Terminal says so, runs the next command beside it, and Stop ends it', async () => {
+    await app.click('#terminal-clear');
+    await command(`sleep 60 > /dev/null 2>&1 & echo $! > ${path.join(HOME, 'server-pid')}`);
+    await ran('Exit code 0 · .* · still running in the background');
+    const pid = Number(fs.readFileSync(path.join(HOME, 'server-pid'), 'utf8'));
+    assert.deepEqual([await app.shown('#terminal-cancel'), await app.shown('#terminal-run'), lives(pid)], [true, true, true]);
+    await shoot('24-behind');
+    await command('echo beside it');
+    await ran('beside it');
+    await app.click('#terminal-cancel');
+    await app.until('!/still running/.test(document.querySelector("#terminal-output").innerText)', 'its end');
+    assert.deepEqual([await app.shown('#terminal-cancel'), lives(pid)], [false, false]);
+  });
+
   await check('Terminal shows what a command prints while it runs, and has it in sight when another folder is chosen', async () => {
     await app.click('#new-task-btn');
     assert.equal(await app.read('#folder-chip-label'), 'shop-a');
@@ -955,7 +970,11 @@ async function places(model) {
   await check('closing with an unsaved file and a running command: it names them, and Save saves', async () => {
     await open('in-b');
     await side('terminal');
-    await command('sleep 25');
+    // As the runner of a project's scripts does: the server leads a process group of its own.
+    fs.writeFileSync(path.join(HOME, 'dev.cjs'), "const server = require('child_process').spawn('sleep', ['60'], { detached: true, stdio: 'inherit' });\nconsole.log(`server ${server.pid}`);\nsetInterval(() => {}, 1000);\n");
+    await command(`node ${path.join(HOME, 'dev.cjs')}`);
+    await ran('server \\d+');
+    const pid = Number(/server (\d+)/.exec(await app.read('#terminal-output'))[1]);
     app.kill('SIGUSR2');
     await app.until('document.querySelector("#confirm-dialog").open', 'the question');
     const words = await app.read('#confirm-dialog');
@@ -965,6 +984,7 @@ async function places(model) {
     assert.deepEqual(app.errors, []);
     await app.click('#confirm-accept', { text: 'Save' });
     assert.equal(await app.ends(), true, 'it ends');
+    assert.equal(lives(pid), false, 'and the server with it');
     assert.match(fs.readFileSync(path.join(A, 'products.js'), 'utf8'), /changed /);
     app = null;
   });
