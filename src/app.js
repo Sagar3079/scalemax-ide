@@ -25,8 +25,8 @@ import { renderVoice, voiceReady } from './voice-ui.js';
 import { pttLabel } from './voice.mjs';
 import { renderComposerHelp } from './composer-help.js';
 import { renderPersonalize } from './personalize-ui.js';
-import { draftOf, hasDraft, keepDraft, noteDraft, showDraft, sentDraft } from './drafts.js';
-import { bindSlashUi, parseSlash, runSlashCommand } from './slash-ui.js';
+import { boxText, draftOf, fillBox, hasDraft, keepDraft, showDraft, sentDraft } from './drafts.js';
+import { bindSlashUi, noCommandWords, parseSlash, runSlashCommand } from './slash-ui.js';
 import { bindHooksUi, reviewProjectHooks } from './hooks-ui.js';
 import { bindSkillsUi } from './skills-ui.js';
 import { bindPluginsUi } from './plugins-ui.js';
@@ -2839,8 +2839,7 @@ const app = {
     }
   },
 
-  async compactCurrentTask() {
-    const task = this.currentTask();
+  async compactCurrentTask(task = this.currentTask()) {
     const result = await this.compactTask(task);
     // What was written meanwhile goes now, unless the user stopped it or it went wrong.
     if (task) sendWaiting(this, { taskId: task.id, ok: result.ok && !result.stopped });
@@ -2906,27 +2905,29 @@ const app = {
   // command, '' for app-written text); kept with the message for main's signed-in page rule.
   // `given`: the words of an app-written message, so the user's draft stays where it is.
   async handleSend(options = {}) {
-    if (!options.internal && !options.command && refuseFiles(this)) return false;
+    // The chat it is sent in is the one on screen now, whichever is there once it goes out.
+    const { taskId = this.currentTaskId } = options;
+    const task = this.tasks.find((item) => item.id === taskId) || null;
+    if (!options.internal && !options.command && refuseFiles(this, taskId)) return false;
     // While a reply works the user's own message waits for its end; the app's own ones do not.
-    if (!options.internal && !options.command) {
-      if (canQueue(this)) return queueMessage(this);
-      if (this.waitReason()) {
-        const text = $('#chat-input')?.value.trim() || '';
+    if (!options.internal && !options.command && task) {
+      if (canQueue(this, task)) return queueMessage(this, task);
+      if (this.waitReason(task)) {
+        const text = boxText(this, taskId).trim();
         // A command is for the chat, whatever the box makes: it acts, or waits, as in any chat.
-        if (parseSlash(text)) return queueMessage(this);
-        if (text || hasComposerContext(this)) this.sayWait();
+        if (parseSlash(text)) return queueMessage(this, task);
+        if (text || hasComposerContext(this, taskId)) this.sayWait(task);
         return false;
       }
     }
     // Before it is in the chat its folder may have to open, and that takes a while: Enter pressed
     // again meanwhile is the same message.
-    const taskId = this.currentTaskId;
     if (this.sendingTasks.has(taskId)) return false;
     const mark = {};
     this.sendingTasks.set(taskId, mark);
     this.updateSendEnabled();
     try {
-      return await this.sendNow(options);
+      return await this.sendNow({ ...options, taskId });
     } finally {
       // (beginReply took it off already when a reply runs.)
       if (this.sendingTasks.get(taskId) === mark) {
@@ -2940,33 +2941,35 @@ const app = {
    * Why what is in the message box cannot go or wait now, or '': a picture or a video is no message
    * that waits for the end of a reply, and nothing waits for one that is being made.
    */
-  waitReason() {
-    const reply = this.currentReply();
+  waitReason(task = this.currentTask()) {
+    const reply = this.replies.get(task?.id) || null;
     if (reply?.kind === 'media') return `Wait until the ${reply.mediaKind === 'video' ? 'video' : 'picture'} is finished.`;
-    return mediaMode(this) && (reply || this.compactingTasks.has(this.currentTaskId)) ? 'Wait until this reply ends.' : '';
+    return mediaMode(this, task) && (reply || this.compactingTasks.has(task?.id)) ? 'Wait until this reply ends.' : '';
   },
 
   /** Says it; false when there is nothing to wait for. */
-  sayWait() {
-    const why = this.waitReason();
+  sayWait(task = this.currentTask()) {
+    const why = this.waitReason(task);
     if (why) this.showToast(why);
     return Boolean(why);
   },
 
-  /** handleSend without its guards. `files`: what goes with an app-written message ({ images, files }). */
-  async sendNow({ internal = false, command = '', typed = null, given = null, files: material = null } = {}) {
-    const input = $('#chat-input');
-    if (this.activeRequestId || this.demoBusy || this.compactingTasks.has(this.currentTaskId)) return false;
+  /**
+   * handleSend without its guards, for the chat `taskId`, which may not be on screen any more while
+   * something is waited for: nothing after that asks what is. `files`: what goes with an app-written
+   * message ({ images, files }). `line`: what the user typed for `given`, a command's prompt.
+   */
+  async sendNow({ taskId = this.currentTaskId, internal = false, command = '', typed = null, given = null, line = null, files: material = null } = {}) {
+    if (this.replies.has(taskId) || this.demoBusy || this.compactingTasks.has(taskId)) return false;
     // A picture or file still being read goes with this message, not silently with the next one.
-    if (!internal && composerBusy()) {
-      sendWhenReady(this);
+    if (!internal && composerBusy(taskId)) {
+      sendWhenReady(this, taskId);
       return false;
     }
-    const taskId = this.currentTaskId;
     const task = this.tasks.find((item) => item.id === taskId);
-    let text = (given ?? input?.value ?? '').trim();
+    let text = (given ?? boxText(this, taskId)).trim();
     // Pictures or files can go without a word (never as the prompt of an image or a video).
-    if (!text && !internal && !mediaMode(this) && hasComposerContext(this)) {
+    if (!text && !internal && !mediaMode(this, task) && hasComposerContext(this, taskId)) {
       text = contextOnlyText(composerContext(taskId));
       typed = '';
     }
@@ -2974,20 +2977,19 @@ const app = {
     // Slash commands (src/slash-ui.js): /bug, /clear, /plan, /model, /mode, /cost and /help act here and
     // are never sent; a custom command is sent as the prompt main expanded it into, naming the
     // command so main applies its front matter. /compact, /init and /review go on as typed.
-    if (!internal && !command) {
-      const slash = await runSlashCommand(this, text);
+    if (!internal && !command && line === null) {
+      const slash = await runSlashCommand(this, text, task);
       if (slash?.handled) return false;
-      if (slash?.prompt) {
-        input.value = slash.prompt;
-        const sent = await this.sendNow({ command: slash.command, typed: text });
-        // Not sent: the command as the user typed it goes back in the message box.
-        if (!sent && input.value === slash.prompt) input.value = text;
-        this.updateSendEnabled();
-        return sent;
-      }
+      // (Until it is sent the box keeps the command as the user typed it.)
+      if (slash?.prompt) return this.sendNow({ taskId, command: slash.command, typed: text, given: slash.prompt, line: text });
     }
-    // What the box made as Send was pressed; a command is never a picture (runSlashCommand).
-    const making = internal || command ? null : mediaMode(this, task);
+    // What the box made as Send was pressed; a command is never a picture (runSlashCommand), and words
+    // that only look like one are not paid for as a picture either.
+    const making = internal || command || line !== null ? null : mediaMode(this, task);
+    if (making && text.startsWith('/') && text !== '/compact') {
+      this.showToast(noCommandWords(this, task));
+      return false;
+    }
     // No model connected: nothing is sent and nothing changes. The draft stays in the message
     // box, the task keeps its title and folder, and the message box says how to connect one. Only
     // the browser preview answers with a labelled demo reply (src/web-shim.js has no model).
@@ -3003,8 +3005,7 @@ const app = {
     if (folder === '') return false;
     // `/compact` is an exact app command, not a prompt: never append or send it as a user turn.
     if (text === '/compact') {
-      const compacted = await this.compactCurrentTask();
-      if (compacted && input.value.trim() === text) input.value = '';
+      if (await this.compactCurrentTask(task)) sentDraft(this, taskId, text);
       this.updateSendEnabled();
       return false;
     }
@@ -3014,11 +3015,7 @@ const app = {
       this.updateSendEnabled();
       const sent = await generateFromComposer(this, text, taskId, making);
       // Not sent: the words go back to their chat, which may not be the one on screen any more.
-      if (!sent && !draftOf(taskId).text.trim() && (taskId !== this.currentTaskId || !input.value.trim())) {
-        draftOf(taskId).text = text;
-        noteDraft(taskId);
-        if (taskId === this.currentTaskId) input.value = text;
-      }
+      if (!sent && !draftOf(taskId).text.trim() && !boxText(this, taskId).trim()) fillBox(this, taskId, text);
       this.updateSendEnabled();
       return Boolean(sent);
     }
@@ -3034,7 +3031,7 @@ const app = {
     // the box now and waits over it (src/queue-ui.js), so the box is free for the next one.
     if (live && !internal && this.summaryPlan(task, text, composerContext(taskId).files)) {
       const { images, files } = takeComposerContext(this, taskId);
-      sentDraft(this, taskId, text);
+      sentDraft(this, taskId, line ?? text);
       this.sendingTasks.delete(taskId);
       return sendAfterSummary(this, task, {
         text, ...(command ? { command } : {}), ...(ownWords !== null ? { typed: ownWords } : {}),
@@ -3049,7 +3046,7 @@ const app = {
     // App-written text is never the user's words; a command keeps the line the user typed.
     if (!this.appendMessage('user', text, taskId, { images: context.images, files: context.files, command, ...(ownWords !== null ? { typed: ownWords } : {}) })) return false;
     // Only the sent text is cleared (app-written words never were in the message box).
-    if (given === null) sentDraft(this, taskId, text);
+    if (line !== null || given === null) sentDraft(this, taskId, line ?? text);
     this.updateSendEnabled();
 
     if (!live) {
@@ -3122,8 +3119,10 @@ const app = {
     const status = () => taskFolderStatus(task, this.workspace.root);
     if (status() === 'without') return null;
     if (status() === 'none') {
-      this.showToast('Choose a folder first.');
-      this.focusFolderChoice();
+      // (Another chat came up while a command was looked up: its folder is not asked for in this one.)
+      const here = task.id === this.currentTaskId;
+      this.showToast(here ? 'Choose a folder first.' : 'Your message was not sent: its chat has no folder yet. Open that chat and choose one.');
+      if (here) this.focusFolderChoice();
       return '';
     }
     const { name, path } = task.folder;

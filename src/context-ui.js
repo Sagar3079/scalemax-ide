@@ -201,8 +201,8 @@ export function fillComposerContext(app, { images, files } = {}) {
 }
 
 /** Something waits in the message box besides words, so a message can go without any. */
-export function hasComposerContext(app) {
-  const { images, files } = composerContext(app?.currentTaskId);
+export function hasComposerContext(app, taskId = app?.currentTaskId) {
+  const { images, files } = composerContext(taskId);
   return images.length > 0 || files.length > 0;
 }
 
@@ -237,8 +237,8 @@ export function refuseFiles(app, taskId = app?.currentTaskId) {
 }
 
 /** Send was pressed while something is still being added: the message goes once it is there. */
-export function sendWhenReady(app) {
-  state.sendFor = app.currentTaskId;
+export function sendWhenReady(app, taskId = app.currentTaskId) {
+  state.sendFor = taskId;
   app.showToast('Sending as soon as it is read…');
 }
 function sendIfReady(taskId) {

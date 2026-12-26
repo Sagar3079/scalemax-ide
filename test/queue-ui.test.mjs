@@ -154,6 +154,45 @@ test('after a failed or stopped reply the rest stays for the user: send, edit, r
   assert.deepEqual(rowsOf(), []);
 });
 
+test('Edit on a waiting message leads back to the chat: it is never the description of a picture', async () => {
+  const { task, toasts } = setup();
+  Object.assign(task, { making: 'image', queue: [{ id: 'q1', text: 'second waiting message' }] });
+  const { providerCatalog } = app;
+  app.providerCatalog = [{ id: 'i', output: 'image', media: { kind: 'image', sizes: [], qualities: [], maxImages: 1 } }];
+  app.settings.imageModel = 'i';
+  rowsOf();
+  // Words for a picture stand there: they are not mixed with it.
+  input.value = 'a red chair';
+  press(0, 'edit');
+  assert.deepEqual([input.value, task.making, task.queue.length], ['a red chair', 'image', 1]);
+  assert.equal(toasts.at(-1), 'There are other words in the message box. Send or clear them first.');
+  input.value = '';
+  press(0, 'edit');
+  assert.deepEqual([input.value, 'making' in task, 'queue' in task], ['second waiting message', false, false]);
+  app.providerCatalog = providerCatalog;
+  input.value = '';
+});
+
+test('a command waits in the chat it was typed in, also when another one comes up at once', async () => {
+  const { task, answers } = setup();
+  const other = { id: 't2', title: 'Other', messages: [{ role: 'user', text: 'x', time: 1 }], createdAt: 0, updatedAt: 0, folder: PROJECT };
+  app.tasks.push(other);
+  let found = null;
+  window.scalemaxAPI.slash = { list: async () => ({ ok: true, data: { commands: [] } }), expand: () => new Promise((resolve) => { found = () => resolve({ ok: true, data: { name: 'fix', prompt: 'Fix it.' } }); }) };
+  void say('First');
+  await soon();
+  const waits = say('/fix');
+  app.selectTask(other.id, { show: false });
+  found();
+  assert.equal(await waits, true);
+  assert.deepEqual([task.queue.map((item) => [item.text, item.typed]), 'queue' in other, input.value], [[['Fix it.', '/fix']], false, '']);
+  answers[0](well());
+  await soon();
+  assert.deepEqual([asked(task), asked(other)], [['Hello', 'First', 'Fix it.'], ['x']]);
+  answers[1](well());
+  await soon();
+});
+
 test('a waiting message whose file is gone is not sent without it: it says so and stays', async () => {
   const gone = { ...FILE, id: 'a-00000000000000cc', name: 'price-list.txt' };
   const { task, sent, toasts } = setup();

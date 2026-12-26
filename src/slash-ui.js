@@ -10,6 +10,7 @@
  * DOM is built with createElement and textContent only (no HTML).
  */
 import { chatInPlan, mediaMode, setMaking, setPlan } from './composer-ui.js';
+import { boxText, fillBox } from './drafts.js';
 import { openReportDialog, reportAvailable } from './report-ui.js';
 import { RECIPES, recipeFor } from './recipes.js';
 import { onCloseMenus } from './menus.js';
@@ -142,15 +143,18 @@ function openPopover(menuSelector, buttonSelector) {
  *   null                            not a command of ours: send the text as typed.
  * A command is for the chat, never the words of a picture: a box that makes pictures or videos is a
  * chat again before one of them acts or goes out. The ones that only show something leave it alone.
+ * `task` is the chat it was typed in. Main reads a custom command from a file, and another chat can be
+ * on screen by then: that one is left as it is.
  */
-export async function runSlashCommand(app, text) {
+export async function runSlashCommand(app, text, task = app.currentTask?.() || null) {
   // The message is on its way: the menu for it is done.
   if (state.open) closeMenu();
   const parsed = parseSlash(text);
   if (!parsed) return null;
   const key = parsed.name.toLowerCase();
   const making = Boolean(mediaMode(app));
-  const backToChat = () => { if (mediaMode(app)) setMaking(app, ''); };
+  const backToChat = () => { if (mediaMode(app, task)) setMaking(app, '', task); };
+  const onScreen = () => !task || app.currentTaskId === undefined || app.currentTaskId === task.id;
   if (PASSED_ON.has(key)) {
     if (key !== 'compact') backToChat();
     return null;
@@ -218,12 +222,13 @@ export async function runSlashCommand(app, text) {
     if (!found) return null;
     backToChat();
     if (parsed.args) return { prompt: `${found.prompt}${parsed.args}` };
-    fill(found.prompt);
+    if (onScreen()) fill(found.prompt);
+    else if (boxText(app, task.id).trim() === text) fillBox(app, task.id, found.prompt);
     return { handled: true };
   };
   const bridge = window.scalemaxAPI?.slash;
   if (!bridge?.expand) return recipe();
-  const folder = folderOf(app);
+  const folder = task?.folder?.path || '';
   let result;
   try {
     result = await bridge.expand({ folder: folder || undefined, name: parsed.name, arguments: parsed.args });
@@ -236,9 +241,19 @@ export async function runSlashCommand(app, text) {
     app.showToast?.(result?.error?.message || `/${parsed.name} could not be run`);
     return { handled: true };
   }
-  closeMenu();
+  if (onScreen()) closeMenu();
   backToChat();
   return { prompt: result.data.prompt, command: typeof result.data.name === 'string' ? result.data.name : parsed.name };
+}
+
+/**
+ * What is said about words that start with "/" and name no command. A box that makes pictures or videos
+ * never takes them for a description (each one costs): the way to send them is a chat.
+ */
+export function noCommandWords(app, task = app?.currentTask?.() || null) {
+  const making = mediaMode(app, task);
+  return making ? `No command by that name. Press “${making === 'video' ? 'Video' : 'Picture'} ×” to send it as a message.`
+    : 'No command by that name. Press Enter to send it as a message.';
 }
 
 // ---- The menu ---------------------------------------------------------------------------
@@ -275,7 +290,7 @@ function renderMenu() {
   if (isPopover(menu) && !popoverOpen(menu)) menu.showPopover();
   input.setAttribute('aria-controls', 'slash-menu');
   if (!state.results.length) {
-    menu.replaceChildren(element('div', 'mention-empty', 'No command by that name. Press Enter to send it as a message.'));
+    menu.replaceChildren(element('div', 'mention-empty', noCommandWords(state.app)));
     input.removeAttribute('aria-activedescendant');
     placeBoxList(menu, MENU_CAP);
     return;

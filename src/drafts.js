@@ -108,6 +108,20 @@ export function keepDraft(app) {
   noteDraft(app.currentTaskId);
 }
 
+/** The words that wait in the message box of a task, on screen or not. */
+export function boxText(app, taskId = app?.currentTaskId) {
+  const input = box();
+  return input && taskId === app.currentTaskId ? input.value : draftOf(taskId).text;
+}
+
+/** Puts words in the message box of a task; another one that is on screen is left alone. */
+export function fillBox(app, taskId, text) {
+  draftOf(taskId).text = text;
+  noteDraft(taskId);
+  const input = box();
+  if (input && taskId === app.currentTaskId) input.value = text;
+}
+
 /** Puts the words of the task on screen in the message box. */
 export function showDraft(app) {
   const input = box();

@@ -1099,8 +1099,9 @@ test('a command in a chat that makes pictures leads back to the chat, and never 
     assert.equal(await app.handleSend(), true, line);
     assert.deepEqual([painted.length, sent.length, task.messages[0].text, task.making], [0, 1, message, undefined], line);
   }
-  // /plan leads to Plan, also when the chat was in it before; words that only look like a command are the picture's.
-  const { task, painted, sent } = setupPictures();
+  // /plan leads to Plan, also when the chat was in it before; words that only look like a command are
+  // nobody's description of a picture.
+  const { task, painted, sent, toasts } = setupPictures();
   task.plan = true;
   input.value = '/plan';
   assert.equal(await app.handleSend(), false);
@@ -1110,9 +1111,80 @@ test('a command in a chat that makes pictures leads back to the chat, and never 
   assert.equal(await app.handleSend(), false);
   assert.equal(task.making, 'image', 'one that only shows something leaves the box alone');
   app.closeCostPanel();
-  input.value = '/tmp in watercolour';
-  assert.equal(await app.handleSend(), true);
-  assert.deepEqual([painted.length, sent.length], [1, 0]);
+  for (const words of ['/reviw', '/reviw the prices', '/usr/bin']) {
+    input.value = words;
+    assert.equal(await app.handleSend(), false, words);
+    assert.deepEqual([painted.length, sent.length, input.value, task.messages.length], [0, 0, words, 0], 'the words stay, and nothing is paid for');
+    assert.equal(toasts.at(-1), 'No command by that name. Press “Picture ×” to send it as a message.');
+  }
+  input.value = '';
+});
+
+test('a command goes out in the chat it was typed in, also when another one comes up at once', async () => {
+  const { task, sent, painted } = setupPictures();
+  delete task.making;
+  const SHOP_B = '/Users/you/shop-b';
+  const other = { id: 'task-b', title: 'Chat B', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: 0, folder: { name: 'shop-b', path: SHOP_B }, making: 'image' };
+  app.tasks.push(other);
+  draftOf(other.id).text = 'draft of b';
+  // Main reads the command's file: until then the user is in the next chat.
+  const leave = async (line) => {
+    let answer = null;
+    const { expand } = window.scalemaxAPI.slash;
+    window.scalemaxAPI.slash.expand = (request) => new Promise((resolve) => { answer = () => resolve(expand(request)); });
+    app.selectTask(task.id, { show: false });
+    input.value = line;
+    const going = app.handleSend();
+    app.selectTask(other.id, { show: false });
+    assert.equal(input.value, 'draft of b');
+    answer();
+    const result = await going;
+    window.scalemaxAPI.slash.expand = expand;
+    return result;
+  };
+  assert.equal(await leave('/fix'), true);
+  assert.deepEqual([sent.length, sent[0].folder, sent[0].command, task.messages[0].text], [1, ROOT, 'fix', 'Fix it carefully.']);
+  assert.deepEqual([other.messages.length, other.making, input.value, draftOf(task.id).text], [1, 'image', 'draft of b', '']);
+  // A ready-made start with its subject, and one whose words only go in the box.
+  assert.equal(await leave('/debug the login'), true);
+  assert.match(task.messages[2].text, /the login$/);
+  assert.equal(await leave('/debug'), false);
+  assert.equal(input.value, 'draft of b');
+  assert.ok(draftOf(task.id).text.length > 10, 'they wait in the chat they were asked for in');
+  // No command by that name: a message of the first chat.
+  assert.equal(await leave('/tmp is full'), true);
+  assert.equal(task.messages[4].text, '/tmp is full');
+  assert.deepEqual([other.messages.length, painted.length, draftOf(other.id).text], [1, 0, 'draft of b']);
+  // One without a folder has to be asked for it there, not in the chat that is on screen.
+  const bare = { id: 'task-c', title: 'New chat', messages: [], createdAt: 0, updatedAt: 0 };
+  app.tasks.push(bare);
+  app.selectTask(bare.id, { show: false });
+  input.value = '/fix';
+  const going = app.handleSend();
+  app.selectTask(other.id, { show: false });
+  assert.equal(await going, false);
+  assert.deepEqual([bare.messages.length, draftOf(bare.id).text, input.value], [0, '/fix', 'draft of b']);
+  draftOf(task.id).text = '';
+  draftOf(bare.id).text = '';
+  draftOf(other.id).text = '';
+  input.value = '';
+});
+
+test('/compact shortens the chat it was typed in', async () => {
+  const { task } = setup();
+  const other = { ...task, id: 'task-b', messages: [{ role: 'user', text: 'x', time: 0 }] };
+  app.tasks.push(other);
+  const { compactTask, replyFolder } = app;
+  const asked = [];
+  app.compactTask = async (chat) => { asked.push(chat.id); return { ok: true }; };
+  app.replyFolder = async () => { app.selectTask(other.id, { show: false }); return ROOT; };
+  try {
+    input.value = '/compact';
+    assert.equal(await app.handleSend(), false);
+  } finally {
+    Object.assign(app, { compactTask, replyFolder });
+  }
+  assert.deepEqual([asked, draftOf(task.id).text], [[task.id], '']);
 });
 
 test('while a reply works a picture says that it waits, a command goes on, and nothing waits for a picture', async () => {

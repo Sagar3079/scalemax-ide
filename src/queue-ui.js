@@ -8,11 +8,11 @@
  */
 import { composerBusy, composerContext, contextOnlyText, fillComposerContext, sendWhenReady, takeComposerContext } from './context-ui.js';
 import { isLost } from './attachments-ui.js';
-import { renderPermission } from './composer-ui.js';
-import { sentDraft } from './drafts.js';
+import { renderPermission, setMaking } from './composer-ui.js';
+import { boxText, sentDraft } from './drafts.js';
 import { reviewProjectHooks } from './hooks-ui.js';
 import { mediaMode } from './media-ui.js';
-import { runSlashCommand } from './slash-ui.js';
+import { noCommandWords, runSlashCommand } from './slash-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
 const SVG = 'http://www.w3.org/2000/svg';
@@ -55,30 +55,28 @@ function keep(app, task, queue) {
 const newId = () => `queued-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 /**
- * Whether a message written now can wait: for the end of the reply that runs in this chat, for a
- * summary of its older messages, or behind the waiting one that is just being sent.
+ * Whether a message written now can wait: for the end of the reply that runs in this chat (the one on
+ * screen, or `task`), for a summary of its older messages, or behind the waiting one that is just being sent.
  */
-export function canQueue(app) {
-  const id = app?.currentTaskId;
-  const reply = app?.currentReply?.();
+export function canQueue(app, task = null) {
+  const id = task?.id ?? app?.currentTaskId;
+  const reply = id === app?.currentTaskId ? app?.currentReply?.() : app.replies?.get(id);
   const works = reply ? reply.kind === 'chat' : Boolean(app?.compactingTasks?.has(id) || sending.has(id));
-  return works && !mediaMode(app) && app.canReply?.() !== false;
+  return works && !(task ? mediaMode(app, task) : mediaMode(app)) && app.canReply?.() !== false;
 }
 
 /**
  * Takes the words and files of the message box as the next message. Resolves to true when it waits;
  * false when nothing did: the box is empty, a file is still being read, or it was a command of the
- * app's own ("/cost"), which acts at once.
+ * app's own ("/cost"), which acts at once. `task`: the chat it was written in, on screen or not.
  */
-export async function queueMessage(app) {
-  const input = $('#chat-input');
-  const task = app.currentTask?.();
-  if (!input || !task) return false;
+export async function queueMessage(app, task = app.currentTask?.()) {
+  if (!$('#chat-input') || !task) return false;
   if (composerBusy(task.id)) {
-    sendWhenReady(app);
+    sendWhenReady(app, task.id);
     return false;
   }
-  const line = input.value.trim();
+  const line = boxText(app, task.id).trim();
   const context = composerContext(task.id);
   if (!line && !context.images.length && !context.files.length) return false;
   if (queueOf(task).length >= MAX_WAITING) {
@@ -96,12 +94,16 @@ export async function queueMessage(app) {
   if (line.startsWith('/')) {
     lookingUp.add(task.id);
     let slash;
-    try { slash = await runSlashCommand(app, line); } finally { lookingUp.delete(task.id); }
+    try { slash = await runSlashCommand(app, line, task); } finally { lookingUp.delete(task.id); }
     if (slash?.handled) return false;
     if (slash?.prompt) Object.assign(message, { text: slash.prompt, typed: line }, slash.command ? { command: slash.command } : {});
-    // The reply ended, or another chat is on screen, while the command was looked up: as it was.
-    if (app.currentTaskId !== task.id || !app.tasks.includes(task)) return false;
-    if (!canQueue(app)) return app.sayWait?.() ? false : app.handleSend();
+    else if (mediaMode(app, task)) {
+      app.showToast?.(noCommandWords(app, task));
+      return false;
+    }
+    // The chat is gone, or its reply ended, while the command was looked up.
+    if (!app.tasks.includes(task)) return false;
+    if (!canQueue(app, task)) return app.sayWait?.(task) ? false : app.handleSend({ taskId: task.id });
   }
   const { images, files } = takeComposerContext(app, task.id);
   const id = newId();
@@ -211,10 +213,18 @@ function remove(app, task, id) {
   app.updateSendEnabled?.();
 }
 
-// Back in the message box, in front of what is written there; nothing is lost.
+// Back in the message box, in front of what is written there; nothing is lost. What waits is a message
+// for the chat: a box that makes pictures is a chat again first, and its own words are not mixed with it.
 function edit(app, task, item) {
   const input = $('#chat-input');
   if (!input) return;
+  if (mediaMode(app, task)) {
+    if (input.value.trim()) {
+      app.showToast('There are other words in the message box. Send or clear them first.');
+      return;
+    }
+    setMaking(app, '', task);
+  }
   const there = composerContext(task.id);
   const words = item.typed ?? item.text;
   const draft = input.value.trim();

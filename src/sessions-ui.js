@@ -18,9 +18,11 @@ import {
 } from './sessions.mjs';
 import { plainPreview, taskTitleParts, asUserDraft, withOneDraft } from './domain.mjs';
 import { reloadTabs } from './workspace-ui.js';
+import { mediaMode, setMaking } from './composer-ui.js';
 import { fillComposerContext } from './context-ui.js';
 import { hasDraft } from './drafts.js';
 import { showSaved } from './file-bridge.js';
+import { isMediaMessage } from './media-job.mjs';
 import { giveFocus } from './menus.js';
 import { transcriptHtml } from './transcript-html.mjs';
 import { keyLabel } from './shortcuts.mjs';
@@ -194,6 +196,8 @@ async function runRewind({ undoFiles = false } = {}) {
     app.renderChat();
     app.renderFolder();
   }
+  // (What was said to the chat never becomes the description of a picture, which costs.)
+  if (mediaMode(app, task) && !isMediaMessage(rewind.message)) setMaking(app, '', task);
   toComposer(app, plan.text, { replace: true });
   fillComposerContext(app, { images: plan.images, files: plan.attached });
   if (report?.restored.length && folder === app.workspace.root) {
