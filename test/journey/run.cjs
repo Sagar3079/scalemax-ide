@@ -762,13 +762,37 @@ async function places(model) {
     await app.page(`document.querySelector('#folder-chip').click()`);
     await app.click('#folder-menu button', { text: 'Choose a folder…' });
     await app.until('document.querySelector("#folder-chip-label").textContent === "shop-b"', 'a folder');
+    // Send finds out, or the app does before it (it reads a folder once it is chosen, and that may end just
+    // now): each says its own words. Either way the message stays in its box, and nothing is sent.
+    await app.page(`(() => { const toast = document.querySelector('#toast'); window.journeySaid = [];
+      new MutationObserver(() => { const words = toast.innerText.replace(/\\s+/g, ' ').trim(); if (words && window.journeySaid.at(-1) !== words) window.journeySaid.push(words); })
+        .observe(toast, { childList: true, subtree: true, characterData: true }); return true; })()`);
+    const noticed = 'The folder "shop-b" is no longer available.';
+    const sendWithout = async () => {
+      const before = model.requests.length;
+      await app.type('#chat-input', 'What is in here?');
+      await app.click('#send-btn');
+      await app.until('/so nothing was sent\\.|^Choose a folder first\\./.test(window.journeySaid.at(-1) || "")', 'the reason');
+      const said = await app.page('window.journeySaid');
+      assert.deepEqual([await app.page('document.querySelector("#chat-input").value'), await app.read('#folder-chip-label'), model.requests.length], ['What is in here?', 'Choose a folder', before]);
+      if (said[0] === noticed) assert.deepEqual([said, await app.shown('#folder-menu')], [[noticed, 'Choose a folder first.'], true]);
+      else assert.deepEqual(said, ['"shop-b" is no longer available, so nothing was sent. Choose a folder…']);
+      return said;
+    };
     away(B, `${B}-moved`);
-    await app.type('#chat-input', 'What is in here?');
-    const before = model.requests.length;
-    await app.click('#send-btn');
-    await app.until('/"shop-b" is no longer available, so nothing was sent\\./.test(document.querySelector("#toast").innerText)', 'the reason');
-    assert.deepEqual([await app.page('document.querySelector("#chat-input").value'), await app.read('#folder-chip-label'), model.requests.length], ['What is in here?', 'Choose a folder', before]);
+    await sendWithout();
     await shoot('24-folder-went');
+    away(`${B}-moved`, B);
+    // The app first, for certain: the window came to the front.
+    if (!(await app.shown('#folder-menu'))) await app.click('#folder-chip');
+    await app.click('#folder-menu button', { text: 'Choose a folder…' });
+    await app.until('document.querySelector("#folder-chip-label").textContent === "shop-b"', 'the folder again');
+    await app.page('window.journeySaid.length = 0');
+    away(B, `${B}-moved`);
+    await app.page('window.dispatchEvent(new Event("focus"))');
+    await app.until(`window.journeySaid[0] === ${JSON.stringify(noticed)}`, 'the app to notice');
+    assert.equal((await sendWithout()).length, 2);
+    await app.press('Escape');
     away(`${B}-moved`, B);
     await app.type('#chat-input', ' ');
     // One with messages, and a command that runs in it.
