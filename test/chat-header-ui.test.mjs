@@ -230,6 +230,12 @@ test('a chat of pictures says why there is nothing', () => {
   app.currentTaskId = 't3';
   side(true);
   assert.equal(usage.textContent, 'Pictures and videos are not counted here.');
+  // A chat of an earlier version, with words only: nothing about pictures.
+  app.tasks.push({ id: 't4', title: 'ping', messages: [{ role: 'user', text: 'ping' }, { role: 'assistant', text: 'pong' }] });
+  app.currentTaskId = 't4';
+  side(false);
+  side(true);
+  assert.equal(usage.textContent, 'No figures were kept for the replies in this chat. New replies are counted.');
   app.currentTaskId = 't1';
   side(false);
 });

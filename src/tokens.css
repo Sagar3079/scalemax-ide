@@ -46,6 +46,8 @@
   --press-deep: #e2e2e8;
   /* The outline of everything one types into, and of nothing else. */
   --line-field: #8f929d;
+  /* The ground of the message box. */
+  --box: var(--bg-base);
 
   --accent: #5b21b6;
   --accent-fill: #5b21b6;
@@ -78,6 +80,7 @@
   --r-6: 6px;
   --r-8: 8px;
   --r-10: 10px;
+  --r-12: 12px;
 
   /* The strip across the top (lib/window-state.cjs STRIP_HEIGHT), the card's margin, the columns. */
   --strip-h: 36px;
@@ -85,7 +88,9 @@
   --places-w: 231px;
   --page-w: 968px;
   --settings-w: 720px;
-  --chat-w: 680px;
+  --chat-w: 728px;
+  /* The message box: 16px beyond the column at both sides, so its words stand on the column's edge. */
+  --box-w: 760px;
 
   /* Code. */
   --tok-keyword: #1d4f91;
@@ -183,6 +188,7 @@
   --hover-deep: rgba(255, 255, 255, 0.045);
   --press-deep: rgba(255, 255, 255, 0.085);
   --line-field: #666a78;
+  --box: var(--layer-1);
 
   --accent: #a78bfa;
   --accent-fill: #7c3aed;

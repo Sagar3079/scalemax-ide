@@ -1197,7 +1197,7 @@ async function run(win) {
       return {
         hasBridge: Boolean(api.store && api.provider && api.connectors && api.mcp),
         reservedHidden: Object.values(reserved).every((value) => value === undefined),
-        providerMethods: ['get','save','test','discover','send','cancel','compact','clear','setModel','refreshModels','onProgress','profiles','addProfile','selectProfile','renameProfile','removeProfile'].filter((m) => typeof api.provider?.[m] === 'function'),
+        providerMethods: ['get','save','test','discover','send','cancel','compact','clear','setModel','refreshModels','onProgress','profiles','selectProfile','renameProfile','removeProfile'].filter((m) => typeof api.provider?.[m] === 'function'),
         workspaceMethods: ['select','current','list','read','find','write','gitStatus','gitDiff','run','cancel'].filter((m) => typeof api.workspace?.[m] === 'function'),
         dialogMethods: ['openFolder','openFile'].filter((m) => typeof api.dialog?.[m] === 'function'),
         connectorMethods: ['list','save','remove','test','fetch','saveOAuthConfig','getOAuthConfig','startOAuth','oauthStatus','disconnectOAuth','cliAvailable','cliConnect','cliWait','cliStatus','cliCancel'].filter((m) => typeof api.connectors?.[m] === 'function'),
@@ -1282,7 +1282,8 @@ async function run(win) {
         providerStatus: document.querySelector('#provider-status')?.textContent,
         chatInputDisabled: Boolean(document.querySelector('#chat-input')?.disabled),
         sendDisabledAfterTyping: Boolean(document.querySelector('#send-btn')?.disabled),
-        folderPickerShown: Boolean(document.querySelector('#folder-picker') && !document.querySelector('#folder-picker').hidden),
+        folderAskedFor: document.querySelector('#folder-chip')?.innerText.trim() === 'Choose a folder' && getComputedStyle(document.querySelector('#folder-chip')).visibility === 'visible',
+        waysToConnect: document.querySelector('#connect-ways')?.innerText.replace(/\\s+/g, ' ').trim() || '',
         views: [...document.querySelectorAll('.view')].map((node) => node.id).join(','),
         communityCards: document.querySelectorAll('#community-list .expert-card').length,
         schedulerStatus: document.querySelector('#scheduler-status')?.textContent || '',
@@ -2511,7 +2512,7 @@ async function run(win) {
       && report.found && report.fromSearch && report.fromSlash
       && report.slashText === 'Typed after the slash command.' && report.chatCleared && report.noMessage),
     reservedKeysHidden: probe.reservedHidden,
-    providerMethods: probe.providerMethods.length === 16,
+    providerMethods: probe.providerMethods.length === 15,
     mediaApi: probe.mediaMethods.length === 11 && probe.contextControls === true,
     approvalApi: probe.approvalMethods.length === 3,
     checkpointApi: probe.checkpointMethods.length === 5,
@@ -2531,8 +2532,9 @@ async function run(win) {
     taskListStartsEmpty: probe.taskCount === '0',
     versionLoaded: probe.version === require('../package.json').version,
     chatInputEnabled: probe.chatInputDisabled === false,
-    // No chat without a folder: Send stays off and the folder picker is shown.
-    sendNeedsFolder: probe.sendDisabledAfterTyping === true && probe.folderPickerShown === true,
+    // No chat without a model and a folder: the first screen has the message box and asks for both.
+    sendNeedsFolder: probe.sendDisabledAfterTyping === true && probe.folderAskedFor === true,
+    waysToConnect: probe.waysToConnect === 'Ways to connect ScaleMax key Starts with sm_live_ Paste a key Your own endpoint Address, key and model ID Set up',
     views: probe.views === 'view-home,view-chat,view-connectors,view-automation,view-more',
     communityCards: probe.communityCards === 7,
     schedulerStatusText: typeof probe.schedulerStatus === 'string' && probe.schedulerStatus.length > 0,

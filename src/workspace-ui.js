@@ -12,7 +12,7 @@
  * with their chat (showChatSearch).
  *
  * app.workspace.openPath / revision / dirty always describe the active tab,
- * so attachFile(), runSkill() and saveFile() keep their meaning.
+ * so runSkill() and saveFile() keep their meaning.
  * All DOM is built with createElement + textContent. Importing this module
  * never touches the DOM; src/editor.js, which needs a real page, is imported once the Workspace
  * is bound, and until it has loaded (or when it cannot) the plain #editor-input textarea is the
@@ -966,7 +966,7 @@ export async function openFileInTab(app, path, { line = 0, column = 0 } = {}) {
   }
   if (!result?.ok) {
     const gone = result?.error?.code === 'ENOENT';
-    app.showToast(gone ? `${path.split('/').pop()} was moved or deleted.` : result?.error?.message || 'Could not open that file');
+    app.showToast(gone ? `${path.split('/').pop()} was moved or deleted.` : result?.error?.message || 'Could not open that file', { chat: app.currentTaskId });
     // The list still had it.
     if (gone) void app.refreshWorkspace?.();
     return false;

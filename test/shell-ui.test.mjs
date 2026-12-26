@@ -445,6 +445,7 @@ test('Changes in a Git folder: what is not committed, with the lines Git has and
   assert.deepEqual(rows().map((row) => row[0]), ['a.js', 'c.css', 'notes.txt', 'gone.md'], 'old.js is committed');
   assert.deepEqual(rows().slice(1), [['c.css', 'false', '+1\u22121'], ['notes.txt', 'false', 'New'], ['gone.md', 'false', 'Deleted']]);
   assert.deepEqual(list.querySelectorAll('.change-group').map((head) => head.textContent), ['This chat', 'Also in this folder']);
+  assert.equal(list.querySelectorAll('.change-open .change-fold').length, 4, 'every name says that it opens');
   // The numbers are said, too, not only drawn.
   assert.deepEqual(list.querySelectorAll('.change-open').map((name) => name.getAttribute('aria-label')), ['a.js, 1 line added, 1 removed', 'c.css, 1 line added, 1 removed', 'notes.txt, new', 'gone.md, deleted']);
   const toggle = (name) => list.querySelectorAll('.change').find((row) => row.dataset.path === name).querySelector('.change-open').fire('click');

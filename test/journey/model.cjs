@@ -9,6 +9,11 @@ const MODELS = [
   { id: 'gpt-5.6-luna', display_name: 'GPT-5.6 Luna', context_window: 200_000 },
 ].map((model) => ({ ...model, max_output_tokens: 32_000, capabilities: { chat: true, tools: true, reasoning: true }, pricing: { input_per_million: 1, output_per_million: 2, currency: 'USD' } }));
 
+// It makes pictures, too. The second key (a word in it, see keyOf) has only the smaller chat model.
+const PAINTER = { id: 'gpt-image-2', display_name: 'Image 2', capabilities: { image_generation: true, sizes: ['1024x1024'], quality: ['low'] }, pricing: { credit_usd_per_image_min: 0.01, credit_usd_per_image_max: 0.02 } };
+const PICTURE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const keyOf = (req) => { const key = String(req.headers.authorization || ''); return /wrong/.test(key) ? 'wrong' : /second/.test(key) ? 'second' : key ? 'first' : ''; };
+
 // The apps of the key (GET /v1/connectors).
 const APPS = [
   { id: 'notion', name: 'Notion', category: 'Productivity', connected: true, enabled: true, status: 'active', account_label: 'My shop' },
@@ -65,9 +70,13 @@ function answerFor(body) {
   return script ? script[1](results, body) : { text: 'Hello from the stand-in model.', pace: 5 };
 }
 
-/** Starts it. `requests` holds every body that was sent, `aborted` counts answers cut off by the app. */
+/**
+ * Starts it. `requests` holds every body that was sent, `aborted` counts answers cut off by the app,
+ * `pictures` the pictures that were asked for, `listed` the keys the models were asked for with;
+ * a model whose id is put in `gone` is offered no more.
+ */
 async function startModel() {
-  const state = { requests: [], aborted: 0 };
+  const state = { requests: [], aborted: 0, pictures: [], listed: [], gone: new Set() };
   // What a server's cache holds: the start of the newest request of every chat (prompt_cache_key).
   const cache = new Map();
   const usageOf = (body, output, thinking) => {
@@ -85,15 +94,25 @@ async function startModel() {
   };
   const server = http.createServer(async (req, res) => {
     const json = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
-    if (req.method === 'GET' && req.url.endsWith('/models')) return json(200, { data: MODELS });
-    if (req.method === 'GET' && req.url.endsWith('/usage')) return json(200, { key: { mode: 'credit' }, credits: { remaining: 12.4 }, balance_status: { level: 'ok' } });
+    const key = keyOf(req);
+    if (req.url.endsWith('/models')) state.listed.push(key);
+    if (key === 'wrong') return json(401, { error: { message: 'Unknown key.', code: 'invalid_credentials' } });
+    const models = [...(key === 'second' ? MODELS.slice(1) : MODELS), ...(key === 'second' ? [] : [PAINTER])].filter((model) => !state.gone.has(model.id));
+    // (Without a key it lists them too, as the real one does.)
+    if (req.method === 'GET' && req.url.endsWith('/models')) return json(200, { data: models });
+    if (req.method === 'GET' && req.url.endsWith('/usage')) return json(200, { key: { mode: 'credit' }, credits: { remaining: key === 'second' ? 0.75 : 12.4 }, balance_status: { level: 'ok' } });
     if (req.method === 'GET' && req.url.endsWith('/connectors')) return json(200, { connectors: APPS });
     // (What somebody said into the microphone.)
     if (req.method === 'POST' && req.url.endsWith('/audio/transcriptions')) { req.resume(); return json(200, { text: 'ten blue chairs' }); }
-    if (req.method !== 'POST' || !req.url.endsWith('/chat/completions')) return json(404, { error: { message: 'not found' } });
+    if (req.method !== 'POST' || !/\/(?:chat\/completions|images\/generations)$/.test(req.url)) return json(404, { error: { message: 'not found' } });
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (req.url.endsWith('/images/generations')) {
+      state.pictures.push(body);
+      return json(200, { data: [{ b64_json: PICTURE }] });
+    }
+    if (!models.some((model) => model.id === body.model)) return json(404, { error: { message: `The model ${body.model} does not exist`, code: 'model_not_found' } });
     const answer = answerFor(body);
     state.requests.push({ body, summary: answer.summary === true });
     const usage = usageOf(body, Math.ceil(((answer.text || '').length + (answer.calls || []).reduce((sum, item) => sum + item.arguments.length, 0)) / 4), Math.ceil((answer.thinking || '').length / 4));

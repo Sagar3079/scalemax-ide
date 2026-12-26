@@ -48,9 +48,13 @@ test('projects are the folders with chats that are not put away, the last used f
   const tasks = [chat('a', 1), chat('b', 5, { folder: WEB }), chat('c', 3), chat('d', 9, { archived: 1, folder: { name: 'gone', path: '/gone' } }), chat('e', 9, { folder: undefined })];
   assert.deepEqual(projectsOf(tasks), [{ path: WEB.path, name: 'web', count: 1 }, { path: API.path, name: 'api', count: 2 }]);
   assert.deepEqual(projectsOf(null), []);
-  assert.deepEqual(recentChats(tasks, API.path).map((task) => task.id), ['c', 'a']);
-  assert.deepEqual(recentChats(Array.from({ length: 5 }, (_, index) => chat(`t${index}`, index)), API.path).map((task) => task.id), ['t4', 't3', 't2']);
-  assert.deepEqual(recentChats(tasks, ''), []);
+});
+
+test('the shelf of an empty chat lists the chats of all folders, the last used first, without empty and archived ones', () => {
+  const tasks = [chat('a', 1), chat('b', 5, { folder: WEB }), chat('c', 3), chat('d', 9, { archived: 1 }), chat('e', 9, { folder: undefined }), chat('new', 12, { messages: [] })];
+  assert.deepEqual(recentChats(tasks).map((task) => task.id), ['e', 'b', 'c', 'a']);
+  assert.deepEqual(tasks.map((task) => task.id), ['a', 'b', 'c', 'd', 'e', 'new'], 'the list itself stays as it is');
+  assert.deepEqual(recentChats(null), []);
 });
 
 test('times: a clock today and yesterday, then the day, with the year of an older one', () => {

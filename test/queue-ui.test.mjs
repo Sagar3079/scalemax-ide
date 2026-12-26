@@ -262,9 +262,13 @@ test('no message waits while a picture is made, without a model, or for an empty
   assert.equal(canQueue(app), false);
   app.replies.set(task.id, { taskId: task.id, kind: 'chat' });
   assert.equal(canQueue(app), true);
-  app.settings.composerMode = 'image';
+  const { providerCatalog } = app;
+  Object.assign(task, { making: 'image' });
+  app.settings.imageModel = 'i';
+  app.providerCatalog = [{ id: 'i', output: 'image', media: { kind: 'image' } }];
   assert.equal(canQueue(app), false);
-  app.settings.composerMode = 'chat';
+  delete task.making;
+  app.providerCatalog = providerCatalog;
   assert.equal(await queueMessage(app), false);
   app.provider = { configured: false };
   assert.equal(canQueue(app), false);

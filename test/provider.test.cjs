@@ -736,14 +736,12 @@ test('several providers can be saved, switched and removed; each keeps its own k
   assert.equal(listing.profiles[0].name, 'ScaleMax');
   assert.equal(provider.get().profileName, 'ScaleMax');
 
-  listing = await provider.addProfile({ name: 'Local Ollama' });
-  assert.equal(listing.profiles.length, 2);
-  const localId = listing.activeId;
-  assert.equal(provider.get().configured, false);
-  await provider.save({ kind: 'custom', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3' });
+  await provider.save({ add: true, name: 'Local Ollama', kind: 'custom', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3' });
   assert.equal(provider.get().model, 'llama3');
+  const localId = provider.get().profileId;
+  assert.equal(provider.profiles().profiles.length, 2);
 
-  // The inactive ScaleMax profile keeps its encrypted key and model; nothing is decrypted to list it.
+  // The inactive ScaleMax profile keeps its encrypted key and model; the key itself is never listed.
   listing = provider.profiles();
   const scalemax = listing.profiles.find((profile) => profile.id !== localId);
   assert.deepEqual([scalemax.active, scalemax.model, scalemax.hasKey, scalemax.configured], [false, 'deepseek-v4-flash', true, true]);
@@ -1274,8 +1272,7 @@ test('switching provider or model leaves running replies alone; their snapshot k
   await tick();
   await provider.save({ kind: 'custom', baseUrl: A.baseUrl, model: 'a-2' });
   await provider.setModel({ model: 'a-3' });
-  await provider.addProfile({ name: 'B' });
-  await provider.save(B);
+  await provider.save({ ...B, add: true, name: 'B' });
   release();
   assert.equal((await running).content, 'ok');
   // A later round of that reply still goes to the first provider, with its key and model.
@@ -1292,8 +1289,7 @@ test('removing or clearing a provider, or replacing its key, stops the replies u
   const frozenA = provider.snapshot();
   let release = holdRequests();
   const onA = ask(provider, 'gone-1', frozenA);
-  await provider.addProfile({ name: 'B' });
-  await provider.save(B);
+  await provider.save({ ...B, add: true, name: 'B' });
   const frozenB = provider.snapshot();
   const onB = ask(provider, 'stay-1', frozenB);
   await tick();
@@ -1340,8 +1336,7 @@ test('clearing a provider ends a request waiting to be retried at once', async (
 test('choosing a provider with a model it cannot use changes nothing', async () => {
   const { provider } = await scalemaxProvider();
   const scalemaxId = provider.get().profileId;
-  await provider.addProfile({ name: 'Local' });
-  await provider.save({ kind: 'custom', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3' });
+  await provider.save({ add: true, name: 'Local', kind: 'custom', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3' });
   const localId = provider.get().profileId;
   await assert.rejects(() => provider.selectProfile({ id: scalemaxId, model: 'flux-2-pro' }), /does not support chat/);
   await assert.rejects(() => provider.selectProfile({ id: scalemaxId, model: 'gpt-nope' }), /not in the ScaleMax model list/);
@@ -1459,13 +1454,13 @@ test('a saved custom endpoint is named after its host, never "ScaleMax"; a name 
   // Back to ScaleMax: "ScaleMax" again.
   await provider.save({ kind: 'scalemax', baseUrl: 'https://api.scalemax.pro/v1', model: 'deepseek-v4-flash', apiKey: 'sm_live_first_key_1234567890' });
   assert.equal(provider.get().profileName, 'ScaleMax');
-  // "Provider 2" from Add provider becomes the host when it is saved.
-  await provider.addProfile({});
-  assert.equal(provider.get().profileName, 'Provider 2');
+  // Another one is named after its host as well; a second key of the same place gets a number.
+  await provider.save({ add: true, kind: 'scalemax', baseUrl: 'https://api.scalemax.pro/v1', model: 'deepseek-v4-flash', apiKey: 'sm_live_second_key_1234567890' });
+  assert.equal(provider.get().profileName, 'ScaleMax 2');
   await provider.save({ kind: 'custom', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', apiKey: 'sk-test-local-key-123' });
   assert.equal(provider.get().profileName, 'api.openai.com');
-  // A name the user typed is never replaced, whether given on Add or by renaming.
-  await provider.addProfile({ name: 'Local Ollama' });
+  // A name the user typed is never replaced, whether given with a new one or by renaming.
+  await provider.save({ add: true, name: 'Local Ollama', kind: 'custom', baseUrl: 'http://127.0.0.1:9999/v1', model: 'llama3' });
   await provider.save({ kind: 'custom', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3' });
   assert.equal(provider.get().profileName, 'Local Ollama');
   const openai = provider.profiles().profiles.find((profile) => profile.name === 'api.openai.com');
@@ -1475,20 +1470,194 @@ test('a saved custom endpoint is named after its host, never "ScaleMax"; a name 
   assert.equal(provider.get().profileName, 'ScaleMax', 'the user chose this name, even if it reads like the default');
 });
 
-test('choosing a model of a provider that is not saved yet says to save it in Settings', async () => {
+test('choosing a model of a provider that is not connected says to save it in Settings', async () => {
   const { provider } = profileProvider();
   await assert.rejects(() => provider.setModel({ model: 'stub-coder-large' }),
     { message: 'Save "ScaleMax" in Settings first, then choose its model here.' });
-  await provider.save({ kind: 'custom', baseUrl: 'http://127.0.0.1:47301/v1', model: 'stub-coder-large' });
-  const savedId = provider.get().profileId;
-  await provider.addProfile({});
-  await provider.selectProfile({ id: savedId });
-  const unsaved = provider.profiles().profiles.find((profile) => profile.id !== savedId);
-  await assert.rejects(() => provider.selectProfile({ id: unsaved.id, model: 'anything' }),
-    { message: 'Save "Provider 2" in Settings first, then choose its model here.' });
-  // Once saved, the model menu's choice goes through.
-  await provider.setModel({ model: 'stub-coder-mini' });
-  assert.equal(provider.get().model, 'stub-coder-mini');
+  const local = { kind: 'custom', baseUrl: 'http://127.0.0.1:47301/v1', model: 'stub-coder-large', keyStorage: 'none', enabledModels: [] };
+  // (Its key was kept only until the app closed.)
+  const lost = { kind: 'custom', baseUrl: 'https://api.example.com/v1', model: 'm', keyStorage: 'session', enabledModels: [] };
+  const store = memoryStore({ provider: local, providerProfiles: { activeId: 'a', profiles: [{ id: 'a', name: 'Local', record: local }, { id: 'b', name: 'Work', record: lost }] } });
+  const two = makeProvider({ store, respond: () => jsonResponse({}) }).provider;
+  await assert.rejects(() => two.selectProfile({ id: 'b', model: 'anything' }),
+    { message: 'Save "Work" in Settings first, then choose its model here.' });
+  // Of one that is connected, the model menu's choice goes through.
+  await two.setModel({ model: 'stub-coder-mini' });
+  assert.equal(two.get().model, 'stub-coder-mini');
+});
+
+// ---- A saved provider that cannot be read, and adding another one ------------------------------
+
+const SM_KEY = 'sm_live_first_key_1234567890';
+const encryptedKey = (key) => Buffer.from(`enc:${key}`).toString('base64');
+const smRecord = (extra = {}) => ({
+  kind: 'scalemax', baseUrl: 'https://api.scalemax.pro/v1', model: 'gone-model', enabledModels: ['gone-model'],
+  models: [{ id: 'gone-model', displayName: 'Gone Model', chat: true }], keyStorage: 'encrypted', encryptedKey: encryptedKey(SM_KEY), ...extra,
+});
+const ownRecord = { kind: 'custom', baseUrl: 'http://127.0.0.1:47301/v1', model: 'small-local', keyStorage: 'none', enabledModels: [] };
+const twoProfiles = (first, second = ownRecord) => ({
+  ...(first ? { provider: first } : {}),
+  providerProfiles: { activeId: 'one', profiles: [{ id: 'one', name: 'ScaleMax', ...(first ? { record: first } : {}) }, { id: 'two', name: 'My own server', record: second }] },
+});
+
+test('a saved provider that cannot be read asks for the key again, and never stands in the way of a new one', async () => {
+  const cases = {
+    'encrypted, with no key in it (a profile that was copied)': smRecord({ encryptedKey: undefined }),
+    'a key made on another computer': smRecord({ encryptedKey: Buffer.from('other').toString('base64') }),
+    'an address this version does not know': smRecord({ baseUrl: 'https://api.scalemax.pro/v3' }),
+    'no record at all': 'broken',
+  };
+  for (const [name, record] of Object.entries(cases)) {
+    const store = memoryStore(twoProfiles(record));
+    const provider = createProvider({
+      store, approve: async () => true, fetchImpl: async () => jsonResponse({}),
+      safeStorage: {
+        isEncryptionAvailable: () => true, encryptString: (value) => Buffer.from(`enc:${value}`),
+        decryptString: (buffer) => { const text = buffer.toString(); if (!text.startsWith('enc:')) throw new Error('no'); return text.slice(4); },
+      },
+    });
+    const before = provider.get();
+    assert.deepEqual([before.configured, before.hasKey, before.keyStorage], [false, false, 'unreadable'], name);
+    // The other saved one is still there to be chosen.
+    assert.deepEqual(provider.profiles().profiles.map((profile) => [profile.name, profile.configured]), [['ScaleMax', false], ['My own server', true]], name);
+    const meta = await provider.save({ kind: 'scalemax', baseUrl: 'https://api.scalemax.pro/v1', model: 'gpt-6.3-astra', apiKey: 'sm_live_new_key_1234567890' });
+    assert.deepEqual([meta.configured, meta.keyStorage, meta.model], [true, 'encrypted', 'gpt-6.3-astra'], name);
+    await provider.selectProfile({ id: 'two' });
+    assert.equal(provider.get().model, 'small-local', name);
+  }
+  // One that is not in use and has lost its key is not offered as connected.
+  const lost = makeProvider({ store: memoryStore(twoProfiles(ownRecord, smRecord({ encryptedKey: undefined }))), respond: () => jsonResponse({}) }).provider;
+  assert.deepEqual(lost.profiles().profiles.map((profile) => profile.configured), [true, false]);
+  assert.equal(lost.clear().configured, false, 'nor taken when the one in use is cleared');
+  // Adding and choosing another one work from there too.
+  const store = memoryStore(twoProfiles(smRecord({ encryptedKey: undefined })));
+  const { provider } = makeProvider({ store, respond: () => jsonResponse({}) });
+  await provider.save({ ...ownRecord, add: true, baseUrl: 'http://127.0.0.1:9/v1', model: 'm' });
+  assert.equal(provider.profiles().profiles.length, 3);
+});
+
+test('a provider record with a field of a newer version is used as it is', () => {
+  const record = { ...ownRecord, organisation: 'later' };
+  const { provider } = makeProvider({ store: memoryStore({ provider: record }), respond: () => jsonResponse({}) });
+  assert.deepEqual([provider.get().configured, provider.get().model], [true, 'small-local']);
+});
+
+test('a new provider is in use once it is saved, and nothing changes before', async () => {
+  const { provider, store } = profileProvider();
+  await provider.save({ kind: 'scalemax', baseUrl: 'https://api.scalemax.pro/v1', model: 'gpt-6.3-astra', apiKey: SM_KEY });
+  const before = store.snapshot();
+  // No key yet: refused, and the one in use works on.
+  await assert.rejects(() => provider.save({ add: true, kind: 'scalemax', baseUrl: 'https://api.scalemax.pro/v1', model: 'gpt-6.3-astra' }), /API key is required/);
+  await assert.rejects(() => provider.discover({ add: true, kind: 'scalemax' }), (error) => error.code === 'NO_KEY');
+  assert.deepEqual(store.snapshot(), before);
+  await provider.save({ ...ownRecord, add: true });
+  assert.deepEqual(provider.profiles().profiles.map((profile) => [profile.name, profile.active]), [['ScaleMax', false], ['127.0.0.1:47301', true]]);
+});
+
+test('an empty provider an earlier version left in use gives way to one that is connected', () => {
+  const store = memoryStore(twoProfiles(undefined));
+  const { provider } = makeProvider({ store, respond: () => jsonResponse({}) });
+  assert.deepEqual([provider.get().profileName, provider.get().configured], ['My own server', true]);
+  assert.deepEqual(store.snapshot().providerProfiles.profiles.map((profile) => profile.id), ['two']);
+  // Not in use, it goes by itself; the only one there is stays.
+  const kept = memoryStore({ provider: ownRecord, providerProfiles: { activeId: 'two', profiles: [{ id: 'two', name: 'Mine', record: ownRecord }, { id: 'three', name: 'Provider 2' }] } });
+  assert.equal(makeProvider({ store: kept, respond: () => jsonResponse({}) }).provider.profiles().profiles.length, 1);
+  assert.equal(makeProvider({ respond: () => jsonResponse({}) }).provider.profiles().profiles.length, 1);
+});
+
+test('cleared or removed, the provider in use gives way to a connected one', async () => {
+  const { provider } = makeProvider({ store: memoryStore(twoProfiles({ ...ownRecord, model: 'first' })), respond: () => jsonResponse({}) });
+  assert.equal(provider.clear().model, 'small-local');
+  assert.deepEqual(provider.profiles().profiles.map((profile) => profile.name), ['My own server']);
+  // The last one: nothing is connected then.
+  assert.equal(provider.clear().configured, false);
+  const lost = { ...ownRecord, baseUrl: 'https://api.example.com/v1', keyStorage: 'session' };
+  const three = { provider: ownRecord, providerProfiles: { activeId: 'a', profiles: [{ id: 'a', name: 'A', record: ownRecord }, { id: 'b', name: 'B', record: lost }, { id: 'c', name: 'C', record: { ...ownRecord, model: 'third' } }] } };
+  const more = makeProvider({ store: memoryStore(three), respond: () => jsonResponse({}) }).provider;
+  assert.equal((await more.removeProfile({ id: 'a' })).activeId, 'c', 'not the one without a key');
+});
+
+// ---- The list of models belongs to the key that is saved ----------------------------------------
+
+const keyedModels = (lists) => (url, options) => {
+  const key = (options.headers.Authorization || '').replace('Bearer ', '');
+  const list = lists[key];
+  return list ? jsonResponse({ data: list }) : jsonResponse({ error: { message: 'Invalid API key' } }, { status: 401 });
+};
+const ASTRA = { id: 'gpt-6.3-astra', display_name: 'GPT-6.3 Astra', capabilities: { chat: true } };
+const LUNA = { id: 'gpt-5.6-luna', display_name: 'GPT-5.6 Luna', capabilities: { chat: true } };
+const IMAGE = { id: 'gpt-image-2', display_name: 'Image 2', capabilities: { image_generation: true } };
+
+test('without a key typed, the saved key is tested; ScaleMax is never asked without one', async () => {
+  const { provider, calls } = makeProvider({ store: memoryStore({ provider: smRecord() }), safeStorage: {
+    isEncryptionAvailable: () => true, encryptString: (value) => Buffer.from(`enc:${value}`), decryptString: (buffer) => buffer.toString().replace(/^enc:/, ''),
+  }, respond: keyedModels({}) });
+  await assert.rejects(() => provider.discover({ kind: 'scalemax' }), (error) => error.code === 'UNAUTHORIZED');
+  assert.ok(calls.length && calls.every((call) => call.options.headers.Authorization === `Bearer ${SM_KEY}`));
+  // Another endpoint never gets that key.
+  await assert.rejects(() => provider.discover({ kind: 'custom', baseUrl: 'https://api.example.com/v1' }), (error) => error.code === 'NO_KEY');
+  const none = makeProvider({ respond: () => jsonResponse({ data: [ASTRA] }) });
+  await assert.rejects(() => none.provider.discover({ kind: 'scalemax' }), { message: 'Paste your API key first.' });
+  assert.equal(none.calls.length, 0);
+});
+
+test('both addresses of ScaleMax are one: the saved key stays, and replies go on', async () => {
+  const { provider } = profileProvider();
+  await provider.save({ kind: 'scalemax', baseUrl: 'https://api.scalemax.pro/token/v1', model: 'a', apiKey: SM_KEY, models: [{ id: 'a' }, { id: 'b' }] });
+  const frozen = provider.snapshot();
+  const meta = await provider.save({ kind: 'scalemax', baseUrl: 'https://api.scalemax.pro/v1', model: 'b' });
+  assert.deepEqual([meta.hasKey, meta.baseUrl, meta.model], [true, 'https://api.scalemax.pro/v1', 'b']);
+  // Saved without a list: the one there is stays.
+  assert.deepEqual(meta.models.map((model) => model.id), ['a', 'b']);
+  assert.equal((await provider.complete({ requestId: 'on', messages: [{ role: 'user', content: 'Hi' }] }, { snapshot: frozen })).content, 'ok');
+  // An endpoint of one's own is another matter.
+  await assert.rejects(() => provider.save({ kind: 'custom', baseUrl: 'https://api.example.com/v1', model: 'b' }), /new API key must be supplied/);
+});
+
+test('a new test takes the place of one that hangs', async () => {
+  let hang = true;
+  const { provider } = makeProvider({ respond: async () => { if (hang) await new Promise(() => {}); return jsonResponse({ data: [ASTRA] }); } });
+  const first = provider.discover({ kind: 'scalemax', apiKey: 'sm_live_slow_1234567890' });
+  const refused = assert.rejects(() => first, (error) => error.code === 'CANCELLED');
+  await new Promise((resolve) => setImmediate(resolve));
+  hang = false;
+  assert.equal((await provider.discover({ kind: 'scalemax', apiKey: SM_KEY })).models[0].id, 'gpt-6.3-astra');
+  await refused;
+});
+
+test('a chat model the provider no longer has gives way to one it has, and is told once', async () => {
+  let list = [IMAGE, { ...LUNA, availability: 'unavailable' }, ASTRA];
+  const plain = { isEncryptionAvailable: () => true, encryptString: (value) => Buffer.from(`enc:${value}`), decryptString: (buffer) => buffer.toString().replace(/^enc:/, '') };
+  const { provider, store } = makeProvider({ store: memoryStore({ provider: smRecord() }), safeStorage: plain, respond: () => jsonResponse({ data: list }) });
+  const meta = await provider.refreshModels();
+  assert.deepEqual([meta.model, meta.replaced], ['gpt-6.3-astra', { id: 'gone-model', name: 'Gone Model', by: 'GPT-6.3 Astra', gone: true }]);
+  assert.deepEqual([store.snapshot().provider.model, store.snapshot().provider.enabledModels], ['gpt-6.3-astra', ['gpt-6.3-astra']]);
+  assert.equal((await provider.refreshModels()).replaced, null);
+  // Listed, but not usable now; and one that is no chat model.
+  list = [{ ...ASTRA, availability: 'unavailable' }, LUNA];
+  assert.deepEqual((await provider.refreshModels()).replaced, { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', by: 'GPT-5.6 Luna', gone: false });
+  // Nothing to take its place: it stays.
+  list = [IMAGE];
+  assert.deepEqual([(await provider.refreshModels()).replaced, provider.get().model], [null, 'gpt-5.6-luna']);
+});
+
+test('an endpoint of one\'s own without a list says so; one that is away, or refuses the key, is another matter', async () => {
+  const answer = (respond) => makeProvider({ store: memoryStore({ provider: ownRecord }), respond }).provider;
+  for (const respond of [() => jsonResponse({ error: 'no' }, { status: 404 }), () => jsonResponse({ models: [] }), () => jsonResponse({ data: [] })]) {
+    await assert.rejects(() => answer(respond).refreshModels(), (error) => error.code === 'NO_LIST');
+    await assert.rejects(() => answer(respond).discover({ kind: 'custom', baseUrl: ownRecord.baseUrl }), (error) => error.code === 'NO_LIST');
+  }
+  await assert.rejects(() => answer(() => jsonResponse({}, { status: 401 })).refreshModels(), (error) => error.code === 'UNAUTHORIZED');
+  await assert.rejects(() => answer(() => { throw fetchFailed('ECONNREFUSED'); }).refreshModels(), (error) => error.code === 'NETWORK');
+});
+
+test('an exact model id typed for an endpoint that never listed it stays', async () => {
+  const typed = { ...ownRecord, model: 'my-tune', models: [{ id: 'small-local' }] };
+  const respond = () => jsonResponse({ data: [{ id: 'small-local' }, { id: 'big-local' }] });
+  const kept = await makeProvider({ store: memoryStore({ provider: typed }), respond }).provider.refreshModels();
+  assert.deepEqual([kept.model, kept.replaced, kept.models.length], ['my-tune', null, 2]);
+  const listed = { ...ownRecord, model: 'gone-local', models: [{ id: 'small-local' }, { id: 'gone-local' }] };
+  assert.equal((await makeProvider({ store: memoryStore({ provider: listed }), respond }).provider.refreshModels()).model, 'small-local');
 });
 
 test('a custom endpoint saved under "ScaleMax" by an earlier version is listed by its host', () => {

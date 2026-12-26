@@ -75,7 +75,9 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     get: () => ipcRenderer.invoke('provider:get'),
 
     /**
-     * @param {{baseUrl: string, model: string, apiKey?: string}} input
+     * Saves the provider in use, or with `add` a new one, which is the one in use from then on.
+     * Without `apiKey` the saved key stays for the same endpoint, without `models` its saved list.
+     * @param {{kind?: string, baseUrl: string, model: string, apiKey?: string, models?: Array<object>, add?: boolean, name?: string}} input
      * @returns {Promise<{ok: boolean, data?: object, error?: object}>}
      */
     save: (input) => ipcRenderer.invoke('provider:save', input),
@@ -84,8 +86,9 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     test: () => ipcRenderer.invoke('provider:test'),
 
     /**
-     * Verifies a key and loads the model catalog without saving.
-     * @param {{kind?: string, baseUrl?: string, apiKey?: string}} input
+     * Verifies a key and loads the model catalog without saving. Without `apiKey` the saved key is
+     * asked with, unless it is for a new provider (`add`). A test that still runs ends (CANCELLED).
+     * @param {{kind?: string, baseUrl?: string, apiKey?: string, add?: boolean}} input
      * @returns {Promise<{ok: boolean, data?: {kind: string, baseUrl: string, models: Array<object>}, error?: object}>}
      */
     discover: (input) => ipcRenderer.invoke('provider:discover', input),
@@ -130,7 +133,8 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     setModel: (input) => ipcRenderer.invoke('provider:set-model', input),
 
     /**
-     * Reloads the model list (with chat/reasoning capabilities) using the stored key.
+     * Reloads the model list (with chat/reasoning capabilities) using the stored key. When the chat
+     * model is no longer on it, another one is in use: data.replaced ({id, name, by, gone}) says so.
      * @returns {Promise<{ok: boolean, data?: object, error?: object}>} provider metadata
      */
     refreshModels: () => ipcRenderer.invoke('provider:refresh-models'),
@@ -159,9 +163,6 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
      * @returns {Promise<{ok: boolean, data?: {activeId: string, profiles: Array<{id: string, name: string, active: boolean, kind: string, baseUrl: string, model: string, configured: boolean, hasKey: boolean, models: Array<object>}>}, error?: object}>}
      */
     profiles: () => ipcRenderer.invoke('provider:profiles'),
-
-    /** Adds an empty provider and makes it active. @param {{name?: string}} input */
-    addProfile: (input) => ipcRenderer.invoke('provider:profile-add', input),
 
     /** Makes a saved provider active, optionally with one of its models. @param {{id: string, model?: string}} input */
     selectProfile: (input) => ipcRenderer.invoke('provider:profile-select', input),

@@ -20,6 +20,7 @@ const $ = (selector) => document.querySelector(selector);
 const MAX_LINES = 2000;
 const NAMES_SHOWN = 8;
 const WAIT = 'Available when the reply ends';
+const SVG = 'http://www.w3.org/2000/svg';
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -27,6 +28,16 @@ function element(tag, className, text) {
   if (text !== undefined) node.textContent = text;
   if (tag === 'button') node.type = 'button';
   return node;
+}
+
+// Says that the lines stand under the name; it points at the name while they do not (workspace.css).
+function foldSign() {
+  const svg = document.createElementNS(SVG, 'svg');
+  for (const [name, value] of [['class', 'change-fold'], ['viewBox', '0 0 16 16'], ['aria-hidden', 'true'], ['focusable', 'false']]) svg.setAttribute(name, value);
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M4 6l4 4 4-4');
+  svg.append(path);
+  return svg;
 }
 
 // The chat shown, the files open in the list (`touched`: by the user), and what Git said last:
@@ -234,7 +245,7 @@ function makeRow(app, entry) {
   const head = element('div', 'change-head');
   const name = element('button', 'change-open');
   name.setAttribute('aria-expanded', String(open));
-  name.append(element('span', 'change-name', baseName(entry.path)));
+  name.append(foldSign(), element('span', 'change-name', baseName(entry.path)));
   const folder = folderOf(entry.path);
   if (folder) name.append(element('span', 'change-folder', folder));
   name.title = folder ? entry.path : '';

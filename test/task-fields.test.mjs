@@ -48,8 +48,9 @@ test('beta 12 settings: Plan stays Plan for chats and for schedules without a pe
   assert.deepEqual([permission, startInPlan, compactTokens], ['manual', true, 400_000]);
   assert.equal(effectivePermission(settings), 'plan');
   // (The app writes no project notes by itself any more, so its switch goes.)
-  const { permission: old, projectNotes: _gone, ...kept } = before;
-  assert.equal(old, 'plan');
+  // Nor does the box of every chat make pictures: that belongs to one chat now (task.making).
+  const { permission: old, projectNotes: _gone, composerMode, ...kept } = before;
+  assert.deepEqual([old, composerMode, rest.composerMode], ['plan', 'image', 'chat']);
   for (const [key, value] of Object.entries(kept)) assert.deepEqual(rest[key], value, key);
   const [without, own] = normalizeAutomations(automations);
   for (const saved of [before, settings]) {
@@ -76,7 +77,7 @@ const MESSAGE = {
   },
 };
 const TASK = {
-  folder: { name: 'shop', path: '/shop' }, pinned: 5, archived: 6, named: true, unread: true, mode: 'coding', plan: true, addOns: { off: ['browser'], on: ['mcp:my-server'] },
+  folder: { name: 'shop', path: '/shop' }, pinned: 5, archived: 6, named: true, unread: true, mode: 'coding', plan: true, making: 'image', addOns: { off: ['browser'], on: ['mcp:my-server'] },
   queue: [{ id: 'q1', text: 'Then the tests', images: [{ id: 'm-00000000000000aa' }], typed: '/tests' }, { id: 'q2', text: 'And say hi', time: 4 }],
   automationId: 'auto-1', compaction: { summary: 'Before', through: 1 },
   worktree: { path: '/w/1', branch: 'scalemax/x', base: null, mainRoot: '/shop', mainName: 'shop', createdAt: 1 },

@@ -184,7 +184,7 @@ async function runRewind({ undoFiles = false } = {}) {
   // message fixes one again (F3 I1).
   if (!task.messages.length) {
     asUserDraft(task);
-    app.tasks = withOneDraft(app.tasks, task, (id) => Boolean(app.replies?.has?.(id)), hasDraft);
+    app.tasks = withOneDraft(app.tasks, task, (id) => Boolean(app.replies?.has?.(id)), (id) => app.holdsUnsent?.(id) ?? hasDraft(id));
   }
   app.updateTask(task, next.updatedAt);
   // The removed replies' recorded changes go with them (unless a fork still shows them).

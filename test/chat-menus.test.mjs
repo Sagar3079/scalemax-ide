@@ -108,3 +108,84 @@ test('a menu opens under its button where it fits, else over it; an arrow key op
   assert.equal(menu.style.bottom, '66px');
   assert.equal(menu.contains(document.activeElement), true);
 });
+
+// ---- The models of the provider in use --------------------------------------------------------------
+
+test('a model ScaleMax no longer has is no choice; an exact id typed for an own endpoint is', async () => {
+  const { chatModelOptions } = await import('../src/composer-ui.js');
+  const list = [{ id: 'a', chat: true }, { id: 'i', chat: false, output: 'image' }];
+  const ids = (provider, models = list) => chatModelOptions({ provider, providerCatalog: models }).map((model) => model.id);
+  assert.deepEqual(ids({ kind: 'scalemax', model: 'gone' }), ['a']);
+  assert.deepEqual(ids({ kind: 'scalemax', model: 'i' }), ['a'], 'one that makes pictures is no chat model');
+  assert.deepEqual(ids({ kind: 'custom', model: 'my-tune' }), ['my-tune', 'a']);
+  assert.deepEqual(ids({ kind: 'scalemax', model: 'a' }, []), ['a'], 'before any list was read');
+});
+
+test('the list is read again for the provider in use: a gone model is told once, and a late answer about another one is not taken', async () => {
+  const { providerChanged, refreshCatalog } = await import('../src/composer-ui.js');
+  const before = window.scalemaxAPI;
+  const toasts = [];
+  const answers = [];
+  window.scalemaxAPI = { ...before, provider: { refreshModels: () => new Promise((resolve) => { answers.push(resolve); }) } };
+  const shop = {
+    provider: { profileId: 'one', kind: 'custom', model: 'old', configured: true }, providerCatalog: [{ id: 'old' }], settings: {}, replies: new Map(), tasks: [], currentTask: () => null,
+    renderProviderStatus() {}, renderProviderModels() {}, showToast: (text) => toasts.push(text), persist: async () => {},
+  };
+  const data = (extra) => ({ ok: true, data: { profileId: 'one', kind: 'custom', model: 'new', configured: true, models: [{ id: 'new', displayName: 'New One' }], ...extra } });
+  try {
+    // A custom endpoint is asked too.
+    const first = refreshCatalog(shop);
+    answers.shift()(data({ replaced: { id: 'old', name: 'Old One', by: 'New One', gone: true } }));
+    await first;
+    assert.deepEqual([shop.provider.model, shop.providerCatalog.length, shop.providerAnswer, 'replaced' in shop.provider], ['new', 1, 'ok', false]);
+    assert.deepEqual(toasts.splice(0), ['Old One is no longer offered. Chats use New One now.']);
+    // Another provider is chosen while the answer is on its way.
+    const late = refreshCatalog(shop);
+    shop.provider = { profileId: 'two', kind: 'scalemax', model: 'x', configured: true };
+    providerChanged(shop);
+    answers.shift()(data({}));
+    await late;
+    assert.equal(shop.provider.profileId, 'two');
+    answers.shift()({ ok: false, error: { code: 'UNAUTHORIZED', message: 'no' } });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual([shop.provider.model, shop.providerAnswer, toasts], ['x', 'refused', []]);
+  } finally { window.scalemaxAPI = before; }
+});
+
+test('a picture model of another provider: the box goes from one to the other, without a word about the first', async () => {
+  const { switchComposer, mediaMode, renderModelButton } = await import('../src/composer-ui.js');
+  const before = window.scalemaxAPI;
+  const painter = (id) => ({ id, displayName: id, chat: false, output: 'image', media: { kind: 'image' } });
+  const toasts = [];
+  const task = { id: 't', messages: [], making: 'image' };
+  const shop = {
+    provider: { profileId: 'one', kind: 'scalemax', model: 'a', configured: true }, providerCatalog: [painter('p1')], providerProfiles: [], settings: { imageModel: 'p1' }, replies: new Map(), tasks: [task],
+    currentTask: () => task, renderProviderStatus() { renderModelButton(shop); }, renderProviderModels() {}, showToast: (text) => toasts.push(text), persist: async () => {}, updateSendEnabled() {},
+  };
+  const other = { profileId: 'two', profileName: 'Mine', kind: 'custom', model: 'b', configured: true, models: [painter('p2')] };
+  window.scalemaxAPI = { ...before, provider: {
+    selectProfile: async () => ({ ok: true, data: { profiles: [] } }), get: async () => ({ ok: true, data: other }), refreshModels: async () => ({ ok: false, error: { code: 'NETWORK' } }),
+  } };
+  for (const [tag, id, className] of [['div', 'view-chat', 'active'], ['div', 'model-menu-list', ''], ['button', 'model-button', ''], ['span', 'model-button-name', '']]) {
+    if (body.querySelector(`#${id}`)) continue;
+    const node = new FakeElement(tag);
+    Object.assign(node, { id, className });
+    body.append(node);
+  }
+  bindComposerUi(shop);
+  try {
+    const picked = { disabled: false, dataset: { modelId: 'p2', profileId: 'two', tab: 'image' } };
+    body.querySelector('#model-menu-list').listeners.click.at(-1).listener({ target: { closest: () => picked } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual([task.making, mediaMode(shop), body.querySelector('#model-button-name').textContent], ['image', 'image', 'p2']);
+    assert.deepEqual(toasts, ['Provider: Mine']);
+    assert.equal(await switchComposer(shop, 'chat'), true);
+    assert.equal(task.making, undefined);
+  } finally { window.scalemaxAPI = before; }
+});
+
+test('under older answers the model keeps its name while another saved provider is in use', async () => {
+  const { modelTitle } = await import('../src/meter-ui.js');
+  const shop = { providerCatalog: [{ id: 'small-local', displayName: 'Small Local' }], providerProfiles: [{ models: [{ id: 'gpt-6.3-astra', displayName: 'GPT-6.3 Astra' }] }] };
+  assert.deepEqual([modelTitle(shop, 'gpt-6.3-astra'), modelTitle(shop, 'small-local'), modelTitle(shop, 'somebody/other')], ['GPT-6.3 Astra', 'Small Local', 'other']);
+});

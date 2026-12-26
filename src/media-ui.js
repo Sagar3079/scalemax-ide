@@ -1,15 +1,17 @@
 /**
  * ScaleMax image and video generation in the composer.
  *
- * When an image or video model is picked in the model menu, the options that model advertises
+ * When an image or video model is picked in the model menu, the message box of that chat makes
+ * pictures or videos (task.making, src/composer-ui.js mediaMode): the options the model advertises
  * (sizes, qualities, number of images, aspect ratios, resolutions, duration, edit / image-to-video
  * / extend) appear above the message box, with the provider's list price. Send becomes Generate.
- * A picture added in this mode is the one to change (or a video's first frame).
+ * A picture added in this mode is the one to change (or a video's first frame). Every other chat
+ * stays what it is; the model and the options used last are the same for all.
  *
  * Results are stored by the main process; src/media-chat.js shows them in the chat, src/media-job.mjs
  * says what a message keeps of them. DOM is built with textContent and CSSOM only (CSP).
  */
-import { currentMediaModel, mediaModels, renderModelButton } from './composer-ui.js';
+import { currentMediaModel, keepMaking, mediaMode, mediaModels, renderModelButton } from './composer-ui.js';
 import { element, mediaBridge, mediaButton, mediaUrl } from './media-actions.js';
 import { failureText, nearestShape, normalizeMediaJob, qualityLabel, sizeLabel, sizeParts, sourceKind } from './media-job.mjs';
 import { pictureButton, setViewerActions } from './media-view.js';
@@ -38,11 +40,7 @@ const PLACEHOLDERS = {
 // requestId -> the job of a generation in progress (media-job.mjs).
 const running = new Map();
 
-/** 'image' | 'video' when the composer generates, otherwise null. */
-export function mediaMode(app) {
-  const mode = app.settings.composerMode;
-  return mode === 'image' || mode === 'video' ? mode : null;
-}
+export { mediaMode };
 
 // What is started from belongs to its chat: another chat begins with a new picture, and finds its
 // own choice again. `app.mediaState` is the one of the chat on screen.
@@ -63,6 +61,19 @@ function state(app) {
 function stateOf(app, chat) {
   if (chat === (app.currentTaskId || '')) return state(app);
   return (app.mediaChat === chat ? app.mediaState : app.mediaKept?.get(chat)) || null;
+}
+
+/** Whether a picture or a video was chosen in a chat to start from, and nothing was made of it yet. */
+export function hasSource(app, chat) {
+  const media = stateOf(app, chat);
+  return Boolean(media && (media.image.source || media.video.source));
+}
+
+/** A new chat starts as a chat, also in the empty one that is used again: nothing is left to make in it. */
+export function forgetMaking(app, task) {
+  delete task.making;
+  app.mediaKept?.delete(task.id);
+  if (app.mediaChat === task.id) app.mediaState = { image: { mode: 'generate', source: null }, video: { mode: 'generate', source: null } };
 }
 
 // The options in force: the saved ones, and while something is started from, its shape.
@@ -287,6 +298,15 @@ async function saveOptions(app, kind, patch) {
   await app.persist('settings');
 }
 
+/** What the empty message box says while it makes pictures or videos. */
+export function mediaPlaceholder(app) {
+  const kind = mediaMode(app);
+  if (!kind) return '';
+  // Something works in this chat: the words can be written now, and made when it has ended.
+  if (app.waitReason?.()) return `Describe the ${kind === 'image' ? 'picture' : 'video'}. It can be made when this ${app.currentReply?.()?.kind === 'media' ? 'one is finished' : 'reply ends'}.`;
+  return PLACEHOLDERS[kind][state(app)[kind].mode];
+}
+
 /** Shows the generation options of the selected model (or hides the bar in chat mode). */
 export function renderMediaBar(app) {
   const bar = $('#media-bar');
@@ -299,8 +319,8 @@ export function renderMediaBar(app) {
   const model = kind ? currentMediaModel(app, kind) : null;
   const mode = kind ? state(app)[kind] : null;
   // A mode the newly chosen model cannot do falls back to plain generation.
-  if (model && modeProblem(model, kind, mode.mode)) mode.mode = kind === 'video' && !model.media.textToVideo && model.media.imageToVideo ? 'animate' : 'generate';
-  if (input) input.placeholder = kind ? PLACEHOLDERS[kind][mode.mode] : app.chatPlaceholder?.() || 'Describe a task or ask a question';
+  if (kind && modeProblem(model, kind, mode.mode)) mode.mode = kind === 'video' && !model.media.textToVideo && model.media.imageToVideo ? 'animate' : 'generate';
+  if (input) input.placeholder = kind ? mediaPlaceholder(app) : app.chatPlaceholder?.() || 'Describe a task or ask a question';
   if (!bar) return;
   if (!kind) {
     bar.hidden = true;
@@ -308,12 +328,6 @@ export function renderMediaBar(app) {
     return;
   }
   bar.hidden = false;
-  if (!model) {
-    const available = mediaModels(app.providerCatalog, kind).length;
-    const what = kind === 'image' ? 'pictures' : 'videos';
-    bar.replaceChildren(element('span', 'status-text', available ? `Choose a model that makes ${what}.` : `No model of this provider makes ${what}.`));
-    return;
-  }
   const media = model.media;
   const options = optionsFor(app, kind, model);
   const save = (patch) => void saveOptions(app, kind, patch);
@@ -365,20 +379,33 @@ export function renderMediaBar(app) {
 
 // ---- What to start from --------------------------------------------------------------------------
 
+const connected = (app) => Boolean(app.provider?.configured || app.isBrowserPreview?.());
+
 function ableModel(app, kind, mode) {
+  if (!connected(app)) return null;
   return [currentMediaModel(app, kind), ...mediaModels(app.providerCatalog, kind)]
     .find((model) => model && model.available !== false && !modeProblem(model, kind, mode)) || null;
+}
+
+/** Why nothing here can do `mode`, in one sentence. */
+function noModelWords(app, kind, mode) {
+  if (!connected(app)) return 'Connect a model first: open Settings.';
+  const what = {
+    image: { generate: 'makes pictures', edit: 'can change pictures' },
+    video: { generate: 'makes videos', animate: 'can make a video from a picture', edit: 'can change videos', extend: 'can make videos longer' },
+  }[kind][mode] || 'can do this';
+  return `No model of this provider ${what}. Another provider can be added in Settings.`;
 }
 
 /** The composer works from `source` ({ id, kind, label, width?, height? }) now; false when no model here can. */
 export function startFrom(app, source, kind, mode) {
   const model = ableModel(app, kind, mode);
   if (!model) {
-    app.showToast(source.kind === 'video' ? 'No model here can change videos' : kind === 'video' ? 'No model here can make a video from a picture' : 'No model here can change pictures');
+    app.showToast(noModelWords(app, kind, mode));
     return false;
   }
   const switched = app.settings[modelSetting(kind)] !== model.id;
-  app.settings.composerMode = kind;
+  keepMaking(app, kind);
   app.settings[modelSetting(kind)] = model.id;
   // What comes out has the shape of what goes in, until another is chosen.
   const size = kind === 'image' && nearestShape(model.media.sizes, source);
@@ -455,11 +482,13 @@ export async function runMediaJob(app, taskId, job, { resume = '' } = {}) {
 }
 
 /**
- * Sends the composer text as an image or video generation. The prompt and the options appear as
- * the user's message; the result (or the error) as the reply.
+ * Sends the composer text as an image or video generation (`kind`: what the box made as Send was
+ * pressed). The prompt and the options appear as the user's message; the result (or the error) as
+ * the reply.
  */
-export async function generateFromComposer(app, text, taskId) {
-  const kind = mediaMode(app);
+export async function generateFromComposer(app, text, taskId, kind = mediaMode(app, (app.tasks || []).find((task) => task.id === taskId))) {
+  // (Never without the box having said so: each one costs.)
+  if (!kind) return false;
   if (!mediaBridge()?.generate) { app.showToast('Pictures and videos need the desktop app'); return false; }
   // Of the chat it was sent in: another one may be on screen by now.
   const media = stateOf(app, taskId)?.[kind] || { mode: 'generate', source: null };
@@ -484,13 +513,16 @@ async function startJob(app, taskId, job, model) {
 }
 
 // The model of a job, when the task can start one now; otherwise says why and returns null.
-function readyFor(app, task, job) {
+function readyFor(app, task, job, { failed = false } = {}) {
   if (!task || !job) return null;
   if (!mediaBridge()?.generate) { app.showToast('Pictures and videos need the desktop app'); return null; }
   if (app.replies.has(task.id)) { app.showToast('Wait until this one is finished'); return null; }
-  const model = mediaModels(app.providerCatalog, job.kind).find((entry) => entry.id === job.model);
-  if (!model) app.showToast(`${job.modelName || 'That model'} is not here any more. Choose another one.`);
-  return model || null;
+  const model = connected(app) && mediaModels(app.providerCatalog, job.kind).find((entry) => entry.id === job.model && entry.available !== false);
+  if (model) return model;
+  const how = failed ? 'Change the words' : `+, then ${job.kind === 'image' ? 'Make a picture' : 'Make a video'},`;
+  app.showToast(ableModel(app, job.kind, job.mode) ? `${job.modelName || 'That model'} is not here any more. Press ${how} to use another one.`
+    : noModelWords(app, job.kind, job.mode));
+  return null;
 }
 
 /** The same again, with the same settings, as a new message. */
@@ -505,7 +537,7 @@ export async function makeAgain(app, message) {
 export async function tryAgain(app, message, { resume = false } = {}) {
   const task = app.currentTask();
   const job = normalizeMediaJob(message.mediaJob);
-  if (resume ? !task || !job?.taskId || app.replies.has(task.id) : !readyFor(app, task, job)) return false;
+  if (resume ? !task || !job?.taskId || app.replies.has(task.id) : !readyFor(app, task, job, { failed: true })) return false;
   // Something was said after it: the prompt is asked anew at the end.
   if (task.messages.at(-1) !== message) {
     if (!resume) return makeAgain(app, message);
@@ -523,8 +555,15 @@ export function changeWords(app, message) {
     app.showToast('There are other words in the message box. Send or clear them first.');
     return;
   }
-  app.settings.composerMode = job.kind;
-  if (mediaModels(app.providerCatalog, job.kind).some((model) => model.id === job.model)) app.settings[modelSetting(job.kind)] = job.model;
+  // The model it was asked of, or another one that can do the same; without one the box stays as it is.
+  const model = connected(app) && (mediaModels(app.providerCatalog, job.kind).find((entry) => entry.id === job.model && entry.available !== false && !modeProblem(entry, job.kind, job.mode))
+    || ableModel(app, job.kind, job.mode));
+  if (!model) {
+    app.showToast(noModelWords(app, job.kind, job.mode));
+    return;
+  }
+  keepMaking(app, job.kind);
+  app.settings[modelSetting(job.kind)] = model.id;
   app.settings[optionSetting(job.kind)] = { ...app.settings[optionSetting(job.kind)], ...job.options };
   const media = state(app)[job.kind];
   media.mode = job.mode;
@@ -538,6 +577,7 @@ export function changeWords(app, message) {
   input.dispatchEvent(new Event('input', { bubbles: true }));
   app.updateSendEnabled?.();
   input.focus();
+  if (model.id !== job.model) app.showToast(`${job.modelName || 'That model'} is not here any more. Using ${model.displayName || model.id}.`);
 }
 
 /** What a message keeps of a generation the closing window cuts off (app.keepRunningReplies). */

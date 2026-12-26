@@ -7,7 +7,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   height: 44px;
   padding: 0 4px 0 16px;
   border-bottom: 1px solid var(--line);
@@ -55,50 +55,49 @@
   container: chat / inline-size;
 }
 
+/* The empty chat has two parts. The mark, the message box and its tray stand in the middle of what is
+   above the shelf, with the same space over the mark's first pixel as under the tray (the mark's line
+   is 32 high, its picture 20). In a low window the shelf gives way first, then that space. */
 .chat-page:not(.has-transcript) {
-  padding: min(176px, 22vh) 24px 24px;
   overflow-y: auto;
 }
 
-.chat-page:not(.has-transcript) > * {
+.chat-page:not(.has-transcript) > :is(.chat-hello, .chat-column) {
   flex: none;
-  width: min(100%, calc(var(--chat-w) + 28px));
+  width: min(100% - 48px, var(--box-w));
 }
 
-.chat-page.has-transcript :is(.chat-hello, .folder-picker, .chat-recent),
-.chat-page.has-transcript:not(.no-folder) .composer-under {
+.chat-page:not(.has-transcript) > .chat-hello {
+  margin-top: auto;
+}
+
+.chat-page:not(.has-transcript) > .chat-column {
+  margin-bottom: auto;
+  padding-bottom: 24px;
+}
+
+.chat-page.has-transcript :is(.chat-hello, .chat-shelf) {
   display: none;
-}
-
-/* A chat that has messages and no folder can be given one (it goes on without, too): under the
- * message box, on the edge of its words. */
-.no-folder .composer-under-word {
-  display: none;
-}
-
-.chat-page.has-transcript.no-folder .composer-under {
-  flex: none;
-  align-self: center;
-  width: min(100% - 76px, var(--chat-w));
-  margin: 8px 0 -8px;
-}
-
-.chat-page.has-transcript.no-folder #folder-chip {
-  margin-left: -5px;
 }
 
 .chat-hello {
+  box-sizing: content-box;
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 18px;
-  padding-left: 14px;
+  height: 32px;
+  padding: 17px 0 20px;
+}
+
+/* (On the edge of the words in the box.) */
+.chat-hello-mark {
+  margin-left: 16px;
 }
 
 .chat-hello-name {
   font-size: 20px;
   font-weight: var(--w-bold);
-  line-height: 28px;
+  line-height: 32px;
   letter-spacing: -0.012em;
 }
 
@@ -112,81 +111,145 @@
 .chat-page.has-transcript .chat-column {
   flex: 1;
   min-height: 0;
-  padding-bottom: 16px;
+  padding-bottom: 15px;
 }
 
-/* Rows of a short list: a name, and a time or a path at the right. */
-.line-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 16px;
+/* --- The shelf: on the lower edge of an empty chat --------------------------------------------------- */
+
+/* One height, with a model and without, so the box stays where it is when one is connected. */
+.chat-shelf {
+  --shelf-top: 28px;
+  flex: 0 1 328px;
   width: 100%;
-  height: 36px;
-  padding: 0;
-  border: 0;
-  border-top: 1px solid var(--line);
-  background: none;
-  text-align: left;
-}
-
-.line-row:focus-visible {
-  outline-offset: -2px;
-}
-
-.line-row-name {
-  flex: 1;
-  min-width: 0;
+  min-height: 0;
+  padding-top: var(--shelf-top);
+  border-top: 1px solid var(--line-2);
+  background: var(--layer-1);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.line-row-side {
-  flex: none;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
+/* No row fits whole (src/front-fit.js). */
+.chat-shelf.is-off {
+  display: none;
 }
 
-.line-row-path {
-  /* (Figures of one width would pull the hyphens of a path apart.) */
-  font-variant-numeric: normal;
-  flex: 0 1 60%;
-  min-width: 0;
-  overflow: hidden;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.shelf-group {
+  width: min(100% - 80px, var(--chat-w));
+  margin: 0 auto;
 }
 
-.chat-recent,
-.folder-picker {
-  margin-top: 36px;
-  padding: 0 14px;
+.shelf-group:not([hidden]) + .shelf-group {
+  margin-top: 28px;
 }
 
-:is(.chat-recent, .folder-picker) > .group-head {
-  padding-bottom: 8px;
-}
-
-.folder-picker-open {
-  margin-top: 12px;
-}
-
-/* No model yet, in the message box's place. */
-.connect-model {
+.shelf-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  min-height: 80px;
-  padding: 0 14px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-10);
+  height: 16px;
+  margin-bottom: 12px;
 }
 
-.chat-page.needs-model:not(.has-transcript) .message-box {
-  display: none;
+.shelf-head > .group-head {
+  margin: 0;
+}
+
+.shelf-all {
+  height: 28px;
+  margin: -6px -8px -6px 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.shelf-all:hover {
+  background: var(--hover-deep);
+  color: var(--text);
+}
+
+/* A chat: its name, its folder in the middle of the window, its state or time. */
+.shelf-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: baseline;
+  width: 100%;
+  height: 36px;
+  padding: 0 0 1px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  line-height: 34px;
+  text-align: left;
+}
+
+/* (Its fill and its ring are those of a row on Home, shell.css.) */
+button.shelf-row:hover::before {
+  background: var(--hover-deep);
+}
+
+:is(.shelf-name, .shelf-folder) {
+  min-width: 0;
+  overflow: hidden;
+  padding-right: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.shelf-folder, .shelf-none) {
+  color: var(--text-muted);
+}
+
+.shelf-row > :is(.task-status, .task-time) {
+  justify-self: end;
+  font-size: 12px;
+}
+
+/* (Its words stand on the line of the name; its sign beside them, in their middle.) */
+.shelf-row > .task-status {
+  align-items: baseline;
+}
+
+.shelf-row > .task-status::before {
+  align-self: center;
+}
+
+.shelf-way {
+  align-items: center;
+  height: 44px;
+  line-height: 20px;
+}
+
+.shelf-way > .button {
+  justify-self: end;
+}
+
+.shelf-way > .button,
+.send-actions > .button.ink {
+  padding: 0 10px;
+}
+
+/* Beside an open side panel. */
+@container chat (max-width: 620px) {
+  .shelf-row:not(.shelf-way) {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  }
+
+  .shelf-way {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
+  }
+}
+
+/* A low window: less room to write, a shelf with fewer rows. */
+@media (max-height: 700px) {
+  .chat-shelf {
+    --shelf-top: 18px;
+    flex-basis: 204px;
+  }
 }
 
 /* --- The conversation -------------------------------------------------------------------------------- */
@@ -198,7 +261,7 @@
   gap: 16px;
   min-height: 0;
   /* One text column with the words in the message box, also while the 10px scroll bar shows. */
-  --side: max(38px, calc((100% - var(--chat-w)) / 2));
+  --side: max(40px, calc((100% - var(--chat-w)) / 2));
   padding: 24px calc(var(--side) - 10px) 20px var(--side);
   overflow-y: auto;
   scrollbar-gutter: stable;
@@ -206,6 +269,12 @@
 
 .chat-transcript:empty {
   display: none;
+}
+
+/* Some of the answer stays in sight over messages that wait and a long one that is written; less of it
+   where the row with Send would be cut (165: a message that waits, the box at its lowest, the tray). */
+.chat-page.has-transcript .chat-transcript {
+  min-height: min(120px, 40%, 100% - 165px);
 }
 
 .chat-bubble {
@@ -225,12 +294,17 @@
   overflow-wrap: anywhere;
 }
 
+/* Lines that read well: the words of an answer end a little before its code, tables and files. */
+.chat-bubble.assistant .msg-text.md > :is(p, ul, ol, blockquote) {
+  max-width: 680px;
+}
+
 /* The user's own words: a quiet grey box, its right edge on the column. What can be done with it and
    its time stand left of it, so they take no line of their own. */
 .chat-bubble.user {
   align-self: stretch;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto fit-content(440px);
+  grid-template-columns: minmax(0, 1fr) auto fit-content(520px);
   align-items: end;
   gap: 8px 6px;
 }
@@ -289,13 +363,18 @@
 
 /* --- The message box --------------------------------------------------------------------------------- */
 
-.chat-page.has-transcript :is(.message-box, .queue-tray) {
+.chat-page.has-transcript :is(.message-box, .queue-tray, .composer-under) {
   flex: none;
   align-self: center;
-  width: min(100% - 48px, calc(var(--chat-w) + 28px));
+  width: min(100% - 48px, var(--box-w));
 }
 
-/* In a low window the words give way before the row with Send does. */
+/* In a low window the messages that wait give way first, then the words, before the row with Send does. */
+.chat-page.has-transcript .queue-tray {
+  flex-shrink: 1000;
+  min-height: 32px;
+}
+
 .chat-page.has-transcript .message-box {
   flex-shrink: 1;
   min-height: 0;
@@ -305,39 +384,54 @@
   flex: none;
 }
 
+/* The same part on an empty chat and in a chat. Its line is drawn outside, so what is in it stands on
+   the same edges whatever the line is. */
 .message-box {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--line-field);
-  border-radius: var(--r-10);
-  background: var(--bg-base);
+  border-radius: var(--r-12);
+  background: var(--box);
+  box-shadow: 0 0 0 1px var(--line-field);
   overflow: hidden;
 }
 
 .message-box:focus-within:has(#chat-input:focus) {
-  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
+/* One line in a chat; on an empty one there is room to write before it grows. */
 #chat-input {
   flex: 0 1 auto;
-  min-height: 37px;
+  min-height: 44px;
   max-height: min(34vh, 320px);
-  padding: 12px 13px 2px;
+  padding: 14px 16px 8px;
   border: 0;
   border-radius: 0;
   background: none;
   font-size: 14px;
-  line-height: 23px;
+  line-height: 22px;
   resize: none;
   field-sizing: content;
 }
 
-/* (Send stands 6px from the lower and the right edge.) */
+.chat-page:not(.has-transcript) #chat-input {
+  min-height: 92px;
+}
+
+@media (max-height: 700px) {
+  .chat-page:not(.has-transcript) #chat-input {
+    min-height: 78px;
+  }
+}
+
+/* (Send stands 7px from the lower and the right edge.) */
 .message-bar {
   display: flex;
   align-items: center;
   height: 41px;
-  padding: 1px 6px 0;
+  padding: 0 7px 1px;
   container: bar / inline-size;
 }
 
@@ -433,10 +527,6 @@
   height: 14px;
 }
 
-.model-button.needs-provider {
-  color: var(--text);
-}
-
 .model-button.needs-provider .composer-chevron {
   display: none;
 }
@@ -526,11 +616,13 @@
   color: var(--on-accent);
 }
 
-.send-slot:hover:not(:disabled) {
+.send-slot:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--accent-fill-hover);
 }
 
-.send-slot:disabled {
+/* aria-disabled: it cannot go now, and a press says why (src/app.js waitReason). */
+.send-slot:disabled,
+.send-slot[aria-disabled='true'] {
   background: var(--press);
   color: var(--text-faint);
 }
@@ -545,55 +637,99 @@
   stroke-linejoin: round;
 }
 
-/* The line under an empty chat's box: folder, branch, a copy of its own. */
+/* Without a model "Connect a model" stands in the place of Send. */
+.chat-page.needs-model :is(#send-btn, #dictate-btn) {
+  display: none;
+}
+
+/* The tray: joined to the box, 36px of it are seen. Its icons and words stand on the box's edges, its
+   buttons reach 8px further. */
 .composer-under {
+  flex: none;
   display: flex;
   align-items: center;
-  height: 28px;
-  margin: 8px 14px 0;
+  gap: 4px;
+  height: 48px;
+  margin-top: -12px;
+  padding: 12px 8px 0;
+  border-radius: 0 0 var(--r-12) var(--r-12);
+  background: var(--bg-base);
+  box-shadow: 0 0 0 1px var(--line-2);
   color: var(--text-muted);
 }
 
 .composer-under > .composer-chip {
-  padding: 0 5px;
+  --chip-gap: 6px;
 }
 
-.composer-under > .worktree-chip {
-  color: var(--text);
+/* As wide as their names. Two that do not fit share the room, and a short one beside a long one stays whole. */
+.composer-under > :is(.folder-chip, .folder-branch) {
+  flex: 1 1 0;
+  max-width: max-content;
 }
 
-.composer-under > .composer-chip + .composer-chip {
-  margin-left: 8px;
+.composer-under svg {
+  width: 15px;
+  height: 15px;
+  color: var(--text-muted);
 }
 
-.composer-under-word {
-  flex: none;
+.composer-under svg.composer-chevron {
+  width: 11px;
+  height: 11px;
+  opacity: 0.8;
 }
 
-.folder-chip {
-  flex: 0 1 auto;
+/* (The drawing starts at the edge, not the frame it is drawn in.) */
+.folder-chip > svg:first-child {
+  margin-left: -1.5px;
 }
 
-.folder-chip-label {
+.has-transcript .folder-branch > svg:first-child {
+  margin-left: -2px;
+}
+
+:is(.folder-chip-label, .folder-branch-name) {
   min-width: 0;
-  max-width: 32ch;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* The list under it asks for the folder. */
-.chat-page:has(#folder-picker:not([hidden])) .composer-under {
+/* At the start nobody knows yet whether there is a folder (src/app.js settleStartFolder). */
+.folder-chip.is-unsettled {
+  visibility: hidden;
+}
+
+/* In a chat its folder stands in the header. One that has none can be given one here. */
+.has-transcript:not(.no-folder) .folder-chip {
   display: none;
 }
 
-.folder-branch {
-  flex: 0 1 auto;
+.has-transcript:not(.no-folder) .composer-under:not(.is-asking, :has(> :not(.folder-chip, [hidden]))) {
+  display: none;
 }
 
-.folder-branch-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.composer-under > .worktree-chip {
+  flex: none;
+  color: var(--text);
+}
+
+.composer-under > .tray-balance {
+  --chip-gap: 0px;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.tray-balance-amount {
+  color: var(--text);
+}
+
+.tray-balance[data-tone="low"] > .tray-balance-amount {
+  color: var(--warn);
+}
+
+.tray-balance[data-tone="empty"] > .tray-balance-amount {
+  color: var(--bad);
 }
 
 .composer-chip[aria-pressed="true"] {
@@ -608,7 +744,7 @@
   align-items: center;
   gap: 8px;
   min-height: 40px;
-  padding: 5px 6px 5px 13px;
+  padding: 5px 7px 5px 16px;
   border-bottom: 1px solid var(--line);
   color: var(--text-muted);
 }
@@ -643,7 +779,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-  padding: 8px 13px 2px;
+  padding: 8px 16px 2px;
 }
 
 :is(.media-field, .media-source) {
@@ -694,6 +830,7 @@
   max-height: 146px;
   margin-bottom: 4px;
   overflow-y: auto;
+  scroll-snap-type: y mandatory;
 }
 
 .queue-row {
@@ -701,7 +838,9 @@
   align-items: center;
   gap: 8px;
   height: 32px;
-  padding: 0 4px 0 14px;
+  padding: 0 4px 0 16px;
+  /* (Where there is room for one alone, that one is whole.) */
+  scroll-snap-align: start;
   color: var(--text-muted);
 }
 
@@ -857,8 +996,8 @@
    the middle. */
 #tool-approval-dialog {
   position-anchor: --message-box;
-  inset: auto auto anchor(bottom, 16px) anchor(left, max(16px, calc(50% - 354px)));
-  width: anchor-size(width, min(708px, calc(100vw - 32px)));
+  inset: auto auto calc(anchor(bottom, 17px) - 1px) calc(anchor(left, max(17px, calc(50% - 380px))) - 1px);
+  width: calc(anchor-size(width, min(760px, calc(100vw - 34px))) + 2px);
   max-height: min(80vh, 640px);
   margin: 0;
   overflow: hidden;
@@ -870,7 +1009,7 @@
 }
 
 #tool-approval-dialog .dialog-header {
-  padding: 14px 13px 4px;
+  padding: 14px 16px 4px;
 }
 
 #tool-approval-dialog .dialog-header h2 {
@@ -882,7 +1021,7 @@
   flex: 1;
   min-height: 0;
   max-height: none;
-  padding: 0 3px 0 13px;
+  padding: 0 6px 0 16px;
   scrollbar-gutter: stable;
 }
 
@@ -891,7 +1030,7 @@
   position: sticky;
   bottom: 0;
   margin-top: 4px;
-  padding: 10px 0 13px;
+  padding: 10px 0 16px;
   background: var(--menu);
 }
 

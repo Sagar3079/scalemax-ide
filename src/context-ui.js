@@ -24,6 +24,7 @@ import { activeTabContent } from './workspace-ui.js';
 import { placeOf } from './chat-folder.mjs';
 import { mediaMode, startFromPicture } from './media-ui.js';
 import { onCloseMenus } from './menus.js';
+import { isPopover, placeBoxList, popoverOpen } from './box-list.js';
 
 const $ = (selector) => document.querySelector(selector);
 const MEDIA_ID = /^m-[a-f0-9]{16}$/;
@@ -114,12 +115,14 @@ export function renderPending() {
 function accept(taskId, item) {
   if (!item || !MEDIA_ID.test(item.id)) return false;
   const { app } = state;
-  if (modelRefusesPictures(app) && !mediaMode(app)) {
+  // (Of the chat it was added in: another one may be on screen once it was read.)
+  const making = mediaMode(app, (app.tasks || []).find((task) => task.id === taskId) || null);
+  if (modelRefusesPictures(app) && !making) {
     app.showToast?.('This model cannot read pictures. Pick another model to send one.');
     return false;
   }
   // Making an image or a video: the picture is the one to start from.
-  if (mediaMode(app) && taskId === app.currentTaskId) return startFromPicture(app, item);
+  if (making && taskId === app.currentTaskId) return startFromPicture(app, item);
   const { images } = draftOf(taskId);
   if (images.length >= MAX_PENDING_IMAGES) {
     app?.showToast?.(`A message can carry ${MAX_PENDING_IMAGES} pictures. Send these first, then add the rest.`);
@@ -247,51 +250,8 @@ function sendIfReady(taskId) {
 
 // ---- @-mentions -------------------------------------------------------------------------
 
-// The menu is a manual popover (bindComposerContext), like the "/" menu (src/slash-ui.js): it
-// prints in the top layer, over the empty task's starter chips and everything else, and never
-// takes the focus from the message box. It opens below the box when it fits there (or there is
-// more room below), otherwise above it, and scrolls instead of leaving the window.
-const MENU_CAP = 240;
-const MENU_MIN = 96;
-const MENU_MARGIN = 8;
-const MENU_GAP = 4;
-const MENU_INSET = 12;
-
-function isPopover(menu) {
-  return typeof menu?.showPopover === 'function' && Boolean(menu.hasAttribute?.('popover'));
-}
-
-function popoverOpen(menu) {
-  try {
-    return Boolean(menu?.matches?.(':popover-open'));
-  } catch {
-    return false;
-  }
-}
-
-/** Places the open @ menu by the message box, inside the window. */
-export function placeMentionMenu(menu, input) {
-  if (!isPopover(menu) || typeof input?.getBoundingClientRect !== 'function') return;
-  const rect = input.getBoundingClientRect();
-  // As wide as the composer card, inset like the old in-card menu.
-  const card = $('#chat-card');
-  const frame = typeof card?.getBoundingClientRect === 'function' ? card.getBoundingClientRect() : rect;
-  const height = window.innerHeight;
-  const spaceBelow = height - rect.bottom - MENU_GAP - MENU_MARGIN;
-  const spaceAbove = rect.top - MENU_GAP - MENU_MARGIN;
-  for (const property of ['max-height', 'top', 'bottom']) menu.style.removeProperty(property);
-  const natural = Math.min(menu.scrollHeight || 0, MENU_CAP);
-  const below = natural <= spaceBelow || spaceBelow >= spaceAbove;
-  const room = Math.max(MENU_MIN, Math.min(MENU_CAP, below ? spaceBelow : spaceAbove));
-  menu.dataset.side = below ? 'below' : 'above';
-  menu.style.setProperty('max-height', `${Math.round(room)}px`);
-  if (below) menu.style.setProperty('top', `${Math.round(rect.bottom + MENU_GAP)}px`);
-  else menu.style.setProperty('bottom', `${Math.round(height - rect.top + MENU_GAP)}px`);
-  const width = Math.max(160, frame.width - MENU_INSET * 2);
-  const left = Math.max(MENU_MARGIN, Math.min(frame.left + MENU_INSET, window.innerWidth - width - MENU_MARGIN));
-  menu.style.setProperty('left', `${Math.round(left)}px`);
-  menu.style.setProperty('width', `${Math.round(Math.min(width, window.innerWidth - MENU_MARGIN * 2))}px`);
-}
+// The list, like that of "/" (src/slash-ui.js), stands beside the message box and never takes the
+// focus from it (src/box-list.js).
 
 function closeMenu() {
   state.menu = null;
@@ -319,7 +279,7 @@ function renderMenu() {
         // (Never "there is none" of a folder that was too big to look through.)
         : state.complete === false ? 'Not found so far. This folder is too big to look through all of it.' : 'No file or background command by that name in this folder'));
     input.removeAttribute('aria-activedescendant');
-    placeMentionMenu(menu, input);
+    placeBoxList(menu);
     return;
   }
   menu.replaceChildren(...state.results.map((path, index) => {
@@ -342,7 +302,7 @@ function renderMenu() {
   }));
   input.setAttribute('aria-activedescendant', `mention-option-${state.active}`);
   // Placed before the active row scrolls into view: the height it gets decides the scrolling.
-  placeMentionMenu(menu, input);
+  placeBoxList(menu);
   menu.querySelector('.is-active')?.scrollIntoView?.({ block: 'nearest' });
 }
 
@@ -611,6 +571,18 @@ export async function mentionBlocks(app, text, folder, chat = '') {
   return blocks.join('\n\n');
 }
 
+/**
+ * The box makes an image or a video and a picture waits in it (it was there before, or was read while
+ * another chat was on screen): it is the one to start from.
+ */
+export function startFromWaiting(app) {
+  const draft = draftOf(app.currentTaskId);
+  if (!mediaMode(app) || !draft.images.length || !startFromPicture(app, draft.images[0])) return;
+  draft.images = draft.images.slice(1);
+  noteDraft(app.currentTaskId);
+  renderPending();
+}
+
 export function bindComposerContext(app) {
   state.app = app;
   const input = $('#chat-input');
@@ -620,14 +592,7 @@ export function bindComposerContext(app) {
   // Typing on takes a message that was waiting for its files back: it is sent when asked again.
   input.addEventListener('input', () => { state.sendFor = ''; });
   loadDrafts(app);
-  // Switched to making an image or a video with a picture waiting: it is the one to start from.
-  window.addEventListener?.('scalemax:composer-mode', () => {
-    const draft = draftOf(app.currentTaskId);
-    if (!mediaMode(app) || !draft.images.length || !startFromPicture(app, draft.images[0])) return;
-    draft.images = draft.images.slice(1);
-    noteDraft(app.currentTaskId);
-    renderPending();
-  });
+  window.addEventListener?.('scalemax:composer-mode', () => startFromWaiting(app));
   // Pictures and files: pasted, dropped anywhere on the window, or picked (src/attachments-ui.js).
   bindAttachments(app, {
     addPictures,
@@ -655,10 +620,10 @@ export function bindComposerContext(app) {
   input.parentElement?.addEventListener('keydown', onKeydown, true);
   onCloseMenus(() => { if (state.menu) closeMenu(); });
   const menu = $('#mention-menu');
-  // In the top layer, so the starter chips and headings of an empty task never print over it.
+  // In the top layer, so nothing of the page prints over it.
   // Manual: it neither takes the focus nor closes on its own; the message box drives it.
   if (menu && typeof menu.showPopover === 'function' && !menu.hasAttribute?.('popover')) menu.setAttribute('popover', 'manual');
-  window.addEventListener?.('resize', () => { if (state.menu && menu && !menu.hidden) placeMentionMenu(menu, input); });
+  window.addEventListener?.('resize', () => { if (state.menu && menu && !menu.hidden) placeBoxList(menu); });
   // A click on the menu must not take the focus (and close it) before it picks the file.
   menu?.addEventListener('mousedown', (event) => event.preventDefault());
   menu?.addEventListener('click', (event) => {

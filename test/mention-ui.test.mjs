@@ -59,7 +59,10 @@ test('typing "@job" shows the running command as "job:j1 · npm run dev" in a po
   input.parentElement = card;
   let rect = { top: 300, bottom: 372, left: 100, right: 700, width: 600, height: 72 };
   input.getBoundingClientRect = () => rect;
-  card.getBoundingClientRect = () => ({ top: 290, bottom: 420, left: 90, right: 710, width: 620, height: 130 });
+  let box = { top: 290, bottom: 420, left: 90, right: 710, width: 620, height: 130 };
+  card.getBoundingClientRect = () => box;
+  // The tray under the box (its upper part lies behind it).
+  const under = { getBoundingClientRect: () => ({ top: box.bottom - 12, bottom: box.bottom + 36, height: 48 }) };
   const menu = fakeNode();
   menu.hidden = true;
   const calls = [];
@@ -72,7 +75,7 @@ test('typing "@job" shows the running command as "job:j1 · npm run dev" in a po
     hidePopover() { calls.push('hide'); open = false; },
     matches: (selector) => selector === ':popover-open' && open,
   });
-  const nodes = { '#chat-input': input, '#mention-menu': menu, '#chat-card': card };
+  const nodes = { '#chat-input': input, '#mention-menu': menu, '#chat-card': card, '#composer-under': under };
   globalThis.window = globalThis.window || globalThis;
   globalThis.document = { querySelector: (selector) => nodes[selector] || null, createElement: (tag) => fakeNode(tag) };
   window.innerHeight = 700;
@@ -112,18 +115,19 @@ test('typing "@job" shows the running command as "job:j1 · npm run dev" in a po
   assert.ok(!texts().some((text) => /No file/.test(text)));
   assert.match(menu.children[0].className, /is-job/);
   assert.equal(input.getAttribute('aria-activedescendant'), 'mention-option-0');
-  // Placed below the box, inset in the composer card, inside the 900 × 700 window.
+  // Placed below the box and its tray, never over Send, inset, inside the 900 × 700 window.
   assert.equal(menu.dataset.side, 'below');
-  assert.equal(px('top'), 376);
+  assert.equal(px('top'), 420 + 36 + 4);
   assert.equal(px('left'), 102);
   assert.equal(px('width'), 596);
   assert.ok(px('left') + px('width') <= 900 - 8);
   // Near the bottom of the window it opens above the box instead.
   rect = { top: 560, bottom: 632, left: 100, right: 700, width: 600, height: 72 };
+  box = { top: 550, bottom: 650, left: 90, right: 710, width: 620, height: 100 };
   for (const listener of resize) listener();
   assert.equal(menu.dataset.side, 'above');
-  assert.equal(px('bottom'), 700 - 560 + 4);
-  assert.ok(px('max-height') <= 240 && px('max-height') <= 560 - 4 - 8);
+  assert.equal(px('bottom'), 700 - 550 + 4);
+  assert.ok(px('max-height') <= 240 && px('max-height') <= 550 - 4 - 8);
   // Enter names it in the message.
   assert.equal(key('Enter').defaultPrevented, true);
   assert.equal(input.value, 'Is the ticker alive? Check @job:j1 ');

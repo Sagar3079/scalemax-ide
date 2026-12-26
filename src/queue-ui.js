@@ -101,7 +101,7 @@ export async function queueMessage(app) {
     if (slash?.prompt) Object.assign(message, { text: slash.prompt, typed: line }, slash.command ? { command: slash.command } : {});
     // The reply ended, or another chat is on screen, while the command was looked up: as it was.
     if (app.currentTaskId !== task.id || !app.tasks.includes(task)) return false;
-    if (!canQueue(app)) return app.handleSend();
+    if (!canQueue(app)) return app.sayWait?.() ? false : app.handleSend();
   }
   const { images, files } = takeComposerContext(app, task.id);
   const id = newId();
@@ -272,6 +272,11 @@ function row(app, task, item) {
     send.dataset.queueAction = 'send';
     send.setAttribute('aria-label', `Send: ${words.slice(0, 60)}`);
     send.addEventListener('click', () => {
+      // Nothing to send it to: said as Enter says it.
+      if (app.canReply?.() === false) {
+        app.showConnectModel?.();
+        return;
+      }
       armed.add(item.id);
       renderQueue(app);
       if (!busy()) void sendNext(app, task.id, item.id);

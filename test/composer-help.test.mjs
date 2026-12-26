@@ -96,3 +96,45 @@ test('ready-made starts: none takes the name of an app command, and one with its
     Object.assign(globalThis, before);
   }
 });
+
+test('the offer to make a picture belongs to the chat its words are in', async () => {
+  const { installDom, FakeElement } = await import('./picture-dom.mjs');
+  const before = { document: globalThis.document, window: globalThis.window };
+  const body = installDom();
+  try {
+    const input = new FakeElement('textarea');
+    input.id = 'chat-input';
+    const strip = new FakeElement('div');
+    strip.id = 'composer-offer';
+    body.append(input, strip);
+    const { bindComposerHelp, renderComposerHelp } = await import('../src/composer-help.js');
+    const chats = { a: { id: 'a', messages: [] }, b: { id: 'b', messages: [] } };
+    const app = {
+      currentTaskId: 'a', currentTask: () => chats[app.currentTaskId], provider: { configured: true, model: 'm' }, settings: { imageModel: 'i' }, showToast() {}, persist: async () => {}, updateSendEnabled() {},
+      providerCatalog: [{ id: 'm', chat: true }, { id: 'i', output: 'image', media: { kind: 'image' } }],
+    };
+    bindComposerHelp(app);
+    const offer = () => body.querySelector('#composer-offer');
+    const rest = () => new Promise((resolve) => setTimeout(resolve, 400));
+    const type = async (words) => { input.value = words; input.fire('input'); await rest(); };
+    const open = (id, words) => { app.currentTaskId = id; input.value = words; renderComposerHelp(); };
+    await type('draw a red chair');
+    assert.equal(offer().hidden, false);
+    offer().querySelectorAll('button')[0].click();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual([chats.a.making, offer().textContent], ['image', 'Your words become a picture.Back to chat']);
+    // At once, not after a moment: the next chat has other words and is a chat.
+    open('b', 'draw a blue table');
+    assert.equal(offer().hidden, true);
+    await rest();
+    assert.match(offer().textContent, /^Make a picture of this\?/);
+    offer().querySelectorAll('button')[1].click();
+    assert.equal(offer().hidden, true, 'kept as a chat');
+    open('a', 'draw a red chair');
+    await rest();
+    assert.equal(offer().hidden, true, 'the box says "Picture" there itself');
+    open('b', 'draw a blue table');
+    await rest();
+    assert.equal(offer().hidden, true, 'and the answer still holds in this one');
+  } finally { Object.assign(globalThis, before); }
+});

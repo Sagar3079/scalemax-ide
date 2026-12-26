@@ -1779,7 +1779,6 @@ const providerChannels = {
   'provider:refresh-models': () => provider.refreshModels(),
   // Several saved providers; the active one is what chat and generation use.
   'provider:profiles': () => provider.profiles(),
-  'provider:profile-add': (_event, input) => provider.addProfile(input),
   'provider:profile-select': (_event, input) => provider.selectProfile(input),
   'provider:profile-rename': (_event, input) => provider.renameProfile(input),
   'provider:profile-remove': (_event, input) => provider.removeProfile(input),

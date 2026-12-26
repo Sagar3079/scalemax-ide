@@ -328,6 +328,30 @@ export async function pickFiles({ pictures = false } = {}) {
   return Promise.all(work);
 }
 
+/**
+ * A file for a message the app writes itself (a skill's Run): `open` ({ name, text }, what the
+ * editor holds), else what the system's picker gives. Resolves to { images, files }, or null when
+ * there is none (said why); the message box is left alone.
+ */
+export async function pickMaterial(open = null) {
+  const api = bridge();
+  if (!api?.add || !api.pick) { say('Attaching files needs the desktop app.'); return null; }
+  const got = { images: [], files: [] };
+  const take = async (load) => {
+    const result = await Promise.resolve().then(load).catch(() => null);
+    if (result?.ok && result.data?.picture) got.images.push(result.data.picture);
+    else if (result?.ok && result.data?.file) got.files.push(...normalizeMessageFiles([result.data.file]));
+    else say(result?.error?.message || 'This file could not be read. Try another one.');
+  };
+  if (open) await take(() => api.add({ name: open.name, data: new TextEncoder().encode(open.text) }));
+  else {
+    const picked = await Promise.resolve().then(() => api.pick({ pictures: false })).catch(() => null);
+    if (!picked?.ok) { say(picked?.error?.message || 'The file picker could not be opened. Try again.'); return null; }
+    for (const file of (picked.data?.files || []).slice(0, MAX_FILES)) await take(() => api.add({ ticket: file.ticket }));
+  }
+  return got.images.length || got.files.length ? got : null;
+}
+
 // One folder. `path`: where it is, when that is known: it can be the task's folder too.
 async function bringFolder(name, path, load) {
   const { app } = state;
@@ -381,7 +405,7 @@ export async function addText(name, text, { pasted = false } = {}) {
 }
 
 // Making an image or a video takes pictures only.
-const onlyPictures = () => ['image', 'video'].includes(state.app?.settings?.composerMode);
+const onlyPictures = () => Boolean(mediaMode(state.app));
 
 // ---- Paste ------------------------------------------------------------------------------
 
