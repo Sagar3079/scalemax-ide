@@ -493,6 +493,29 @@ function pings() {
   return String(found.stdout || '').split(/\r?\n/).filter(Boolean);
 }
 
+test('what slipped through Stop is found and ended, and nothing else (Windows)', { skip: process.platform !== 'win32' && 'Windows processes' }, async (t) => {
+  const root = folder(t);
+  t.after(() => { for (const pid of pings()) spawnSync('taskkill.exe', ['/pid', pid, '/F']); });
+  const start = () => spawn('cmd.exe', ['/d', '/s', '/c', 'ping -n 977 127.0.0.1 >nul'], { cwd: root, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true });
+  const from = Date.now();
+  const stopped = start();
+  const other = start();
+  assert.ok(await until(() => pings().length === 2, 20_000));
+  // taskkill without /T: it ends the command alone, as if its program had begun a moment later.
+  let first = true;
+  const spawnImpl = (file, args, options) => {
+    const own = first ? args.filter((arg) => arg !== '/T') : args;
+    first = false;
+    return spawn(file, own, options);
+  };
+  let asked = 0;
+  assert.equal(await windowsKillTree(stopped.pid, { slipped: true, spawnImpl, now: () => { asked += 1; return asked === 1 ? from : Date.now(); } }), true);
+  await windowsSettled(60_000);
+  assert.equal(pings().length, 1, 'the program of the other command goes on');
+  await windowsKillTree(other.pid);
+  assert.deepEqual(pings(), []);
+});
+
 test('Stop ends what a command starts while it is being stopped (Windows)', { skip: process.platform !== 'win32' && 'Windows processes' }, async (t) => {
   const root = folder(t);
   const jobs = manager(t);
