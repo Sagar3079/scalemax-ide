@@ -229,7 +229,11 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     /** Reads and keeps a whole folder: { ticket } from pickFolder, or the dropped folder itself → { file } or { pictures, left }. */
     addFolder: (from) => ipcRenderer.invoke('attachments:add-folder', typeof from?.ticket === 'string' ? { ticket: from.ticket } : { path: require('electron').webUtils.getPathForFile(from) }),
     /** What was read of a file: { id } → { name, text, cut, … }. */
-    view: (input) => ipcRenderer.invoke('attachments:view', input)
+    view: (input) => ipcRenderer.invoke('attachments:view', input),
+    /** The files of messages that are not sent yet: { ids }. They are kept → { missing }: those that are gone already. */
+    hold: (input) => ipcRenderer.invoke('attachments:hold', input),
+    /** Which of these files are no longer on this computer: { ids } → { missing }. */
+    missing: (input) => ipcRenderer.invoke('attachments:missing', input)
   },
   dictation: {
     // The microphone button was pressed; resolves when the microphone may be opened.
@@ -553,6 +557,12 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
       const listener = () => callback();
       ipcRenderer.on('pages:link', listener);
       return () => ipcRenderer.removeListener('pages:link', listener);
+    },
+    /** Escape was pressed, in a frame too: a page shown there does not tell the window. */
+    onEscape: (callback) => {
+      const listener = () => callback();
+      ipcRenderer.on('pages:escape', listener);
+      return () => ipcRenderer.removeListener('pages:escape', listener);
     }
   },
 

@@ -79,6 +79,8 @@ test('the note at the top says what to do when the list cannot be shown', () => 
   assert.match(other.text, /ScaleMax is your provider/);
   assert.deepEqual(notice({ loaded: true, available: true, error: { code: 'HUB_UNREACHABLE', message: 'ScaleMax could not be reached. Check your connection.' } }),
     { text: 'ScaleMax could not be reached. Check your connection.', action: 'retry' });
+  assert.deepEqual(notice({ loaded: true, available: false, error: { code: 'HUB_UNREACHABLE', message: 'ScaleMax could not be reached. Check your connection.' } }),
+    { text: 'ScaleMax could not be reached. Check your connection. Your connected apps show again as soon as it answers.', action: 'retry' }, 'never read: what is connected is not known');
   const refused = notice({ loaded: true, available: true, error: { code: 'HUB_KEY_REFUSED', message: 'This key is suspended.' } });
   assert.equal(refused.action, 'settings');
   assert.match(refused.text, /^This key is suspended\./);

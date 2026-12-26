@@ -12,6 +12,7 @@
 import { chatInPlan, setPlan } from './composer-ui.js';
 import { openReportDialog, reportAvailable } from './report-ui.js';
 import { RECIPES, recipeFor } from './recipes.js';
+import { onCloseMenus } from './menus.js';
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -427,6 +428,8 @@ export function bindSlashUi(app) {
   input.addEventListener('click', updateMenu);
   input.addEventListener('blur', () => window.setTimeout(() => { if (state.open) closeMenu(); }, 150));
   input.parentElement?.addEventListener('keydown', onKeydown, true);
+  // (Its words stay in their chat's message box; typed on, it opens again.)
+  onCloseMenus(() => { if (state.open) closeMenu(); });
   const menu = $('#slash-menu');
   // In the top layer, so the starter chips and headings of an empty task never print over it.
   // Manual: it neither takes the focus nor closes on its own; the message box drives it.

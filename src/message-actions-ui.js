@@ -20,8 +20,10 @@ import { isMediaMessage } from './media-job.mjs';
 import { modelTitle, speedText } from './meter-ui.js';
 import { spanText } from './reply-work.mjs';
 import { titleFromMessage } from './task-list.mjs';
+import { dropEdit, openEdit, restoreEdits } from './message-edit.js';
 import { canKeepVersion, showVersion, startVersion, undoVersion, versionsAt } from './versions.mjs';
 import { bindFind } from './find-ui.js';
+import { focusLost, giveFocus, pressCloses } from './menus.js';
 import { bindReading } from './reading-ui.js';
 import { bindReplyTools, copyRich } from './reply-tools.js';
 import { richHtml, scriptLanguage, speakableText, speechPieces, whatsappText } from './reply-text.mjs';
@@ -70,7 +72,7 @@ export function actionButton(name, label, onClick) {
   button.dataset.action = name;
   button.title = label;
   button.append(drawIcon(name));
-  button.addEventListener('click', (event) => onClick(event.currentTarget));
+  button.addEventListener('click', (event) => onClick(event.currentTarget, event));
   return button;
 }
 function relabel(button, name, label) {
@@ -160,11 +162,13 @@ export function renderReplyActions(app, task, index) {
 
 // "More": a small menu of what is needed now and then. items: [{ label, session?, run(button) }].
 function moreButton(items) {
-  const button = actionButton('more', 'More', () => {
+  const button = actionButton('more', 'More', (_button, event) => {
+    if (closedByPress(event)) return;
     toggleList(button, 'More', items.map((item) => ({
       label: typeof item.label === 'function' ? item.label() : item.label, session: item.session, run: () => item.run(button),
     })));
   });
+  const closedByPress = pressCloses(button, () => Boolean(menu?.matches(':popover-open')) && menu.opener === button);
   button.setAttribute('aria-haspopup', 'menu');
   button.setAttribute('aria-expanded', 'false');
   return button;
@@ -383,6 +387,11 @@ async function answer(app, task, request) {
   return true;
 }
 
+// The button that asked for a new answer went with the old one: the keyboard goes to the message box, as after Send.
+function toBox(app, taskId) {
+  if (app.currentTaskId === taskId && focusLost()) giveFocus(document.querySelector('#chat-input'));
+}
+
 // ---- Try again --------------------------------------------------------------------------------------
 
 const starting = new Set();
@@ -417,6 +426,7 @@ export function tryAgain(app, taskId, message, { model = '', opener = null } = {
     const later = task.messages.length - 1 > index;
     cut(app, task, at);
     if (app.currentTaskId === taskId) app.renderChat({ toBottom: true });
+    toBox(app, taskId);
     if (app.canReply() && !(await app.compactIfNeeded(task))) {
       uncut(app, task, at);
       return false;
@@ -501,68 +511,23 @@ function openModels(app, taskId, message, opener) {
 
 // ---- Edit ---------------------------------------------------------------------------------------------
 
-// The message being edited and its form, which stays as it is while the conversation is drawn again.
-const editing = { message: null, form: null };
-
-/** The form in place of a message that is being edited, or null (src/app.js renderChat). */
-export function editForm(message) {
-  return message && editing.message === message ? editing.form : null;
-}
-
-function endEdit(app) {
-  const message = editing.message;
-  editing.message = null;
-  editing.form = null;
-  if (message) app.renderChat();
-}
+const editing = (app) => ({
+  send: (taskId, message, words, button) => void sendEdited(app, taskId, message, words, button),
+  refocus: (message) => {
+    const index = app.currentTask()?.messages.indexOf(message) ?? -1;
+    document.querySelectorAll('.chat-bubble.user')[userOrdinal(app, index)]?.querySelector('[data-action="edit"]')?.focus();
+  },
+});
 
 function startEdit(app, taskId, message) {
-  if (refuseBusy(app, taskId)) return;
-  const form = element('form', 'msg-edit');
-  const box = element('textarea', 'msg-edit-text');
-  box.setAttribute('aria-label', 'Your message');
-  box.rows = 1;
-  box.value = ownWords(message) || '';
-  const row = element('div', 'msg-edit-actions');
-  const cancel = element('button', 'button secondary compact', 'Cancel');
-  const send = element('button', 'button primary compact', 'Send again');
-  send.type = 'submit';
-  row.append(element('span', 'msg-edit-hint', 'The old one is kept too'), cancel, send);
-  form.append(box, row);
-  const fit = () => {
-    box.style.setProperty('height', 'auto');
-    box.style.setProperty('height', `${Math.min(box.scrollHeight + 2, 320)}px`);
-    send.disabled = !box.value.trim();
-  };
-  const close = () => {
-    const index = app.currentTask()?.messages.indexOf(message) ?? -1;
-    endEdit(app);
-    document.querySelectorAll('.chat-bubble.user')[userOrdinal(app, index)]?.querySelector('[data-action="edit"]')?.focus();
-  };
-  box.addEventListener('input', fit);
-  box.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !event.isComposing) {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      form.requestSubmit();
-    }
-  });
-  cancel.addEventListener('click', close);
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const text = box.value.trim();
-    if (text) void sendEdited(app, taskId, message, text, send);
-  });
-  editing.message = message;
-  editing.form = form;
-  app.renderChat();
-  fit();
-  box.focus();
-  box.setSelectionRange(box.value.length, box.value.length);
-  form.scrollIntoView({ block: 'nearest' });
+  const task = app.tasks.find((item) => item.id === taskId);
+  if (!task || refuseBusy(app, taskId)) return;
+  openEdit(app, task, message, { words: ownWords(message) || '', ...editing(app) });
+}
+
+/** What was being rewritten as the app closed, once the drafts are read (src/app.js init). */
+export function bindEdits(app) {
+  restoreEdits(app, { wordsOf: ownWords, ...editing(app) });
 }
 
 // Which of the bubbles on the user's side message `index` is.
@@ -585,7 +550,8 @@ export function sendEdited(app, taskId, message, typed, opener = null) {
     if (typed.startsWith('/')) {
       const slash = await runSlashCommand(app, typed);
       if (slash?.handled) {
-        endEdit(app);
+        dropEdit(app, taskId, message);
+        app.renderChat();
         return false;
       }
       if (slash?.prompt) ({ prompt: text, command } = slash);
@@ -606,9 +572,9 @@ export function sendEdited(app, taskId, message, typed, opener = null) {
       return false;
     }
     if (!app.tasks.includes(task) || app.leaving) return false;
-    editing.message = null;
-    editing.form = null;
+    dropEdit(app, taskId, message);
     app.appendMessage('user', text, taskId, { images: message.images, files: message.files, command, ...(command ? { typed } : {}) });
+    toBox(app, taskId);
     // A name the user gave the task stays, and so does its product.
     if ((title && task.title !== title) || (mode && task.mode !== mode)) {
       if (title) task.title = title;
@@ -730,7 +696,7 @@ export function bindMessageUi(app) {
   // ScaleMax Voice started reading an answer aloud (src/voice-ui.js): the computer's voice stops.
   window.addEventListener?.('scalemax:voice-reading', () => stopReading());
   bindReading();
-  bindFind();
+  bindFind(app);
   let shown = '';
   try { shown = window.localStorage.getItem(DETAILS_KEY) || ''; } catch { /* hidden then */ }
   document.body.classList.toggle('show-reply-details', shown === '1');

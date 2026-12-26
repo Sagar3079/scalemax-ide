@@ -9,6 +9,7 @@ import {
   composerTab,
 } from './domain.mjs';
 import { bindComposerFit } from './composer-fit.js';
+import { menuOpen, pressCloses } from './menus.js';
 import { modelPicks, matchesSearch, priceTier, PRICE_LABELS } from './model-picks.js';
 
 // Where a file is shown: the Finder on a Mac, File Explorer on Windows, Files on Linux.
@@ -638,7 +639,9 @@ export function bindPopover(menuSelector, buttonSelector, align, onOpen, start =
   const menu = $(menuSelector);
   const button = $(buttonSelector);
   if (!menu || !button || typeof menu.showPopover !== 'function') return;
-  button.addEventListener('click', () => {
+  const closedByPress = pressCloses(button, () => menuOpen(menu, button));
+  button.addEventListener('click', (event) => {
+    if (closedByPress(event)) return;
     if (menu.matches(':popover-open')) {
       menu.hidePopover();
       return;
@@ -959,13 +962,18 @@ function isAutomation(item) {
 
 /**
  * Where a prompt belongs: 'background' for an automation run or the reply of a task that is not
- * on screen, 'here' for the task on screen and for a request no task owns (it asks at once).
+ * on screen (another one is, or Home, Settings, …), 'here' for the task on screen and for a request
+ * no task owns (it asks at once).
  */
 export function approvalPlace(app, item) {
   if (isAutomation(item)) return 'background';
   const reply = app?.replyFor?.(item?.requestId);
-  return reply && reply.taskId !== app.currentTaskId ? 'background' : 'here';
+  if (!reply) return 'here';
+  return reply.taskId === app.currentTaskId && chatShows() ? 'here' : 'background';
 }
+
+// The chat is on screen, not a page over it.
+const chatShows = () => $('#view-chat')?.classList?.contains('active') !== false;
 
 /** The prompt the modal shows next: one for the task on screen first; the rest only on Review. */
 export function pickApproval(queue, placeOf, reviewing) {
@@ -1673,6 +1681,21 @@ export function syncApprovalPrompt() {
   renderApprovalNotice();
 }
 
+// Review: a chat asks in the chat itself, which comes up for it; a schedule has none, and asks here.
+function reviewApproval(app) {
+  const [first] = approvals.queue;
+  const reply = first && !isAutomation(first) ? app.replyFor?.(first.requestId) : null;
+  if (reply && app.tasks?.some?.((task) => task.id === reply.taskId)) {
+    // (It asks as the chat comes on screen, wherever the keyboard was a moment ago.)
+    approvals.typedAt = Number.NaN;
+    app.openTask?.(reply.taskId);
+    syncApprovalPrompt();
+    return;
+  }
+  approvals.reviewing = true;
+  syncApprovalPrompt();
+}
+
 async function answerApproval(app, decision) {
   const request = approvals.showing;
   if (!request) return;
@@ -1762,10 +1785,9 @@ function bindApprovalButtons(app, dialog) {
   $('#approval-once')?.addEventListener('click', () => void answerApproval(app, 'once'));
   $('#approval-all')?.addEventListener('click', () => void answerApproval(app, 'request'));
   $('#approval-deny')?.addEventListener('click', () => void answerApproval(app, 'deny'));
-  $('#approval-notice-review')?.addEventListener('click', () => {
-    approvals.reviewing = true;
-    syncApprovalPrompt();
-  });
+  $('#approval-notice-review')?.addEventListener('click', () => reviewApproval(app));
+  // Back at the chat that waited behind a page: it asks now.
+  document.addEventListener?.('scalemax:view', syncApprovalPrompt);
   // Escape denies. Chromium closes a modal that opened without a user gesture straight away,
   // without a cancel event, so any close that did not come from an answer is a denial too (but
   // not a late close event of a dialog that is open again with the next prompt).

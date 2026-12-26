@@ -317,6 +317,10 @@ function createWindow() {
     event.preventDefault();
     if (webLink(event.url) && !win.isDestroyed()) win.webContents.send('pages:link');
   });
+  // Escape pressed inside such a frame: its page says nothing to the window, so main does (src/page-viewer.js).
+  win.webContents.on('before-input-event', (_event, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape' && !win.isDestroyed()) win.webContents.send('pages:escape');
+  });
   win.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
 
   // Back from the browser: an app connected on the website meanwhile is picked up before the next message.
@@ -983,8 +987,9 @@ function withImages(messages) {
 /** True when a saved automation was made in `folder` (it keeps working after 8 other folders). */
 function automationFolder(folder) {
   try {
-    const automations = stateStore.get('automations');
-    return Array.isArray(automations) && automations.some((item) => item && typeof item === 'object' && item.folder?.path === folder);
+    const has = (key, own) => (stateStore.get(key) || []).some((item) => item && typeof item === 'object' && own(item) && item.folder?.path === folder);
+    // (One made before schedules had a folder works where its chat does.)
+    return has('automations', () => true) || has('tasks', (task) => Boolean(task.automationId));
   } catch {
     return false;
   }
@@ -3106,8 +3111,6 @@ const automations = createAutomations({
     }
   },
   windowOpen: () => Boolean(mainWindow && !mainWindow.isDestroyed()),
-  // An automation made before automations remembered their folder runs in the open one.
-  openFolder: () => workspaceTools.folder(),
   notify: (change) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('automations:changed', change);
   },
@@ -3497,7 +3500,23 @@ for (const [channel, run] of Object.entries(mediaChannels)) {
 }
 
 // Files attached to a message (lib/attachments.cjs).
-const attachmentIpc = attachmentChannels({ attachments, showOpenDialog, importPicture: (bytes, name) => mediaStudio.importImageData(bytes, name) });
+const attachmentIpc = attachmentChannels({
+  attachments, showOpenDialog, importPicture: (bytes, name) => mediaStudio.importImageData(bytes, name),
+  onHeld: () => { setTimeout(pruneAttachments, 5000).unref?.(); },
+});
+// Attached files no chat uses any more, once a month old. Only after the window said which ones its
+// unsent messages hold: the chats' file does not know those.
+let prunedAttachments = false;
+function pruneAttachments() {
+  if (prunedAttachments) return;
+  prunedAttachments = true;
+  try {
+    const tasks = stateStore.get('tasks');
+    if (Array.isArray(tasks)) attachments.prune(usedIds(tasks));
+  } catch (error) {
+    console.error('[ScaleMax] Old attached files could not be cleaned up:', error.message);
+  }
+}
 for (const [channel, run] of Object.entries(attachmentIpc)) {
   ipcMain.handle(channel, wrap(run, { code: 'ATTACHMENT_ERROR', message: 'That file could not be attached.' }));
 }
@@ -3575,13 +3594,6 @@ app.whenReady().then(() => {
       checkpoints.prune();
     } catch (error) {
       console.error('[ScaleMax] Old reply changes could not be cleaned up:', error.message);
-    }
-    try {
-      // Attached files no task uses any more, once a month old.
-      const tasks = stateStore.get('tasks');
-      if (Array.isArray(tasks)) attachments.prune(usedIds(tasks));
-    } catch (error) {
-      console.error('[ScaleMax] Old attached files could not be cleaned up:', error.message);
     }
   }, 5000).unref?.();
   protocol.handle('scalemax-media', (request) => fileActions.serve(request) || serveMedia(request));

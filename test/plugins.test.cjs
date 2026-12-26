@@ -336,3 +336,14 @@ test('fix 5: downloads are bounded: a clone past its size is stopped, a big mark
   const small = new Response('{"plugins":[]}');
   assert.equal(await boundedText(small, 1024), '{"plugins":[]}');
 });
+
+test('why a repository was not fetched, in words for a person', () => {
+  const { gitProblem } = require('../lib/plugins.cjs');
+  const progress = "Cloning into '/Users/you/Library/Application Support/scalemax-ide/plugins/.staging/521edc18'...\n";
+  assert.equal(gitProblem(`${progress}fatal: could not read Username for 'https://github.com': terminal prompts disabled`), 'No repository was found at this address, or it is private. Check the address.');
+  assert.equal(gitProblem(`${progress}fatal: unable to access 'https://x.example/': The requested URL returned error: 404`), 'No repository was found at this address, or it is private. Check the address.');
+  assert.equal(gitProblem(`${progress}fatal: unable to access 'https://x.example/': Could not resolve host: x.example`), 'The address could not be reached. Check your connection and try again.');
+  const other = gitProblem(`${progress}remote: Counting objects\nfatal: bad object at https://me:secret@x.example/`);
+  assert.equal(other, 'Git could not fetch it: fatal: bad object at https://x.example/');
+  assert.equal(gitProblem('', 128), 'Git could not fetch it: exit code 128');
+});

@@ -430,11 +430,13 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
   min-height: 28px;
 }
 
 .automation-name {
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   font-weight: var(--w-regular);
   text-overflow: ellipsis;
@@ -475,6 +477,10 @@
 
 .automation-error {
   color: var(--bad);
+}
+
+:is(.automation-where, .automation-error, .automation-history-list, #scheduler-status) {
+  overflow-wrap: anywhere;
 }
 
 .automation-warning {
@@ -533,7 +539,11 @@
     gap: 0;
   }
 
+  /* Three lines of what it says; the whole of it is in the form (Edit). */
   .automation-prompt {
+    display: -webkit-box;
     white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
   }
 }

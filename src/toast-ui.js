@@ -44,6 +44,7 @@ export function keepToast(toast) {
   const line = document.createElement('div');
   line.className = `toast-line${toast.classList.contains('has-action') ? ' has-action' : ''}`;
   if (toast.dataset.stay) line.dataset.stay = '1';
+  if (toast.dataset.chat) line.dataset.chat = toast.dataset.chat;
   line.append(...toast.childNodes);
   list.prepend(line);
   // One that stays until it is closed is never pushed out by others.
@@ -51,6 +52,11 @@ export function keepToast(toast) {
   while (list.childElementCount > MAX_OLDER && passing.length) passing.pop().remove();
   // A moment more: it has just moved.
   setTimeout(() => line.remove(), left + 800);
+}
+
+/** The lines under the toast that speak of another chat than `chat` ('' while a page is over the chats) go. */
+export function dropOlder(chat) {
+  for (const line of [...(older?.children || [])]) if (line.dataset.chat && line.dataset.chat !== chat) line.remove();
 }
 
 /** Fills the toast: its words and its buttons ({ label, run }); pressing one puts it away and runs it once. */

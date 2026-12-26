@@ -183,6 +183,16 @@ test('each run is echoed, appended after the earlier ones and ends with its exit
   assert.equal(run.disabled, false);
 });
 
+test('Run beside an empty field says what is missing, with the cursor in the field', async () => {
+  const before = commands.length;
+  let focused = 0;
+  input.focus = () => { focused += 1; };
+  await runCommand('   ');
+  assert.equal(commands.length, before);
+  assert.equal(app.toasts.pop(), 'Type a command first');
+  assert.equal(focused, 1);
+});
+
 test('a stopped command, a refusal and a thrown error each end with their own line', async () => {
   await clearPanel();
   await runCommand('sleep 99', ok('', null));

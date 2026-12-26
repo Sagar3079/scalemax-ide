@@ -257,6 +257,8 @@ async function fetchQuietly(app) {
 
 // The dialog's state: which folder and task, Git's view of it, the message suggestion in flight
 // (requestId), whether the user typed a message, the base for a pull request, the opener.
+// Messages typed and not committed as the dialog closed, by folder.
+const typedMessages = new Map();
 const commit = {
   app: null, folder: '', chat: '', taskId: null, state: null, requestId: '', touched: false, busy: false,
   base: null, opener: null, token: 0, mode: 'commit', committed: null, branchNames: new Set(), branchTaken: false,
@@ -579,7 +581,9 @@ export async function openCommitDialog(app, { folder = '', taskId = null, paths 
     $('#commit-form-section').hidden = false;
     $('#commit-after').hidden = true;
     renderFiles(state, Array.isArray(paths) ? new Set(paths) : null);
-    $('#commit-message').value = '';
+    // What was typed for this folder and not committed is there again.
+    $('#commit-message').value = typedMessages.get(target) || '';
+    commit.touched = typedMessages.has(target);
     $('#commit-message-state').textContent = '';
     const current = $('#commit-where-current');
     const fresh = $('#commit-where-new');
@@ -595,7 +599,7 @@ export async function openCommitDialog(app, { folder = '', taskId = null, paths 
     if (state.conflicts) setCommitStatus(`${plural(state.conflicts, 'file is', 'files are')} still in conflict. Resolve them first.`, { error: true });
     else if (state.operation === 'merge') setCommitStatus('A merge is being finished: commit all of its files at once.');
     else if (mode === 'pr') setCommitStatus('Commit these changes first; the pull request comes next.');
-    void suggestMessage();
+    if (!commit.touched) void suggestMessage();
   } else {
     renderAfter();
     if (mode === 'pr') showPrForm();
@@ -1258,6 +1262,9 @@ export function bindGitFlowUi(app) {
     dialog.addEventListener('close', () => {
       cancelSuggestion();
       commit.token += 1;
+      const typed = $('#commit-message')?.value || '';
+      if (commit.touched && typed.trim() && !commit.committed) typedMessages.set(commit.folder, typed);
+      else typedMessages.delete(commit.folder);
       const opener = commit.opener;
       commit.opener = null;
       if (opener?.isConnected) opener.focus();

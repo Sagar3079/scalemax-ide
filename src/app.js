@@ -17,10 +17,10 @@ import {
 import { renderProductMark } from './pixel-characters.mjs';
 import {
   bindComposerContext, takeComposerContext, renderMessageImages, mentionBlocks, composerBusy, picturesAllowed,
-  composerContext, hasComposerContext, contextOnlyText, sendWhenReady, renderPending,
+  composerContext, hasComposerContext, contextOnlyText, refuseFiles, sendWhenReady, renderPending,
 } from './context-ui.js';
 import { renderMessageFiles, pickFiles, addText } from './attachments-ui.js';
-import { renderDictation } from './dictation-ui.js';
+import { dismissDictation, renderDictation } from './dictation-ui.js';
 import { renderVoice, voiceReady } from './voice-ui.js';
 import { pttLabel } from './voice.mjs';
 import { renderComposerHelp } from './composer-help.js';
@@ -38,19 +38,21 @@ import { bindJobsUi, renderJobsBar, renderCommandSettings } from './jobs-ui.js';
 import { bindUpdatesUi } from './updates-ui.js';
 import { bindSettingsPage, findSettings, openSetting, renderConversationSettings, showSettings } from './settings-ui.js';
 import { redraw } from './addons-rows.js';
-import { permissionHint, scheduleText, shortTime, whereText } from './schedule-view.mjs';
+import { permissionHint, scheduleFolder, scheduleText, shortTime, whereText } from './schedule-view.mjs';
 import { bindAddOns, showAddOnsTab } from './addons-ui.js';
 import { bindReportUi, openReportDialog, reportAvailable, REPORT_ACTION } from './report-ui.js';
 import { bindSpecsUi, renderSpecsChip, renderPlanCard } from './specs-ui.js';
 import { bindGitFlowUi, renderGitFlow, refreshGitHeader, wantsWorktree, prepareWorktree } from './gitflow-ui.js';
 import { bindSessionsUi, openSessions } from './sessions-ui.js';
-import { bindMessageUi, chatShown, editForm, renderMissingVersion, renderReplyActions, renderUserActions, replyFacts } from './message-actions-ui.js';
+import { editForm } from './message-edit.js';
+import { bindEdits, bindMessageUi, chatShown, renderMissingVersion, renderReplyActions, renderUserActions, replyFacts } from './message-actions-ui.js';
 import { holdsPlace, keepReading, keepWritten, markBubble, renderNotice, renderSources, replyBody, showMessages, withDays } from './reading-ui.js';
 import { fullTime } from './reply-text.mjs';
 import { unpackVersions, versionMessages } from './versions.mjs';
 import { shortcutCommand, isCommand, shortcutList, otherKeys } from './shortcuts.mjs';
 import { UnreadTasks, autoTitle, isArchived, startTask } from './task-list.mjs';
 import { appendMatches, bindTaskList, stepTask } from './task-menu-ui.js';
+import { bindMenus, closeMenus, focusLost, giveFocus, onCloseMenus } from './menus.js';
 import { TABS_KEY, closeTab, keepTabs, makeTabs, nextAfterClose, openTab, readTabs, reopenTab, stepTab, tabAt, tabsJson } from './tabs.mjs';
 import { bindTabs, chatState, renderTabs } from './tabs-ui.js';
 import { bindHome, focusHomeSearch, renderHome, renderPlaces, toggleGroup, updateMood } from './home-ui.js';
@@ -58,7 +60,7 @@ import { bindQueue, canQueue, queueMessage, renderQueue, sendAfterSummary, sendW
 import { drawChanges } from './changes-panel-ui.js';
 import { bindSidePanel, closeSide, openSide, sideTab, uncover } from './side-panel-ui.js';
 import { bindWindowUi } from './window-ui.js';
-import { fillToast, keepToast, toastTime } from './toast-ui.js';
+import { dropOlder, fillToast, keepToast, toastTime } from './toast-ui.js';
 import { sessionPreview } from './sessions-ui.js';
 import { bindBalance } from './balance-ui.js';
 import { normalizeWorktree, unsharedChangeIds, worktreeName } from './sessions.mjs';
@@ -67,7 +69,7 @@ import { dropFallback, keepFallback, newestState, readFallback } from './saved-s
 import { bindTerminal, runningCommands, showTerminal } from './terminal.js';
 import { bindCatalogUi, openResourceDetail } from './catalog-ui.js';
 import { bindHubUi } from './hub-ui.js';
-import { askConfirm } from './confirm-dialog.js';
+import { askChoice, askConfirm } from './confirm-dialog.js';
 import { describeQuestion, describeLeave } from './questions-ui.js';
 import {
   startScheduler, AUTOMATION_PERMISSION_LABELS, automationStatusLine, automationHistoryLine, stepsNotAllowed,
@@ -222,7 +224,6 @@ const app = {
   currentTaskId: null,
   settings: { ...DEFAULTS },
   automations: [],
-  skillStates: {},
   customExperts: [],
   customSkills: [],
   provider: null,
@@ -342,6 +343,7 @@ const app = {
     bindSettingsPage(this);
     bindAddOns(this);
     bindTabs(this);
+    bindMenus(this);
     bindHome(this);
     bindSidePanel(this);
     bindChatHeader(this);
@@ -355,6 +357,7 @@ const app = {
     bindSessionsUi(this);
     bindMessageUi(this);
     bindComposerContext(this);
+    bindEdits(this);
     bindSlashUi(this);
     bindHooksUi(this);
     bindSkillsUi(this);
@@ -487,8 +490,8 @@ const app = {
   },
 
   async loadState() {
-    const keys = ['tasks', 'settings', 'automations', 'skillStates', 'customExperts', 'customSkills'];
-    const [savedTasks, settings, automations, skills, customExperts, customSkills] = await Promise.all(
+    const keys = ['tasks', 'settings', 'automations', 'customExperts', 'customSkills'];
+    const [savedTasks, settings, automations, customExperts, customSkills] = await Promise.all(
       keys.map((key) => this.readState(key)),
     );
     // The other versions of edited messages and answers are read like tasks of their own (src/versions.mjs).
@@ -509,7 +512,6 @@ const app = {
     // Automations are normalised before use: legacy records stay paused and
     // every active schedule gets a future next run.
     this.automations = normalizeAutomations(Array.isArray(automations) ? automations : []);
-    this.skillStates = isRecord(skills) ? skills : {};
     this.customExperts = normalizeCustomList(customExperts, validateCustomExpert);
     this.customSkills = normalizeCustomList(customSkills, validateCustomSkill);
     this.unreadTasks = new UnreadTasks(() => this.tasks);
@@ -1709,6 +1711,7 @@ const app = {
   bindEvents() {
     if (this.eventsBound) return;
     this.eventsBound = true;
+    onCloseMenus(() => this.toggleModelPicker(false));
     $('#sidebar-nav')?.addEventListener('click', (event) => {
       const item = event.target.closest('.sidebar-item[data-view]');
       if (item) this.switchView(item.dataset.view);
@@ -1741,7 +1744,10 @@ const app = {
     // Retry under a reply that failed.
     $('#chat-messages')?.addEventListener('click', (event) => {
       const retry = event.target.closest?.('.msg-retry-btn[data-task-id]');
-      if (retry && !retry.disabled) void this.retryReply(retry.dataset.taskId);
+      if (!retry || retry.disabled) return;
+      // (The button goes with the reply that failed.)
+      $('#chat-input')?.focus();
+      void this.retryReply(retry.dataset.taskId);
     });
     this.bindComposerHint();
     // Escape stops the running reply (composerEscape); the "/" and "@" menus see it first.
@@ -1806,16 +1812,13 @@ const app = {
       if (!chip) return;
       const kind = chip.dataset.contextKind;
       if (kind === 'expert') this.settings.expertId = null;
-      if (kind === 'skill') {
-        this.settings.skillId = null;
-        if (chip.dataset.contextId) this.skillStates[chip.dataset.contextId] = 'available';
-      }
+      if (kind === 'skill') this.settings.skillId = null;
       void this.persist('settings');
-      void this.persist('skillStates');
       this.renderExperts();
       this.renderSkills();
       this.renderContextChips();
       this.showToast(kind === 'expert' ? 'Expert cleared' : 'Skill removed');
+      $('#chat-input')?.focus();
     });
   },
 
@@ -1866,11 +1869,25 @@ const app = {
       void this.persist('tasks');
       this.renderTasks();
     }
+    if (view !== 'chat') this.endChatToasts('');
     renderPlaces(this);
     renderTabs(this);
     // Panels that draw on show (Add-ons > Skills and Plugins) hear it, however the view was opened.
     if (typeof CustomEvent === 'function') document.dispatchEvent?.(new CustomEvent('scalemax:view', { detail: view }));
     if (view === 'settings' && part) showSettings(part);
+    // What was pressed for it went with the page before: the keyboard starts at the top of this one.
+    if (view !== 'chat' && focusLost()) this.focusPage(view, part);
+  },
+
+  /** Puts the keyboard on a page's title. */
+  focusPage(view, part = '') {
+    const title = $(`#${VIEWS[view]}`)?.getAttribute('aria-labelledby');
+    const heading = view === 'settings' && part ? showSettings(part) : null;
+    const target = heading || (title && document.getElementById(title)) || $('#main-content');
+    if (!target) return;
+    if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+    target.classList.add('focus-target');
+    target.focus({ preventScroll: Boolean(heading) });
   },
 
   /** The side panel at 'files', 'changes', 'terminal' or 'usage', beside the chat (src/side-panel-ui.js). */
@@ -2028,6 +2045,8 @@ const app = {
       }
       return;
     }
+    // A menu that is open was opened for what was on screen before the key.
+    closeMenus();
     if (command === 'new-task') this.newChat();
     else if (command === 'close-tab') this.closeFront();
     else if (command === 'reopen-tab') this.reopenTab();
@@ -2048,10 +2067,10 @@ const app = {
     else if (command === 'toggle-plan') {
       if ($('#view-chat')?.classList.contains('active')) void setPlan(this, !chatInPlan(this));
     }
-    // In the chat, the find bar of the conversation; anywhere else there is everything to search.
+    // In the chat, the find bar of the conversation; where there is no conversation, everything to search.
     else if (command === 'find') {
-      if ($('#view-chat')?.classList.contains('active')) document.dispatchEvent(new CustomEvent('scalemax:find'));
-      else this.toggleSearch(true);
+      const inChat = $('#view-chat')?.classList.contains('active');
+      if (!inChat || document.dispatchEvent(new CustomEvent('scalemax:find', { cancelable: true }))) this.toggleSearch(true);
     } else if (command === 'next-task') this.stepChat(1);
     else if (command === 'previous-task') this.stepChat(-1);
     else if (command === 'shortcuts') {
@@ -2098,14 +2117,7 @@ const app = {
     }
     this.switchView(view, part);
     const [shown, place] = OLD_VIEWS[view] ? [OLD_VIEWS[view][0], part || OLD_VIEWS[view][1]] : [view, part];
-    if (!Object.hasOwn(VIEWS, shown)) return;
-    const title = $(`#${VIEWS[shown]}`)?.getAttribute('aria-labelledby');
-    const heading = shown === 'settings' && place ? showSettings(place) : null;
-    const target = heading || (title && document.getElementById(title)) || $('#main-content');
-    if (!target) return;
-    if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
-    target.classList.add('focus-target');
-    target.focus({ preventScroll: Boolean(heading) });
+    if (Object.hasOwn(VIEWS, shown)) this.focusPage(shown, place);
   },
 
   makeTask(title) {
@@ -2157,8 +2169,7 @@ const app = {
     if (other) keepDraft(this);
     this.currentTaskId = id;
     if (other) {
-      const said = $('#toast')?.dataset.chat;
-      if (said && said !== id) this.hideToast();
+      this.endChatToasts(id);
       showDraft(this);
       renderPending();
       // The picture that is being changed belongs to its chat (src/media-ui.js).
@@ -2501,6 +2512,11 @@ const app = {
     try {
       if (document.querySelector?.('.composer-menu:popover-open')) return false;
     } catch { /* an engine without :popover-open has no open popover */ }
+    // Why the microphone did not work: read, and gone.
+    if (dismissDictation()) {
+      event.preventDefault?.();
+      return true;
+    }
     const work = this.currentReply() || this.summaryRequests.get(this.currentTaskId);
     if (work) {
       event.preventDefault?.();
@@ -2727,6 +2743,7 @@ const app = {
   // command, '' for app-written text); kept with the message for main's signed-in page rule.
   // `given`: the words of an app-written message, so the user's draft stays where it is.
   async handleSend(options = {}) {
+    if (!options.internal && !options.command && refuseFiles(this)) return false;
     // While a reply works the user's own message waits for its end; the app's own ones do not.
     if (!options.internal && !options.command && canQueue(this)) return queueMessage(this);
     // Before it is in the chat its folder may have to open, and that takes a while: Enter pressed
@@ -3456,36 +3473,33 @@ const app = {
   allExperts() { return [...EXPERTS, ...this.customExperts]; },
   allSkills() { return [...SKILLS, ...this.customSkills]; },
 
+  // One skill goes with the messages at a time (settings.skillId, the chip in the message box), as with
+  // the experts: the list says "In use" of that one and of no other.
   renderSkills() {
-    const skills = this.allSkills();
-    this.renderCatalog('#skills-list', skills, this.skillStates, 'skill', 'installed', 'Install', 'Installed');
-  },
-
-  renderCatalog(selector, entries, states, kind, enabledState, offLabel, onLabel) {
-    redraw($(selector), entries.map((entry) => {
-      const card = element('div', `${kind}-card`);
-      card.dataset.row = `${kind}:${entry.id}`;
-      const name = element('button', `${kind}-name`, entry.name);
-      name.dataset.key = `${kind}:${entry.id}:open`;
+    redraw($('#skills-list'), this.allSkills().map((skill) => {
+      const card = element('div', 'skill-card');
+      card.dataset.row = `skill:${skill.id}`;
+      const name = element('button', 'skill-name', skill.name);
+      name.dataset.key = `skill:${skill.id}:open`;
       name.setAttribute('aria-haspopup', 'dialog');
-      if (entry.custom) name.append(element('span', 'custom-tag', 'Yours'));
-      const foot = element('div', `${kind}-card-foot`);
-      const installed = states[entry.id] === enabledState;
-      if (installed) {
+      if (skill.custom) name.append(element('span', 'custom-tag', 'Yours'));
+      const foot = element('div', 'skill-card-foot');
+      const used = this.settings.skillId === skill.id;
+      if (used) {
         const run = element('button', 'skill-run', 'Run');
-        run.dataset.skillRun = entry.id;
-        run.setAttribute('aria-label', `Run ${entry.name}`);
+        run.dataset.skillRun = skill.id;
+        run.setAttribute('aria-label', `Run ${skill.name}`);
         run.title = 'On the attached file, or one you choose';
         foot.append(run);
       }
-      const button = element('button', `${kind}-toggle`, installed ? onLabel : offLabel);
-      button.dataset.id = entry.id;
-      button.dataset.key = `${kind}:${entry.id}:toggle`;
-      button.setAttribute('aria-pressed', String(installed));
-      button.setAttribute('aria-label', `${installed ? 'Stop using' : offLabel} ${entry.name}`);
+      const button = element('button', 'skill-toggle', used ? 'In use' : 'Use');
+      button.dataset.id = skill.id;
+      button.dataset.key = `skill:${skill.id}:toggle`;
+      button.setAttribute('aria-pressed', String(used));
+      button.setAttribute('aria-label', `${used ? 'Stop using' : 'Use'} ${skill.name}`);
       foot.append(button);
-      if (entry.custom) foot.append(...this.customActions('skill', entry));
-      card.append(name, element('p', `${kind}-desc`, (entry.description || '').replace(/\.$/, '')), foot);
+      if (skill.custom) foot.append(...this.customActions('skill', skill));
+      card.append(name, element('p', 'skill-desc', (skill.description || '').replace(/\.$/, '')), foot);
       return card;
     }));
   },
@@ -3531,12 +3545,9 @@ const app = {
       const button = event.target.closest('.skill-toggle');
       const skill = this.allSkills().find((entry) => entry.id === button?.dataset.id);
       if (!skill) return;
-      const turningOn = this.skillStates[skill.id] !== 'installed';
-      this.skillStates[skill.id] = turningOn ? 'installed' : 'available';
-      // The installed skill is the one applied to chat requests.
-      this.settings.skillId = turningOn ? skill.id : (this.settings.skillId === skill.id ? null : this.settings.skillId);
+      const turningOn = this.settings.skillId !== skill.id;
+      this.settings.skillId = turningOn ? skill.id : null;
       void this.persist('settings');
-      void this.persist('skillStates');
       this.renderSkills();
       this.renderContextChips();
       this.showToast(turningOn ? `${skill.name} goes with your next messages` : `${skill.name} is off`);
@@ -3592,8 +3603,9 @@ const app = {
       // shows what it does now ("Running…", "Waiting for approval") as a state tag.
       const live = window.scalemaxScheduler?.liveState?.(automation.id) || null;
       const line = automationStatusLine(automation, live, shortTime);
-      const status = element('p', 'status-text automation-where', `${whereText(automation, fallback, { sandbox: commandSandbox() })} · ${line.text}`);
-      status.title = automation.folder?.path || '';
+      const folder = scheduleFolder(automation, this.tasks);
+      const status = element('p', 'status-text automation-where', `${whereText(automation, fallback, { sandbox: commandSandbox(), folder })} · ${line.text}`);
+      status.title = folder?.path || '';
       if (line.tag) {
         const tag = element('span', 'sm-state-tag', line.tag.text);
         tag.dataset.state = line.tag.state;
@@ -3623,6 +3635,8 @@ const app = {
         error.setAttribute('role', 'alert');
         row.append(error);
       }
+      // It once ran in whichever folder was open.
+      if (!folder && !('folder' in automation)) row.append(element('p', 'status-text automation-warning', 'It was made before schedules had a folder of their own. Edit it to choose one.'));
       const history = Array.isArray(automation.history) ? automation.history : [];
       // The last run answered, but steps it needed were not allowed: it did not do all of it.
       if (automation.lastStatus === 'denied' && !stepsNotAllowed(history[0]?.note)) {
@@ -3731,7 +3745,12 @@ const app = {
 
   bindAutomationForm() {
     $('#automation-schedule')?.addEventListener('change', () => this.syncAutomationFields());
-    $('#automation-cancel-edit')?.addEventListener('click', () => this.resetAutomationForm());
+    $('#automation-cancel-edit')?.addEventListener('click', () => {
+      const id = $('#automation-edit-id')?.value;
+      this.resetAutomationForm();
+      // (The button is gone: the keyboard goes back to where the editing began.)
+      giveFocus($(`#automation-list [data-key="${id}:edit"]`), $('#automation-name'));
+    });
     $('#automation-folder')?.addEventListener('change', (event) => void this.chooseAutomationFolder(event.target));
     $('#automation-permission')?.addEventListener('change', (event) => void this.chooseAutomationPermission(event.target));
     // The defaults follow the current task: refreshed whenever the Automation view is shown.
@@ -3802,21 +3821,39 @@ const app = {
     if ($('#automation-cancel-edit')) $('#automation-cancel-edit').hidden = true;
     if ($('#automation-form-title')) $('#automation-form-title').textContent = 'New schedule';
     this.automationFormTouched = false;
+    this.automationFormWords = this.automationWords();
     this.syncAutomationFields();
     this.applyAutomationDefaults();
+  },
+
+  // What is typed in the form, to tell whether it was changed since it was filled.
+  automationWords() { return `${$('#automation-name')?.value || ''}\n${$('#automation-prompt')?.value || ''}`; },
+
+  // Another schedule is about to be edited: words in the form that are not saved are asked about.
+  async leaveAutomationForm() {
+    const words = this.automationWords();
+    if (!words.trim() || words === (this.automationFormWords ?? '\n')) return true;
+    const name = $('#automation-name')?.value.trim();
+    const answer = await askChoice({
+      title: name ? `Save “${name}” first?` : 'Save the new schedule first?',
+      message: 'What you typed in the form is not saved.',
+      confirmLabel: 'Save', otherLabel: 'Don\'t save', cancelLabel: 'Cancel',
+    });
+    if (answer === 'confirm') return this.createAutomation();
+    return answer === 'other';
   },
 
   // Reads the form into schedule fields; returns an error string on bad input.
   readAutomationForm() {
     const name = $('#automation-name')?.value.trim();
     const prompt = $('#automation-prompt')?.value.trim();
-    if (!name || !prompt) return { error: 'Enter a name and a message' };
+    if (!name || !prompt) return { error: name ? 'Write the message it sends' : prompt ? 'Give it a name' : 'Enter a name and a message', field: name ? '#automation-prompt' : '#automation-name' };
     const schedule = $('#automation-schedule')?.value || 'daily';
     if (!['once', 'hourly', 'daily', 'weekly', 'monthly', 'interval'].includes(schedule)) {
       return { error: 'Choose a valid schedule' };
     }
     const time = $('#automation-time')?.value || '09:00';
-    if (schedule !== 'interval' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return { error: 'Choose a valid time' };
+    if (schedule !== 'interval' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return { error: 'Choose a valid time', field: '#automation-time' };
     const permission = $('#automation-permission')?.value || 'basic';
     if (!Object.hasOwn(AUTOMATION_PERMISSION_LABELS, permission)) return { error: 'Choose a permission' };
     if (permission === 'bypass' && this.automationBypassConsent !== true) return { error: 'Confirm that it never asks' };
@@ -3836,7 +3873,7 @@ const app = {
     if (schedule === 'interval') {
       fields.intervalMinutes = Number.parseInt($('#automation-interval')?.value ?? '', 10);
       if (!Number.isInteger(fields.intervalMinutes) || fields.intervalMinutes < 1 || fields.intervalMinutes > 525600) {
-        return { error: 'Choose 1 to 525,600 minutes' };
+        return { error: 'Choose 1 to 525,600 minutes', field: '#automation-interval' };
       }
     }
     if (schedule === 'once') {
@@ -3846,24 +3883,29 @@ const app = {
         const [hh, mm] = time.split(':').map(Number);
         // Local wall-clock time on the chosen date.
         fields.runAt = new Date(y, m - 1, d, hh, mm, 0, 0).getTime();
-        if (!(fields.runAt > Date.now())) return { error: 'Choose a date and time in the future' };
+        if (!(fields.runAt > Date.now())) return { error: 'Choose a date and time in the future', field: '#automation-date' };
       }
     }
     return { fields };
   },
 
-  async createAutomation(event) {
-    event.preventDefault();
+  /** Saves the form. Resolves to true when the schedule is saved. */
+  async createAutomation(event = null) {
+    event?.preventDefault();
     // Bypass shown by default (taken over from the composer) is consented to before it is saved.
     if ($('#automation-permission')?.value === 'bypass' && this.automationBypassConsent !== true) {
       if (!(await this.askAutomationBypassConsent())) {
         this.showToast('Not saved. Choose another permission, or confirm that it never asks');
-        return;
+        return false;
       }
       this.automationBypassConsent = true;
     }
-    const { fields, error } = this.readAutomationForm();
-    if (error) { this.showToast(error); return; }
+    const { fields, error, field } = this.readAutomationForm();
+    if (error) {
+      this.showToast(error);
+      if (field) $(field)?.focus();
+      return false;
+    }
     const now = Date.now();
     const editId = $('#automation-edit-id')?.value || '';
     const existing = editId ? this.automations.find((item) => item.id === editId) : null;
@@ -3880,7 +3922,7 @@ const app = {
       automation.nextRun = nextRunAt(automation, now);
     } catch (problem) {
       this.showToast(problem?.message || 'Choose a valid schedule and time');
-      return;
+      return false;
     }
     if (existing) {
       // Mutated in place: the list may be drawn from it before the save reaches main.
@@ -3895,6 +3937,7 @@ const app = {
     await saved;
     this.showToast(!existing ? 'Schedule created'
       : existing.active ? 'Schedule saved' : 'Schedule saved. It is still paused');
+    return true;
   },
 
   editAutomation(automation) {
@@ -3911,9 +3954,9 @@ const app = {
       set('#automation-date', `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`);
     } else set('#automation-date', '');
     set('#automation-edit-id', automation.id);
-    // Its own folder and permission; one made before automations remembered them shows the
-    // current ones, which a save then fixes it to.
-    this.fillAutomationFolders('folder' in automation ? (automation.folder?.path || '') : (this.automationDefaultFolder()?.path || ''));
+    // Its own folder and permission; one made before automations remembered them shows its chat's
+    // folder and the current permission, which a save then fixes it to.
+    this.fillAutomationFolders(scheduleFolder(automation, this.tasks)?.path || '');
     const permission = AUTOMATION_PERMISSION_LABELS[automation.permission] ? automation.permission : effectivePermission(this.settings);
     set('#automation-permission', permission);
     this.automationPermissionValue = permission;
@@ -3923,6 +3966,7 @@ const app = {
     if ($('#automation-submit')) $('#automation-submit').textContent = 'Save changes';
     if ($('#automation-cancel-edit')) $('#automation-cancel-edit').hidden = false;
     if ($('#automation-form-title')) $('#automation-form-title').textContent = `Edit ${automation.name}`;
+    this.automationFormWords = this.automationWords();
     this.syncAutomationFields();
     $('#automation-name')?.focus();
   },
@@ -3970,7 +4014,8 @@ const app = {
       automation.editedAt = Date.now();
       this.showToast(automation.active ? `${automation.name} runs on schedule again` : (automation.lastError || `${automation.name} is paused`));
     } else if (action === 'edit') {
-      this.editAutomation(automation);
+      if ($('#automation-edit-id')?.value === automation.id) $('#automation-name')?.focus();
+      else if (await this.leaveAutomationForm()) this.editAutomation(automation);
       return;
     } else if (action === 'run-now') {
       const scheduler = window.scalemaxScheduler;
@@ -3982,11 +4027,14 @@ const app = {
         if (outcome === 'skipped') this.showToast(`${automation.name} is running already`);
       } finally {
         this.renderAutomations();
+        if (focusLost()) giveFocus($(`#automation-list [data-key="${automation.id}:run-now"]`));
       }
       return;
     } else return;
     void this.persist('automations');
     this.renderAutomations();
+    // (The row that was deleted had it.)
+    if (focusLost()) giveFocus($('#automation-list .automation-edit'), $('#automation-name'));
   },
 
   bindAssistant() {
@@ -4186,10 +4234,10 @@ const app = {
   showToast(message, { action = null, actions = action ? [action] : [], stay = false, chat = '' } = {}) {
     const toast = $('#toast');
     if (!toast) return;
-    toast.dataset.chat = chat;
     window.clearTimeout(this.toastTimer);
     // The one before, if there was no time to read it, stays under this one (src/toast-ui.js).
     if (toast.dataset.message !== String(message)) keepToast(toast);
+    toast.dataset.chat = chat || (/\bthis chat\b/i.test(String(message)) ? this.currentTaskId || '' : '');
     fillToast(toast, message, { actions, stay, close: () => this.hideToast() });
     // Native dialogs paint in the top layer above every z-index; host the
     // toast inside any open dialog so modal flows still get feedback.
@@ -4206,6 +4254,13 @@ const app = {
       else this.hideToast();
     };
     this.toastTimer = window.setTimeout(hide, time);
+  },
+
+  /** What was said about "this chat" ends when another one (or, with '', a page) is on screen. */
+  endChatToasts(id) {
+    const said = $('#toast')?.dataset.chat;
+    if (said && said !== id) this.hideToast();
+    dropOlder(id);
   },
 
   hideToast() {

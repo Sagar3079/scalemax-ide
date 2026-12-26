@@ -87,6 +87,27 @@ test('a toast can carry buttons; one press runs it and the toast goes', (t) => {
   assert.equal(toast.classList.contains('show'), false);
 });
 
+test('what is said about "this chat" ends when another one, or a page, is on screen; anything else stays', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const toast = nodes['#toast'];
+  const { placeToast, currentTaskId } = app;
+  Object.assign(app, { placeToast() {}, currentTaskId: 'one' });
+  t.after(() => { Object.assign(app, { placeToast, currentTaskId }); });
+  const shows = () => toast.classList.contains('show');
+  app.showToast('Choose a folder for this chat first');
+  app.endChatToasts('one');
+  assert.equal(shows(), true, 'still that chat');
+  app.endChatToasts('two');
+  assert.equal(shows(), false);
+  app.showToast('Your changes to this message are gone.', { chat: 'one' });
+  app.endChatToasts('');
+  assert.equal(shows(), false, 'over a page, too');
+  app.showToast('Chat deleted');
+  app.endChatToasts('two');
+  assert.equal(shows(), true);
+  t.mock.timers.tick(9000);
+});
+
 test('saving says where it went, with Open and Show in folder', async () => {
   const asked = [];
   const page = pageApp({

@@ -278,7 +278,13 @@ export function bindTerminal(app) {
     showTerminal(app);
     const session = term.shown;
     const command = input.value.trim();
-    if (!command || session.running || !session.folder) return;
+    // (While one runs its Stop stands here; without a folder there is no field.)
+    if (session.running || !session.folder) return;
+    if (!command) {
+      app.showToast('Type a command first');
+      input.focus();
+      return;
+    }
     const workspace = bridge();
     if (!workspace?.run) { app.showToast('Commands require the desktop app'); return; }
 

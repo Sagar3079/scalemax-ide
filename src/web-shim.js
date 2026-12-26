@@ -557,6 +557,8 @@
           await delay(900);
           return keep(input.name || 'Holiday plans', 48200, '2 files in the folder, 1 read:\n- packing.txt\n- beach.jpg (a picture)\n\n=== packing.txt ===\nSun hat\nBook\n', '2 files', true);
         },
+        hold: async function () { return { ok: true, data: { missing: [] } }; },
+        missing: async function () { return { ok: true, data: { missing: [] } }; },
         view: async function (input) {
           var found = kept[input.id];
           if (!found) return failure('NOT_FOUND', 'This file is no longer on this computer. Attach it again to use it.');

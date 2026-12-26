@@ -247,19 +247,23 @@ test('the shortcut keys run their commands, and stop the key so the menu does no
   app.toggleSearch = (open) => calls.push(`search:${open}`);
   // The find bar of the conversation listens for it.
   const dispatch = document.dispatchEvent;
-  document.dispatchEvent = (event) => calls.push(event.type);
+  let conversation = true;
+  document.dispatchEvent = (event) => { calls.push(event.type); return !conversation; };
   try {
     assert.equal(keydown('n', { metaKey: true }).defaultPrevented, true);
     assert.equal(keydown('k', { metaKey: true }).defaultPrevented, true);
     document.activeElement = chatInput;
     assert.equal(keydown('f', { metaKey: true }).defaultPrevented, true, '⌘F in the message box finds in the chat');
+    // An empty chat has nothing to look through: the key opens the search of all chats, not nothing.
+    conversation = false;
+    keydown('f', { metaKey: true });
     chatView.classes.delete('active');
     moreView.classes.add('active');
     assert.equal(keydown('f', { metaKey: true }).defaultPrevented, true, '⌘F on any other page searches everything');
     document.activeElement = editorContent;
     assert.equal(keydown('f', { metaKey: true }).defaultPrevented, false, '⌘F in the editor is CodeMirror\'s find');
     assert.equal(keydown('n', { metaKey: true, defaultPrevented: true }).defaultPrevented, true, 'a key someone used is left alone');
-    assert.deepEqual(calls, ['new-task', 'search:true', 'scalemax:find', 'search:true']);
+    assert.deepEqual(calls, ['new-task', 'search:true', 'scalemax:find', 'scalemax:find', 'search:true', 'search:true']);
   } finally {
     Object.assign(app, saved);
     document.dispatchEvent = dispatch;
@@ -906,4 +910,33 @@ test('after Stop, the focus goes to the next command still running (else to Clos
   assert.equal(nextRunningJob(jobs, 'j4').id, 'j1', 'it wraps to the top');
   assert.equal(nextRunningJob([{ id: 'j1', status: 'running' }, { id: 'j2', status: 'failed' }], 'j1'), null);
   assert.equal(nextRunningJob(null, 'j1'), null);
+});
+
+test('one skill is in use at a time, and the list says so of that one only', () => {
+  const list = make('div', 'skills-list', { parent: addOnsView });
+  const chips = make('div', 'context-chips', { parent: chatView });
+  const saved = { persist: app.persist, showToast: app.showToast };
+  const toasts = [];
+  Object.assign(app, { persist: async () => {}, showToast: (text) => toasts.push(text) });
+  try {
+    setup([task('t1', 'Shop')]);
+    // As an older version left it: what is in use is the setting, whatever else was noted.
+    app.settings.skillId = 'code-review';
+    app.renderSkills();
+    app.renderContextChips();
+    app.bindCatalogs();
+    const inUse = () => list.querySelectorAll('.skill-toggle').filter((node) => node.textContent === 'In use').map((node) => node.dataset.id);
+    const toggle = (id) => list.querySelectorAll('.skill-toggle').find((node) => node.dataset.id === id);
+    const press = (id) => { for (const listener of list.listeners.click) listener({ target: toggle(id) }); };
+    assert.deepEqual(inUse(), ['code-review']);
+    press('unit-test-drafting');
+    assert.deepEqual([inUse(), app.settings.skillId, toasts.at(-1)], [['unit-test-drafting'], 'unit-test-drafting', 'Unit tests goes with your next messages']);
+    assert.equal(chips.children.length, 1);
+    assert.deepEqual(list.querySelectorAll('.skill-run').map((node) => node.dataset.skillRun), ['unit-test-drafting']);
+    press('unit-test-drafting');
+    assert.deepEqual([inUse(), app.settings.skillId, chips.children.length], [[], null, 0]);
+  } finally {
+    Object.assign(app, saved);
+    list.parentElement = null;
+  }
 });

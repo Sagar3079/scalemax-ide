@@ -13,6 +13,8 @@
  * ("Keep working" / "Stop and close" / "Cancel"); it answers 'confirm', 'other' or 'cancel'.
  */
 
+import { giveFocus } from './menus.js';
+
 // resolve: settles the open question with 'confirm', 'other' or 'cancel'.
 const state = { resolve: null, opener: null, bound: false };
 
@@ -25,7 +27,8 @@ function finish(dialog, value) {
   if (dialog.open) dialog.close();
   // A function: where focus goes is decided now (the element it came from may have been redrawn).
   const target = typeof opener === 'function' ? opener() : opener;
-  if (target?.isConnected && typeof target.focus === 'function') target.focus();
+  // (An entry of a menu that has closed stands for the menu's button.)
+  giveFocus(target);
   resolve?.(value);
 }
 

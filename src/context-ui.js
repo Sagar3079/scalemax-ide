@@ -15,7 +15,7 @@
 import { normalizeMessageImages, normalizeMessageFiles } from './domain.mjs';
 import { openConversation, openRow, pictureButton } from './media-view.js';
 import { draftOf, noteDraft, loadDrafts } from './drafts.js';
-import { bindAttachments, renderFiles, takeFiles, putFiles, readyFiles, filesReading, filesFailed, pickFiles } from './attachments-ui.js';
+import { bindAttachments, renderFiles, takeFiles, putFiles, readyFiles, filesReading, filesFailed, filesProblem, holdDraftFiles, pickFiles } from './attachments-ui.js';
 import { bindDictation } from './dictation-ui.js';
 import { bindVoice } from './voice-ui.js';
 import { bindComposerHelp } from './composer-help.js';
@@ -23,6 +23,7 @@ import { bindPersonalize } from './personalize-ui.js';
 import { activeTabContent } from './workspace-ui.js';
 import { placeOf } from './chat-folder.mjs';
 import { mediaMode, startFromPicture } from './media-ui.js';
+import { onCloseMenus } from './menus.js';
 
 const $ = (selector) => document.querySelector(selector);
 const MEDIA_ID = /^m-[a-f0-9]{16}$/;
@@ -223,6 +224,13 @@ export function renderMessageImages(images) {
 /** True while a picture or file of the task on screen is still being added (Send waits for it). */
 export function composerBusy(taskId = state.app?.currentTaskId) {
   return (state.busy.get(taskId) || 0) > 0 || filesReading(taskId);
+}
+
+/** A file in the message box that cannot go is never left out in silence: says why, and what to do. True when there is one. */
+export function refuseFiles(app, taskId = app?.currentTaskId) {
+  const problem = filesProblem(taskId);
+  if (problem) app.showToast(problem);
+  return Boolean(problem);
 }
 
 /** Send was pressed while something is still being added: the message goes once it is there. */
@@ -645,6 +653,7 @@ export function bindComposerContext(app) {
   input.addEventListener('click', updateMention);
   input.addEventListener('blur', () => window.setTimeout(closeMenu, 150));
   input.parentElement?.addEventListener('keydown', onKeydown, true);
+  onCloseMenus(() => { if (state.menu) closeMenu(); });
   const menu = $('#mention-menu');
   // In the top layer, so the starter chips and headings of an empty task never print over it.
   // Manual: it neither takes the focus nor closes on its own; the message box drives it.
@@ -656,6 +665,7 @@ export function bindComposerContext(app) {
     const option = event.target.closest('[data-path]');
     if (option) choose(option.dataset.path);
   });
+  void holdDraftFiles(app);
   bindDictation(app);
   // Push-to-talk, the speaker and hands-free voice mode, on top of dictation (src/voice-ui.js).
   bindVoice(app);

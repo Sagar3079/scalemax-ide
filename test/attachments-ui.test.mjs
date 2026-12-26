@@ -126,3 +126,28 @@ test('Send waits for a pasted picture from the moment it is pasted', async () =>
   await converted;
   assert.deepEqual(said, ['one 1', '1 in one', 'one -1']);
 });
+
+test('a file that is gone from this computer says so in the message, and the message does not go without it', async () => {
+  const { filesProblem, holdDraftFiles, isLost, putFiles, readyFiles } = await import('../src/attachments-ui.js');
+  const gone = { ...FILE, id: 'a-00000000000000aa', name: 'price-list.txt' };
+  const waits = { ...FILE, id: 'a-00000000000000bb', name: 'waits.txt' };
+  const asked = [];
+  window.scalemaxAPI = { attachments: { hold: async (input) => { asked.push(input.ids); return { ok: true, data: { missing: [gone.id, waits.id] } }; } } };
+  putFiles('d', [FILE, gone]);
+  assert.equal(filesProblem('d'), '');
+  await holdDraftFiles({ tasks: [{ id: 'd', messages: [], queue: [{ id: 'q', text: 'x', files: [waits] }] }] });
+  assert.deepEqual(asked[0].filter((id) => [gone.id, waits.id].includes(id)), [gone.id, waits.id], 'the ones in message boxes and the ones that wait');
+  assert.equal(filesProblem('d'), '“price-list.txt” is no longer on this computer. Attach it again, or remove it from the message.');
+  assert.deepEqual(readyFiles('d').map((file) => file.name), ['report.pdf']);
+  assert.equal(draftOf('d').files[1].message, 'It is no longer on this computer. Attach it again to use it.');
+  assert.equal(isLost(waits), true);
+  // Kept with the draft, so that it still says so after the next start; put back in a box, it does too.
+  assert.deepEqual(JSON.parse(draftsJson(new Map([['d', draftOf('d')]])))[0].files.map((file) => file.name), ['report.pdf', 'price-list.txt']);
+  putFiles('e', [waits]);
+  assert.match(filesProblem('e'), /^“waits\.txt” is no longer/);
+  draftOf('e').files = [{ status: 'error', name: 'x.zip', message: 'Broken.' }];
+  assert.equal(filesProblem('e'), '“x.zip” could not be read. Remove it from the message, then send.');
+  draftOf('e').files = [];
+  draftOf('d').files = [];
+  delete window.scalemaxAPI;
+});

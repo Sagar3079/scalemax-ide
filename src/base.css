@@ -893,6 +893,45 @@ dialog::backdrop {
   background: #b42318;
 }
 
+/* A question stands between its title and its buttons, which stay in view; what does not fit scrolls. */
+:is(#confirm-dialog, #branch-dialog, #rewind-dialog, #bypass-dialog)[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+:is(#confirm-dialog, #branch-dialog, #rewind-dialog, #bypass-dialog) > .dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  padding-bottom: 0;
+}
+
+:is(#confirm-dialog, #branch-dialog, #rewind-dialog, #bypass-dialog) .consent-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: 4px;
+  padding: 12px 0 20px;
+  background: var(--menu);
+}
+
+/* (A name nobody shortened: enough of it to know what the question is about.) */
+#confirm-dialog :is(.dialog-header h2, .dialog-context) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+#confirm-dialog .dialog-header .dialog-context {
+  -webkit-line-clamp: 2;
+}
+
+#confirm-dialog .dialog-context:empty {
+  display: none;
+}
+
 .report-dialog textarea {
   min-height: 132px;
   margin-top: 8px;

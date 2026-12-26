@@ -180,6 +180,28 @@ test('copies no task uses go after a month; the others stay', async (t) => {
   assert.equal(attachments.item(loose.id), null);
 });
 
+test('a file in a message that is not sent yet is never cleaned up, and the window learns which are gone', async (t) => {
+  let time = 1_000_000_000_000;
+  const { attachments } = setup(t, { now: () => time });
+  const add = (name) => attachments.add({ name, bytes: Buffer.from('x') });
+  const [drafted, waiting, loose] = [await add('draft.txt'), await add('waiting.txt'), await add('loose.txt')];
+  let heard = 0;
+  const channels = attachmentChannels({ attachments, showOpenDialog: async () => ({}), importPicture: async () => ({}), onHeld: () => { heard += 1; } });
+  const gone = 'a-00000000000000aa';
+  assert.deepEqual(channels['attachments:hold'](null, { ids: [drafted.id, gone, 7, '../x'] }), { missing: [gone] });
+  assert.equal(heard, 1, 'only now is anything cleaned up (main.js pruneAttachments)');
+  time += LIMITS.keepMs + 1;
+  // A message that waits for the end of a reply is saved with its chat.
+  const used = usedIds([{ messages: [], queue: [{ id: 'q', text: 'x', files: [waiting] }] }]);
+  assert.equal(attachments.prune(used), 1);
+  assert.deepEqual([drafted, waiting, loose].map((file) => Boolean(attachments.item(file.id))), [true, true, false]);
+  assert.deepEqual(channels['attachments:missing'](null, { ids: [drafted.id, loose.id] }), { missing: [loose.id] });
+  assert.deepEqual(channels['attachments:missing'](null, null), { missing: [] });
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  assert.match(main, /onHeld: \(\) => \{ setTimeout\(pruneAttachments, 5000\)/);
+  assert.equal(main.split('attachments.prune(').length, 2, 'nowhere else');
+});
+
 test('a ZIP is listed and its readable files are read; secrets, programs and bombs are not', async () => {
   const bytes = makeZip([
     { name: 'app/index.js', data: 'console.log(1)' }, { name: 'app/.env', data: 'KEY=1' }, { name: 'app/tool.exe', data: 'MZ' },

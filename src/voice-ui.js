@@ -297,6 +297,11 @@ function pause(text = LOOP_TEXT.paused) {
 /** Hands-free: opens the microphone (the user turned voice mode on, or pressed Listen). */
 function listen() {
   if (state.loop === 'off' || !available()) return;
+  // Behind Home or Settings nobody sees that it listens.
+  if ($('#view-chat')?.classList?.contains('active') === false) {
+    pause();
+    return;
+  }
   state.notice = null;
   if (state.app?.replies?.has?.(state.app.currentTaskId)) {
     state.waitingTask = state.app.currentTaskId;
@@ -377,7 +382,7 @@ function handleDictation(event) {
   if (event.type === 'words') {
     state.emptyRuns = 0;
     if (!event.inTask) {
-      if (handsFree) pause('Your words went to the other chat. Press Listen to go on here.');
+      if (handsFree) pause('What you said is in the message box of its chat. Press Listen to go on.');
       return;
     }
     if (!handsFree && settings().voiceAutoSend !== true) return;

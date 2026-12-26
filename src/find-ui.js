@@ -1,7 +1,8 @@
 /**
  * Find in this chat: a small bar over the conversation with a count, next and previous. It opens on
  * the page's "scalemax:find" event (Cmd/Ctrl+F). Matches are marked with the browser's own
- * highlights, so the conversation itself is not changed by looking through it.
+ * highlights, so the conversation itself is not changed by looking through it. It belongs to the chat it
+ * was opened in: when another one comes up, it closes.
  */
 const SVG = 'http://www.w3.org/2000/svg';
 const MAX_MATCHES = 2000;
@@ -145,8 +146,10 @@ function step(by) {
   reveal();
 }
 
-function close() {
+function close({ focus = true } = {}) {
   if (!find.bar || find.bar.hidden) return;
+  // (Another chat took its place: whoever brought that up says where the keyboard goes.)
+  const held = focus || find.bar.contains(document.activeElement);
   find.bar.hidden = true;
   window.clearTimeout(find.timer);
   find.observer?.disconnect();
@@ -155,7 +158,7 @@ function close() {
   find.ranges = [];
   const back = find.back?.isConnected ? find.back : document.querySelector('#chat-input');
   find.back = null;
-  back?.focus({ preventScroll: true });
+  if (held) back?.focus({ preventScroll: true });
 }
 
 function build() {
@@ -176,7 +179,7 @@ function build() {
   const after = iconButton('Next match', 'M4 6l4 4 4-4', () => step(1));
   const lens = icon('M7 2.6a4.4 4.4 0 1 0 0 8.8 4.4 4.4 0 0 0 0-8.8zM10.2 10.2l3.2 3.2');
   lens.setAttribute('class', 'chat-find-lens');
-  bar.append(lens, input, count, before, after, iconButton('Close', 'M4 4l8 8M12 4l-8 8', close));
+  bar.append(lens, input, count, before, after, iconButton('Close', 'M4 4l8 8M12 4l-8 8', () => close()));
   dock.append(bar);
   find.thread.before(dock);
   Object.assign(find, { bar, input, count, buttons: [before, after] });
@@ -198,7 +201,12 @@ function build() {
   // What is found follows the conversation: a reply being written, another task.
   find.observer = new MutationObserver(() => {
     window.clearTimeout(find.timer);
-    find.timer = window.setTimeout(() => { if (!find.bar.hidden) run({ stay: true }); }, REFRESH_MS);
+    find.timer = window.setTimeout(() => {
+      if (find.bar.hidden) return;
+      // (Gone back to before the first message: nothing is left to look through.)
+      if (find.thread.childElementCount) run({ stay: true });
+      else close({ focus: false });
+    }, REFRESH_MS);
   });
 }
 
@@ -221,7 +229,14 @@ export function openFind() {
 }
 
 /** Wires the page up, once. */
-export function bindFind() {
+export function bindFind(app) {
   find.thread = document.querySelector('#chat-messages');
-  document.addEventListener('scalemax:find', () => openFind());
+  // (Not taken: there is no conversation to look through, src/app.js runCommand.)
+  document.addEventListener('scalemax:find', (event) => { if (openFind()) event.preventDefault(); });
+  let front = app?.currentTaskId;
+  document.addEventListener('scalemax:tabs', (event) => {
+    if (event.detail?.active === front) return;
+    front = event.detail?.active;
+    close({ focus: false });
+  });
 }

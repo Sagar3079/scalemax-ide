@@ -1499,7 +1499,7 @@ export function normalizeAutomations(value, now = Date.now()) {
       history: normalizeHistory(own(automation, 'history'), fallbackTime),
       // The folder and mode it was made in: a run works there, whatever is open when it fires.
       // null folder: no file tools at all. No `folder` key at all: made before automations
-      // remembered their folder; it runs in the open folder until it is edited (src/app.js).
+      // remembered their folder; it runs in its chat's folder or in none (src/schedule-view.mjs).
       ...(own(automation, 'folder') !== undefined ? { folder: normalizeTaskFolder(own(automation, 'folder')) } : {}),
       mode: MODE_IDS.includes(own(automation, 'mode')) ? automation.mode : null,
       // The permission its runs work under (main re-checks it, lib/automations.cjs runPermission):

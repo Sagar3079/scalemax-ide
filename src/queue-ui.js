@@ -7,6 +7,7 @@
  * being summarised the same place says so, and the message they are summarised for waits there too.
  */
 import { composerBusy, composerContext, contextOnlyText, fillComposerContext, sendWhenReady, takeComposerContext } from './context-ui.js';
+import { isLost } from './attachments-ui.js';
 import { renderPermission } from './composer-ui.js';
 import { sentDraft } from './drafts.js';
 import { reviewProjectHooks } from './hooks-ui.js';
@@ -131,8 +132,10 @@ async function sendNext(app, taskId, id = '') {
   let folder = '';
   try {
     if (ready(app, task)) {
+      const gone = (item.files || []).find(isLost);
+      if (gone) app.showToast(`“${gone.name}” is no longer on this computer, so the message was not sent. Press Edit on it to attach the file again.`, { chat: taskId });
       // (Null: a chat with no folder goes on without one.)
-      folder = await app.replyFolder(task);
+      folder = gone ? '' : await app.replyFolder(task);
       if (folder) await reviewProjectHooks(app, folder);
       if (folder !== '' && !(await app.compactIfNeeded(task, item.text, item.files || []))) folder = '';
     }

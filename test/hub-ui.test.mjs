@@ -14,7 +14,7 @@ const add = (id, tag = 'div') => {
   body.append(node);
   return node;
 };
-for (const id of ['view-connectors', 'hub-notice', 'hub-notice-text', 'hub-mine-section', 'hub-mine', 'hub-tools-note', 'hub-all-section', 'hub-list',
+for (const id of ['view-connectors', 'hub-all-title', 'hub-notice', 'hub-notice-text', 'hub-mine-section', 'hub-mine', 'hub-tools-note', 'hub-all-section', 'hub-list',
   'hub-loading', 'hub-empty', 'hub-empty-text', 'hub-more', 'detail-dialog', 'detail-title', 'detail-description', 'detail-content']) add(id);
 for (const id of ['hub-notice-action', 'hub-clear', 'hub-add-custom']) add(id, 'button');
 add('hub-search', 'input');
@@ -82,6 +82,27 @@ test('while the list of the key is on its way the first time, the group says so 
   await settle();
   assert.ok(names('hub-list').includes('Zomato') && names('hub-list').includes('Dropbox'));
   assert.equal(get('hub-loading').hidden, true);
+});
+
+test('started offline: no app is called unconnected, and none offers Connect; once online all is as it was', async () => {
+  // (As on the first load: nothing of this key is known yet.)
+  await show({ hub: { available: false, reason: 'no_key' } });
+  const { list } = window.scalemaxAPI.hub;
+  window.scalemaxAPI.hub.list = () => Promise.resolve({ ok: false, error: { code: 'HUB_UNREACHABLE', message: 'ScaleMax could not be reached. Check your connection.' } });
+  await show();
+  assert.match(get('hub-notice-text').textContent, /could not be reached.*Your connected apps show again as soon as it answers\.$/);
+  assert.equal(get('hub-all-title').textContent, 'Apps');
+  const notion = row('Notion');
+  assert.equal([...get('hub-list').children].some((node) => node.querySelectorAll('.addon-end button').length), false);
+  notion.querySelector('.addon-name').click();
+  assert.match(get('detail-content').textContent, /Whether it is connected could not be loaded\./);
+  assert.deepEqual(get('detail-content').querySelectorAll('.detail-actions button').map((button) => button.textContent), ['Try again']);
+  window.scalemaxAPI.hub.list = list;
+  hub = { available: true, connectors: [app('notion', 'Notion', ON)], pending: [], toolCounts: {} };
+  get('detail-content').querySelector('.detail-actions button').click();
+  await settle();
+  assert.deepEqual(names('hub-mine'), ['Notion']);
+  assert.equal(get('hub-all-title').textContent, 'Available');
 });
 
 test('with a ScaleMax key both sources are one list, each app once, and what cannot be used is left out', async () => {

@@ -5,7 +5,7 @@
 //
 //   node test/journey/run.cjs [--pictures <folder>]      (Linux without a screen: xvfb-run -a …)
 //
-// `--only places` (or `moments`, `update`) runs that part alone, with nothing but a connected key before it.
+// `--only places` (or `apart`, `moments`, `update`) runs that part alone, with nothing but a connected key before it.
 // Prints one line a check and ends with 1 when one failed.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -752,6 +752,15 @@ async function places(model) {
     await app.page('document.querySelector("#changes-undo-all").hidden = false');
     assert.deepEqual([alone, await right()], [16, 16]);
     await app.page('document.querySelector("#changes-undo-all").hidden = true');
+    // A message typed there and not committed is there again.
+    await app.click('#git-commit');
+    await app.until('document.querySelector("#commit-dialog").open', 'the dialog');
+    await app.type('#commit-message', 'Rye bread for the winter');
+    await app.press('Escape');
+    await app.click('#git-commit');
+    await app.until('document.querySelector("#commit-dialog").open', 'the dialog again');
+    assert.equal(await app.page('document.querySelector("#commit-message").value'), 'Rye bread for the winter');
+    await app.press('Escape');
   });
 
   await check('+ on a message that was not sent opens another chat; the message keeps its folder', async () => {
@@ -795,12 +804,388 @@ async function places(model) {
   app = null;
 }
 
+// What was opened, typed or asked in one chat stays there: another chat, or a page over it, shows nothing
+// of it and gets none of its keys.
+async function chatsApart(model) {
+  const profile = path.join(HOME, 'apart');
+  fs.cpSync(path.join(HOME, 'profile'), profile, { recursive: true });
+  const long = path.join(HOME, `a-folder-${'with-a-very-long-name-'.repeat(6)}end`);
+  fs.mkdirSync(long);
+  const file = path.join(profile, 'scalemax-state.json');
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const chat = (id, title, folder) => ({
+    id, title, named: true, createdAt: 1, updatedAt: Date.now(), folder: { name: path.basename(folder), path: folder },
+    messages: [{ role: 'user', text: `Hello from ${title}`, time: 1 }, { role: 'assistant', text: 'Hello. A page about chairs.', time: 2 }, { role: 'user', text: `Second words of ${title}`, time: 3 }, { role: 'assistant', text: 'Yes.', time: 4 }],
+  });
+  const schedule = { schedule: 'daily', time: '09:00', prompt: 'Sum up the mail.', active: true, createdAt: 1, schemaVersion: 2, dayOfWeek: 1, dayOfMonth: 1, history: [], permission: 'basic' };
+  state.tasks = [chat('one', 'Chat one', FOLDER), chat('two', 'Chat two', FOLDER), chat('long', 'Long folder', long)];
+  state.automations = [{ ...schedule, id: 'auto-1', name: 'Every morning: sum up the mail of the shop and of the two others', folder: { name: 'my-shop', path: FOLDER } }, { ...schedule, id: 'auto-2', name: 'Older one', active: false }];
+  state.settings = { ...state.settings, skillId: 'code-review' };
+  state.skillStates = { 'code-review': 'available', 'systematic-debugging': 'installed' };
+  state.workspaceFolders = { current: FOLDER, recent: [FOLDER, long] };
+  fs.writeFileSync(file, JSON.stringify(state));
+  const SOUND = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'];
+  const start = async (port = model.port) => { app = await openApp({ profile, folder: FOLDER, port, args: SOUND }); };
+  await start();
+  const open = async (id) => {
+    await app.click('#home-btn');
+    await app.click(`#tasks-list .task-item[data-task-id="${id}"]`);
+    await app.until(`document.querySelector('#tabs .tab.is-front')?.dataset.taskId === ${JSON.stringify(id)}`, id);
+  };
+  const front = () => app.page('document.querySelector("#tabs .tab.is-front").dataset.taskId');
+  const openMenus = () => app.page('[...document.querySelectorAll("[popover]")].filter((node) => node.matches(":popover-open") && !/tip/.test(node.id + node.className)).map((node) => node.id || node.className)');
+  const focus = () => app.page('document.activeElement === document.body ? "nowhere" : document.activeElement.id || document.activeElement.getAttribute("data-key") || document.activeElement.className');
+  const toast = (words) => app.until(`/${words}/.test(document.querySelector('#toast').innerText)`, words);
+  const input = 'document.querySelector("#chat-input").value';
+  await open('two');
+  await open('one');
+
+  await check('the find bar goes with its chat; on an empty chat the key searches all chats', async () => {
+    await app.press('f', { mod: true });
+    await app.send('Input.insertText', { text: 'page' });
+    await app.until('/1 of 1/.test(document.querySelector(".chat-find-count").innerText)', 'the word');
+    await app.click('#new-task-btn');
+    assert.equal(await app.shown('.chat-find'), false);
+    assert.equal(await app.reachable('#chat-input'), true);
+    await app.type('#chat-input', 'Write me a letter');
+    assert.equal(await app.page(input), 'Write me a letter');
+    await app.press('f', { mod: true });
+    assert.equal(await app.page('document.querySelector("#search-dialog").open'), true);
+    await app.press('Escape');
+    await app.type('#chat-input', ' ');
+  });
+
+  await check('every menu closes when its button is pressed again', async () => {
+    await open('one');
+    for (const button of ['#attach-btn', '#permission-button', '#model-button', '#thinking-button', '#export-menu-btn', '.msg-actions.is-reply [data-action="more"]']) {
+      if (!(await app.shown(button))) continue;
+      await app.click(button);
+      assert.equal((await openMenus()).length, 1, `${button} opens it`);
+      await app.click(button);
+      assert.deepEqual(await openMenus(), [], `${button} closes it`);
+    }
+    await app.click('#attach-btn');
+    await app.click('#addons-open');
+    assert.deepEqual(await openMenus(), ['addons-quick']);
+    await app.click('#attach-btn');
+    assert.deepEqual(await openMenus(), []);
+    await app.click('#side-btn');
+    await app.click('#side-tab-changes');
+    if (await app.shown('#changes-more')) {
+      await app.click('#changes-more');
+      assert.equal((await openMenus()).length, 1);
+      await app.click('#changes-more');
+      assert.deepEqual(await openMenus(), []);
+    }
+    await app.click('#side-hide');
+  });
+
+  await check('no menu stays open over another chat or another page, and no key of it acts there', async () => {
+    await open('two');
+    await open('one');
+    for (const button of ['#export-menu-btn', '#model-button', '#attach-btn']) {
+      for (const key of ['Tab', 't', 'b', '.']) {
+        await app.click(button);
+        assert.equal((await openMenus()).length, 1, button);
+        await app.press(key, { mod: true });
+        await wait(80);
+        assert.deepEqual(await openMenus(), [], `${button}, then ${key}`);
+        if (key === '.') await app.press(key, { mod: true });
+        await open('one');
+      }
+    }
+    // The list after "/" belongs to the words of its chat.
+    await app.click('#new-task-btn');
+    const draft = await front();
+    await app.type('#chat-input', '/');
+    await app.until('document.querySelector("#slash-menu").matches(":popover-open")', 'the commands');
+    await app.press('1', { mod: true });
+    await wait(80);
+    assert.deepEqual(await openMenus(), []);
+    const there = await front();
+    assert.notEqual(there, draft);
+    await app.press('Enter');
+    await wait(300);
+    assert.equal(await front(), there, 'Enter ran no command');
+    await app.click(`#tabs .tab[data-task-id="${draft}"] .tab-open`);
+    assert.equal(await app.page(input), '/', 'the words are still in their chat');
+    await app.type('#chat-input', ' ');
+  });
+
+  await check('the menu of a chat on Home closes with the page, and with Escape', async () => {
+    await app.click('#home-btn');
+    await app.rightClick('#tasks-list .task-item[data-task-id="two"]');
+    assert.deepEqual(await openMenus(), ['task-menu']);
+    await app.press(',', { mod: true });
+    await wait(80);
+    assert.deepEqual(await openMenus(), []);
+    await app.click('#settings-nav .settings-home');
+    assert.notEqual(await focus(), 'nowhere');
+    await app.rightClick('#tasks-list .task-item[data-task-id="two"]');
+    await app.page('document.activeElement.blur()');
+    await app.press('Escape');
+    assert.deepEqual(await openMenus(), []);
+  });
+
+  await check('a rewritten message stays while another one is edited, elsewhere too, and over a restart', async () => {
+    const edit = async (at) => {
+      await app.page(`document.querySelectorAll('#chat-messages .chat-bubble.user')[${at}].querySelector('[data-action="edit"]').click()`);
+      await app.until('document.activeElement.classList.contains("msg-edit-text")', 'the field');
+    };
+    const forms = () => app.page('[...document.querySelectorAll("#chat-messages .msg-edit-text")].map((box) => box.value)');
+    await open('one');
+    await edit(0);
+    await app.page('document.activeElement.select()');
+    await app.send('Input.insertText', { text: 'a carefully rewritten first question' });
+    await open('two');
+    assert.deepEqual(await forms(), []);
+    await edit(0);
+    await app.press('Escape');
+    await open('one');
+    assert.deepEqual(await forms(), ['a carefully rewritten first question']);
+    await edit(1);
+    assert.deepEqual(await forms(), ['a carefully rewritten first question', 'Second words of Chat one']);
+    await shoot('31-two-edits');
+    await wait(600);
+    assert.equal(await app.close(), true);
+    await start();
+    await open('one');
+    assert.deepEqual(await forms(), ['a carefully rewritten first question']);
+    await app.click('.msg-edit-actions button', { text: 'Cancel' });
+    await toast('Your changes to this message are gone');
+    await app.click('#toast button', { text: 'Undo' });
+    assert.deepEqual(await forms(), ['a carefully rewritten first question']);
+    await app.click('.msg-edit-actions button', { text: 'Send again' });
+    await app.until(`${IDLE} && /stand-in model/.test(${LAST}?.innerText || '')`, 'the answer');
+    assert.match(content(model.requests.at(-1).body.messages.at(-1)), /a carefully rewritten first question/);
+  });
+
+  await check('a question of a chat never comes up over a page or another chat: the bar names it, Review opens it there', async () => {
+    fs.writeFileSync(path.join(FOLDER, 'products.js'), 'const all = load();\nrender(all);\n');
+    await open('one');
+    await app.say('Add a search box to the products page');
+    await app.click('#home-btn');
+    await app.until('Boolean(document.querySelector("#approval-notice")?.getClientRects().length)', 'the bar');
+    assert.equal(await app.page('document.querySelector("#tool-approval-dialog").open'), false);
+    assert.equal(await app.read('#approval-notice-text'), '"Chat one" waits for your answer');
+    await shoot('32-question-over-home');
+    await open('two');
+    assert.equal(await app.page('document.querySelector("#tool-approval-dialog").open'), false);
+    await app.click('#approval-notice-review');
+    await app.until('document.querySelector("#tool-approval-dialog").open', 'the question');
+    assert.equal(await front(), 'one');
+    await wait(700);
+    await app.click('#approval-deny');
+    await app.until(IDLE, 'the end');
+  });
+
+  await check('the microphone stops when its chat leaves the screen, and the words are in that chat', async () => {
+    await open('two');
+    await app.until('Boolean(document.querySelector("#dictate-btn")?.getClientRects().length)', 'the microphone');
+    await app.click('#dictate-btn');
+    await app.until('document.querySelector("#dictation-bar").dataset.phase === "recording"', 'it to listen');
+    await wait(900);
+    await app.click('#home-btn');
+    await toast('Your words are in the message box of “Chat two”');
+    await open('one');
+    assert.equal(await app.shown('#dictation-bar'), false);
+    assert.equal(await app.page(input), '');
+    await open('two');
+    assert.equal(await app.page(input), 'ten blue chairs');
+    await app.type('#chat-input', ' ');
+  });
+
+  await check('after a question, a list or a page the keyboard is where it was, never nowhere', async () => {
+    for (const label of ['Delete…', 'Recent chats…']) {
+      await app.click('#export-menu-btn');
+      await app.click('#export-menu button', { text: label });
+      await app.until('Boolean(document.querySelector("dialog[open]"))', label);
+      await app.press('Escape');
+      await app.until('!document.querySelector("dialog[open]")', 'it to close');
+      assert.equal(await focus(), 'export-menu-btn', label);
+    }
+    await open('two');
+    await app.page('document.querySelector(".msg-actions.is-reply [data-action=again]").focus()');
+    await app.press('Enter');
+    await app.until(`${IDLE} && /stand-in model/.test(${LAST}?.innerText || '')`, 'the new answer');
+    assert.equal(await focus(), 'chat-input');
+    await app.click('#home-btn');
+    await app.page('document.querySelector(".place[data-view=settings]").focus()');
+    await app.press('Enter');
+    assert.equal(await focus(), 'more-title');
+    await app.page('document.querySelector("#settings-nav .settings-home").focus()');
+    await app.press('Enter');
+    assert.equal(await focus(), 'home-title');
+    await app.click('.place[data-view="add-ons"]');
+    await app.click('#addons-tab-tools');
+    await app.until('!document.querySelector("#browser-enabled-toggle").disabled', 'the switch');
+    for (let twice = 0; twice < 2; twice += 1) {
+      await app.page('document.querySelector("#browser-enabled-toggle").focus()');
+      await app.press('Enter');
+      await app.until('!document.querySelector("#browser-enabled-toggle").disabled', 'the switch to be saved');
+      await wait(150);
+      assert.equal(await focus(), 'browser-enabled-toggle');
+    }
+  });
+
+  await check('a button beside an empty field says what is missing, with the cursor in the field', async () => {
+    await app.click('#addons-tab-advanced');
+    for (const [button, field] of [['#plugins-git-install', 'plugins-git-url'], ['#plugins-market-add', 'plugins-market-url']]) {
+      await app.click(button);
+      await toast('Paste the address first');
+      assert.equal(await focus(), field);
+      await app.page('document.querySelector("#toast").replaceChildren()');
+    }
+    await open('one');
+    await app.click('#side-btn');
+    await app.click('#side-tab-terminal');
+    await app.click('#terminal-run');
+    await toast('Type a command first');
+    assert.equal(await focus(), 'terminal-command');
+    await app.click('#side-hide');
+  });
+
+  await check('one skill is in use: the list, the message box and the setting say the same', async () => {
+    await app.click('#home-btn');
+    await app.click('.place[data-view="add-ons"]');
+    await app.click('#addons-tab-skills');
+    const used = () => app.page('[...document.querySelectorAll("#skills-list .skill-toggle")].filter((node) => node.textContent === "In use").map((node) => node.dataset.id)');
+    assert.deepEqual(await used(), ['code-review']);
+    await app.click('#skills-list .skill-toggle[data-id="systematic-debugging"]');
+    assert.deepEqual(await used(), ['systematic-debugging']);
+    await shoot('33-skills');
+    // What is typed for one of one's own is not lost with Escape.
+    await app.click('#add-skill-btn');
+    await app.type('#custom-prompt', 'Check {{input}} for prices that are too old.');
+    await app.press('Escape');
+    await app.click('#add-skill-btn');
+    assert.equal(await app.page('document.querySelector("#custom-prompt").value'), 'Check {{input}} for prices that are too old.');
+    assert.equal(await app.read('#custom-status'), 'Not saved yet.');
+    await app.type('#custom-name', 'Old prices');
+    await app.click('#custom-form button[type="submit"]');
+    await app.until('!document.querySelector("#custom-dialog").open', 'it to be saved');
+    await app.click('#add-skill-btn');
+    assert.equal(await app.page('document.querySelector("#custom-prompt").value'), '');
+    await app.press('Escape');
+    await open('one');
+    assert.equal(await app.read('#context-chips'), 'Debugging ×');
+    await app.click('#context-chips .context-chip');
+    assert.equal(await focus(), 'chat-input');
+  });
+
+  await check('Schedule: a long name keeps clear of its buttons in every width, and words in the form are not lost', async () => {
+    await app.click('#home-btn');
+    await app.click('#schedule-btn');
+    for (const width of [600, 640, 700, 760, 900, 1280]) {
+      await app.resize(width, 560);
+      await wait(150);
+      const [name, end, page] = await app.page('(() => { const row = document.querySelector("#automation-list .automation-item"); const view = document.querySelector("#view-automation .page"); return [row.querySelector(".automation-name").getBoundingClientRect().right, row.querySelector(".automation-end").getBoundingClientRect().left, view.scrollWidth - view.clientWidth]; })()');
+      assert.ok(name <= end, `${width}: the name ends at ${name}, the buttons start at ${end}`);
+      assert.ok(page <= 0, `${width}: nothing scrolls sideways`);
+      if (width === 600) await shoot('34-schedule-narrow');
+    }
+    await app.resize();
+    assert.match(await app.read('#automation-list .automation-item:nth-child(2)'), /Without a folder, asks before changes .*Edit it to choose one\./);
+    await app.type('#automation-name', 'Half a plan');
+    await app.click('#automation-list .automation-item .automation-edit');
+    await app.until('document.querySelector("#confirm-dialog").open', 'the question');
+    assert.match(await app.read('#confirm-dialog'), /^Save “Half a plan” first\?/);
+    await app.click('#confirm-cancel');
+    assert.equal(await app.page('document.querySelector("#automation-name").value'), 'Half a plan');
+    await app.click('#automation-submit');
+    await toast('Write the message it sends');
+    assert.equal(await focus(), 'automation-prompt');
+    await app.click('#automation-list .automation-item .automation-edit');
+    await app.click('#confirm-other');
+    await app.until('/^Every morning/.test(document.querySelector("#automation-name").value)', 'the schedule in the form');
+    await app.click('#automation-cancel-edit');
+    assert.equal(await focus(), 'auto-1:edit');
+  });
+
+  await check('Recent chats with a very long folder name: cut, not scrolled sideways', async () => {
+    await open('one');
+    await app.press('o', { mod: true, shift: true });
+    await app.until('document.querySelector("#sessions-dialog").open', 'the list');
+    const [over, time] = await app.page('(() => { const list = document.querySelector("#sessions-list"); const box = list.getBoundingClientRect(); return [list.scrollWidth - list.clientWidth, [...list.querySelectorAll(".sessions-item-time")].every((node) => node.getBoundingClientRect().right <= box.right)]; })()');
+    await shoot('35-recent-long');
+    assert.deepEqual([over, time], [0, true]);
+    await app.press('Escape');
+  });
+
+  await check('Escape closes the viewer of a page also after a click inside the page', async () => {
+    await open('two');
+    await app.say('Make a small page');
+    await app.until(`${IDLE} && Boolean(${LAST}?.querySelector('.md-code'))`, 'the page');
+    await app.click('#chat-messages [data-md-action="page"]');
+    await app.until('Boolean(document.querySelector("dialog.page-viewer[open] iframe"))', 'the viewer');
+    await wait(500);
+    const { x, y } = await app.page('(() => { const box = document.querySelector("dialog.page-viewer iframe").getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()');
+    for (const type of ['mousePressed', 'mouseReleased']) await app.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    await app.until('document.activeElement.tagName === "IFRAME"', 'the page to have the keyboard');
+    app.kill('SIGWINCH');
+    await app.until('!document.querySelector("dialog.page-viewer")', 'the viewer to close');
+  });
+
+  await check('a file of a message that was not sent is kept; one that is gone says so, and nothing goes without it', async () => {
+    await open('one');
+    const attach = (name) => app.page(`(async () => {
+      const data = new DataTransfer();
+      data.items.add(new File(['chair 40'], ${JSON.stringify(name)}, { type: 'text/plain' }));
+      document.querySelector('#chat-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    })()`);
+    await attach('price-list.txt');
+    await app.until('/price-list\\.txt/.test(document.querySelector("#attachment-row").innerText) && !/Reading/.test(document.querySelector("#attachment-row").innerText)', 'the file');
+    await app.type('#chat-input', 'What does a chair cost?');
+    await wait(600);
+    assert.equal(await app.close(), true);
+    // Forty days later: the clean-up leaves it alone.
+    const kept = path.join(profile, 'attachments');
+    const old = () => { for (const name of fs.readdirSync(kept).filter((item) => item.endsWith('.json'))) { const at = path.join(kept, name); fs.writeFileSync(at, JSON.stringify({ ...JSON.parse(fs.readFileSync(at, 'utf8')), createdAt: Date.now() - 40 * 24 * 3600_000 })); } };
+    old();
+    const count = fs.readdirSync(kept).length;
+    await start();
+    await open('one');
+    await wait(6500);
+    assert.equal(fs.readdirSync(kept).length, count, 'still there');
+    assert.equal(await app.close(), true);
+    for (const name of fs.readdirSync(kept)) fs.rmSync(path.join(kept, name));
+    await start();
+    await open('one');
+    await app.until('/no longer on this computer/.test(document.querySelector("#attachment-row").innerText)', 'the chip to say so');
+    await shoot('36-file-gone');
+    const before = model.requests.length;
+    await app.click('#send-btn');
+    await toast('is no longer on this computer. Attach it again');
+    assert.equal(model.requests.length, before);
+    assert.equal(await app.page(input), 'What does a chair cost?');
+    await app.click('#attachment-row .file-chip-remove');
+    await app.click('#send-btn');
+    await app.until(`${IDLE} && document.querySelector("#chat-input").value === ""`, 'the message to go');
+    assert.deepEqual(app.errors, []);
+  });
+
+  await check('started without a connection: no app is called unconnected', async () => {
+    assert.equal(await app.close(), true);
+    await start(9);
+    await app.click('#home-btn');
+    await app.click('.place[data-view="add-ons"]');
+    await app.click('#addons-tab-apps');
+    await app.until('/could not be reached/.test(document.querySelector("#hub-notice").innerText)', 'the reason', 30_000);
+    await shoot('37-offline-apps');
+    assert.equal(await app.read('#hub-all-title'), 'Apps');
+    assert.equal(await app.page('[...document.querySelectorAll("#hub-list button")].some((button) => button.textContent === "Connect")'), false);
+    assert.deepEqual(app.errors, []);
+  });
+  if (app) await app.close();
+  app = null;
+}
+
 (async () => {
   const model = await startModel();
   try {
     if (!ONLY) await journey(model);
     else await connected(model);
-    for (const [name, run] of [['places', places], ['moments', badMoments], ['update', update]]) if (!ONLY || ONLY === name) await run(model);
+    for (const [name, run] of [['places', places], ['apart', chatsApart], ['moments', badMoments], ['update', update]]) if (!ONLY || ONLY === name) await run(model);
   } catch (error) {
     checks.push(['the journey itself', false]);
     console.error(error);

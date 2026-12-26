@@ -21,6 +21,7 @@ import { reloadTabs } from './workspace-ui.js';
 import { fillComposerContext } from './context-ui.js';
 import { hasDraft } from './drafts.js';
 import { showSaved } from './file-bridge.js';
+import { giveFocus } from './menus.js';
 import { transcriptHtml } from './transcript-html.mjs';
 import { keyLabel } from './shortcuts.mjs';
 import { isArchived } from './task-list.mjs';
@@ -415,7 +416,7 @@ export function bindSessionsUi(app) {
     sessions.addEventListener('close', () => {
       const opener = picker.opener;
       picker.opener = null;
-      if (opener?.isConnected) opener.focus();
+      if (opener) giveFocus(opener);
     });
   }
   $('#sessions-btn')?.addEventListener('click', () => openSessions(app));

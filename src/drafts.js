@@ -1,6 +1,7 @@
 /**
- * What waits in the message box, kept for each task: the words, the pictures and the files. Going
- * to another task and back, or closing the app, loses nothing. Kept in this computer's
+ * What waits in the message box, kept for each task: the words, the pictures and the files, and the
+ * earlier messages being rewritten (src/message-edit.js). Going to another task and back, or closing
+ * the app, loses nothing. Kept in this computer's
  * localStorage (the conversation itself is in the app's state file); without it a draft lasts as
  * long as the window.
  */
@@ -9,13 +10,14 @@ import { normalizeMessageFiles, normalizeMessageImages } from './domain.mjs';
 const KEY = 'scalemax-drafts';
 const MAX_DRAFTS = 40;
 const MAX_TEXT = 200_000;
+const MAX_EDITS = 20;
 const SAVE_MS = 400;
 
 const drafts = new Map();
 let timer = 0;
 const box = () => document.querySelector('#chat-input');
 
-/** The draft of a task: { text, images, files }. The caller may change it in place (then noteDraft). */
+/** The draft of a task: { text, images, files, edits? }. The caller may change it in place (then noteDraft). */
 export function draftOf(taskId) {
   const id = typeof taskId === 'string' ? taskId : '';
   let draft = drafts.get(id);
@@ -26,8 +28,9 @@ export function draftOf(taskId) {
   return draft;
 }
 
-const readyFiles = (draft) => normalizeMessageFiles(draft.files.filter((entry) => entry.status === 'ready').map((entry) => entry.file));
-const isEmpty = (draft) => !draft.text.trim() && !draft.images.length && !draft.files.length;
+// (A file that is gone from this computer, `lost`, stays in the message, so that it can say so.)
+const readyFiles = (draft) => normalizeMessageFiles(draft.files.filter((entry) => entry.status === 'ready' || entry.lost).map((entry) => entry.file));
+const isEmpty = (draft) => !draft.text.trim() && !draft.images.length && !draft.files.length && !draft.edits?.length;
 
 /** The task whose message box holds this file entry ('' for none). */
 export function ownerOf(entry) {
@@ -35,8 +38,17 @@ export function ownerOf(entry) {
   return '';
 }
 
-/** Whether something waits in a task's message box: words, pictures or files. */
+// Rewritten messages: { at: which message, was: how it began, text }.
+function readEdits(list) {
+  return (Array.isArray(list) ? list : []).filter((item) => Number.isSafeInteger(item?.at) && item.at >= 0 && typeof item.was === 'string' && typeof item.text === 'string')
+    .slice(0, MAX_EDITS).map(({ at, was, text }) => ({ at, was, text: text.slice(0, MAX_TEXT) }));
+}
+
+/** Whether something waits in a task: words, pictures or files in its message box, or a rewritten message. */
 export const hasDraft = (taskId) => drafts.has(taskId) && !isEmpty(drafts.get(taskId));
+
+/** The files that wait in the message boxes of all chats. */
+export const draftedFiles = () => [...drafts.values()].flatMap((draft) => draft.files.map((entry) => entry.file).filter(Boolean));
 
 /** A name for a chat that has nothing but a draft: the first line of its words. */
 export function draftTitle(taskId) {
@@ -49,6 +61,7 @@ export function draftsJson(map) {
   const kept = [...map].filter(([id, draft]) => id && !isEmpty(draft)).sort((one, two) => two[1].at - one[1].at).slice(0, MAX_DRAFTS);
   return JSON.stringify(kept.map(([id, draft]) => ({
     id, at: draft.at, text: draft.text.slice(0, MAX_TEXT), images: normalizeMessageImages(draft.images), files: readyFiles(draft),
+    ...(draft.edits?.length ? { edits: readEdits(draft.edits) } : {}),
   })));
 }
 
@@ -63,6 +76,7 @@ export function readDrafts(json, known) {
       text: typeof item.text === 'string' ? item.text.slice(0, MAX_TEXT) : '',
       images: normalizeMessageImages(item.images),
       files: normalizeMessageFiles(item.files).map((file) => ({ key: file.id, status: 'ready', name: file.name, bytes: file.bytes, file })),
+      ...(item.edits ? { edits: readEdits(item.edits) } : {}),
       at: Number.isFinite(item.at) ? item.at : 0,
     });
   }

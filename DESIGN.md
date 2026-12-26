@@ -100,6 +100,13 @@ Inter, bundled, for everything but code. 13 / 20 for controls and rows, 14 / 23 
 
 The app draws its own dropdown, pickers, checkbox, slider, tooltip and question (`src/controls.css`, `select-ui.js`, `picker-ui.js`, `tooltip-ui.js`, `confirm-dialog.js`). At most one filled button on a screen; the rest are line buttons or plain words. Icons are 16px, 1.25px stroke, one drawn set, and stand only where they are the button or in the places list. An app's logo is 20px, as its maker draws it.
 
+- **Menus** (`menus.js`): one at a time. A menu closes when its button is pressed again, with Escape, and when another page or chat comes up.
+- **What belongs to a chat stays with it:** the find bar, a rewritten message, the line about the microphone, a message that says "this chat". In another chat, or over a page, nothing of it shows. The microphone stops when its chat leaves the screen; the words go into that chat's box.
+- **A question of a chat** never comes up over another chat or a page. The bar on top names the chat, and Review opens it there.
+- **A press always does or says something.** A button beside an empty field says what is missing and puts the cursor there. What could not be loaded says so, never "none" or "not connected".
+- **Questions** keep their title and their buttons in view; what is between them scrolls. What was typed in a form and not saved is there again when it is opened.
+- **The keyboard** is never nowhere: when what had it goes, it goes to the button that opened it, the row, the title of the page or the message box.
+
 ## 6. Motion
 
 None on hover, press, menus or tab changes. 120 ms for what appears on hover, 200 ms for the side panel. Nothing with reduced motion.

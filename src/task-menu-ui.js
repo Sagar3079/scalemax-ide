@@ -9,6 +9,7 @@ import { placePanel } from './controls.mjs';
 import { isUserDraft } from './domain.mjs';
 import { deleteTaskQuestion, forkedTask, fullTaskTitle, transcriptMarkdown } from './sessions.mjs';
 import { showSaved } from './file-bridge.js';
+import { onCloseMenus } from './menus.js';
 import { makeTabs, moveTab, openTab } from './tabs.mjs';
 import { runningCommands, stopTerminal } from './terminal.js';
 import { MAX_TASK_NAME, cleanTaskName, isArchived, isPinned, matchPieces, neighbourTask, taskAfter, windowTitle } from './task-list.mjs';
@@ -383,6 +384,14 @@ function menuNode() {
   document.addEventListener('wheel', (event) => { if (menu.taskId && !node.contains(event.target)) closeMenu(); }, { capture: true, passive: true });
   window.addEventListener('resize', () => closeMenu());
   window.addEventListener('blur', () => closeMenu());
+  // Escape, wherever the keyboard is by then.
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !menu.taskId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeMenu({ focus: true });
+  }, true);
+  onCloseMenus(() => closeMenu());
   menu.node = node;
   return node;
 }

@@ -47,6 +47,7 @@ const SCRIPTS = [
     if (results.length === 1) return { calls: [call('document_write_docx', { path: 'offer.docx', title: 'Offer', blocks: [{ type: 'paragraph', text: 'Ten chairs, 400 euros.' }] })], pace: 10 };
     return { text: `The offer is in offer.docx. (${body.tools.length} tools)`, pace: 10 };
   }],
+  ['a small page', () => ({ text: 'Here it is.\n\n```html\n<!doctype html><title>Shop</title><body style="margin:0;height:100vh"><h1>My shop</h1><p>Chairs and tables.</p></body>\n```\n', pace: 0 })],
   ['read the notes', () => ({ text: `Noted. ${words(700)}`, pace: 0 })],
   ['what did we agree', (_results, body) => ({ text: body.messages.some((message) => text(message.content).includes('[ScaleMax conversation summary')) ? 'From the summary: blue chairs.' : 'From the whole chat: blue chairs.', pace: 0 })],
 ];
@@ -87,6 +88,8 @@ async function startModel() {
     if (req.method === 'GET' && req.url.endsWith('/models')) return json(200, { data: MODELS });
     if (req.method === 'GET' && req.url.endsWith('/usage')) return json(200, { key: { mode: 'credit' }, credits: { remaining: 12.4 }, balance_status: { level: 'ok' } });
     if (req.method === 'GET' && req.url.endsWith('/connectors')) return json(200, { connectors: APPS });
+    // (What somebody said into the microphone.)
+    if (req.method === 'POST' && req.url.endsWith('/audio/transcriptions')) { req.resume(); return json(200, { text: 'ten blue chairs' }); }
     if (req.method !== 'POST' || !req.url.endsWith('/chat/completions')) return json(404, { error: { message: 'not found' } });
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);

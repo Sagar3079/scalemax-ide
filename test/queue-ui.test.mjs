@@ -50,7 +50,7 @@ const { bindQueue, canQueue, keepWaiting, queueMessage, queueWords, renderQueue,
 const { adoptReply, finishAdopted } = await import('../src/background-ui.js');
 const { chatState } = await import('../src/tabs-ui.js');
 const { bindComposerContext, composerContext } = await import('../src/context-ui.js');
-const { putFiles } = await import('../src/attachments-ui.js');
+const { holdDraftFiles, putFiles } = await import('../src/attachments-ui.js');
 const { readTasks } = await import('../src/task-fields.mjs');
 
 const input = nodes['#chat-input'];
@@ -152,6 +152,29 @@ test('after a failed or stopped reply the rest stays for the user: send, edit, r
   press(0, 'remove');
   assert.equal('queue' in task, false);
   assert.deepEqual(rowsOf(), []);
+});
+
+test('a waiting message whose file is gone is not sent without it: it says so and stays', async () => {
+  const gone = { ...FILE, id: 'a-00000000000000cc', name: 'price-list.txt' };
+  const { task, sent, toasts } = setup();
+  window.scalemaxAPI.attachments = { hold: async () => ({ ok: true, data: { missing: [gone.id] } }) };
+  task.queue = [{ id: 'queued-1', text: 'What does a chair cost?', files: [gone], time: 1 }];
+  await holdDraftFiles(app);
+  assert.deepEqual(rowsOf(), [['Not sent', 'What does a chair cost?', '1 file']]);
+  press(0, 'send');
+  await soon();
+  assert.equal(sent.length, 0);
+  assert.deepEqual(rowsOf(), [['Not sent', 'What does a chair cost?', '1 file']]);
+  assert.match(toasts.at(-1), /^“price-list\.txt” is no longer on this computer, so the message was not sent\./);
+  // Edited, the file is marked in the box, and Send says the same.
+  press(0, 'edit');
+  assert.equal(await app.handleSend(), false);
+  assert.equal(input.value, 'What does a chair cost?');
+  assert.match(toasts.at(-1), /^“price-list\.txt” is no longer on this computer\. Attach it again, or remove it/);
+  putFiles(task.id, []);
+  void app.handleSend();
+  await soon();
+  assert.equal(sent.length, 1);
 });
 
 test('a reply that ran out of rounds did not end well', async () => {

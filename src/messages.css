@@ -148,6 +148,13 @@ body:not(.show-reply-details) .msg-footer > .msg-metrics {
   border-color: var(--accent);
 }
 
+/* One filled button: that of the message being written in. */
+.msg-edit:not(:focus-within) .button.primary {
+  border-color: var(--line-3);
+  background: var(--bg-base);
+  color: var(--text);
+}
+
 #chat-messages .msg-edit .msg-edit-text {
   width: 100%;
   min-height: 28px;

@@ -235,11 +235,13 @@ dialog.close = () => { dialog.open = false; dialog.dispatch('close'); };
 nodes['approval-notice'].hidden = true;
 const composer = fakeNode('textarea', 'chat-input');
 const windowListeners = {};
+const documentListeners = {};
 globalThis.document = {
   activeElement: composer,
   body: fakeNode('body'),
   querySelector: (selector) => nodes[selector.replace(/^#/, '')] || null,
   createElement: (tag) => fakeNode(tag),
+  addEventListener: (type, listener) => { (documentListeners[type] ||= []).push(listener); },
 };
 globalThis.window = globalThis.window || globalThis;
 window.addEventListener = (type, listener) => { (windowListeners[type] ||= []).push(listener); };
@@ -260,6 +262,7 @@ const app = {
   replyFor: (id) => replies[id] || null,
   toasts: [],
   showToast(text) { app.toasts.push(text); },
+  openTask(id) { app.currentTaskId = id; syncApprovalPrompt(); },
 };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const key = (type, name, timeStamp, repeat = false, target = null) => {
@@ -312,12 +315,13 @@ test('C1: a prompt of a task in the background waits in the notice; typing never
   assert.equal(key('keydown', ' ', performance.now()).defaultPrevented, false);
   key('keyup', ' ', performance.now());
 
-  // Review opens it, on its heading.
+  // Review brings up the chat that asks, and the question in it, on its heading.
   nodes['approval-notice-review'].click();
+  assert.equal(app.currentTaskId, 'web');
   assert.equal(dialog.open, true);
   assert.equal(document.activeElement, nodes['approval-title']);
   assert.equal(nodes['approval-title'].textContent, 'Write src/Card.js?');
-  assert.equal(nodes['approval-eyebrow'].textContent, 'Chat: Add a Card component');
+  assert.equal(nodes['approval-eyebrow'].textContent, '', 'its chat is on screen');
   assert.equal(nodes['approval-notice'].hidden, true);
   assert.equal(nodes['approval-raw'].hidden, false);
   assert.equal(nodes['approval-raw'].open, false);
@@ -343,6 +347,27 @@ test('C1: a prompt of a task in the background waits in the notice; typing never
   assert.deepEqual(responses.splice(0), [{ approvalId: 'b1', decision: 'once' }]);
   assert.equal(dialog.open, false);
   assert.equal(nodes['approval-notice'].hidden, true);
+  app.currentTaskId = 'api';
+});
+
+test('a chat behind Home or Settings does not ask over that page: the bar names it, and it asks when it is back', async () => {
+  let shows = false;
+  nodes['view-chat'] = { classList: { contains: () => shows } };
+  try {
+    emit({ approvalId: 'h1', requestId: 'r-api', serverId: 'Workspace', serverName: 'Workspace', kind: 'workspace', toolName: 'write_file', arguments: json({ path: 'a.txt', content: 'x' }) });
+    assert.equal(dialog.open, false);
+    assert.equal(nodes['approval-notice-text'].textContent, '"Explain the router" waits for your answer');
+    // The chat comes up again by itself, without Review.
+    shows = true;
+    for (const listener of documentListeners['scalemax:view']) listener({ detail: 'chat' });
+    assert.equal(dialog.open, true);
+    assert.equal(nodes['approval-notice'].hidden, true);
+    nodes['approval-deny'].click();
+    await settle();
+    assert.deepEqual(responses.splice(0), [{ approvalId: 'h1', decision: 'deny' }]);
+  } finally {
+    delete nodes['view-chat'];
+  }
 });
 
 test('opening the task asks its waiting prompts; "Allow all in this reply" answers them together', async () => {
