@@ -316,11 +316,11 @@ test('a job ends when its command ends, even if it left a program behind', { ski
   assert.equal(jobs.get(job.id).status, 'exited');
 });
 
-// Windows: every ping of this test that is still there, by a number no other test uses.
+// Windows: every program of the next test that is still there, by a number no other test uses.
 function pings() {
   const found = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    "Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }"], { encoding: 'utf8' });
-  return String(found.stdout || '').split(/\r?\n/).filter((line) => /-n 9\d\d 127/.test(line));
+    "Get-CimInstance Win32_Process | Where-Object CommandLine -match '-n 9[0-9][0-9] 127' | Where-Object Name -match '^first' | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }"], { encoding: 'utf8' });
+  return String(found.stdout || '').split(/\r?\n/).filter(Boolean);
 }
 
 test('Stop in the first moment of a command leaves nothing of it running (Windows)', { skip: process.platform !== 'win32' && 'Windows processes' }, async (t) => {
@@ -328,21 +328,33 @@ test('Stop in the first moment of a command leaves nothing of it running (Window
   const jobs = manager(t);
   const endAll = () => { for (const line of pings()) spawnSync('taskkill.exe', ['/pid', line.split(' ')[0], '/F']); };
   t.after(endAll);
-  // cmd.exe starts the program a moment after it was started itself, and taskkill looks a moment after Stop: one
-  // command at a time, stopped a little later each time, so that some are met just then.
-  const rounds = (stop) => Array.from({ length: 48 }, (_, index) => index).reduce((before, index) => before.then(async () => {
-    const child = stop.start(`ping -n ${900 + index} 127.0.0.1 >nul`);
-    await sleep((index % 24) * 3);
-    await stop.end(child);
-  }), Promise.resolve());
-  // What taskkill alone leaves: not the app's fault, and not the same on every computer.
-  await rounds({
-    start: (command) => spawn('cmd.exe', ['/d', '/s', '/c', command], { cwd: root, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }),
-    end: (child) => windowsKillTree(child.pid),
-  });
-  t.diagnostic(`taskkill alone left ${pings().length} of 48`);
+  // A program Windows has never seen starts slowly (it is looked through first), and taskkill looks for what the
+  // command started just then: each time a new one, stopped a little later.
+  const ping = fs.readFileSync('C:\\Windows\\System32\\PING.EXE');
+  let made = 900;
+  const line = () => {
+    made += 1;
+    fs.writeFileSync(path.join(root, `first${made}.exe`), Buffer.concat([ping, require('node:crypto').randomBytes(64)]));
+    return `first${made}.exe -n ${made} 127.0.0.1 >nul`;
+  };
+  const start = (command) => spawn('cmd.exe', ['/d', '/s', '/c', command], { cwd: root, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true });
+  const child = start(line());
+  await sleep(3000);
+  t.diagnostic(`left alone it runs: ${pings().length}`);
+  await windowsKillTree(child.pid);
+  t.diagnostic(`and ends: ${pings().length}`);
+  const rounds = async (begin, end) => {
+    for (let index = 0; index < 32; index += 1) {
+      const one = begin(line());
+      await sleep((index % 16) * 12);
+      await end(one);
+    }
+  };
+  // What taskkill alone leaves: not the same on every computer.
+  await rounds(start, (one) => windowsKillTree(one.pid));
+  t.diagnostic(`taskkill alone left ${pings().length} of 32`);
   endAll();
-  await rounds({ start: (command) => jobs.start({ root, command }), end: (job) => jobs.stop(job.id) });
+  await rounds((command) => jobs.start({ root, command }), (job) => jobs.stop(job.id));
   assert.deepEqual(pings(), []);
 });
 
