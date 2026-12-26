@@ -146,8 +146,27 @@ test('a command of the user has no time limit and may print as much as it likes;
   const lots = await folders.run({ id: 'lots', folder: a, chat: 'in-a', command: 'yes chair | head -c 3000000; echo the end' });
   const words = lots.output.map(([, text]) => text).join('');
   assert.deepEqual([lots.exitCode, lots.cut, lots.ended], [0, true, undefined]);
-  assert.ok(words.endsWith('chair\nthe end\n') && words.length <= 1_250_000, 'the end of it is kept');
+  assert.ok(words.startsWith('chair\nchair\n') && words.endsWith('chair\nthe end\n') && words.length <= 250_000, 'the end of it is kept');
   assert.ok(lots.stdout.length <= 1024 * 1024 + 65_536 && lots.stdout.endsWith('the end\n'));
+});
+
+test('a command that prints without end does not keep the app from answering, and Stop ends it at once', { skip: windows }, async (t) => {
+  const { a, folders } = setup(t);
+  let told = 0;
+  const flood = folders.run({ id: 'flood', folder: a, chat: 'in-a', command: 'yes chair' }, 7, (output) => { told = Math.max(told, output.reduce((sum, [, text]) => sum + text.length, 0)); });
+  // How late a timer comes: what every other request of the window would wait.
+  let late = 0;
+  for (let step = 0; step < 40; step += 1) {
+    const at = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    late = Math.max(late, Date.now() - at - 25);
+  }
+  assert.ok(late < 400, `${late} ms`);
+  assert.ok(told > 0 && told <= 20_000, `${told} characters at once`);
+  const at = Date.now();
+  folders.cancel({ id: 'flood' });
+  assert.equal((await flood).ended.code, 'COMMAND_CANCELLED');
+  assert.ok(Date.now() - at < 3000);
 });
 
 test('a folder of 1,300 entries: folders first, then names in order, the count, and a search in all of them', async (t) => {

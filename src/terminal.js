@@ -21,6 +21,8 @@ const $ = (selector) => document.querySelector(selector);
 const MAX_RUNS = 100;
 const MAX_CHARS = 1_000_000;
 const MAX_HISTORY = 200;
+// Of a command that still runs, so that one that never stops printing leaves the window its breath.
+const MAX_LIVE = 48_000;
 // Within this many pixels of the end counts as "at the end": the panel keeps following it.
 const FOLLOW_SLACK = 24;
 const TRIMMED_NOTE = 'Earlier output was removed to keep the terminal fast.';
@@ -262,7 +264,7 @@ function printing(session, output) {
     live.chars += text.length;
   }
   // The oldest of a command that never stops printing goes.
-  while (live.chars > MAX_CHARS && (live.parts.length > 1 || live.parts[0].texts.length > 1)) {
+  while (live.chars > MAX_LIVE && (live.parts.length > 1 || live.parts[0].texts.length > 1)) {
     const [part] = live.parts;
     const { piece, size } = part.texts.shift();
     piece.remove();

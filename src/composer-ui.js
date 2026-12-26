@@ -504,7 +504,7 @@ function renderModelMenu(app) {
       nodes.push(title);
       if (!models.length) {
         nodes.push(element('p', 'status-text model-menu-note', group.configured
-          ? `No ${menuTab} models on this provider.` : 'Not connected yet: add its key in Settings.'));
+          ? `No ${TAB_WORDS[menuTab].toLowerCase()} models on this provider.` : 'Not connected yet: add its key in Settings.'));
       }
     }
     for (const model of models) {
@@ -530,7 +530,7 @@ function renderModelMenu(app) {
   if (empty) {
     empty.hidden = total > 0;
     empty.textContent = query ? `No model fits “${query.slice(0, 40)}”.` : !app.provider?.configured ? 'Connect a model in Settings first.'
-      : `No ${menuTab} models are available with ${several ? 'these providers' : 'this key'}.`;
+      : `No ${TAB_WORDS[menuTab].toLowerCase()} models are available with ${several ? 'these providers' : 'this key'}.`;
   }
   if (extras.open) extras.open.hidden = total > 0 || Boolean(app.provider?.configured);
   if (extras.error) {

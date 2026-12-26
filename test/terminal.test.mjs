@@ -394,8 +394,9 @@ test('what a command prints shows while it runs, in the order it came, and Enter
   assert.equal(input.value, 'ls');
   input.value = '';
   // It never stops printing: the oldest goes.
-  for (let step = 0; step < 12; step += 1) hear({ id: server.id, output: [['out', String(step).repeat(100_000)]] });
-  assert.ok(runBlocks()[0].textContent.length < 1_100_000);
+  for (let step = 0; step < 12; step += 1) hear({ id: server.id, output: [['out', String(step % 10).repeat(16_000)]] });
+  assert.ok(runBlocks()[0].textContent.length < 50_000);
+  assert.match(runBlocks()[0].querySelector('.ws-term-out').textContent, /1$/, 'the newest stays');
   server.end({ ok: true, data: { stdout: 'x', stderr: 'y', output: [['out', 'Starting the shop\n'], ['err', 'old version\n']], cut: true, exitCode: null, ended: { code: 'COMMAND_CANCELLED', message: '' } } });
   await server.done;
   assert.deepEqual(parts().map(([name, words]) => [name, words.replace(/ · .*/, '')]), [['ws-term-out', 'Starting the shop'], ['ws-term-err', 'old version'], ['ws-term-result is-stopped', 'Stopped']]);

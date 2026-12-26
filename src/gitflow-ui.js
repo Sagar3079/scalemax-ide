@@ -541,11 +541,15 @@ export async function openCommitDialog(app, { folder = '', taskId = null, paths 
     app.showToast('Open a folder first');
     return false;
   }
+  const chat = taskId || app.currentTaskId;
+  const here = app.currentTaskId;
   // The branches too, so a suggested new branch name is never one that exists.
   const [result, listed] = await Promise.all([
     call(api.status, { folder: target }),
     api.branches ? call(api.branches, { folder: target }) : Promise.resolve(null),
   ]);
+  // (Git read a big folder, and another chat came on screen: the question belongs to the first.)
+  if (app.currentTaskId !== here) return false;
   if (!result.ok) {
     app.showToast(errorText(result, 'Git could not read this folder.'));
     return false;
@@ -557,7 +561,7 @@ export async function openCommitDialog(app, { folder = '', taskId = null, paths 
   cancelSuggestion();
   commit.token += 1;
   Object.assign(commit, {
-    app, folder: target, chat: taskId || app.currentTaskId, taskId, state: result.data, touched: false, busy: false, base, mode, committed: null,
+    app, folder: target, chat, taskId, state: result.data, touched: false, busy: false, base, mode, committed: null,
     opener: opener || (document.activeElement instanceof HTMLElement ? document.activeElement : null),
     branchNames: new Set(listed?.ok && Array.isArray(listed.data?.branches) ? listed.data.branches.map((item) => item.name) : []),
     branchTaken: false,
@@ -767,13 +771,16 @@ async function openBranchDialog(app, opener = null) {
   const api = gitApi();
   const folder = app.workspace.root;
   if (!dialog || !api?.branches || !folder) return;
+  const chat = app.currentTaskId;
   if (!(await settleUnsaved(app, { message: BEFORE_GIT, returnFocus: opener })) || app.workspace.root !== folder) return;
   const result = await call(api.branches, { folder });
+  // A big folder takes Git a while: another chat may be on screen, and it was not asked for there.
+  if (app.currentTaskId !== chat) return;
   if (!result.ok) {
     app.showToast(errorText(result, 'Git could not list the branches.'));
     return;
   }
-  Object.assign(branchView, { app, folder, chat: app.currentTaskId, data: result.data, busy: false, opener });
+  Object.assign(branchView, { app, folder, chat, data: result.data, busy: false, opener });
   const data = result.data;
   $('#branch-subtitle').textContent = data.current ? `On ${data.current}` : 'Not on a branch';
   const list = $('#branch-list');

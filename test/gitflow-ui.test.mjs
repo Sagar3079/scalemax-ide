@@ -115,3 +115,22 @@ test('Merge and Remove prompts name the worktree by project and branch and say w
   assert.match(mergeQuestion(worktree, { unmerged: 0 }).note, /main already has everything from feat\/health/);
   assert.equal(mergeQuestion(worktree).title, 'Merge this copy\'s branch into main?');
 });
+
+test('Commit… that Git took a while to answer does not come up over the next chat', async () => {
+  const { openCommitDialog } = await import('../src/gitflow-ui.js');
+  const before = [document.querySelector, window.scalemaxAPI];
+  let opened = 0;
+  let answer = null;
+  document.querySelector = (selector) => (selector === '#commit-dialog' ? { showModal() { opened += 1; } } : null);
+  window.scalemaxAPI = { git: { status: () => new Promise((resolve) => { answer = () => resolve({ ok: true, data: { isRepo: true, files: [] } }); }) } };
+  const app = { ...fakeApp([]), currentTaskId: 'a', workspace: { root: '/shop-a' }, showToast() { throw new Error('nothing is said'); } };
+  try {
+    const asked = openCommitDialog(app);
+    app.currentTaskId = 'b';
+    answer();
+    assert.equal(await asked, false);
+    assert.equal(opened, 0);
+  } finally {
+    [document.querySelector, window.scalemaxAPI] = before;
+  }
+});

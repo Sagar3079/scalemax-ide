@@ -446,6 +446,9 @@ async function badMoments(model) {
       // Under 780 the panel lies over the chat, and nothing of the box is there to press.
       const covered = await app.page('Boolean(document.querySelector("#side-back")?.getClientRects().length)');
       if (!covered) assert.deepEqual(found, { inside: true, hit: true, apart: true }, `${width} wide`);
+      // Under the answers: the words whole, the buttons of the newest beside them, nothing past the edge.
+      const under = await app.page('[document.querySelector("#chat-messages").scrollWidth <= document.querySelector("#chat-messages").clientWidth, ...[...document.querySelectorAll("#chat-messages .msg-footer")].filter((foot) => foot.getClientRects().length).map((foot) => foot.scrollWidth <= foot.clientWidth && [...foot.querySelectorAll(".msg-model")].every((name) => name.scrollWidth <= name.clientWidth))]');
+      assert.ok(under.every(Boolean), `${width} wide: ${under}`);
       await shoot(`18-narrow-${width}`);
     }
     await app.resize();

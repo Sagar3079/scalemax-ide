@@ -92,6 +92,24 @@
   white-space: nowrap;
 }
 
+/* Beside the open panel there is no room for the words and the buttons: the buttons take theirs when they
+   come up, and the speed makes way for them. */
+@container chat (max-width: 480px) {
+  .chat-bubble.assistant:not(:last-of-type) .msg-actions:not(:has(> .msg-versions)) {
+    width: 0;
+    overflow: hidden;
+  }
+
+  .chat-bubble.assistant:is(:hover, :focus-within) .msg-footer > .msg-actions {
+    width: auto;
+    overflow: visible;
+  }
+
+  .chat-bubble.assistant:is(:last-of-type, :hover, :focus-within) .msg-footer > .msg-speed {
+    display: none;
+  }
+}
+
 /* Tokens and price are for whoever asks for them (More > Show tokens and price). */
 body:not(.show-reply-details) .msg-footer > .msg-metrics {
   display: none;

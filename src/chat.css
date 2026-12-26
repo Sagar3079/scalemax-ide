@@ -975,6 +975,11 @@ button.shelf-row:hover::before {
   color: var(--text-faint);
 }
 
+.model-menu-list > .status-text {
+  margin: 0;
+  padding: 4px 8px;
+}
+
 .model-menu > .status-text {
   padding: 4px 8px;
 }
