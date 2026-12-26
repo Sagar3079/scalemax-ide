@@ -11,11 +11,11 @@
  * Pure (no DOM, no bridge).
  */
 import {
-  isRecord, INTERRUPTIONS, normalizeChanges, normalizeCompaction, normalizeElapsed, normalizeLimit, normalizeMessageFiles,
-  normalizeMessageImages, normalizeMetrics, normalizeSteps, normalizeTaskFolder, normalizeTodos, storedTaskMode,
+  isNotesCommand, isRecord, INTERRUPTIONS, MAKING_KINDS, NOTES_WORDS, normalizeChanges, normalizeCompaction, normalizeElapsed, normalizeLimit, normalizeMessageFiles,
+  normalizeMessageImages, normalizeMetrics, normalizeSteps, normalizeTaskFolder, normalizeTodos, storedTaskMode, taskTitleParts,
 } from './domain.mjs';
 import { normalizeReplyFiles } from './file-kinds.mjs';
-import { normalizeMediaItems, normalizeMediaJob } from './media-job.mjs';
+import { normalizeMakingFrom, normalizeMediaItems, normalizeMediaJob } from './media-job.mjs';
 import { taskMarks } from './task-list.mjs';
 
 const MAX_REASONING = 64 * 1024;
@@ -28,6 +28,8 @@ export const COMMAND_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(?::[A-Za-z0-9][A-Z
 // The request id main saved a reply or a run under (lib/automations.cjs).
 export const RUN_MARKER = /^[A-Za-z0-9._:-]{1,160}$/;
 const AUTOMATION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+// A saved provider (lib/provider.cjs PROFILE_ID).
+const PROVIDER_ID = /^[a-z0-9-]{1,40}$/;
 
 // ---- Checks ------------------------------------------------------------------------------------
 // Each gives the value to keep, or undefined for nothing.
@@ -209,6 +211,13 @@ export const TASK_FIELDS = Object.freeze({
   mode: { fork: true, read: (value) => present(storedTaskMode({ mode: value })) },
   // Plan: replies in it may look but not change anything.
   plan: { fork: true, read: yes },
+  // Its message box makes pictures ('image') or videos ('video'); a new chat, a copy too, is a chat.
+  making: { read: (value) => (MAKING_KINDS.includes(value) ? value : undefined) },
+  // …with a model of another saved provider than the one chats use: { profileId, model }.
+  makingBy: { read: (value) => (isRecord(value) && PROVIDER_ID.test(value.profileId) && typeof value.model === 'string' && value.model
+    ? { profileId: value.profileId, model: value.model.slice(0, 256) } : undefined) },
+  // …and what the next one starts from: the picture to change, the video's first one.
+  makingFrom: { read: (value) => present(normalizeMakingFrom(value)) },
   addOns: { fork: true, read: (value) => present(normalizeAddOnChoice(value)) },
   // Messages waiting for the reply that runs (only the window has them; none of it is sent yet).
   queue: { read: (value) => some(normalizeQueue(value)) },
@@ -235,13 +244,21 @@ export function taskFields(task, messages, { fork = false } = {}) {
   return kept;
 }
 
+// Names the app gave in an earlier version, in the words of this one: a copy was a "(fork)", and the chat
+// that wrote the project notes was called after the command. A name of the user's own stays.
+function readTitle({ title, named }) {
+  if (named === true) return title;
+  const { title: bare, fork } = taskTitleParts(title);
+  return fork ? `${bare} (copy)` : isNotesCommand(title) ? NOTES_WORDS : title;
+}
+
 /** The saved chats as the window keeps them; anything that is not a chat is dropped. */
 export function readTasks(value, now = Date.now()) {
   if (!Array.isArray(value)) return [];
   return value.filter((task) => isRecord(task) && typeof task.id === 'string' && typeof task.title === 'string').map((task) => {
     const messages = (Array.isArray(task.messages) ? task.messages : []).map((message) => readMessage(message, now)).filter(Boolean);
     return {
-      id: task.id, title: task.title, messages,
+      id: task.id, title: readTitle(task), messages,
       createdAt: Number.isFinite(task.createdAt) ? task.createdAt : now,
       updatedAt: Number.isFinite(task.updatedAt) ? task.updatedAt : now,
       ...taskFields(task, messages),

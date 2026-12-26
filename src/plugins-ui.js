@@ -214,12 +214,14 @@ export async function renderPluginsPanel({ refresh = false } = {}) {
   try { result = await api.list(); } catch { result = null; }
   if (!result?.ok) {
     panel.replaceChildren(element('p', 'status-text', result?.error?.message || 'The plugins could not be read.'));
-  } else {
-    const installed = Array.isArray(result.data?.plugins) ? result.data.plugins : [];
-    panel.replaceChildren(...(installed.length ? installed.map(pluginSection) : [element('p', 'empty-state', 'None installed.')]));
+    // (Not known is not "none".)
+    markets?.replaceChildren(element('p', 'status-text', 'The marketplaces could not be read.'));
+    return;
   }
+  const installed = Array.isArray(result.data?.plugins) ? result.data.plugins : [];
+  panel.replaceChildren(...(installed.length ? installed.map(pluginSection) : [element('p', 'empty-state', 'None installed.')]));
   if (!markets) return;
-  const added = result?.ok && Array.isArray(result.data?.marketplaces) ? result.data.marketplaces : [];
+  const added = Array.isArray(result.data?.marketplaces) ? result.data.marketplaces : [];
   if (!added.length) {
     markets.replaceChildren(element('p', 'empty-state', 'None added.'));
     return;
@@ -230,9 +232,22 @@ export async function renderPluginsPanel({ refresh = false } = {}) {
   markets.replaceChildren(...list.map(marketSection));
 }
 
+/** The address typed in a field; an empty one is said, with the cursor in it. */
+function addressIn(input) {
+  const url = input?.value.trim() || '';
+  if (!url) {
+    toast('Paste the address first');
+    input?.focus();
+  }
+  return url;
+}
+
 // One action at a time: buttons wait while one runs.
 async function busy(run) {
-  if (state.busy) return;
+  if (state.busy) {
+    toast('One moment. The last change is still being made.');
+    return;
+  }
   state.busy = true;
   const card = $('#plugins-card');
   card?.setAttribute('aria-busy', 'true');
@@ -357,7 +372,7 @@ export function bindPluginsUi(app) {
   $('#plugins-git-form')?.addEventListener('submit', (event) => {
     event.preventDefault();
     const input = $('#plugins-git-url');
-    const url = input?.value.trim();
+    const url = addressIn(input);
     if (!url || !api()) return;
     void busy(async () => {
       toast('Fetching the plugin…');
@@ -370,7 +385,7 @@ export function bindPluginsUi(app) {
   $('#plugins-market-form')?.addEventListener('submit', (event) => {
     event.preventDefault();
     const input = $('#plugins-market-url');
-    const url = input?.value.trim();
+    const url = addressIn(input);
     if (!url || !api()) return;
     void busy(async () => {
       const result = await api().addMarketplace({ url });

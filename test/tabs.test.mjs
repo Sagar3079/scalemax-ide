@@ -20,6 +20,18 @@ test('opening: a new tab at the right end, or the one it has; it is not "closed"
   for (const bad of ['', null, undefined, 4]) assert.equal(openTab(same, bad), same);
 });
 
+test('a full strip: the tab not used for the longest time makes room, never one that works; it can be opened again', () => {
+  const ids = Array.from({ length: 60 }, (_, index) => `t${index}`);
+  const full = tabs(ids, 't59');
+  const usedAt = (id) => (id === 't0' ? 5 : 100 + Number(id.slice(1)));
+  const next = openTab(full, 'new', { usedAt, busy: (id) => id === 't0' });
+  assert.equal(next.open.length, 60);
+  assert.deepEqual([next.open[0], next.open.includes('t1'), next.open.at(-1), next.active, next.closed], ['t0', false, 'new', 'new', ['t1']]);
+  assert.ok(reopenTab(next).open.includes('t1'));
+  assert.deepEqual(openTab(full, 't3', { usedAt }).open, ids, 'one that is open takes nobody\'s place');
+  assert.deepEqual(openTab(full, 'new', { usedAt, busy: () => true }).closed, ['t0'], 'all of them work: the oldest after all, and it is said where it went');
+});
+
 test('closing: the tab at the right takes over, else the left one; the others stay as they are', () => {
   const three = tabs(['a', 'b', 'c'], 'b');
   assert.equal(nextAfterClose(three, 'b'), 'c');

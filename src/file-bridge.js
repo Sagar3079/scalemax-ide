@@ -14,10 +14,14 @@ export const taskOf = (app, taskId) => app?.tasks?.find((item) => item.id === ta
 export function isCoding(app, taskId) {
   return taskOf(app, taskId)?.mode !== 'working';
 }
-// Main looks a path up in the open folder; the task says which folder only when it is another one.
+/**
+ * Whose file it is: a chat (without `taskId` the one on screen, for the side panel's files) and the
+ * folder it works in. Main looks the path up there, and refuses another folder than the chat's own.
+ */
 export function inTask(app, taskId) {
-  const folder = taskOf(app, taskId)?.folder?.path;
-  return folder && folder !== app.workspace?.root ? { taskId } : {};
+  const id = taskId || app.currentTaskId || '';
+  const folder = (taskId ? taskOf(app, taskId)?.folder?.path : '') || app.workspace?.root || '';
+  return { ...(id ? { taskId: id } : {}), ...(folder ? { folder } : {}) };
 }
 
 /** Asks main for something about files: its answer, or null after a toast that says why not. */

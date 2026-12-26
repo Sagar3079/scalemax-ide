@@ -78,9 +78,10 @@ export function contextWindowOf(app, id) {
   return count(modelEntry(app, id)?.contextWindow) || null;
 }
 
-/** A model's name as people know it. */
+/** A model's name as people know it, also of a model another saved provider has. */
 export function modelTitle(app, id) {
-  const name = modelEntry(app, id)?.displayName;
+  const known = [modelEntry(app, id), ...(app.providerProfiles || []).map((profile) => (profile.models || []).find((model) => model.id === id))];
+  const name = known.find((model) => model?.displayName)?.displayName;
   return typeof name === 'string' && name ? name : baseModelId(id).split('/').pop();
 }
 

@@ -203,6 +203,8 @@ mark {
   border-radius: var(--r-6);
   background: none;
   color: var(--text);
+  /* (Its own size: under an answer it would take the larger one of the words.) */
+  font-size: 13px;
   font-weight: var(--w-medium);
   line-height: 20px;
   white-space: nowrap;
@@ -229,6 +231,17 @@ mark {
 
 .button.primary:is(:hover, :active):not(:disabled) {
   background: var(--accent-fill-hover);
+}
+
+/* The one next step where nothing is violet: "Connect a model" in the message box. */
+.button.ink,
+.button.ink:is(:hover, :active):not(:disabled) {
+  background: var(--text);
+  color: var(--bg-base);
+}
+
+.button.ink:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 88%, var(--bg-base));
 }
 
 .button.danger {
@@ -316,7 +329,7 @@ mark {
   background: var(--bg-base);
   color: var(--text);
   line-height: 20px;
-  caret-color: var(--accent);
+  caret-color: var(--text);
 }
 
 /* A choice from a list is not typed: it keeps the line of a button. */
@@ -891,6 +904,45 @@ dialog::backdrop {
 
 [data-theme="dark"] .consent-actions .button.danger {
   background: #b42318;
+}
+
+/* A question stands between its title and its buttons, which stay in view; what does not fit scrolls. */
+:is(#confirm-dialog, #branch-dialog, #rewind-dialog, #bypass-dialog)[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+:is(#confirm-dialog, #branch-dialog, #rewind-dialog, #bypass-dialog) > .dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  padding-bottom: 0;
+}
+
+:is(#confirm-dialog, #branch-dialog, #rewind-dialog, #bypass-dialog) .consent-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: 4px;
+  padding: 12px 0 20px;
+  background: var(--menu);
+}
+
+/* (A name nobody shortened: enough of it to know what the question is about.) */
+#confirm-dialog :is(.dialog-header h2, .dialog-context) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+#confirm-dialog .dialog-header .dialog-context {
+  -webkit-line-clamp: 2;
+}
+
+#confirm-dialog .dialog-context:empty {
+  display: none;
 }
 
 .report-dialog textarea {

@@ -258,6 +258,10 @@ export function renderNotice(app, message, { last = true } = {}) {
     const button = element('button', 'button secondary compact msg-help-btn', 'Open Settings');
     button.addEventListener('click', () => app.openAssistant());
     nodes.push(button);
+  } else if (action === 'model') {
+    const button = element('button', 'button secondary compact msg-help-btn', 'Choose a model');
+    button.addEventListener('click', () => document.querySelector('#model-button')?.click());
+    nodes.push(button);
   }
   // What the app was told, word for word, for whoever helps.
   if (detail && detail !== text) notice.title = detail;

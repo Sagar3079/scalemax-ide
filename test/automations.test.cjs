@@ -35,7 +35,7 @@ function automation(overrides = {}) {
 }
 
 // The scheduler with a fake chat path: `reply` answers each request (a function gets it).
-function setup(t, { automations = [automation()], tasks, context = CONTEXT, reply, configured = true, windowOpen = true, settings, openFolder, cancel, clock } = {}) {
+function setup(t, { automations = [automation()], tasks, context = CONTEXT, reply, configured = true, windowOpen = true, settings, cancel, clock } = {}) {
   const store = tempStore(t, {
     automations,
     ...(tasks ? { tasks } : {}),
@@ -54,7 +54,6 @@ function setup(t, { automations = [automation()], tasks, context = CONTEXT, repl
     },
     configured: () => state.configured,
     windowOpen: () => state.windowOpen,
-    openFolder: openFolder || (() => null),
     notify: (change) => notices.push(structuredClone(change)),
     ...(cancel ? { cancel } : {}),
     ...(clock || {}),
@@ -213,30 +212,33 @@ test('a one-time schedule switches itself off once it has fired', async (t) => {
 
 test('a run works in the folder and mode it was made in, never in whatever is open', async (t) => {
   const folder = { name: 'reports', path: '/Users/you/reports' };
-  const open = { name: 'open', path: '/Users/you/open' };
   const { scheduler, sent, saved } = setup(t, {
     automations: [
       automation({ folder, mode: 'coding' }),
       automation({ id: 'a2', name: 'Digest', folder: null, mode: null }),
       automation({ id: 'a3', name: 'Legacy' }),
+      automation({ id: 'a4', name: 'Older' }),
     ],
     settings: { mode: 'working' },
-    openFolder: () => open,
+    // The chat of the last one worked in a folder of its own already.
+    tasks: [{ id: 'old', title: 'Schedule · Older', automationId: 'a4', folder, messages: [], createdAt: 1, updatedAt: 1 }],
   });
   await scheduler.runNow('a1');
   await scheduler.runNow('a2');
   await scheduler.runNow('a3');
+  await scheduler.runNow('a4');
   assert.equal(sent[0].folder, '/Users/you/reports');
   assert.equal(sent[0].mode, 'coding', 'its own mode, not the one on screen');
   assert.equal(sent[0].systemPrompt, CONTEXT.systemPrompt);
   assert.equal(sent[1].folder, null, 'made without a folder: no file tools at all');
   assert.equal(sent[1].mode, 'working');
-  assert.equal(Object.hasOwn(sent[2], 'folder'), false, 'made before folders were remembered: main uses the open one');
+  assert.equal(sent[2].folder, null, 'made before folders were remembered: none, never whichever is open');
+  assert.equal(sent[3].folder, '/Users/you/reports', 'or the one its chat works in');
   const tasks = saved().tasks;
-  assert.equal(tasks.length, 3, 'two automations with the same name keep their own tasks');
+  assert.equal(tasks.length, 4, 'two automations with the same name keep their own tasks');
   assert.deepEqual(tasks.find((task) => task.automationId === 'a1').folder, folder);
   assert.equal(tasks.find((task) => task.automationId === 'a2').folder, undefined);
-  assert.deepEqual(tasks.find((task) => task.automationId === 'a3').folder, open);
+  assert.equal(tasks.find((task) => task.automationId === 'a3').folder, undefined);
   await scheduler.runNow('a1');
   assert.equal(saved().tasks.find((task) => task.automationId === 'a1').messages.length, 4, 'the next run lands in the same task');
 });

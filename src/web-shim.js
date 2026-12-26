@@ -301,16 +301,25 @@
         if (!openRoot) return noFolder();
         var entries = listDemo(typeof path === 'string' ? path : '');
         if (!entries) return failure('ENOENT', 'That folder does not exist.');
-        return { ok: true, data: { root: openRoot, files: entries } };
+        return { ok: true, data: { root: openRoot, files: entries, total: entries.length } };
       },
       read: async function (path) {
         if (!openRoot) return noFolder();
         if (!Object.prototype.hasOwnProperty.call(demoFiles, path)) return failure('ENOENT', 'That file does not exist.');
         return { ok: true, data: { path: path, content: demoFiles[path], revision: revisionOf(demoFiles[path]) } };
       },
-      find: async function (query) {
+      find: async function (query, where) {
         if (!openRoot) return noFolder();
         var needle = typeof query === 'string' ? query.toLowerCase() : '';
+        // The search over the files: every one with the words in its name.
+        if (where && where.names) {
+          var found = Object.keys(demoFiles).map(function (path) {
+            return { path: path, name: path.split('/').pop(), type: 'file' };
+          }).filter(function (entry) {
+            return needle && entry.name.toLowerCase().indexOf(needle) !== -1;
+          });
+          return { ok: true, data: { entries: found, total: found.length, complete: true } };
+        }
         var files = Object.keys(demoFiles).filter(function (path) {
           return path.toLowerCase().indexOf(needle) !== -1;
         }).sort();
@@ -548,6 +557,8 @@
           await delay(900);
           return keep(input.name || 'Holiday plans', 48200, '2 files in the folder, 1 read:\n- packing.txt\n- beach.jpg (a picture)\n\n=== packing.txt ===\nSun hat\nBook\n', '2 files', true);
         },
+        hold: async function () { return { ok: true, data: { missing: [] } }; },
+        missing: async function () { return { ok: true, data: { missing: [] } }; },
         view: async function (input) {
           var found = kept[input.id];
           if (!found) return failure('NOT_FOUND', 'This file is no longer on this computer. Attach it again to use it.');

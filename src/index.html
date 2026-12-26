@@ -60,22 +60,25 @@
       </button>
       <!-- Only while a newer version waits or downloads (src/updates-ui.js). -->
       <button id="statusbar-update" class="button secondary titlebar-update" type="button" hidden>Update available</button>
+      <!-- Opens and closes the side panel (src/side-panel-ui.js), at the same place for every chat, an empty one too. -->
+      <button id="side-btn" class="icon-button side-button" type="button" aria-label="Side panel" title="Side panel" aria-controls="side-panel" aria-expanded="false"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M3.75 3h8.5A1.75 1.75 0 0 1 14 4.75v6.5A1.75 1.75 0 0 1 12.25 13h-8.5A1.75 1.75 0 0 1 2 11.25v-6.5A1.75 1.75 0 0 1 3.75 3ZM10 3v10" /><path class="side-button-part" d="M10 3h2.25A1.75 1.75 0 0 1 14 4.75v6.5A1.75 1.75 0 0 1 12.25 13H10Z" /></svg></button>
       <!-- Said to screen readers when the provider changes; on screen the message box names the model. -->
       <span id="app-status" class="status-label sr-only" role="status" aria-live="polite" aria-atomic="true">No model connected</span>
     </header>
+
+    <!-- A tool call of a chat that is not on screen (or of a schedule) waits here until the
+         user reviews it (src/composer-ui.js syncApprovalPrompt). It never takes the keyboard focus. -->
+    <div id="approval-notice" class="approval-notice" role="status" hidden>
+      <span class="sm-state-tag approval-notice-tag" data-state="waiting">Needs you</span>
+      <span id="approval-notice-text" class="approval-notice-text"></span>
+      <button id="approval-notice-review" class="button secondary compact approval-notice-review" type="button" aria-haspopup="dialog" aria-controls="tool-approval-dialog" aria-describedby="approval-notice-text">Review</button>
+    </div>
 
     <main id="main-content" tabindex="-1">
       <!-- One card holds every page: the places at the left of Home, Add-ons and Schedule, and one
            .view beside them (src/app.js switchView marks the card with the view's name). -->
       <div id="page-card" class="page-card" data-view="chat">
         <div id="global-error" class="notice danger-notice" role="alert" aria-atomic="true" hidden></div>
-        <!-- A tool call of a chat that is not on screen (or of a schedule) waits here until the
-             user reviews it (src/composer-ui.js syncApprovalPrompt). It never takes the keyboard focus. -->
-        <div id="approval-notice" class="approval-notice" role="status" hidden>
-          <span class="sm-state-tag approval-notice-tag" data-state="waiting" aria-hidden="true">Waiting for you</span>
-          <span id="approval-notice-text" class="approval-notice-text"></span>
-          <button id="approval-notice-review" class="button secondary compact approval-notice-review" type="button" aria-haspopup="dialog" aria-controls="tool-approval-dialog" aria-describedby="approval-notice-text">Review</button>
-        </div>
         <div class="page-row">
 
         <!-- The places, the folders and the account (src/home-ui.js). -->
@@ -136,7 +139,6 @@
               <span id="context-meter" class="context-meter" hidden><span id="context-meter-label" class="context-meter-label"></span></span>
               <span id="price-meter" class="price-meter" hidden></span>
             </button>
-            <button id="side-btn" class="icon-button" type="button" aria-label="Side panel" title="Side panel" aria-controls="side-panel" aria-expanded="false"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M2.5 3h11v10h-11ZM10 3v10" /></svg></button>
             <div id="export-menu" class="composer-menu export-menu" popover role="menu" aria-label="This chat">
               <button id="copy-chat-btn" class="composer-menu-option" type="button" role="menuitem"><span class="composer-menu-option-name">Copy chat</span></button>
               <button id="export-transcript-btn" class="composer-menu-option" type="button" role="menuitem"><span class="composer-menu-option-name">Save as Markdown…</span></button>
@@ -160,14 +162,6 @@
 
             <div class="chat-column">
               <div id="chat-messages" class="chat-transcript" role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions text" tabindex="0"></div>
-              <!-- In the message box's place on an empty chat while no model is connected (src/app.js renderFolderPicker). -->
-              <section id="connect-model-step" class="connect-model" aria-labelledby="connect-model-step-title" hidden>
-                <div class="connect-model-text">
-                  <h2 id="connect-model-step-title" class="connect-model-title">No model connected</h2>
-                  <p class="status-text">Paste your ScaleMax key, or use another provider.</p>
-                </div>
-                <button id="model-picker-open" class="button primary" type="button">Connect a model</button>
-              </section>
               <!-- Messages that wait for the running reply (src/queue-ui.js). -->
               <div id="queue-tray" class="queue-tray" role="list" aria-label="Waiting messages" hidden></div>
               <div id="chat-card" class="message-box">
@@ -177,11 +171,9 @@
                   <span id="task-folder-notice-text" class="task-folder-notice-text"></span>
                   <button id="task-folder-notice-action" class="button secondary compact task-folder-notice-action" type="button" aria-describedby="task-folder-notice-text" hidden></button>
                 </div>
-                <!-- Enter while no model is connected (src/app.js showConnectModel): nothing was sent. -->
+                <!-- Enter while no model is connected, or why the saved key is gone (src/app.js renderModelSetup). -->
                 <div id="connect-model-notice" class="task-folder-notice connect-model-notice" role="status" hidden>
-                  <svg class="task-folder-notice-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M9 7V3M15 7V3" /><path d="M6 7h12v4a6 6 0 0 1-12 0V7Z" /><path d="M12 17v4" /></svg>
-                  <span id="connect-model-notice-text" class="task-folder-notice-text">Connect a model to start</span>
-                  <button id="connect-model-notice-action" class="button secondary compact task-folder-notice-action" type="button" aria-describedby="connect-model-notice-text">Open Settings</button>
+                  <span id="connect-model-notice-text" class="task-folder-notice-text"></span>
                 </div>
                 <!-- Linux: what a sandboxed command may have made that runs code outside the sandbox (src/sandbox-guard-ui.js). -->
                 <section id="guard-notice" class="guard-notice" role="alert" aria-label="Sandbox check" hidden></section>
@@ -217,7 +209,8 @@
                     <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
                   </button>
                   <button id="model-button" class="composer-chip model-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-menu">
-                    <span id="model-button-name" class="model-button-name">Connect a model</span>
+                    <!-- (Empty until it is known: nobody who has one reads "No model connected" at the start.) -->
+                    <span id="model-button-name" class="model-button-name"></span>
                     <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
                   </button>
                   <!-- How hard the model thinks, where it can be chosen (src/composer-ui.js). -->
@@ -232,6 +225,8 @@
                     <button id="dictate-btn" class="icon-button" type="button" aria-label="Dictate" title="Dictate" aria-pressed="false" hidden><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 10a2 2 0 0 0 2-2V4a2 2 0 0 0-4 0v4a2 2 0 0 0 2 2ZM4 8a4 4 0 0 0 8 0M8 12v2" /></svg></button>
                     <!-- Stop while a reply runs (src/app.js renderReplyState); Escape does the same. A line button: the violet is Send's. -->
                     <button id="cancel-btn" class="button secondary stop-button" type="button" title="Stop (Esc)" aria-label="Stop the reply" aria-keyshortcuts="Escape" hidden><svg aria-hidden="true" focusable="false" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1" /></svg>Stop</button>
+                    <!-- In Send's place while no model is connected (src/app.js renderModelSetup). -->
+                    <button id="model-picker-open" class="button ink" type="button" hidden>Connect a model</button>
                     <button id="send-btn" class="send-slot" type="button" aria-label="Send message">
                       <span id="send-label" class="sr-only">Send</span>
                       <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 13V3.5M4 7.2 8 3.2l4 4" /></svg>
@@ -239,21 +234,24 @@
                   </div>
                 </div>
               </div>
-              <!-- Where an empty chat works: its folder, the branch, a separate copy of it. -->
+              <!-- The tray under the box: where the work happens (the folder on an empty chat, the branch, a
+                   separate copy) and what is left on the key (src/balance-ui.js). -->
               <div id="composer-under" class="composer-under">
-                <span class="composer-under-word">Works in</span>
-                <button id="folder-chip" class="composer-chip folder-chip is-strong is-empty" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="folder-menu" title="Choose the folder this chat works in">
+                <button id="folder-chip" class="composer-chip folder-chip is-strong is-empty is-unsettled" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="folder-menu" title="Choose the folder this chat works in">
+                  <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M2.25 4.75a1 1 0 0 1 1-1h2.9l1.5 1.5h5.1a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9.5a1 1 0 0 1-1-1Z" /></svg>
                   <span id="folder-chip-label" class="folder-chip-label">Choose a folder</span>
                   <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
                 </button>
                 <button id="folder-branch" class="composer-chip folder-branch" type="button" aria-haspopup="dialog" aria-controls="branch-dialog" title="Switch branch" hidden>
-                  <span class="folder-branch-label">Branch <span id="folder-branch-name"></span></span>
+                  <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4.5 5.5v5M4.5 5.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM4.5 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM11.5 5.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM11.5 5.5c0 2.5-2 3-4 3.25-1.5.2-3 .5-3 1.75" /></svg>
+                  <span id="folder-branch-name" class="folder-branch-name"></span>
                   <svg class="composer-chevron" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
                 </button>
                 <!-- "Separate copy", once it is chosen in the + menu (src/gitflow-ui.js); pressed, it is taken back. -->
                 <button id="worktree-chip" class="composer-chip worktree-chip" type="button" aria-pressed="false" hidden>
                   <span id="worktree-chip-label">Separate copy</span>
                 </button>
+                <button id="tray-balance" class="composer-chip tray-balance" type="button" title="Add credit" hidden><span class="tray-balance-word">Balance&nbsp;</span><span class="tray-balance-amount"></span></button>
               </div>
               <!-- The + menu: what can go with a message (src/attachments-ui.js), and what is needed now and then. -->
               <div id="attach-menu" class="composer-menu attach-menu" popover role="menu" aria-label="Add">
@@ -294,19 +292,37 @@
               <div id="agent-menu" class="composer-menu agent-menu" popover role="menu" aria-label="Build or plan"></div>
             </div>
 
-            <!-- A chat works in one folder: shown until one is chosen (src/app.js renderFolderPicker). -->
-            <section id="folder-picker" class="folder-picker" aria-labelledby="folder-picker-title" hidden>
-              <h2 id="folder-picker-title" class="group-head">Choose a folder to work in</h2>
-              <div id="folder-picker-recent" role="group" aria-labelledby="folder-picker-title" hidden>
-                <div id="folder-picker-recent-list" class="line-list"></div>
+            <!-- The shelf on the lower edge of an empty chat: without a model the ways to connect one (src/app.js
+                 renderModelSetup), and the last chats of all folders (src/home-ui.js), as many rows as fit whole
+                 (src/front-fit.js). -->
+            <section id="chat-shelf" class="chat-shelf" aria-label="Recent chats">
+              <div id="connect-ways" class="shelf-group" role="group" aria-labelledby="connect-ways-title" hidden>
+                <div class="shelf-head"><h2 id="connect-ways-title" class="group-head">Ways to connect</h2></div>
+                <!-- Another saved provider that is connected. -->
+                <div id="connect-model-other-row" class="shelf-row shelf-way" hidden>
+                  <span id="connect-model-other-name" class="shelf-name"></span>
+                  <span class="shelf-folder">Saved and connected</span>
+                  <button id="connect-model-other" class="button secondary" type="button">Use</button>
+                </div>
+                <div class="shelf-row shelf-way">
+                  <span class="shelf-name">ScaleMax key</span>
+                  <span class="shelf-folder">Starts with sm_live_</span>
+                  <button id="connect-key" class="button secondary" type="button">Paste a key</button>
+                </div>
+                <div class="shelf-row shelf-way">
+                  <span class="shelf-name">Your own endpoint</span>
+                  <span class="shelf-folder">Address, key and model ID</span>
+                  <button id="connect-endpoint" class="button secondary" type="button">Set up</button>
+                </div>
               </div>
-              <button id="folder-picker-open" class="button secondary folder-picker-open" type="button">Choose a folder…</button>
-            </section>
-
-            <!-- The last chats of this folder, on an empty chat (src/home-ui.js). -->
-            <section id="chat-recent" class="chat-recent" aria-labelledby="chat-recent-title" hidden>
-              <h2 id="chat-recent-title" class="group-head">Recent</h2>
-              <div id="chat-recent-list" class="line-list"></div>
+              <div id="chat-recent" class="shelf-group" role="group" aria-labelledby="chat-recent-title">
+                <div class="shelf-head">
+                  <h2 id="chat-recent-title" class="group-head">Recent chats</h2>
+                  <button id="chat-recent-all" class="shelf-all" type="button" hidden>All chats</button>
+                </div>
+                <div id="chat-recent-list"></div>
+                <p id="chat-recent-none" class="shelf-row shelf-none" hidden>No chats yet</p>
+              </div>
             </section>
           </div>
         </section>
@@ -388,7 +404,7 @@
                 <div id="skills-prefs-panel" class="addons-stack"></div>
               </section>
               <section class="addon-group" aria-labelledby="skills-title">
-                <div class="addon-head"><h2 id="skills-title" class="group-head">Skill templates</h2><button id="add-skill-btn" class="button secondary" type="button" aria-haspopup="dialog" aria-controls="custom-dialog">New skill…</button></div>
+                <div class="addon-head"><h2 id="skills-title" class="group-head">Skill templates</h2><span class="addon-head-note">One goes with your messages until you turn it off</span><button id="add-skill-btn" class="button secondary" type="button" aria-haspopup="dialog" aria-controls="custom-dialog">New skill…</button></div>
                 <div id="skills-list" class="addon-rows"></div>
               </section>
               <section class="addon-group" aria-labelledby="experts-title">
@@ -620,7 +636,7 @@
                 <button id="provider-clear" class="button danger" type="button">Clear…</button>
               </div>
               <p id="provider-status" class="status-text" role="status" aria-live="polite" aria-atomic="true">No model connected.</p>
-              <div class="preference-row">
+              <div id="profile-add-row" class="preference-row">
                 <div class="preference-text">
                   <span>Another provider</span>
                   <p id="profile-hint" class="status-text">Each keeps its own key. The model menu lists the models of all.</p>
@@ -851,7 +867,7 @@
            commands in it, and what the chat used. .ws carries the editor's colours (workspace.css). -->
       <aside id="side-panel" class="ws page-card side-panel" aria-label="Side panel" hidden>
         <div class="word-tabs side-tabs">
-          <!-- Only where the panel lies over the chat (shell.css); beside it, the header's button closes it. -->
+          <!-- Only where the panel lies over the chat (shell.css); beside it, "Hide" closes it, as the button in the strip does. -->
           <button id="side-back" class="icon-button side-back" type="button" aria-label="Back to chat" title="Back to chat"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M13 8H3M7 4 3 8l4 4" /></svg></button>
           <div class="side-tablist" role="tablist" aria-label="Side panel">
             <button id="side-tab-files" class="word-tab" type="button" role="tab" data-side="files" aria-controls="side-files" aria-selected="true">Files</button>
@@ -859,6 +875,7 @@
             <button id="side-tab-terminal" class="word-tab" type="button" role="tab" data-side="terminal" aria-controls="side-terminal" aria-selected="false" tabindex="-1">Terminal</button>
             <button id="side-tab-usage" class="word-tab" type="button" role="tab" data-side="usage" aria-controls="usage-tab" aria-selected="false" tabindex="-1">Usage</button>
           </div>
+          <button id="side-hide" class="side-hide" type="button" aria-label="Hide the side panel"><span>Hide</span><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4" /></svg></button>
         </div>
 
         <!-- One at a time in a narrow panel: the tree, or the file open from it. -->
@@ -895,8 +912,8 @@
                 </div>
                 <div id="workspace-empty" class="ws-empty">
                   <h3 id="workspace-empty-title">No folder is open</h3>
-                  <p id="workspace-empty-text">Open a folder to see its files here.</p>
-                  <button id="workspace-open-empty" class="button secondary" type="button">Open folder</button>
+                  <p id="workspace-empty-text"></p>
+                  <button id="workspace-open-empty" class="button secondary" type="button" hidden>Choose a folder…</button>
                 </div>
               </div>
             </section>
@@ -936,12 +953,14 @@
 
         <section id="side-terminal" class="side-view side-terminal" role="tabpanel" aria-labelledby="side-tab-terminal" data-side-view="terminal" hidden>
           <pre id="terminal-output" class="ws-terminal-output" role="log" aria-label="Command output" aria-live="polite" aria-relevant="additions text" tabindex="0"></pre>
+          <!-- Instead, where the chat has no folder to run in (src/terminal.js). -->
+          <div id="terminal-none" class="panel-none" hidden><p></p><button class="button secondary" type="button"></button></div>
           <form id="terminal-form" class="ws-terminal-form" novalidate>
             <span class="ws-prompt" aria-hidden="true">$</span>
             <label for="terminal-command" class="sr-only">Command</label>
             <input id="terminal-command" type="text" placeholder="Run a non-interactive command in the project folder" autocomplete="off" autocapitalize="off" spellcheck="false" required />
             <button id="terminal-run" class="button secondary compact" type="submit">Run</button>
-            <button id="terminal-cancel" class="button secondary compact" type="button">Cancel</button>
+            <button id="terminal-cancel" class="button secondary compact" type="button">Stop</button>
           </form>
         </section>
 
@@ -1352,7 +1371,7 @@
     </div>
     <div class="dialog-body">
       <div id="branch-list" class="branch-list" role="radiogroup" aria-label="Branches"></div>
-      <label id="branch-stash-row" class="commit-check" hidden><input id="branch-stash" type="checkbox" /> <span class="commit-check-text">Stash my uncommitted changes first. “Restore stashed changes” in the Git panel brings them back.</span></label>
+      <label id="branch-stash-row" class="commit-check" hidden><input id="branch-stash" type="checkbox" /> <span class="commit-check-text">Stash my uncommitted changes first. “Restore stashed changes”, behind ⋯ in Changes, brings them back.</span></label>
       <p id="branch-status" class="commit-status" role="status" aria-live="polite"></p>
       <div class="button-row consent-actions">
         <button id="branch-cancel" class="button secondary" type="button">Cancel</button>

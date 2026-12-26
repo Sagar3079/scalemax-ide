@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createMetrics } = require('../lib/metrics.cjs');
 const { createToolLoop, pruneToolResults, createSizer, CONTINUE_NOTE, CUT_CALL_NOTE } = require('../lib/tool-loop.cjs');
 
 const DEFAULT_TOOLS = [
@@ -1585,6 +1586,26 @@ test('Stop in the first answer, before anything was reported, still says a call 
   loop.cancel('r-stop-first');
   await assert.rejects(() => pending, (error) => {
     assert.deepEqual(withoutMeter(error.usageSnapshot), { unreportedCalls: 1, incomplete: true });
+    return true;
+  });
+});
+
+test('a reply stopped in its first answer says which model wrote it', async () => {
+  const provider = fakeProvider([]);
+  provider.snapshot = () => ({ kind: 'custom', baseUrl: 'https://x.example/v1', model: 'gpt-6.3-astra', key: 'k', models: [] });
+  let reached;
+  const answering = new Promise((resolve) => { reached = resolve; });
+  provider.complete = async (request, { onDelta } = {}) => {
+    onDelta?.({ type: 'text', text: 'How the date' });
+    reached();
+    return new Promise(() => {});
+  };
+  const loop = createToolLoop({ provider, mcp: fakeMcp() });
+  const pending = loop.send({ ...INPUT, requestId: 'r-stop-model' }, { ...BYPASS, onProgress: () => {} });
+  await answering;
+  loop.cancel('r-stop-model');
+  await assert.rejects(() => pending, (error) => {
+    assert.equal(createMetrics(error.usageSnapshot).model, 'gpt-6.3-astra');
     return true;
   });
 });

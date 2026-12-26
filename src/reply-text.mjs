@@ -242,7 +242,7 @@ const ERRORS = [
   [/unauthori[sz]ed|key was not accepted|check your api key|invalid (?:api )?key|\b401\b|no api key|key (?:was )?(?:revoked|suspended|expired)/i, 'Your key was not accepted. Check it in Settings.', 'assistant'],
   [/rate.?limit|too many requests|\b429\b/i, 'Too many messages at once. Wait a moment, then press Retry.', ''],
   [/safety|content[ _]?(?:policy|filter)|flagged|because of what it (?:says|would show)/i, 'The model refused this message. Say it in another way.', ''],
-  [/model.{0,60}(?:not found|does not exist|not available)|no such model|\b404\b/i, 'This model is not available. Pick another one.', ''],
+  [/model.{0,60}(?:not found|does not exist|not available)|no such model|\b404\b/i, 'This model is not available. Pick another one.', 'model'],
   [/did not contain (?:assistant text|any)|empty (?:answer|response|reply)/i, 'The model sent an empty answer. Press Retry, or pick another model.', ''],
   [/context (?:length|window)|too many tokens|prompt is too long|too large to send/i, 'This chat has grown too long for the model. Start a new chat, or type /compact.', ''],
   [/couldn't reach|could not (?:reach|be reached)|enotfound|econnrefused|econnreset|network|fetch failed|socket|getaddrinfo|offline|eai_again/i, 'No connection just now. Check your internet, then press Retry.', ''],
@@ -258,13 +258,13 @@ const KEY_WORDS = [
   [/^Your ScaleMax key expired/, 'renew'],
   [/^Your unlimited plan for this model ended/, 'renew'],
   [/^Your unlimited plan is for chat only/, 'assistant'],
-  [/^Your plan does not include this model/, ''],
-  [/^Your bonus for this model is used up/, ''],
+  [/^Your plan does not include this model/, 'model'],
+  [/^Your bonus for this model is used up/, 'model'],
   [/^This ScaleMax key is /, 'assistant'],
   [/^This key has reached its spending limit/, 'assistant'],
 ];
 /**
- * Why a reply failed, in plain words: { text, action: 'topup' | 'renew' | 'assistant' | '', detail } where
+ * Why a reply failed, in plain words: { text, action: 'topup' | 'renew' | 'assistant' | 'model' | '', detail } where
  * `detail` is what the app was told, when that says something else. Words that are plain already
  * stay as they are; `began: false` leaves out "The reply ended early:" where nothing was written.
  */

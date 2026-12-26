@@ -74,8 +74,9 @@
   color: var(--text-muted);
 }
 
-/* Short of room, things leave in this order (chat-header-ui.js fitHeader measures): the folder, the
-   word "context", the speed; the title shortens; then the context. The price keeps its words. */
+/* Short of room, things leave in this order (chat-header-ui.js fitHeader measures): "at official price",
+   the word "context", the speed; the title and a long folder shorten; then the folder, which stands in the
+   tray under the message box instead, and the context. The amount stays. */
 .chat-header .chat-crumb-folder {
   display: block;
 }
@@ -84,10 +85,11 @@
   display: inline;
 }
 
-.chat-header:is([data-fit="1"], [data-fit="2"], [data-fit="3"], [data-fit="4"]) .chat-crumb-folder,
-.chat-header:is([data-fit="2"], [data-fit="3"], [data-fit="4"]) .context-meter-noun:not(.is-needed),
-.chat-header:is([data-fit="3"], [data-fit="4"]) #chat-meter-figures,
-.chat-header[data-fit="4"] #context-meter {
+.chat-header:is([data-fit="1"], [data-fit="2"], [data-fit="3"], [data-fit="4"], [data-fit="5"]) #price-meter .context-meter-words,
+.chat-header:is([data-fit="2"], [data-fit="3"], [data-fit="4"], [data-fit="5"]) .context-meter-noun:not(.is-needed),
+.chat-header:is([data-fit="3"], [data-fit="4"], [data-fit="5"]) #chat-meter-figures,
+.chat-header:is([data-fit="4"], [data-fit="5"]) .chat-crumb-folder,
+.chat-header[data-fit="5"] #context-meter {
   display: none;
 }
 

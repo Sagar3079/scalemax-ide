@@ -5,7 +5,7 @@
  *     the folder (#rewind-dialog). Undo is lib/checkpoints.cjs's: a file goes back only while it
  *     is exactly as its reply left it, so edits made since are never lost; the files that stay as
  *     they are, and why, are listed;
- *   - "Fork" copies the conversation before that message (or up to a reply) into a new task in the
+ *   - "New chat from here" copies the conversation before that message (or up to a reply) into a new task in the
  *     same folder, with the message waiting in the message box;
  *   - "Recent chats" (⌘⇧O, #sessions-dialog) finds a chat by its title or its words;
  *   - the Export menu saves the conversation as Markdown, a PDF or a web page where the user
@@ -16,10 +16,14 @@ import {
   rewindPlan, rewoundTask, undoOrder, rewindReport, forkedTask, sessionResults, transcriptMarkdown, unsharedChangeIds, fullTaskTitle,
   normalizeWorktree,
 } from './sessions.mjs';
-import { plainPreview, taskTitleParts, asUserDraft, withOneDraft } from './domain.mjs';
+import { plainPreview, taskTitleParts, asUserDraft, shownWords, withOneDraft } from './domain.mjs';
 import { reloadTabs } from './workspace-ui.js';
+import { mediaMode, setMaking } from './composer-ui.js';
 import { fillComposerContext } from './context-ui.js';
+import { hasDraft } from './drafts.js';
 import { showSaved } from './file-bridge.js';
+import { isMediaMessage } from './media-job.mjs';
+import { giveFocus } from './menus.js';
 import { transcriptHtml } from './transcript-html.mjs';
 import { keyLabel } from './shortcuts.mjs';
 import { isArchived } from './task-list.mjs';
@@ -182,7 +186,7 @@ async function runRewind({ undoFiles = false } = {}) {
   // message fixes one again (F3 I1).
   if (!task.messages.length) {
     asUserDraft(task);
-    app.tasks = withOneDraft(app.tasks, task, (id) => Boolean(app.replies?.has?.(id)));
+    app.tasks = withOneDraft(app.tasks, task, (id) => Boolean(app.replies?.has?.(id)), (id) => app.holdsUnsent?.(id) ?? hasDraft(id));
   }
   app.updateTask(task, next.updatedAt);
   // The removed replies' recorded changes go with them (unless a fork still shows them).
@@ -192,6 +196,8 @@ async function runRewind({ undoFiles = false } = {}) {
     app.renderChat();
     app.renderFolder();
   }
+  // (What was said to the chat never becomes the description of a picture, which costs.)
+  if (mediaMode(app, task) && !isMediaMessage(rewind.message)) setMaking(app, '', task);
   toComposer(app, plan.text, { replace: true });
   fillComposerContext(app, { images: plan.images, files: plan.attached });
   if (report?.restored.length && folder === app.workspace.root) {
@@ -238,7 +244,7 @@ export function forkFrom(app, taskId, index) {
       void app.persist('tasks');
     }
   } else {
-    const blank = app.makeTask('Fork');
+    const blank = app.makeTask('Copy');
     fork = forkedTask(task, index, { id: blank.id, now: blank.createdAt });
     if (!fork) return;
     app.tasks = [fork, ...app.tasks];
@@ -268,7 +274,7 @@ const plainTexts = new WeakMap();
 function plainOf(message) {
   const kept = plainTexts.get(message);
   if (kept?.text === message.text) return kept.plain;
-  const plain = plainPreview(message.text).replace(/\s+/g, ' ').trim();
+  const plain = plainPreview(shownWords(message)).replace(/\s+/g, ' ').trim();
   plainTexts.set(message, { text: message.text, plain });
   return plain;
 }
@@ -277,7 +283,7 @@ export function sessionPreview(task, query) {
   const messages = (Array.isArray(task?.messages) ? task.messages : [])
     .filter((message) => message && typeof message === 'object' && typeof message.text === 'string');
   const needle = String(query || '').trim().toLowerCase();
-  const hit = needle ? messages.find((message) => message.text.toLowerCase().includes(needle)) : null;
+  const hit = needle ? messages.find((message) => shownWords(message).toLowerCase().includes(needle)) : null;
   const message = hit || [...messages].reverse().find((item) => item.text.trim());
   if (!message) return '';
   const flat = plainOf(message);
@@ -308,10 +314,10 @@ function renderPicker() {
     item.classList.toggle('is-current', result.id === picker.app.currentTaskId);
     item.dataset.taskId = result.id;
     const head = element('span', 'sessions-item-head');
-    // A fork is marked before its title, as in the sidebar.
+    // A copy is marked before its title, as on Home.
     const parts = taskTitleParts(result.title);
     const title = element('span', 'sessions-item-title');
-    if (parts.fork) title.append(element('span', 'task-fork-tag', 'fork'), ' ');
+    if (parts.fork) title.append(element('span', 'task-fork-tag', 'copy'), ' ');
     appendMatches(title, parts.title, query);
     head.append(title, element('span', 'sessions-item-time', recentTime(result.updatedAt)));
     const meta = element('span', 'sessions-item-meta', result.folderName || 'No folder');
@@ -414,7 +420,7 @@ export function bindSessionsUi(app) {
     sessions.addEventListener('close', () => {
       const opener = picker.opener;
       picker.opener = null;
-      if (opener?.isConnected) opener.focus();
+      if (opener) giveFocus(opener);
     });
   }
   $('#sessions-btn')?.addEventListener('click', () => openSessions(app));

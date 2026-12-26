@@ -15,6 +15,7 @@ import {
 } from './file-kinds.mjs';
 import { ask, bridge, copyWords, downloadFiles, fullPath, inTask, isCoding, openOutside, revealFile, showSaved, taskOf, viewPictures, viewerItem } from './file-bridge.js';
 import { closeMenu, element, fileIcon, iconButton, openMenu } from './file-menu.js';
+import { whileOff } from './menus.js';
 import { bindFileTree } from './workspace-files.js';
 import { openFileInTab } from './workspace-ui.js';
 import { undoFiles } from './changes-ui.js';
@@ -30,23 +31,25 @@ const MAX_KNOWN = 600;
 // Opening what a reply points at
 // ---------------------------------------------------------------------------
 
-/** Opens a file of a task's folder in the Workspace tab's editor. */
+/** Opens a file of a task's folder in the side panel's editor. */
 export async function openInEditor(app, taskId, path, place = {}) {
   const task = taskOf(app, taskId);
   if (task?.folder && task.folder.path !== app.workspace.root) {
     const outcome = await app.openTaskFolder(task);
     if (outcome !== 'ready') return false;
   }
+  if (!app.workspace.root) return false;
   app.switchView('workspace');
   return openFileInTab(app, path, place);
 }
 
 // "app.js" where the reply meant "src/app.js": the only file of that name in the folder.
 async function findByName(app, taskId, path) {
-  if (inTask(app, taskId).taskId || !window.scalemaxAPI?.workspace?.find) return null;
+  const { folder, taskId: chat } = inTask(app, taskId);
+  if (!folder || !window.scalemaxAPI?.workspace?.find) return null;
   const clean = path.replace(/\\/g, '/').replace(/^(?:\.?\/)+/, '');
   let result = null;
-  try { result = await window.scalemaxAPI.workspace.find(baseName(clean)); } catch { result = null; }
+  try { result = await window.scalemaxAPI.workspace.find(baseName(clean), { folder, chat }); } catch { result = null; }
   const files = (result?.ok && Array.isArray(result.data?.files) ? result.data.files : []).map((item) => (typeof item === 'string' ? item : item?.path)).filter(Boolean);
   const same = files.filter((item) => item === clean || item.endsWith(`/${clean}`));
   return same.length === 1 ? same[0] : null;
@@ -127,12 +130,10 @@ export function renderFileCards(app, message, taskId = app.tasks?.find((task) =>
   host.setAttribute('aria-label', files.length === 1 ? 'File from this reply' : 'Files from this reply');
   if (files.length > 1) {
     const head = element('div', 'file-cards-head');
-    head.append(element('span', 'file-cards-count', `${files.length} files`), iconButton('download', 'Download all', 'file-act', async (_event, button) => {
-      button.disabled = true;
+    head.append(element('span', 'file-cards-count', `${files.length} files`), iconButton('download', 'Download all', 'file-act', (_event, button) => {
       const there = files.filter((file) => known.get(keyOf(app, taskId, file.path))?.exists !== false).map((file) => file.path);
-      if (there.length) await downloadFiles(app, taskId, there);
+      if (there.length) void whileOff(button, () => downloadFiles(app, taskId, there));
       else app.showToast('Those files were moved or deleted.');
-      button.disabled = false;
     }));
     host.append(head);
   }
@@ -191,9 +192,7 @@ function goneWords(info) {
 
 // Download says "Saved" for a moment on the button itself.
 async function downloadFrom(app, taskId, path, button) {
-  button.disabled = true;
-  const done = await downloadFiles(app, taskId, [path]);
-  button.disabled = false;
+  const done = await whileOff(button, () => downloadFiles(app, taskId, [path]));
   const icon = done.length ? button.querySelector('svg') : null;
   if (!icon) return;
   icon.replaceWith(fileIcon('check'));

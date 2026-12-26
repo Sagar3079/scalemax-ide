@@ -48,8 +48,9 @@ test('beta 12 settings: Plan stays Plan for chats and for schedules without a pe
   assert.deepEqual([permission, startInPlan, compactTokens], ['manual', true, 400_000]);
   assert.equal(effectivePermission(settings), 'plan');
   // (The app writes no project notes by itself any more, so its switch goes.)
-  const { permission: old, projectNotes: _gone, ...kept } = before;
-  assert.equal(old, 'plan');
+  // Nor does the box of every chat make pictures: that belongs to one chat now (task.making).
+  const { permission: old, projectNotes: _gone, composerMode, ...kept } = before;
+  assert.deepEqual([old, composerMode, rest.composerMode], ['plan', 'image', 'chat']);
   for (const [key, value] of Object.entries(kept)) assert.deepEqual(rest[key], value, key);
   const [without, own] = normalizeAutomations(automations);
   for (const saved of [before, settings]) {
@@ -76,7 +77,8 @@ const MESSAGE = {
   },
 };
 const TASK = {
-  folder: { name: 'shop', path: '/shop' }, pinned: 5, archived: 6, named: true, unread: true, mode: 'coding', plan: true, addOns: { off: ['browser'], on: ['mcp:my-server'] },
+  folder: { name: 'shop', path: '/shop' }, pinned: 5, archived: 6, named: true, unread: true, mode: 'coding', plan: true, making: 'image', makingBy: { profileId: 'p-1a2b', model: 'painter' },
+  makingFrom: { mode: 'edit', source: { id: 'm-00000000000000aa', kind: 'image', label: 'From this chat', width: 600, height: 400 }, shape: { size: '1536x1024' } }, addOns: { off: ['browser'], on: ['mcp:my-server'] },
   queue: [{ id: 'q1', text: 'Then the tests', images: [{ id: 'm-00000000000000aa' }], typed: '/tests' }, { id: 'q2', text: 'And say hi', time: 4 }],
   automationId: 'auto-1', compaction: { summary: 'Before', through: 1 },
   worktree: { path: '/w/1', branch: 'scalemax/x', base: null, mainRoot: '/shop', mainName: 'shop', createdAt: 1 },
@@ -120,6 +122,9 @@ test('a fork takes the folder, worktree, Plan, add-ons and summary along, not th
   assert.deepEqual(fork.messages, chat().messages);
   assert.deepEqual([fork.plan, fork.addOns], [true, TASK.addOns]);
   assert.deepEqual(readTasks([fork])[0], fork);
+  // Names an earlier version gave say it in the words of this one; the user's own stay.
+  const names = [['Bakery list (fork) (fork)'], ['/init'], ['My (fork)', true], ['Bread (copy)'], ['Bread']].map(([title, named], index) => ({ id: `t${index}`, title, messages: [], ...(named ? { named } : {}) }));
+  assert.deepEqual(readTasks(names).map((task) => task.title), ['Bakery list (copy)', 'Write project notes', 'My (fork)', 'Bread (copy)', 'Bread']);
   // Before the first message there is nothing the summary could stand for.
   assert.equal(forkedTask(chat(), 0, { id: 't3' }).compaction, undefined);
 });

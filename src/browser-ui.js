@@ -6,6 +6,7 @@
  * when the page loads, so app.js needs nothing for it. DOM by createElement / textContent only.
  */
 import { askConfirm } from './confirm-dialog.js';
+import { focusLost } from './menus.js';
 
 const $ = (selector) => document.querySelector(selector);
 const state = { enabled: true, tabs: 0, known: false, busy: false, bound: false };
@@ -86,6 +87,8 @@ async function show() {
 async function flip() {
   const api = bridge();
   if (!api || state.busy) return;
+  const toggle = $('#browser-enabled-toggle');
+  const had = document.activeElement === toggle;
   state.busy = true;
   render();
   const wanted = !state.enabled;
@@ -98,6 +101,8 @@ async function flip() {
   } finally {
     state.busy = false;
     render();
+    // (Off while it was saved.)
+    if (had && focusLost()) toggle.focus();
   }
 }
 

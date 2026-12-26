@@ -124,9 +124,3 @@
   pointer-events: none;
   opacity: 0.6;
 }
-
-/* A plugin's hooks and servers are confirmed all at once (src/plugins-ui.js): the list scrolls. */
-#confirm-dialog .confirm-details {
-  max-height: 40vh;
-  overflow-y: auto;
-}

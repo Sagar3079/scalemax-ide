@@ -106,6 +106,10 @@ async function refresh(app, { force = false } = {}) {
   render(app);
 }
 
+// The key's list was never read and cannot be now (no internet, a server that is down): which apps are
+// connected is not known, so none is called unconnected.
+const unknown = () => Boolean(state.error) && !state.available && !['HUB_KEY_REFUSED', 'HUB_UNAVAILABLE'].includes(state.error.code);
+
 function stale() {
   return !state.loaded || Date.now() - state.loadedAt > STALE_MS;
 }
@@ -177,7 +181,7 @@ function localRow(app, item, { alone = true } = {}) {
     id: item.id, name: item.name, state: item.state, words: [item.name, entry?.category, entry?.description, item.line],
     node: () => rowNode({
       key: `local:${item.id}`, badge: connectorBadge(item.id, item.name), name: item.name, tag: alone ? '' : 'this computer only',
-      line: item.line, tone: item.tone, end: item.end, onOpen: () => openLocal(app, item.id),
+      line: item.line, tone: item.tone, end: item.state === 'available' && unknown() ? [] : item.end, onOpen: () => openLocal(app, item.id),
     }),
   };
 }
@@ -227,6 +231,8 @@ function render(app) {
 
   show(byId('hub-mine-section'), mine.length > 0);
   show(byId('hub-loading'), waiting && !state.query.trim());
+  const title = byId('hub-all-title');
+  if (title) title.textContent = unknown() ? 'Apps' : 'Available';
   show(byId('hub-all-section'), rest.length > 0 || (waiting && !state.query.trim()));
   const none = Boolean(state.query.trim()) && !mine.length && !rest.length;
   show(byId('hub-empty'), none);
@@ -290,6 +296,15 @@ const HOW = Object.freeze({
 
 /** An app signed in on this computer; where the key has it too, its dialog offers that. */
 function openLocal(app, id) {
+  const entry = unknown() && CONNECTORS.find((one) => one.id === id);
+  if (entry && localApps(app).find((item) => item.id === id)?.state === 'available') {
+    openDetail({
+      title: entry.name, line: appLine(entry, { local: true }),
+      parts: [sectionNode('Sign-in', 'Whether it is connected could not be loaded.')],
+      buttons: [buttonNode({ label: 'Try again', kind: 'primary', onClick: then(() => refresh(app, { force: true })) })],
+    });
+    return;
+  }
   const connector = state.available ? listedApps(state.connectors).find((item) => item.id === id && !item.connected) : null;
   openLocalApp(app, id, connector ? [buttonNode({ label: 'Use on scalemax.pro too…', onClick: () => openKeyApp(app, id) })] : []);
 }
@@ -553,6 +568,8 @@ export function bindHubUi(app) {
     void loadAddOns();
     void refresh(app, { force: stale() });
   });
+  // Online again: what could not be loaded is asked for again.
+  window.addEventListener('online', () => { if (viewActive() && state.error) void refresh(app, { force: true }); });
   // Back from the browser (a sign-in there, or a change made on the website).
   window.addEventListener('focus', () => {
     if (viewActive() && (state.pending.length > 0 || stale())) void refresh(app, { force: true });

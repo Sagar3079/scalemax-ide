@@ -9,9 +9,12 @@
  * to main as typed (main reviews the folder's changes read-only).
  * DOM is built with createElement and textContent only (no HTML).
  */
-import { chatInPlan, setPlan } from './composer-ui.js';
+import { chatInPlan, mediaMode, setMaking, setPlan } from './composer-ui.js';
+import { boxText, fillBox } from './drafts.js';
 import { openReportDialog, reportAvailable } from './report-ui.js';
 import { RECIPES, recipeFor } from './recipes.js';
+import { onCloseMenus } from './menus.js';
+import { isPopover, placeBoxList, popoverOpen } from './box-list.js';
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -104,9 +107,9 @@ function withRecipes(commands) {
   return [...commands, ...RECIPES.filter((recipe) => !commands.some((command) => command.name.toLowerCase() === recipe.name))];
 }
 
-// The folder of the task on screen, or the open folder its first message takes.
+// The folder of the chat on screen, or '' while it has none.
 function folderOf(app) {
-  return app?.currentTask?.()?.folder?.path || app?.workspace?.root || '';
+  return app?.currentTask?.()?.folder?.path || '';
 }
 
 /** The commands for the menu: the app's own and the folder's and user's custom ones (cached briefly). */
@@ -138,14 +141,24 @@ function openPopover(menuSelector, buttonSelector) {
  *   { prompt, command }             a custom command: send `prompt` instead, naming `command` so
  *                                   main applies its front matter;
  *   null                            not a command of ours: send the text as typed.
+ * A command is for the chat, never the words of a picture: a box that makes pictures or videos is a
+ * chat again before one of them acts or goes out. The ones that only show something leave it alone.
+ * `task` is the chat it was typed in. Main reads a custom command from a file, and another chat can be
+ * on screen by then: that one is left as it is.
  */
-export async function runSlashCommand(app, text) {
+export async function runSlashCommand(app, text, task = app.currentTask?.() || null) {
   // The message is on its way: the menu for it is done.
   if (state.open) closeMenu();
   const parsed = parseSlash(text);
   if (!parsed) return null;
   const key = parsed.name.toLowerCase();
-  if (PASSED_ON.has(key)) return null;
+  const making = Boolean(mediaMode(app));
+  const backToChat = () => { if (mediaMode(app, task)) setMaking(app, '', task); };
+  const onScreen = () => !task || app.currentTaskId === undefined || app.currentTaskId === task.id;
+  if (PASSED_ON.has(key)) {
+    if (key !== 'compact') backToChat();
+    return null;
+  }
   const input = $('#chat-input');
   // An app command is not a message: the box empties as if it was sent.
   const handled = () => {
@@ -169,8 +182,8 @@ export async function runSlashCommand(app, text) {
     }
     case 'plan':
       handled();
-      // Typed again in Plan, it is the way back.
-      await setPlan(app, !chatInPlan(app));
+      // Typed again in Plan, it is the way back (out of a picture it is the way to Plan).
+      await setPlan(app, making || !chatInPlan(app));
       return { handled: true };
     case 'model':
       handled();
@@ -179,6 +192,7 @@ export async function runSlashCommand(app, text) {
     case 'mode': {
       const wanted = parsed.args.trim().toLowerCase();
       handled();
+      backToChat();
       if (wanted === 'plan' || wanted === 'build') await setPlan(app, wanted === 'plan');
       // The names of the two products there were ("/mode code"): there is one now, nothing to switch.
       else if (!['code', 'coding', 'cowork', 'working'].includes(wanted)) openPopover('#agent-menu', '#permission-button');
@@ -206,13 +220,15 @@ export async function runSlashCommand(app, text) {
   const recipe = () => {
     const found = recipeFor(parsed.name);
     if (!found) return null;
+    backToChat();
     if (parsed.args) return { prompt: `${found.prompt}${parsed.args}` };
-    fill(found.prompt);
+    if (onScreen()) fill(found.prompt);
+    else if (boxText(app, task.id).trim() === text) fillBox(app, task.id, found.prompt);
     return { handled: true };
   };
   const bridge = window.scalemaxAPI?.slash;
   if (!bridge?.expand) return recipe();
-  const folder = folderOf(app);
+  const folder = task?.folder?.path || '';
   let result;
   try {
     result = await bridge.expand({ folder: folder || undefined, name: parsed.name, arguments: parsed.args });
@@ -225,57 +241,25 @@ export async function runSlashCommand(app, text) {
     app.showToast?.(result?.error?.message || `/${parsed.name} could not be run`);
     return { handled: true };
   }
-  closeMenu();
+  if (onScreen()) closeMenu();
+  backToChat();
   return { prompt: result.data.prompt, command: typeof result.data.name === 'string' ? result.data.name : parsed.name };
+}
+
+/**
+ * What is said about words that start with "/" and name no command. A box that makes pictures or videos
+ * never takes them for a description (each one costs): the way to send them is a chat.
+ */
+export function noCommandWords(app, task = app?.currentTask?.() || null) {
+  const making = mediaMode(app, task);
+  return making ? `No command by that name. Press “${making === 'video' ? 'Video' : 'Picture'} ×” to send it as a message.`
+    : 'No command by that name. Press Enter to send it as a message.';
 }
 
 // ---- The menu ---------------------------------------------------------------------------
 
-// The menu is a manual popover (bindSlashUi): it prints in the top layer, over the starter chips
-// and everything else, and never takes the focus from the message box. It opens below the box
-// when it fits there (or there is more room below), otherwise above it, and scrolls instead of
-// leaving the window.
+// The menu is a list beside the message box, which keeps the focus (src/box-list.js).
 const MENU_CAP = 280;
-const MENU_MIN = 96;
-const MENU_MARGIN = 8;
-const MENU_GAP = 4;
-const MENU_INSET = 12;
-
-function isPopover(menu) {
-  return typeof menu?.showPopover === 'function' && menu.hasAttribute?.('popover');
-}
-
-function popoverOpen(menu) {
-  try {
-    return Boolean(menu?.matches?.(':popover-open'));
-  } catch {
-    return false;
-  }
-}
-
-/** Places the open menu by the message box, inside the window. */
-export function placeSlashMenu(menu, input) {
-  if (!isPopover(menu) || typeof input?.getBoundingClientRect !== 'function') return;
-  const rect = input.getBoundingClientRect();
-  // As wide as the composer card, inset like the old in-card menu.
-  const card = $('#chat-card');
-  const frame = typeof card?.getBoundingClientRect === 'function' ? card.getBoundingClientRect() : rect;
-  const height = window.innerHeight;
-  const spaceBelow = height - rect.bottom - MENU_GAP - MENU_MARGIN;
-  const spaceAbove = rect.top - MENU_GAP - MENU_MARGIN;
-  for (const property of ['max-height', 'top', 'bottom']) menu.style.removeProperty(property);
-  const natural = Math.min(menu.scrollHeight || 0, MENU_CAP);
-  const below = natural <= spaceBelow || spaceBelow >= spaceAbove;
-  const room = Math.max(MENU_MIN, Math.min(MENU_CAP, below ? spaceBelow : spaceAbove));
-  menu.dataset.side = below ? 'below' : 'above';
-  menu.style.setProperty('max-height', `${Math.round(room)}px`);
-  if (below) menu.style.setProperty('top', `${Math.round(rect.bottom + MENU_GAP)}px`);
-  else menu.style.setProperty('bottom', `${Math.round(height - rect.top + MENU_GAP)}px`);
-  const width = Math.max(160, frame.width - MENU_INSET * 2);
-  const left = Math.max(MENU_MARGIN, Math.min(frame.left + MENU_INSET, window.innerWidth - width - MENU_MARGIN));
-  menu.style.setProperty('left', `${Math.round(left)}px`);
-  menu.style.setProperty('width', `${Math.round(Math.min(width, window.innerWidth - MENU_MARGIN * 2))}px`);
-}
 
 function closeMenu() {
   state.open = false;
@@ -306,9 +290,9 @@ function renderMenu() {
   if (isPopover(menu) && !popoverOpen(menu)) menu.showPopover();
   input.setAttribute('aria-controls', 'slash-menu');
   if (!state.results.length) {
-    menu.replaceChildren(element('div', 'mention-empty', 'No command by that name. Press Enter to send it as a message.'));
+    menu.replaceChildren(element('div', 'mention-empty', noCommandWords(state.app)));
     input.removeAttribute('aria-activedescendant');
-    placeSlashMenu(menu, input);
+    placeBoxList(menu, MENU_CAP);
     return;
   }
   menu.replaceChildren(...state.results.slice(0, SHOWN).map((command, index) => {
@@ -326,7 +310,7 @@ function renderMenu() {
   }));
   input.setAttribute('aria-activedescendant', `slash-option-${state.active}`);
   // Placed before the active row scrolls into view: the height it gets decides the scrolling.
-  placeSlashMenu(menu, input);
+  placeBoxList(menu, MENU_CAP);
   menu.querySelector('.is-active')?.scrollIntoView?.({ block: 'nearest' });
 }
 
@@ -427,11 +411,13 @@ export function bindSlashUi(app) {
   input.addEventListener('click', updateMenu);
   input.addEventListener('blur', () => window.setTimeout(() => { if (state.open) closeMenu(); }, 150));
   input.parentElement?.addEventListener('keydown', onKeydown, true);
+  // (Its words stay in their chat's message box; typed on, it opens again.)
+  onCloseMenus(() => { if (state.open) closeMenu(); });
   const menu = $('#slash-menu');
-  // In the top layer, so the starter chips and headings of an empty task never print over it.
+  // In the top layer, so nothing of the page prints over it.
   // Manual: it neither takes the focus nor closes on its own; the message box drives it.
   if (menu && typeof menu.showPopover === 'function' && !menu.hasAttribute('popover')) menu.setAttribute('popover', 'manual');
-  window.addEventListener?.('resize', () => { if (state.open && menu && !menu.hidden) placeSlashMenu(menu, input); });
+  window.addEventListener?.('resize', () => { if (state.open && menu && !menu.hidden) placeBoxList(menu, MENU_CAP); });
   // A click on the menu must not take the focus (and close it) before it picks the command.
   menu?.addEventListener('mousedown', (event) => event.preventDefault());
   menu?.addEventListener('click', (event) => {

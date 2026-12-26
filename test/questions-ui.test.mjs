@@ -175,6 +175,33 @@ test('what the page knows about leaving, in plain words', () => {
   assert.deepEqual(describeLeave({ replies: 2, compacting: 1 }), { message: '3 replies are still running.' });
   assert.deepEqual(describeLeave({ unsaved: ['a.js'] }), { message: '1 file has changes you have not saved. They will be lost.', details: ['a.js'], note: '' });
   assert.deepEqual(describeLeave({ unsaved: ['a.js', 'a.js', '', 4, 'b.js'], replies: -3 }).details, ['a.js', 'b.js']);
+  assert.deepEqual(describeLeave({ commands: 1 }), { message: 'A command is still running in Terminal. The command will be stopped.', note: '' });
+  assert.deepEqual(describeLeave({ commands: 2, replies: 1 }), { message: 'A reply is still running, and 2 commands are still running in Terminal. The commands will be stopped.' });
+});
+
+test('files that are not saved: Save, Don\'t save or Cancel, and Save saves before the window goes', async () => {
+  const saves = [];
+  let works = true;
+  const save = async () => { saves.push('saved'); return works; };
+  describeQuestion('leave', () => describeLeave({ unsaved: ['notes.md in shop-a'], save }));
+  const ask = async (token, button) => {
+    bridge.ask({ token, question: LEAVE });
+    await settle();
+    assert.deepEqual([parts['confirm-accept'].textContent, parts['confirm-other'].textContent, parts['confirm-cancel'].textContent], ['Save', "Don't save", 'Cancel']);
+    assert.equal(parts['confirm-message'].textContent, '1 file has changes you have not saved.');
+    parts[button].dispatch('click');
+    await settle();
+    return take().at(-1);
+  };
+  assert.deepEqual(await ask('s1', 'confirm-accept'), ['answer', 's1', 'confirm']);
+  assert.deepEqual(saves, ['saved']);
+  works = false;
+  assert.deepEqual(await ask('s2', 'confirm-accept'), ['answer', 's2', 'cancel'], 'one that could not be saved keeps the window');
+  saves.length = 0;
+  assert.deepEqual(await ask('s3', 'confirm-other'), ['answer', 's3', 'confirm']);
+  assert.deepEqual(await ask('s4', 'confirm-cancel'), ['answer', 's4', 'cancel']);
+  assert.deepEqual(saves, []);
+  describeQuestion('leave', null);
 });
 
 test('the sheet gets text only, bounded, and a short list', () => {

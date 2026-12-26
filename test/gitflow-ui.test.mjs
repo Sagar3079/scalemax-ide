@@ -107,6 +107,7 @@ test('Merge and Remove prompts name the worktree by project and branch and say w
   assert.equal(busy.message, 'Its folder is deleted. 2 uncommitted changes are lost with it: src/a.js, src/b.js. The branch feat/health is kept, with its 3 commits not merged into main.');
   assert.equal(busy.note, 'ScaleMax\'s project notes there go with it. 1 other chat also works there.');
   assert.equal(busy.confirmLabel, 'Remove and lose changes');
+  assert.equal(removeQuestion(worktree, null, { command: true }).note, 'The command still running in its Terminal is stopped.');
   const merge = mergeQuestion(worktree, { unmerged: 2 });
   assert.equal(merge.title, 'Merge 2 commits into main?');
   assert.equal(merge.context, 'api (feat/health)');
@@ -114,4 +115,56 @@ test('Merge and Remove prompts name the worktree by project and branch and say w
   assert.equal(merge.danger, undefined, 'a merge is not destructive: it is undone if it conflicts');
   assert.match(mergeQuestion(worktree, { unmerged: 0 }).note, /main already has everything from feat\/health/);
   assert.equal(mergeQuestion(worktree).title, 'Merge this copy\'s branch into main?');
+});
+
+test('Switch branch that Git took a while to answer does not come up over the next chat', async () => {
+  const { bindGitFlowUi } = await import('../src/gitflow-ui.js');
+  const before = [document.querySelector, window.scalemaxAPI, globalThis.setInterval];
+  let opened = 0;
+  let press = null;
+  let answer = null;
+  document.querySelector = (selector) => (selector === '#branch-dialog' ? { showModal() { opened += 1; }, addEventListener() {} }
+    : selector === '#git-switch' ? { addEventListener: (_type, listener) => { press = () => listener({ currentTarget: null }); }, hidden: false } : null);
+  globalThis.setInterval = () => 0;
+  const said = [];
+  const app = { ...fakeApp([]), currentTaskId: 'a', workspace: { root: '/shop', tabs: [], openFiles: [] }, currentTask: () => null, showToast: (text) => said.push(text) };
+  try {
+    window.scalemaxAPI = { git: { branches: () => new Promise((resolve) => { answer = () => resolve({ ok: false, error: { message: 'Git is busy.' } }); }) } };
+    bindGitFlowUi(app);
+    const round = async (next) => {
+      press();
+      while (!answer) await new Promise((resolve) => setImmediate(resolve));
+      app.currentTaskId = next;
+      answer();
+      answer = null;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    };
+    // Another chat of the same folder came on screen meanwhile: not a word of it there.
+    await round('b');
+    assert.deepEqual([opened, said], [0, []]);
+    // In the chat it was asked for it is said.
+    await round('b');
+    assert.deepEqual([opened, said.length], [0, 1]);
+  } finally {
+    [document.querySelector, window.scalemaxAPI, globalThis.setInterval] = before;
+  }
+});
+
+test('Commit… that Git took a while to answer does not come up over the next chat', async () => {
+  const { openCommitDialog } = await import('../src/gitflow-ui.js');
+  const before = [document.querySelector, window.scalemaxAPI];
+  let opened = 0;
+  let answer = null;
+  document.querySelector = (selector) => (selector === '#commit-dialog' ? { showModal() { opened += 1; } } : null);
+  window.scalemaxAPI = { git: { status: () => new Promise((resolve) => { answer = () => resolve({ ok: true, data: { isRepo: true, files: [] } }); }) } };
+  const app = { ...fakeApp([]), currentTaskId: 'a', workspace: { root: '/shop-a' }, showToast() { throw new Error('nothing is said'); } };
+  try {
+    const asked = openCommitDialog(app);
+    app.currentTaskId = 'b';
+    answer();
+    assert.equal(await asked, false);
+    assert.equal(opened, 0);
+  } finally {
+    [document.querySelector, window.scalemaxAPI] = before;
+  }
 });

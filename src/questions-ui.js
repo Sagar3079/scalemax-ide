@@ -24,7 +24,8 @@ function bridge() {
 
 /**
  * Lets the page add to one kind of question ('leave', 'quit', 'keep-working', 'download') what
- * only it knows. `describe(question)` returns { message?, details?, note? } or nothing.
+ * only it knows. `describe(question)` returns { message?, details?, note? } or nothing; with other
+ * buttons ({ confirmLabel, otherLabel, danger }) also `decide(choice)`, the answer main is given.
  */
 export function describeQuestion(kind, describe) {
   if (typeof kind !== 'string' || !kind) return;
@@ -53,29 +54,48 @@ export function sheetQuestion(question, extra) {
     details,
     // The page may take main's note away ('') when it does not apply to what it found.
     note: typeof added.note === 'string' ? line(added.note, 300) : line(base.note, 300),
-    confirmLabel: line(base.confirmLabel, 40) || 'OK',
-    otherLabel: line(base.otherLabel, 40),
+    confirmLabel: line(added.confirmLabel, 40) || line(base.confirmLabel, 40) || 'OK',
+    otherLabel: line(added.otherLabel, 40) || line(base.otherLabel, 40),
     cancelLabel: line(base.cancelLabel, 40) || 'Cancel',
-    danger: base.danger === true,
+    danger: (typeof added.danger === 'boolean' ? added.danger : base.danger) === true,
   };
 }
 
 const count = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
 
 /**
- * What this page knows about leaving, for the 'leave' question: the files with unsaved changes
- * and how many replies still run here (a compaction before a reply counts as one). Returns what
- * to put in place of main's general words, or null when it has nothing to name.
+ * What this page knows about leaving, for the 'leave' question: the files with unsaved changes, how
+ * many replies still run here (a compaction before a reply counts as one) and how many commands in
+ * Terminal. Returns what to put in place of main's general words, or null when it has nothing to
+ * name. With `save` (saves the files: true when all of them are) the question is Save, Don't save or
+ * Cancel, and `decide` turns that into the answer main understands.
  */
-export function describeLeave({ unsaved = [], replies = 0, compacting = 0 } = {}) {
+export function describeLeave({ unsaved = [], replies = 0, compacting = 0, commands = 0, save = null } = {}) {
   const files = [...new Set((Array.isArray(unsaved) ? unsaved : []).map((item) => line(item, 300)).filter(Boolean))];
-  const running = count(replies) + count(compacting);
-  if (!files.length && !running) return null;
+  const working = count(replies) + count(compacting);
+  const running = count(commands);
+  if (!files.length && !working && !running) return null;
+  const going = [
+    working ? (working === 1 ? 'a reply is still running' : `${working} replies are still running`) : '',
+    running ? (running === 1 ? 'a command is still running in Terminal' : `${running} commands are still running in Terminal`) : '',
+  ].filter(Boolean).join(', and ');
+  // (Main's note says what becomes of the replies.)
+  const rest = running ? [`The ${running === 1 ? 'command' : 'commands'} will be stopped.`] : [];
+  const note = working ? {} : { note: '' };
+  if (!files.length) return { message: [`${going[0].toUpperCase()}${going.slice(1)}.`, ...rest].join(' '), ...note };
   const fileWords = `${files.length === 1 ? '1 file has' : `${files.length} files have`} changes you have not saved`;
-  const replyWords = running === 1 ? 'a reply is still running' : `${running} replies are still running`;
-  if (!files.length) return { message: `${replyWords[0].toUpperCase()}${replyWords.slice(1)}.` };
-  if (!running) return { message: `${fileWords}. They will be lost.`, details: files, note: '' };
-  return { message: `${fileWords}, and ${replyWords}. The unsaved changes will be lost.`, details: files };
+  if (typeof save !== 'function') {
+    return { message: [going ? `${fileWords}, and ${going}. The unsaved changes will be lost.` : `${fileWords}. They will be lost.`, ...rest].join(' '), details: files, ...note };
+  }
+  return {
+    message: [`${fileWords}${going ? `, and ${going}` : ''}.`, ...rest].join(' '),
+    details: files,
+    ...note,
+    confirmLabel: 'Save',
+    otherLabel: "Don't save",
+    danger: false,
+    decide: async (choice) => (choice === 'other' || (choice === 'confirm' && await save()) ? 'confirm' : 'cancel'),
+  };
 }
 
 async function show(api, { token, question } = {}) {
@@ -95,8 +115,11 @@ async function show(api, { token, question } = {}) {
     return; // no sheet: main asks the old way
   }
   void api.shown?.(token);
-  const choice = await asked;
+  let choice = await asked;
   if (state.token === token) state.token = '';
+  if (typeof extra?.decide === 'function') {
+    try { choice = await extra.decide(choice); } catch { choice = 'cancel'; }
+  }
   void api.answer?.(token, CHOICES.has(choice) ? choice : 'cancel');
 }
 

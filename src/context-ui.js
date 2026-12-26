@@ -15,13 +15,16 @@
 import { normalizeMessageImages, normalizeMessageFiles } from './domain.mjs';
 import { openConversation, openRow, pictureButton } from './media-view.js';
 import { draftOf, noteDraft, loadDrafts } from './drafts.js';
-import { bindAttachments, renderFiles, takeFiles, putFiles, readyFiles, filesReading, filesFailed, pickFiles } from './attachments-ui.js';
+import { bindAttachments, renderFiles, takeFiles, putFiles, readyFiles, filesReading, filesProblem, holdDraftFiles, pickFiles } from './attachments-ui.js';
 import { bindDictation } from './dictation-ui.js';
 import { bindVoice } from './voice-ui.js';
 import { bindComposerHelp } from './composer-help.js';
 import { bindPersonalize } from './personalize-ui.js';
 import { activeTabContent } from './workspace-ui.js';
+import { placeOf } from './chat-folder.mjs';
 import { mediaMode, startFromPicture } from './media-ui.js';
+import { onCloseMenus } from './menus.js';
+import { isPopover, placeBoxList, popoverOpen } from './box-list.js';
 
 const $ = (selector) => document.querySelector(selector);
 const MEDIA_ID = /^m-[a-f0-9]{16}$/;
@@ -43,7 +46,7 @@ const MAX_FOLDER_SUGGESTIONS = 5;
 // Running background commands offered in the menu besides the files.
 const MAX_JOB_SUGGESTIONS = 5;
 
-const state = { app: null, busy: new Map(), sendFor: '', menu: null, results: [], details: new Map(), running: new Set(), active: 0, token: 0, timer: null };
+const state = { app: null, busy: new Map(), sendFor: new Set(), menu: null, results: [], details: new Map(), running: new Set(), active: 0, token: 0, timer: null };
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -112,12 +115,14 @@ export function renderPending() {
 function accept(taskId, item) {
   if (!item || !MEDIA_ID.test(item.id)) return false;
   const { app } = state;
-  if (modelRefusesPictures(app) && !mediaMode(app)) {
+  // (Of the chat it was added in: another one may be on screen once it was read.)
+  const making = mediaMode(app, (app.tasks || []).find((task) => task.id === taskId) || null);
+  if (modelRefusesPictures(app) && !making) {
     app.showToast?.('This model cannot read pictures. Pick another model to send one.');
     return false;
   }
   // Making an image or a video: the picture is the one to start from.
-  if (mediaMode(app) && taskId === app.currentTaskId) return startFromPicture(app, item);
+  if (making && taskId === app.currentTaskId) return startFromPicture(app, item);
   const { images } = draftOf(taskId);
   if (images.length >= MAX_PENDING_IMAGES) {
     app?.showToast?.(`A message can carry ${MAX_PENDING_IMAGES} pictures. Send these first, then add the rest.`);
@@ -147,14 +152,17 @@ async function addPictures(files, taskId = state.app?.currentTaskId) {
   // All of them from the start: a message does not go after the first one.
   busy(taskId, pictures.length);
   for (const file of pictures) {
+    let taken = false;
     try {
       const data = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
       const result = await api.importImage({ data, name: file.name || 'pasted picture' });
       if (!result?.ok) app.showToast(result?.error?.message || 'That picture could not be added');
-      else accept(taskId, result.data);
+      else taken = accept(taskId, result.data);
     } catch {
       app.showToast('That picture could not be read');
     } finally {
+      // (It said why, and the message does not go without it by itself.)
+      if (!taken) state.sendFor.delete(taskId);
       busy(taskId, -1);
     }
   }
@@ -196,8 +204,8 @@ export function fillComposerContext(app, { images, files } = {}) {
 }
 
 /** Something waits in the message box besides words, so a message can go without any. */
-export function hasComposerContext(app) {
-  const { images, files } = composerContext(app?.currentTaskId);
+export function hasComposerContext(app, taskId = app?.currentTaskId) {
+  const { images, files } = composerContext(taskId);
   return images.length > 0 || files.length > 0;
 }
 
@@ -224,65 +232,37 @@ export function composerBusy(taskId = state.app?.currentTaskId) {
   return (state.busy.get(taskId) || 0) > 0 || filesReading(taskId);
 }
 
-/** Send was pressed while something is still being added: the message goes once it is there. */
-export function sendWhenReady(app) {
-  state.sendFor = app.currentTaskId;
+/** A file in the message box that cannot go is never left out in silence: says why, and what to do. True when there is one. */
+export function refuseFiles(app, taskId = app?.currentTaskId) {
+  const problem = filesProblem(taskId);
+  if (problem) app.showToast(problem);
+  return Boolean(problem);
+}
+
+/** Send was pressed while something is still being added: the message goes once it is there, whichever chat is on screen by then. */
+export function sendWhenReady(app, taskId = app.currentTaskId) {
+  state.sendFor.add(taskId);
   app.showToast('Sending as soon as it is read…');
 }
 function sendIfReady(taskId) {
-  if (!state.sendFor || taskId !== state.sendFor || composerBusy(taskId)) return;
-  state.sendFor = '';
-  // Another task is open now, or a file could not be read: the user decides.
-  if (state.app?.currentTaskId === taskId && !filesFailed(taskId)) void state.app.handleSend();
+  const { app } = state;
+  if (!state.sendFor.has(taskId) || composerBusy(taskId)) return;
+  state.sendFor.delete(taskId);
+  const task = (app.tasks || []).find((item) => item.id === taskId);
+  // What a picture starts from is put in its place when its chat is looked at (startFromWaiting): without it
+  // the words alone would be made, and paid for.
+  if (task && taskId !== app.currentTaskId && mediaMode(app, task)) {
+    app.showToast(`Nothing was made in “${task.title}” yet. Open it to go on.`);
+    return;
+  }
+  // (A file that could not be read is said there, and holds the message.)
+  void app.handleSend({ taskId });
 }
 
 // ---- @-mentions -------------------------------------------------------------------------
 
-// The menu is a manual popover (bindComposerContext), like the "/" menu (src/slash-ui.js): it
-// prints in the top layer, over the empty task's starter chips and everything else, and never
-// takes the focus from the message box. It opens below the box when it fits there (or there is
-// more room below), otherwise above it, and scrolls instead of leaving the window.
-const MENU_CAP = 240;
-const MENU_MIN = 96;
-const MENU_MARGIN = 8;
-const MENU_GAP = 4;
-const MENU_INSET = 12;
-
-function isPopover(menu) {
-  return typeof menu?.showPopover === 'function' && Boolean(menu.hasAttribute?.('popover'));
-}
-
-function popoverOpen(menu) {
-  try {
-    return Boolean(menu?.matches?.(':popover-open'));
-  } catch {
-    return false;
-  }
-}
-
-/** Places the open @ menu by the message box, inside the window. */
-export function placeMentionMenu(menu, input) {
-  if (!isPopover(menu) || typeof input?.getBoundingClientRect !== 'function') return;
-  const rect = input.getBoundingClientRect();
-  // As wide as the composer card, inset like the old in-card menu.
-  const card = $('#chat-card');
-  const frame = typeof card?.getBoundingClientRect === 'function' ? card.getBoundingClientRect() : rect;
-  const height = window.innerHeight;
-  const spaceBelow = height - rect.bottom - MENU_GAP - MENU_MARGIN;
-  const spaceAbove = rect.top - MENU_GAP - MENU_MARGIN;
-  for (const property of ['max-height', 'top', 'bottom']) menu.style.removeProperty(property);
-  const natural = Math.min(menu.scrollHeight || 0, MENU_CAP);
-  const below = natural <= spaceBelow || spaceBelow >= spaceAbove;
-  const room = Math.max(MENU_MIN, Math.min(MENU_CAP, below ? spaceBelow : spaceAbove));
-  menu.dataset.side = below ? 'below' : 'above';
-  menu.style.setProperty('max-height', `${Math.round(room)}px`);
-  if (below) menu.style.setProperty('top', `${Math.round(rect.bottom + MENU_GAP)}px`);
-  else menu.style.setProperty('bottom', `${Math.round(height - rect.top + MENU_GAP)}px`);
-  const width = Math.max(160, frame.width - MENU_INSET * 2);
-  const left = Math.max(MENU_MARGIN, Math.min(frame.left + MENU_INSET, window.innerWidth - width - MENU_MARGIN));
-  menu.style.setProperty('left', `${Math.round(left)}px`);
-  menu.style.setProperty('width', `${Math.round(Math.min(width, window.innerWidth - MENU_MARGIN * 2))}px`);
-}
+// The list, like that of "/" (src/slash-ui.js), stands beside the message box and never takes the
+// focus from it (src/box-list.js).
 
 function closeMenu() {
   state.menu = null;
@@ -306,9 +286,11 @@ function renderMenu() {
   if (!state.results.length) {
     const jobs = /^job:/i.test(state.menu.query);
     menu.replaceChildren(element('div', 'mention-empty', state.menu.loading ? 'Looking for files…'
-      : jobs ? 'No background command in this folder' : 'No file or background command by that name in this folder'));
+      : jobs ? 'No background command in this folder'
+        // (Never "there is none" of a folder that was too big to look through.)
+        : state.complete === false ? 'Not found so far. This folder is too big to look through all of it.' : 'No file or background command by that name in this folder'));
     input.removeAttribute('aria-activedescendant');
-    placeMentionMenu(menu, input);
+    placeBoxList(menu);
     return;
   }
   menu.replaceChildren(...state.results.map((path, index) => {
@@ -331,7 +313,7 @@ function renderMenu() {
   }));
   input.setAttribute('aria-activedescendant', `mention-option-${state.active}`);
   // Placed before the active row scrolls into view: the height it gets decides the scrolling.
-  placeMentionMenu(menu, input);
+  placeBoxList(menu);
   menu.querySelector('.is-active')?.scrollIntoView?.({ block: 'nearest' });
 }
 
@@ -399,28 +381,31 @@ async function listJobs() {
 }
 
 // What the menu offers for `query`: background commands of this folder only after "job:";
-// otherwise its running commands that fit, then folders and files of the open folder.
-async function mentionSuggestions(query, root) {
+// otherwise its running commands that fit, then folders and files of it (`place`: src/chat-folder.mjs).
+async function mentionSuggestions(query, place) {
   const details = new Map();
   const running = new Set();
   const jobsOnly = /^job:/i.test(query);
+  let complete = true;
   const findFiles = async () => {
     if (jobsOnly) return [];
     try {
-      const result = await window.scalemaxAPI?.workspace?.find?.(query);
+      const result = await window.scalemaxAPI?.workspace?.find?.(query, place);
+      complete = result?.ok === true && result.data?.complete !== false;
       return result?.ok && Array.isArray(result.data?.files) ? result.data.files : [];
     } catch {
+      complete = false;
       return [];
     }
   };
   const [jobs, files] = await Promise.all([listJobs(), findFiles()]);
-  const commands = jobSuggestions(jobs, query, root);
+  const commands = jobSuggestions(jobs, query, place.folder);
   for (const job of commands) {
     details.set(job.path, job.detail);
     if (job.running) running.add(job.path);
   }
   const found = [...commands.map((job) => job.path), ...(jobsOnly ? [] : [...folderSuggestions(files, query), ...files])];
-  return { found, details, running };
+  return { found, details, running, complete };
 }
 
 function updateMention() {
@@ -436,14 +421,15 @@ function updateMention() {
   const token = (state.token += 1);
   clearTimeout(state.timer);
   state.timer = setTimeout(async () => {
-    let suggestions = { found: [], details: new Map(), running: new Set() };
+    let suggestions = { found: [], details: new Map(), running: new Set(), complete: false };
     try {
-      suggestions = await mentionSuggestions(query, app.workspace.root);
+      suggestions = await mentionSuggestions(query, placeOf(app));
     } catch { /* shown as no results */ }
     if (token !== state.token || !state.menu) return;
     state.results = suggestions.found;
     state.details = suggestions.details;
     state.running = suggestions.running;
+    state.complete = suggestions.complete;
     state.active = 0;
     state.menu.loading = false;
     renderMenu();
@@ -557,9 +543,11 @@ async function otherMention(app, target, folder, room) {
  * text, a folder as its listing, a web page as its text, a background command as its output.
  * Paths that are not files of the folder are left alone (an e-mail address, a handle).
  */
-export async function mentionBlocks(app, text, folder) {
+export async function mentionBlocks(app, text, folder, chat = '') {
   const api = window.scalemaxAPI?.workspace;
-  if (!api?.read || !folder || folder !== app.workspace?.root) return '';
+  if (!api?.read || !folder) return '';
+  // (The chat the message is sent in may not be the one on screen any more.)
+  const place = { folder, chat: chat || app.currentTaskId || '' };
   const blocks = [];
   let room = MAX_MENTIONS_BYTES;
   for (const target of mentionTargets(text)) {
@@ -575,7 +563,7 @@ export async function mentionBlocks(app, text, folder) {
     const path = target.value;
     let result;
     try {
-      result = await api.read(path);
+      result = await api.read(path, place);
     } catch {
       continue;
     }
@@ -594,6 +582,18 @@ export async function mentionBlocks(app, text, folder) {
   return blocks.join('\n\n');
 }
 
+/**
+ * The box makes an image or a video and a picture waits in it (it was there before, or was read while
+ * another chat was on screen): it is the one to start from.
+ */
+export function startFromWaiting(app) {
+  const draft = draftOf(app.currentTaskId);
+  if (!mediaMode(app) || !draft.images.length || !startFromPicture(app, draft.images[0])) return;
+  draft.images = draft.images.slice(1);
+  noteDraft(app.currentTaskId);
+  renderPending();
+}
+
 export function bindComposerContext(app) {
   state.app = app;
   const input = $('#chat-input');
@@ -601,16 +601,9 @@ export function bindComposerContext(app) {
   input.setAttribute('aria-autocomplete', 'list');
   input.setAttribute('aria-controls', 'mention-menu');
   // Typing on takes a message that was waiting for its files back: it is sent when asked again.
-  input.addEventListener('input', () => { state.sendFor = ''; });
+  input.addEventListener('input', () => { state.sendFor.delete(app.currentTaskId); });
   loadDrafts(app);
-  // Switched to making an image or a video with a picture waiting: it is the one to start from.
-  window.addEventListener?.('scalemax:composer-mode', () => {
-    const draft = draftOf(app.currentTaskId);
-    if (!mediaMode(app) || !draft.images.length || !startFromPicture(app, draft.images[0])) return;
-    draft.images = draft.images.slice(1);
-    noteDraft(app.currentTaskId);
-    renderPending();
-  });
+  window.addEventListener?.('scalemax:composer-mode', () => startFromWaiting(app));
   // Pictures and files: pasted, dropped anywhere on the window, or picked (src/attachments-ui.js).
   bindAttachments(app, {
     addPictures,
@@ -636,17 +629,19 @@ export function bindComposerContext(app) {
   input.addEventListener('click', updateMention);
   input.addEventListener('blur', () => window.setTimeout(closeMenu, 150));
   input.parentElement?.addEventListener('keydown', onKeydown, true);
+  onCloseMenus(() => { if (state.menu) closeMenu(); });
   const menu = $('#mention-menu');
-  // In the top layer, so the starter chips and headings of an empty task never print over it.
+  // In the top layer, so nothing of the page prints over it.
   // Manual: it neither takes the focus nor closes on its own; the message box drives it.
   if (menu && typeof menu.showPopover === 'function' && !menu.hasAttribute?.('popover')) menu.setAttribute('popover', 'manual');
-  window.addEventListener?.('resize', () => { if (state.menu && menu && !menu.hidden) placeMentionMenu(menu, input); });
+  window.addEventListener?.('resize', () => { if (state.menu && menu && !menu.hidden) placeBoxList(menu); });
   // A click on the menu must not take the focus (and close it) before it picks the file.
   menu?.addEventListener('mousedown', (event) => event.preventDefault());
   menu?.addEventListener('click', (event) => {
     const option = event.target.closest('[data-path]');
     if (option) choose(option.dataset.path);
   });
+  void holdDraftFiles(app);
   bindDictation(app);
   // Push-to-talk, the speaker and hands-free voice mode, on top of dictation (src/voice-ui.js).
   bindVoice(app);

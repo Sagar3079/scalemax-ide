@@ -21,6 +21,18 @@ const KINDS = {
 
 const byId = (id) => document.getElementById(id);
 
+// What was typed and not saved as the dialog closed (Escape, Cancel), by what it was for: it is there
+// again when the same one is opened.
+const FIELDS = ['custom-name', 'custom-role', 'custom-category', 'custom-description', 'custom-prompt'];
+const unsaved = new Map();
+const form = { key: '', filled: '' };
+const typed = () => FIELDS.map((id) => byId(id)?.value ?? '');
+function keepTyped() {
+  const now = typed();
+  if (form.key && JSON.stringify(now) !== form.filled) unsaved.set(form.key, now);
+  else unsaved.delete(form.key);
+}
+
 function kindOf(value) {
   return value === 'skill' ? 'skill' : 'expert';
 }
@@ -64,6 +76,12 @@ export function openCustomDialog(app, kind, id = null) {
   const dialog = byId('custom-dialog');
   if (!dialog) return;
   fillForm(resolved, record);
+  Object.assign(form, { key: `${resolved}:${id || 'new'}`, filled: JSON.stringify(typed()) });
+  const before = unsaved.get(form.key);
+  if (before) {
+    FIELDS.forEach((field, index) => { if (byId(field)) byId(field).value = before[index]; });
+    setStatus('Not saved yet.');
+  }
   if (!dialog.open) dialog.showModal();
   byId('custom-name')?.focus();
 }
@@ -106,6 +124,8 @@ function saveCustom(app, event) {
     : [...list, record];
   void app.persist(config.listKey);
   app.renderCustomCatalogs();
+  unsaved.delete(form.key);
+  form.key = '';
   byId('custom-dialog')?.close();
   app.showToast(existing ? `${record.name} updated` : `${record.name} created`);
 }
@@ -123,18 +143,14 @@ export async function deleteCustom(app, kind, id) {
     danger: true,
   });
   if (!sure) return false;
+  unsaved.delete(`${resolved}:${id}`);
+  if (form.key === `${resolved}:${id}`) form.key = '';
   // Read the list again: it may have changed while the question was open.
   app[config.listKey] = (app[config.listKey] || []).filter((item) => item.id !== id);
   void app.persist(config.listKey);
   // A deleted entry must not keep shaping chat requests.
   if (resolved === 'expert' && app.settings.expertId === id) app.settings.expertId = null;
-  if (resolved === 'skill') {
-    if (app.settings.skillId === id) app.settings.skillId = null;
-    if (Object.hasOwn(app.skillStates, id)) {
-      delete app.skillStates[id];
-      void app.persist('skillStates');
-    }
-  }
+  if (resolved === 'skill' && app.settings.skillId === id) app.settings.skillId = null;
   void app.persist('settings');
   app.renderCustomCatalogs();
   app.showToast(`${record.name} deleted`);
@@ -145,6 +161,7 @@ export function bindCustomCatalogUi(app) {
   const dialog = byId('custom-dialog');
   if (!dialog) return;
   byId('custom-form')?.addEventListener('submit', (event) => saveCustom(app, event));
+  dialog.addEventListener('close', keepTyped);
   const close = () => { if (dialog.open) dialog.close(); };
   byId('custom-cancel')?.addEventListener('click', close);
   byId('custom-delete')?.addEventListener('click', async () => {

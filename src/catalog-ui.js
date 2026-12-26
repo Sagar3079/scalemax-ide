@@ -143,7 +143,6 @@ function bindDataExport(app) {
       tasks: app.tasks,
       settings: app.settings,
       automations: app.automations,
-      skillStates: app.skillStates,
       customExperts: app.customExperts,
       customSkills: app.customSkills,
     });

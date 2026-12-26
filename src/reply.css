@@ -41,6 +41,11 @@
   display: none;
 }
 
+/* (Its line starts on the edge of the answer's words, not the frame it is drawn in.) */
+.msg-steps-summary::before {
+  margin-left: -4px;
+}
+
 .msg-steps-summary:hover {
   color: var(--text);
 }
@@ -81,7 +86,7 @@ details[open] > :is(.reply-step-summary, .reply-agent-summary)::before,
 /* (The rows' own padding: what is not laid out while out of sight is cut at its edge, and the arrow
    of a step stands left of its words.) */
 :is(.msg-steps-list, .reply-agent-items) > * {
-  padding-left: 18px;
+  padding-left: 14px;
 }
 
 .msg-steps-list > .reply-step:not(.reply-agent, [open]) {
@@ -400,7 +405,7 @@ details[open] > :is(.reply-step-summary, .reply-agent-summary)::before,
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 12px 13px 0;
+  padding: 12px 16px 0;
 }
 
 .composer-image {
@@ -446,7 +451,7 @@ details[open] > :is(.reply-step-summary, .reply-agent-summary)::before,
   overflow-y: auto;
 }
 
-/* In the top layer, placed by src/context-ui.js placeMentionMenu and src/slash-ui.js placeSlashMenu. */
+/* In the top layer, placed by src/box-list.js. */
 .mention-menu[popover] {
   position: fixed;
   inset: auto;

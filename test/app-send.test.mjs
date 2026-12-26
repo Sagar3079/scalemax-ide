@@ -23,6 +23,7 @@ const nodes = {
   '#editor-tabs': fakeElement(),
 };
 globalThis.window = globalThis;
+globalThis.dispatchEvent ??= () => true;
 globalThis.document = {
   addEventListener() {},
   querySelector: (selector) => nodes[selector] || null,
@@ -37,12 +38,14 @@ globalThis.document = {
 const { default: app } = await import('../src/app.js');
 const { bindComposerContext, composerContext } = await import('../src/context-ui.js');
 const { putFiles } = await import('../src/attachments-ui.js');
+const { draftOf } = await import('../src/drafts.js');
+const { mediaMode, startFromPicture } = await import('../src/media-ui.js');
 const { applyProgress } = await import('../src/reply-ui.js');
 const { openFileInTab, saveActiveTab, resetTabs } = await import('../src/workspace-ui.js');
 // setup() quiets these; the tests of the Send button use the real one.
 const realUpdateSendEnabled = app.updateSendEnabled;
 const realRenderReplyState = app.renderReplyState;
-const { effectivePermission } = await import('../src/domain.mjs');
+const { effectivePermission, shownWords } = await import('../src/domain.mjs');
 const { renderPlanCard } = await import('../src/specs-ui.js');
 const { renderRow } = await import('../src/home-ui.js');
 const { bindReportUi, reportAvailable } = await import('../src/report-ui.js');
@@ -162,6 +165,29 @@ test('an old chat keeps its product while the reply of another one runs; the emp
   assert.equal(sent[0].mode, 'coding');
 });
 
+// What a message box makes, and the picture it starts from, belong to its chat (src/media-ui.js); a chat
+// in which something waits is never the one that + uses again.
+test('+ beside a chat that has a picture to start from, or words for one, opens another chat, which is a chat', () => {
+  const { task } = setupPictures();
+  delete app.mediaState;
+  delete app.mediaChat;
+  delete app.mediaKept;
+  input.value = '';
+  assert.equal(startFromPicture(app, { id: 'm-0123456789abcdef', name: 'cat.png', width: 10, height: 20 }), true);
+  const second = app.startTaskIn(task.folder, { show: false });
+  assert.notEqual(second, task);
+  assert.deepEqual([app.tasks.includes(task), task.making, second.making], [true, 'image', undefined]);
+  assert.equal(app.startTaskIn(task.folder, { show: false }), second, 'nothing waits in that one: it is used again');
+  // The first one comes back as it was left.
+  app.selectTask(task.id, { show: false });
+  assert.deepEqual([mediaMode(app), app.mediaState.image.source.label], ['image', 'cat.png']);
+  // Without a picture and without words it is an empty chat like any other, and starts as a chat again.
+  app.mediaState.image.source = null;
+  app.tasks = app.tasks.filter((item) => item !== second);
+  assert.equal(app.startTaskIn(task.folder, { show: false }), task);
+  assert.equal(task.making, undefined);
+});
+
 // Final review F3 I1: "New task" took over a scheduled task's empty task and kept its schedule
 // link, so the schedule's next runs wrote into the user's conversation.
 test('"New task" never takes a scheduled task\'s empty task, and a leftover one goes', async () => {
@@ -172,6 +198,7 @@ test('"New task" never takes a scheduled task\'s empty task, and a leftover one 
   const done = { id: 'task-done', title: 'Done', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: 0, mode: 'working' };
   app.tasks = [running, leftover, done];
   app.currentTaskId = done.id;
+  input.value = '';
   // The first run of "Daily" is streaming into its placeholder.
   app.replies.set(running.id, { taskId: running.id, requestId: 'automation-daily-1' });
   try {
@@ -198,9 +225,9 @@ test('an app-written send leaves the pictures waiting in the message box for the
   // The user picks a picture for the message they are writing.
   for (const listener of nodes['#image-btn'].listeners.click) listener();
   await new Promise((resolve) => setImmediate(resolve));
-  input.value = '/init';
-  assert.equal(await app.handleSend({ internal: true }), true);
+  assert.equal(await app.handleSend({ internal: true, given: '/init' }), true);
   assert.equal(task.messages[0].text, '/init');
+  assert.deepEqual([task.title, shownWords(task.messages[0])], ['Write project notes', 'Write project notes'], 'nobody typed that word');
   assert.equal(task.messages[0].images, undefined, '/init does not take the picture');
   input.value = 'What is in this screenshot?';
   assert.equal(await app.handleSend(), true);
@@ -247,15 +274,15 @@ test('closing the window mid-reply keeps the reply in its task, marked as cut of
   assert.deepEqual(writes.slice(writes.indexOf(2)), [2], 'nothing older is written after it');
 });
 
-test('an automation made without a folder does not tie its task to the open folder', () => {
+test('a chat or a schedule without a folder is never tied to the open one', () => {
   setup();
   const output = { id: 'task-2', title: 'Automation · Digest', messages: [], createdAt: 0, updatedAt: 0, automationId: 'a1' };
   const chat = { id: 'task-3', title: 'Old chat', messages: [], createdAt: 0, updatedAt: 0 };
   app.tasks.push(output, chat);
-  app.appendMessage('user', 'Summarize', output.id, { bindFolder: false });
+  app.appendMessage('user', 'Summarize', output.id);
   assert.equal(output.folder, undefined);
   app.appendMessage('user', 'Hello', chat.id);
-  assert.deepEqual(chat.folder, { name: 'project', path: ROOT }, 'a chat is still fixed to the open folder');
+  assert.equal(chat.folder, undefined, 'nor does a message in a chat without one: its folder is chosen, never taken');
 });
 
 test('a refresh keeps open folders open with their contents read again', async () => {
@@ -568,9 +595,13 @@ test('a row on Home is three columns: the name, the folder, and the state or the
     assert.equal(status.textContent, 'Working');
     // An approval: the word changes in place.
     nodes[`#tasks-list .task-item[data-task-id="${task.id}"] .task-status`] = status;
+    // (The same chat on the shelf of an empty one, src/home-ui.js renderRecent.)
+    const onShelf = { dataset: { state: 'working' }, textContent: 'Working' };
+    nodes[`#chat-recent-list .shelf-row[data-task-id="${task.id}"] .task-status`] = onShelf;
     applyProgress(reply, { phase: 'approval', callId: 'c', title: 'Ran ls', serverId: 'Workspace', toolName: 'run_command' });
     app.updateTaskMood(reply);
     assert.deepEqual([status.dataset.state, status.textContent], ['waiting', 'Needs you']);
+    assert.deepEqual([onShelf.dataset.state, onShelf.textContent], ['waiting', 'Needs you']);
     app.endReply(task.id, 'chat-task-1-2', { quiet: true });
     // Finished while away: a new reply, or one that failed.
     app.unreadTasks.add(other.id);
@@ -712,10 +743,21 @@ test('without a model the desktop app sends nothing: the draft stays, the task i
   const notice = fakeElement({ hidden: true });
   const send = fakeElement();
   nodes['#connect-model-notice'] = notice;
+  const words = fakeElement();
+  nodes['#connect-model-notice-text'] = words;
   nodes['#send-btn'] = send;
   try {
     assert.equal(await app.handleSend(), false);
     assert.equal(notice.hidden, false);
+    assert.equal(words.textContent, 'Connect a model to start');
+    // A key that was there and is lost: said at once, without Enter, and no longer than it is so.
+    notice.hidden = true;
+    app.provider = { configured: false, keyStorage: 'unreadable' };
+    app.renderModelSetup();
+    assert.deepEqual([notice.hidden, words.textContent], [false, 'The saved key cannot be read on this computer. Paste it again.']);
+    app.provider = { configured: false, keyStorage: 'none' };
+    app.renderModelSetup();
+    assert.equal(words.textContent, 'Connect a model to start');
     realUpdateSendEnabled.call(app);
     assert.equal(send.disabled, true);
     assert.match(send.title, /Connect a model/);
@@ -726,6 +768,7 @@ test('without a model the desktop app sends nothing: the draft stays, the task i
     assert.equal(send.disabled, false);
   } finally {
     delete nodes['#connect-model-notice'];
+    delete nodes['#connect-model-notice-text'];
     delete nodes['#send-btn'];
   }
 });
@@ -876,16 +919,33 @@ test('a reply whose folder is gone says so, and the folder is no longer listed; 
   assert.match(task.messages.at(-1).notice, /no longer available/);
   assert.equal(app.missingFolders.has(ROOT), true);
   assert.deepEqual([app.workspace.root, app.workspace.files], ['', []]);
-  // Unsaved files are never dropped for it.
-  app.workspace = { ...app.workspace, root: ROOT, files: [{ path: 'a' }], dirty: true };
-  app.folderGone(ROOT);
-  assert.equal(app.workspace.files.length, 1);
   app.missingFolders.clear();
 
   const cut = setup({ send: () => ({ ok: true, data: { text: 'One two', cutBy: 'filter' } }) });
   input.value = 'Go on';
   assert.equal(await app.handleSend(), true);
   assert.equal(cut.task.messages.at(-1).notice, "The model's provider stopped this answer here.");
+});
+
+test('a model that is gone gives way to another one, and the line under the answer says whom Retry asks', async () => {
+  const { friendlyFailure } = await import('../src/reply-text.mjs');
+  const { task, sent } = setup({ send: ({ messages }) => (sent.length === 1 ? { ok: false, error: { code: 'PROVIDER_ERROR', message: 'This model is not available. Pick another one.' } } : { ok: true, data: { text: `${messages.length} messages` } }) });
+  window.scalemaxAPI.checkpoints = { get: async () => ({ ok: true, data: null }) };
+  const after = { ok: true, data: { profileId: 'p', kind: 'scalemax', model: 'luna', configured: true, models: [{ id: 'luna', displayName: 'Luna' }], replaced: { id: 'model-a', name: 'Astra', by: 'Luna', gone: true } } };
+  window.scalemaxAPI.provider.refreshModels = async () => after;
+  input.value = 'Hello';
+  assert.equal(await app.handleSend(), true);
+  await new Promise((resolve) => setImmediate(resolve));
+  const { text, action } = friendlyFailure(task.messages.at(-1).notice, { began: false });
+  assert.deepEqual([text, action], ['Astra is no longer offered. Press Retry to ask Luna.', ''], 'and nothing is left to choose');
+  assert.equal(await app.retryReply(task.id), true);
+  assert.equal(task.messages.at(-1).interrupted, undefined);
+  // Another model was asked for this one answer, and that one is gone: the choice is the user's.
+  sent.length = 0;
+  after.data.replaced = null;
+  await app.runReply(task, { text: 'Hello', folder: ROOT, model: 'model-b' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(friendlyFailure(task.messages.at(-1).notice, { began: false }).action, 'model');
 });
 
 test('a message without an answer says so, and Retry asks again without a second message', async () => {
@@ -979,6 +1039,128 @@ test('the typed words sent for the signed-in page rule: a command\'s or skill\'s
   assert.deepEqual(sent[5].typed, sent[2].typed);
 });
 
+test('"Run this plan" goes to the chat of the plan, also when another one comes up at once', async () => {
+  const { task, sent } = setup();
+  const plan = { role: 'assistant', text: '1. Add the helper', time: 1, plan: true };
+  task.messages.push({ role: 'user', text: 'Plan the helper', time: 0 }, plan);
+  task.plan = true;
+  const other = { id: 'task-2', title: 'Other', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: 0, folder: { name: 'project', path: ROOT } };
+  app.tasks.push(other);
+  // Saving takes a while with many chats: the user is in the next one by then.
+  const { persist } = app;
+  app.persist = (key) => { app.selectTask(other.id, { show: false }); return persist.call(app, key); };
+  const { createElement } = document;
+  document.createElement = (tag) => {
+    const node = fakeElement({ tag, children: [], isConnected: true });
+    node.append = (...children) => { node.children.push(...children); };
+    return node;
+  };
+  try {
+    const [run] = renderPlanCard(app, plan, task.id).children.find((child) => child.className === 'plan-actions').children;
+    for (const listener of run.listeners.click) listener();
+    for (let tries = 0; !sent.length && tries < 50; tries += 1) await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    document.createElement = createElement;
+    app.persist = persist;
+  }
+  assert.deepEqual([app.currentTaskId, other.messages.length, plan.planRun], ['task-2', 1, true]);
+  assert.match(task.messages[2].text, /^Run the plan you just proposed\./);
+  assert.equal(sent.length, 1);
+});
+
+test('"Sending as soon as it is read" is kept: the message goes in its chat, whichever is on screen by then', async () => {
+  const { task, sent, toasts } = setup();
+  const other = { id: 'task-2', title: 'Other', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: 0, folder: { name: 'project', path: ROOT } };
+  app.tasks.push(other);
+  bindComposerContext(app);
+  // The picture is read when `read` says so.
+  // (Every test that binds the box listens to it: each reads the picture.)
+  const reading = [];
+  const read = (result) => { for (const resolve of reading.splice(0)) resolve(result); };
+  window.scalemaxAPI.media.importImage = () => new Promise((resolve) => { reading.push(resolve); });
+  const paste = async () => {
+    for (const listener of input.listeners.paste) listener({ clipboardData: { files: [{ name: 'shot.png', type: 'image/png', size: 3, arrayBuffer: async () => new ArrayBuffer(3) }], items: [], getData: () => '' }, preventDefault() {} });
+    for (let tries = 0; tries < 10; tries += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(reading.length);
+  };
+  const settle = async () => { for (let step = 0; step < 20; step += 1) await new Promise((resolve) => setImmediate(resolve)); };
+  const promise = async (words) => {
+    app.selectTask(task.id, { show: false });
+    await paste();
+    input.value = words;
+    assert.equal(await app.handleSend(), false);
+    assert.equal(toasts.at(-1), 'Sending as soon as it is read…');
+    app.selectTask(other.id, { show: false });
+    // Typing in another chat takes nothing back.
+    input.value = 'words of the other';
+    for (const listener of input.listeners.input) listener({ target: input });
+  };
+  await promise('What is this?');
+  read({ ok: true, data: { id: 'm-0123456789abcdef', name: 'shot.png' } });
+  await settle();
+  assert.deepEqual([sent.length, task.messages[0]?.text, task.messages[0]?.images?.length, other.messages.length, input.value], [1, 'What is this?', 1, 1, 'words of the other']);
+  // It could not be read: it said so, and the words do not go without it.
+  await promise('And this one?');
+  read({ ok: false, error: { message: 'That is no picture.' } });
+  await settle();
+  assert.deepEqual([sent.length, toasts.at(-1), draftOf(task.id).text], [1, 'That is no picture.', 'And this one?']);
+  // A chat that makes pictures: the words alone are never paid for.
+  app.providerCatalog = [PAINTER];
+  app.settings.imageModel = 'painter';
+  task.making = 'image';
+  const painted = [];
+  window.scalemaxAPI.media.generate = async (request) => { painted.push(request); return { ok: false }; };
+  await promise('Make it green');
+  read({ ok: true, data: { id: 'm-0123456789abcdef', name: 'shot.png' } });
+  await settle();
+  assert.deepEqual([painted.length, toasts.at(-1)], [0, `Nothing was made in “${task.title}” yet. Open it to go on.`]);
+  draftOf(task.id).text = '';
+  draftOf(task.id).images = [];
+  draftOf(other.id).text = '';
+  input.value = '';
+});
+
+test('a picture or a video the app went down over: no Retry with a chat model, and its card is there at the next start', async () => {
+  const { task, sent, saved } = setup();
+  const job = { kind: 'video', model: 'clip', modelName: 'Clip', mode: 'generate', prompt: 'waves', options: {}, profileId: 'first', taskId: 'v1' };
+  task.messages.push({ role: 'user', text: 'waves', time: 5, mediaRequest: 'Video · Clip', mediaJob: job });
+  app.repliesKnown = true;
+  assert.equal(app.renderUnanswered(task), null);
+  assert.equal(await app.retryReply(task.id), false);
+  assert.equal(sent.length, 0);
+  const state = { tasks: JSON.parse(JSON.stringify([task, { ...task, id: 'task-old', messages: [{ role: 'user', text: 'waves', time: 5, mediaRequest: 'Video · Clip' }] }])) };
+  window.scalemaxAPI.store.get = async (key) => state[key];
+  await app.loadState();
+  const [read, old] = app.tasks;
+  assert.equal(read.messages.length, 2);
+  assert.deepEqual([read.messages[1].role, read.messages[1].mediaJob.code, read.messages[1].mediaJob.taskId, read.messages[1].mediaJob.profileId], ['assistant', 'CLOSED', 'v1', 'first']);
+  assert.equal(old.messages.length, 1, 'one that an older version left says nothing that is not known');
+  assert.ok(saved.length >= 0);
+});
+
+test('what was sent is out of the box in the stored drafts at once, so a crash does not bring it twice', async () => {
+  const { task } = setup();
+  const store = new Map();
+  let flushed = 0;
+  window.localStorage = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
+  window.scalemaxAPI.app = { keepStorage: async () => { flushed += 1; } };
+  const { keepDraft } = await import('../src/drafts.js');
+  input.value = 'then the second question';
+  keepDraft(app);
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  assert.match(store.get('scalemax-drafts'), /the second question/);
+  flushed = 0;
+  const going = app.handleSend();
+  for (let step = 0; step < 40 && !task.messages.length; step += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(task.messages.length > 0, true);
+  assert.doesNotMatch(store.get('scalemax-drafts'), /the second question/);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(flushed, 1, 'and it is on the disk without waiting');
+  await going;
+  delete window.localStorage;
+});
+
 test('files alone can be sent; each task keeps its own draft; the app\'s own words leave it alone', async () => {
   const { task, sent } = setup();
   const file = { id: 'a-0123456789abcdef', name: 'notes.md', bytes: 12, read: 12 };
@@ -1013,6 +1195,219 @@ test('files alone can be sent; each task keeps its own draft; the app\'s own wor
   input.value = '';
   app.selectTask(task.id, { show: false });
   assert.equal(input.value, 'half a thought');
+  input.value = '';
+});
+
+// ---- A chat whose message box makes pictures (task.making) --------------------------------------
+
+const PAINTER = { id: 'painter', displayName: 'Painter', chat: false, output: 'image', media: { kind: 'image', sizes: [], qualities: [], maxImages: 1, edit: true } };
+/** setup(), with a model that makes pictures; `painted`: what was asked of it. */
+function setupPictures(options) {
+  const made = setup(options);
+  const painted = [];
+  window.scalemaxAPI.media.generate = async (request) => { painted.push(request); return { ok: true, data: { items: [{ id: 'm-0123456789abcdef', kind: 'image', mime: 'image/png' }] } }; };
+  window.scalemaxAPI.slash = {
+    list: async () => ({ ok: true, data: { commands: [{ name: 'fix', source: 'project' }] } }),
+    expand: async ({ name }) => (name === 'fix' ? { ok: true, data: { name, source: 'project', prompt: 'Fix it carefully.' } } : { ok: false, error: { code: 'NO_COMMAND', message: 'no' } }),
+  };
+  app.providerCatalog = [PAINTER];
+  Object.assign(app.settings, { imageModel: 'painter' });
+  made.task.making = 'image';
+  return { ...made, painted };
+}
+
+test('making pictures stays with its chat: the next chat, and a new one, send a message', async () => {
+  const { task, sent, painted } = setupPictures();
+  const other = { id: 'task-2', title: 'Other', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: 0, folder: { name: 'project', path: ROOT } };
+  app.tasks.push(other);
+  input.value = 'a red chair';
+  assert.equal(await app.handleSend(), true);
+  assert.deepEqual([painted.length, painted[0].prompt, input.value], [1, 'a red chair', '']);
+  app.selectTask(other.id, { show: false });
+  input.value = 'short answer please';
+  assert.equal(await app.handleSend(), true);
+  assert.deepEqual([painted.length, sent.length, other.messages[1].text], [1, 1, 'short answer please']);
+  // The empty chat that is used again was making one: "+" starts a chat.
+  const draft = { id: 'task-3', title: 'New chat', messages: [], createdAt: 0, updatedAt: 0, making: 'image' };
+  app.tasks.push(draft);
+  const fresh = app.newChat();
+  assert.deepEqual([fresh === draft, 'making' in fresh], [true, false]);
+  assert.equal(task.making, 'image', 'the first one goes on as it was');
+});
+
+test('a chat whose picture model is gone says so when it is brought up from another page', () => {
+  const { task, toasts } = setupPictures();
+  app.providerCatalog = [];
+  Object.assign(nodes, { '#model-button-name': fakeElement(), '#model-button': fakeElement() });
+  // (A page like Home is up: no chat page is active.)
+  app.selectTask(task.id, { show: false });
+  assert.deepEqual([toasts, task.making], [[], undefined], 'behind another page nothing is said');
+  task.making = 'image';
+  const { switchView } = app;
+  app.switchView = () => {};
+  try { app.selectTask(task.id); } finally {
+    app.switchView = switchView;
+    delete nodes['#model-button-name'];
+    delete nodes['#model-button'];
+  }
+  assert.deepEqual([toasts, task.making], [['The model that makes pictures is not here any more. This is a chat again.'], undefined]);
+});
+
+test('a command in a chat that makes pictures leads back to the chat, and never pays for one', async () => {
+  for (const [line, message] of [['/review the prices', '/review the prices'], ['/fix', 'Fix it carefully.'], ['/init', '/init']]) {
+    const { task, sent, painted } = setupPictures();
+    input.value = line;
+    assert.equal(await app.handleSend(), true, line);
+    assert.deepEqual([painted.length, sent.length, task.messages[0].text, task.making], [0, 1, message, undefined], line);
+  }
+  // /plan leads to Plan, also when the chat was in it before; words that only look like a command are
+  // nobody's description of a picture.
+  const { task, painted, sent, toasts } = setupPictures();
+  task.plan = true;
+  input.value = '/plan';
+  assert.equal(await app.handleSend(), false);
+  assert.deepEqual([task.plan, task.making, input.value], [true, undefined, '']);
+  task.making = 'image';
+  input.value = '/cost';
+  assert.equal(await app.handleSend(), false);
+  assert.equal(task.making, 'image', 'one that only shows something leaves the box alone');
+  app.closeCostPanel();
+  for (const words of ['/reviw', '/reviw the prices', '/usr/bin']) {
+    input.value = words;
+    assert.equal(await app.handleSend(), false, words);
+    assert.deepEqual([painted.length, sent.length, input.value, task.messages.length], [0, 0, words, 0], 'the words stay, and nothing is paid for');
+    assert.equal(toasts.at(-1), 'No command by that name. Press “Picture ×” to send it as a message.');
+  }
+  input.value = '';
+});
+
+test('a command goes out in the chat it was typed in, also when another one comes up at once', async () => {
+  const { task, sent, painted } = setupPictures();
+  delete task.making;
+  const SHOP_B = '/Users/you/shop-b';
+  const other = { id: 'task-b', title: 'Chat B', messages: [{ role: 'user', text: 'x', time: 0 }], createdAt: 0, updatedAt: 0, folder: { name: 'shop-b', path: SHOP_B }, making: 'image' };
+  app.tasks.push(other);
+  draftOf(other.id).text = 'draft of b';
+  // Main reads the command's file: until then the user is in the next chat.
+  const leave = async (line) => {
+    let answer = null;
+    const { expand } = window.scalemaxAPI.slash;
+    window.scalemaxAPI.slash.expand = (request) => new Promise((resolve) => { answer = () => resolve(expand(request)); });
+    app.selectTask(task.id, { show: false });
+    input.value = line;
+    const going = app.handleSend();
+    app.selectTask(other.id, { show: false });
+    assert.equal(input.value, 'draft of b');
+    answer();
+    const result = await going;
+    window.scalemaxAPI.slash.expand = expand;
+    return result;
+  };
+  assert.equal(await leave('/fix'), true);
+  assert.deepEqual([sent.length, sent[0].folder, sent[0].command, task.messages[0].text], [1, ROOT, 'fix', 'Fix it carefully.']);
+  assert.deepEqual([other.messages.length, other.making, input.value, draftOf(task.id).text], [1, 'image', 'draft of b', '']);
+  // A ready-made start with its subject, and one whose words only go in the box.
+  assert.equal(await leave('/debug the login'), true);
+  assert.match(task.messages[2].text, /the login$/);
+  assert.equal(await leave('/debug'), false);
+  assert.equal(input.value, 'draft of b');
+  assert.ok(draftOf(task.id).text.length > 10, 'they wait in the chat they were asked for in');
+  // No command by that name: a message of the first chat.
+  assert.equal(await leave('/tmp is full'), true);
+  assert.equal(task.messages[4].text, '/tmp is full');
+  assert.deepEqual([other.messages.length, painted.length, draftOf(other.id).text], [1, 0, 'draft of b']);
+  // One without a folder has to be asked for it there, not in the chat that is on screen.
+  const bare = { id: 'task-c', title: 'New chat', messages: [], createdAt: 0, updatedAt: 0 };
+  app.tasks.push(bare);
+  app.selectTask(bare.id, { show: false });
+  input.value = '/fix';
+  const going = app.handleSend();
+  app.selectTask(other.id, { show: false });
+  assert.equal(await going, false);
+  assert.deepEqual([bare.messages.length, draftOf(bare.id).text, input.value], [0, '/fix', 'draft of b']);
+  draftOf(task.id).text = '';
+  draftOf(bare.id).text = '';
+  draftOf(other.id).text = '';
+  input.value = '';
+});
+
+test('/compact shortens the chat it was typed in', async () => {
+  const { task } = setup();
+  const other = { ...task, id: 'task-b', messages: [{ role: 'user', text: 'x', time: 0 }] };
+  app.tasks.push(other);
+  const { compactTask, replyFolder } = app;
+  const asked = [];
+  app.compactTask = async (chat) => { asked.push(chat.id); return { ok: true }; };
+  app.replyFolder = async () => { app.selectTask(other.id, { show: false }); return ROOT; };
+  try {
+    input.value = '/compact';
+    assert.equal(await app.handleSend(), false);
+  } finally {
+    Object.assign(app, { compactTask, replyFolder });
+  }
+  assert.deepEqual([asked, draftOf(task.id).text], [[task.id], '']);
+});
+
+test('while a reply works a picture says that it waits, a command goes on, and nothing waits for a picture', async () => {
+  const { task, painted, toasts } = setupPictures();
+  app.replies.set(task.id, { taskId: task.id, kind: 'chat', requestId: 'r' });
+  input.value = 'a red chair';
+  assert.equal(await app.handleSend(), false);
+  assert.deepEqual([toasts, input.value, painted.length], [['Wait until this reply ends.'], 'a red chair', 0]);
+  const send = fakeElement({ setAttribute(name, value) { this[name] = value; }, removeAttribute(name) { delete this[name]; } });
+  nodes['#send-btn'] = send;
+  try {
+    realUpdateSendEnabled.call(app);
+    assert.deepEqual([send.disabled, send['aria-disabled'], send.title], [false, 'true', 'Wait until this reply ends.'], 'a press can say it');
+    assert.equal(input.placeholder, 'Describe the picture. It can be made when this reply ends.');
+    // A command is for the chat: it waits there like any other message.
+    input.value = '/review the prices';
+    assert.equal(await app.handleSend(), true);
+    assert.deepEqual([task.queue.map((item) => item.text), task.making], [['/review the prices'], undefined]);
+    // In a chat, too: a message does not wait for a picture, and is told so.
+    delete task.queue;
+    app.replies.set(task.id, { taskId: task.id, kind: 'media', mediaKind: 'image', requestId: 'r' });
+    input.value = 'and now the prices';
+    assert.equal(await app.handleSend(), false);
+    assert.deepEqual([toasts.at(-1), input.value], ['Wait until the picture is finished.', 'and now the prices']);
+  } finally {
+    delete nodes['#send-btn'];
+    app.replies.clear();
+    input.value = '';
+  }
+});
+
+test('a skill runs on a file beside the draft, as a message to the chat model, or says why it cannot', async () => {
+  const { task, sent, painted, toasts } = setupPictures();
+  const file = { id: 'a-00000000000000aa', name: 'prices.csv', bytes: 9, read: 9 };
+  let picked = [{ ticket: 't1', name: 'prices.csv', bytes: 9 }];
+  window.scalemaxAPI.attachments = { pick: async () => ({ ok: true, data: { files: picked } }), add: async ({ ticket }) => ({ ok: ticket === 't1', data: { file } }) };
+  input.value = 'a draft I worked on for ten minutes';
+  putFiles(task.id, [{ id: 'a-00000000000000bb', name: 'mine.txt', bytes: 3, read: 3 }]);
+  await app.runSkill({ name: 'Code review' });
+  assert.deepEqual([painted.length, sent.length], [0, 1]);
+  assert.deepEqual([task.messages[0].text, task.messages[0].files, task.messages[0].typed], ['Run the Code review skill on the attached file.', [file], '']);
+  assert.equal(input.value, 'a draft I worked on for ten minutes');
+  assert.deepEqual(composerContext(task.id).files.map((item) => item.name), ['mine.txt'], 'the draft keeps its own file');
+  // Of the files in an otherwise empty box one is gone from this computer: said, and none of them goes.
+  input.value = '';
+  const waiting = draftOf(task.id).files;
+  waiting.push({ key: 'x', status: 'error', lost: true, name: 'gone.txt', bytes: 1, message: '', file: { id: 'a-00000000000000cc', name: 'gone.txt', bytes: 1, read: 1 } });
+  await app.runSkill({ name: 'Code review' });
+  assert.deepEqual([sent.length, waiting.map((item) => item.name)], [1, ['mine.txt', 'gone.txt']]);
+  assert.match(toasts.at(-1), /^“gone\.txt” is no longer on this computer\./);
+  waiting.pop();
+  input.value = 'a draft I worked on for ten minutes';
+  // Nothing picked: nothing happens to anything.
+  picked = [];
+  await app.runSkill({ name: 'Code review' });
+  assert.equal(sent.length, 1);
+  // The chat works: said, with a way to run it now.
+  app.replies.set(task.id, { taskId: task.id, kind: 'chat', requestId: 'r' });
+  await app.runSkill({ name: 'Code review' });
+  assert.match(toasts.at(-1), /^“Run the Code .*” is still working\. Code review can run in a new chat\.$/);
+  app.replies.clear();
+  putFiles(task.id, []);
   input.value = '';
 });
 

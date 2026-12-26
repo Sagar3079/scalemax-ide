@@ -87,6 +87,27 @@ test('a toast can carry buttons; one press runs it and the toast goes', (t) => {
   assert.equal(toast.classList.contains('show'), false);
 });
 
+test('what is said about "this chat" ends when another one, or a page, is on screen; anything else stays', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const toast = nodes['#toast'];
+  const { placeToast, currentTaskId } = app;
+  Object.assign(app, { placeToast() {}, currentTaskId: 'one' });
+  t.after(() => { Object.assign(app, { placeToast, currentTaskId }); });
+  const shows = () => toast.classList.contains('show');
+  app.showToast('Choose a folder for this chat first');
+  app.endChatToasts('one');
+  assert.equal(shows(), true, 'still that chat');
+  app.endChatToasts('two');
+  assert.equal(shows(), false);
+  app.showToast('Your changes to this message are gone.', { chat: 'one' });
+  app.endChatToasts('');
+  assert.equal(shows(), false, 'over a page, too');
+  app.showToast('Chat deleted');
+  app.endChatToasts('two');
+  assert.equal(shows(), true);
+  t.mock.timers.tick(9000);
+});
+
 test('saving says where it went, with Open and Show in folder', async () => {
   const asked = [];
   const page = pageApp({
@@ -120,17 +141,20 @@ test('a save that was cancelled says nothing; one that failed says why', async (
   assert.deepEqual(page.toasts.map((toast) => toast.text), ['The disk is full.', 'gone', 'This works in the desktop app']);
 });
 
-test('downloads name the task only when its folder is another one', async () => {
+test('downloads name the chat and the folder it works in', async () => {
   const asked = [];
   const page = pageApp({
     saveCopy: async (input) => { asked.push(input); return input.path === 'gone.pdf' ? { ok: false, error: { message: 'gone.pdf was moved or deleted.' } } : { ok: true, data: { saved: true, id: input.path, name: input.path, path: `/d/Downloads/${input.path}` } }; },
     open: async (input) => { asked.push(input); return { ok: true, data: { opened: true, name: 'a' } }; },
     revealSaved: async () => ({ ok: true, data: {} }),
   });
-  assert.deepEqual(inTask(page, 't1'), {});
-  assert.deepEqual(inTask(page, 't2'), { taskId: 't2' });
+  const other = page.tasks.find((task) => task.id === 't2').folder.path;
+  assert.deepEqual(inTask(page, 't1'), { taskId: 't1', folder: ROOT });
+  assert.deepEqual(inTask(page, 't2'), { taskId: 't2', folder: other });
+  assert.deepEqual(inTask({ ...page, currentTaskId: 't1' }, null), { taskId: 't1', folder: ROOT }, 'a file of the side panel: the chat on screen');
+  assert.deepEqual(inTask({ tasks: [{ id: 't3' }], workspace: { root: '' } }, 't3'), { taskId: 't3' }, 'no folder: main refuses it');
   await downloadFiles(page, 't2', ['a.pdf']);
-  assert.deepEqual(asked, [{ taskId: 't2', path: 'a.pdf' }]);
+  assert.deepEqual(asked, [{ taskId: 't2', folder: other, path: 'a.pdf' }]);
   assert.equal(page.toasts.at(-1).text, 'Saved a.pdf to Downloads');
   await downloadFiles(page, 't1', ['a.pdf', 'b.pdf']);
   assert.equal(page.toasts.at(-1).text, 'Saved 2 files to Downloads');

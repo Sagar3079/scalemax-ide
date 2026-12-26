@@ -50,7 +50,7 @@ const { bindQueue, canQueue, keepWaiting, queueMessage, queueWords, renderQueue,
 const { adoptReply, finishAdopted } = await import('../src/background-ui.js');
 const { chatState } = await import('../src/tabs-ui.js');
 const { bindComposerContext, composerContext } = await import('../src/context-ui.js');
-const { putFiles } = await import('../src/attachments-ui.js');
+const { holdDraftFiles, putFiles } = await import('../src/attachments-ui.js');
 const { readTasks } = await import('../src/task-fields.mjs');
 
 const input = nodes['#chat-input'];
@@ -154,6 +154,68 @@ test('after a failed or stopped reply the rest stays for the user: send, edit, r
   assert.deepEqual(rowsOf(), []);
 });
 
+test('Edit on a waiting message leads back to the chat: it is never the description of a picture', async () => {
+  const { task, toasts } = setup();
+  Object.assign(task, { making: 'image', queue: [{ id: 'q1', text: 'second waiting message' }] });
+  const { providerCatalog } = app;
+  app.providerCatalog = [{ id: 'i', output: 'image', media: { kind: 'image', sizes: [], qualities: [], maxImages: 1 } }];
+  app.settings.imageModel = 'i';
+  rowsOf();
+  // Words for a picture stand there: they are not mixed with it.
+  input.value = 'a red chair';
+  press(0, 'edit');
+  assert.deepEqual([input.value, task.making, task.queue.length], ['a red chair', 'image', 1]);
+  assert.equal(toasts.at(-1), 'There are other words in the message box. Send or clear them first.');
+  input.value = '';
+  press(0, 'edit');
+  assert.deepEqual([input.value, 'making' in task, 'queue' in task], ['second waiting message', false, false]);
+  app.providerCatalog = providerCatalog;
+  input.value = '';
+});
+
+test('a command waits in the chat it was typed in, also when another one comes up at once', async () => {
+  const { task, answers } = setup();
+  const other = { id: 't2', title: 'Other', messages: [{ role: 'user', text: 'x', time: 1 }], createdAt: 0, updatedAt: 0, folder: PROJECT };
+  app.tasks.push(other);
+  let found = null;
+  window.scalemaxAPI.slash = { list: async () => ({ ok: true, data: { commands: [] } }), expand: () => new Promise((resolve) => { found = () => resolve({ ok: true, data: { name: 'fix', prompt: 'Fix it.' } }); }) };
+  void say('First');
+  await soon();
+  const waits = say('/fix');
+  app.selectTask(other.id, { show: false });
+  found();
+  assert.equal(await waits, true);
+  assert.deepEqual([task.queue.map((item) => [item.text, item.typed]), 'queue' in other, input.value], [[['Fix it.', '/fix']], false, '']);
+  answers[0](well());
+  await soon();
+  assert.deepEqual([asked(task), asked(other)], [['Hello', 'First', 'Fix it.'], ['x']]);
+  answers[1](well());
+  await soon();
+});
+
+test('a waiting message whose file is gone is not sent without it: it says so and stays', async () => {
+  const gone = { ...FILE, id: 'a-00000000000000cc', name: 'price-list.txt' };
+  const { task, sent, toasts } = setup();
+  window.scalemaxAPI.attachments = { hold: async () => ({ ok: true, data: { missing: [gone.id] } }) };
+  task.queue = [{ id: 'queued-1', text: 'What does a chair cost?', files: [gone], time: 1 }];
+  await holdDraftFiles(app);
+  assert.deepEqual(rowsOf(), [['Not sent', 'What does a chair cost?', '1 file']]);
+  press(0, 'send');
+  await soon();
+  assert.equal(sent.length, 0);
+  assert.deepEqual(rowsOf(), [['Not sent', 'What does a chair cost?', '1 file']]);
+  assert.match(toasts.at(-1), /^“price-list\.txt” is no longer on this computer, so the message was not sent\./);
+  // Edited, the file is marked in the box, and Send says the same.
+  press(0, 'edit');
+  assert.equal(await app.handleSend(), false);
+  assert.equal(input.value, 'What does a chair cost?');
+  assert.match(toasts.at(-1), /^“price-list\.txt” is no longer on this computer\. Attach it again, or remove it/);
+  putFiles(task.id, []);
+  void app.handleSend();
+  await soon();
+  assert.equal(sent.length, 1);
+});
+
 test('a reply that ran out of rounds did not end well', async () => {
   const { sent, answers } = setup();
   void say('First');
@@ -239,9 +301,13 @@ test('no message waits while a picture is made, without a model, or for an empty
   assert.equal(canQueue(app), false);
   app.replies.set(task.id, { taskId: task.id, kind: 'chat' });
   assert.equal(canQueue(app), true);
-  app.settings.composerMode = 'image';
+  const { providerCatalog } = app;
+  Object.assign(task, { making: 'image' });
+  app.settings.imageModel = 'i';
+  app.providerCatalog = [{ id: 'i', output: 'image', media: { kind: 'image' } }];
   assert.equal(canQueue(app), false);
-  app.settings.composerMode = 'chat';
+  delete task.making;
+  app.providerCatalog = providerCatalog;
   assert.equal(await queueMessage(app), false);
   app.provider = { configured: false };
   assert.equal(canQueue(app), false);

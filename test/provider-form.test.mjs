@@ -118,7 +118,7 @@ function setup({ provider = FRESH, models = STUB_MODELS, discover } = {}) {
   app.showToast = (message) => toasts.push(message);
   app.provider = structuredClone(provider);
   app.providerCatalog = structuredClone(provider.models || []);
-  app.formProfileId = undefined;
+  Object.assign(app, { formProfileId: undefined, formAdding: false, providerAnswer: '', providerProfiles: [] });
   app.syncProviderForm();
   app.renderProviderStatus();
   return { saved, toasts };
@@ -232,15 +232,152 @@ test('"Other model ID…" shows the ID field; Save sends what was typed, or says
 });
 
 test('an endpoint that lists no models is saved with a typed ID; without one Save says what to do', async () => {
-  const { saved, toasts } = setup();
+  const noList = { ok: false, error: { code: 'NO_LIST', message: 'This address gives no list of models. Type the model ID, then save.' } };
+  const { saved, toasts } = setup({ discover: async () => noList });
   chooseCustom();
   await app.saveProvider();
   assert.equal(saved.length, 0);
-  assert.equal(toasts.at(-1), 'Type the model ID, or Test connection to list the endpoint\'s models.');
+  assert.equal(toasts.at(-1), noList.error.message);
   assert.equal(document.activeElement, $('#provider-model'));
   $('#provider-model').value = 'llama3';
   await app.saveProvider();
   assert.deepEqual([saved[0].model, saved[0].models], ['llama3', []]);
+  // Nothing answered for this key yet, and that is what it says.
+  assert.equal($('#provider-status').textContent, 'Chats use llama3. This address gives no list of models, so your first message tests it.');
+  // A key that is refused is not saved, whatever was typed.
+  const refused = setup({ discover: async () => ({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Your key was not accepted.' } }) });
+  chooseCustom();
+  $('#provider-model').value = 'llama3';
+  await app.saveProvider();
+  assert.equal(refused.saved.length, 0);
+});
+
+// ---- A key is saved only after it was tried ------------------------------------------------------
+
+const SM = 'https://api.scalemax.pro/v1';
+const OLD = { id: 'old-model', displayName: 'Old Model', available: true, chat: true };
+const ASTRA = { id: 'gpt-6.3-astra', displayName: 'GPT-6.3 Astra', available: true, chat: true };
+const LUNA = { id: 'gpt-5.6-luna', displayName: 'GPT-5.6 Luna', available: true, chat: true };
+const KEYED = { ...FRESH, baseUrl: SM, model: OLD.id, models: [OLD], hasKey: true, keyStorage: 'encrypted', configured: true };
+const typeKey = (key) => {
+  $('#provider-api-key').value = key;
+  $('#provider-api-key').fire('input');
+};
+
+test('a key pasted over an old list is tried first; the list it gives is saved, and a model that is gone gives way', async () => {
+  const asked = [];
+  const { saved, toasts } = setup({ provider: { ...KEYED, configured: false, hasKey: false, keyStorage: 'unreadable' }, discover: async (input) => {
+    asked.push(input);
+    return { ok: true, data: { kind: 'scalemax', baseUrl: SM, models: [ASTRA, LUNA] } };
+  } });
+  assert.equal($('#provider-status').textContent, 'The saved key cannot be read on this computer. Paste it again.');
+  typeKey('sm_live_new');
+  await app.saveProvider();
+  assert.deepEqual(asked, [{ kind: 'scalemax', apiKey: 'sm_live_new' }]);
+  assert.deepEqual([saved[0].model, saved[0].models.map((model) => model.id), saved[0].apiKey], ['gpt-6.3-astra', ['gpt-6.3-astra', 'gpt-5.6-luna'], 'sm_live_new']);
+  assert.equal(toasts.at(-1), 'Saved. Old Model is no longer offered, so chats use GPT-6.3 Astra');
+  assert.equal($('#provider-status').textContent, 'Connected with GPT-6.3 Astra. The model menu lists all 2.');
+});
+
+test('a wrong key over a working one saves nothing: the old one stays, and the reason is said', async () => {
+  const { saved, toasts } = setup({ provider: KEYED, discover: async () => ({ ok: false, error: { code: 'UNAUTHORIZED', message: 'ScaleMax rejected this API key.' } }) });
+  typeKey('sm_live_wrong');
+  await app.saveProvider();
+  assert.deepEqual([saved, app.provider.model, app.provider.configured], [[], 'old-model', true]);
+  assert.deepEqual([toasts.at(-1), $('#provider-status').textContent], ['ScaleMax rejected this API key.', 'ScaleMax rejected this API key.']);
+  // Tested with one key, changed to another: the new one is tried, too.
+  const keys = [];
+  const other = setup({ provider: KEYED, discover: async (input) => {
+    keys.push(input.apiKey);
+    return input.apiKey === 'good' ? { ok: true, data: { kind: 'scalemax', baseUrl: SM, models: [ASTRA] } } : { ok: false, error: { code: 'UNAUTHORIZED', message: 'no' } };
+  } });
+  typeKey('good');
+  await app.testProvider();
+  typeKey('bad');
+  await app.saveProvider();
+  assert.deepEqual([keys, other.saved], [['good', 'bad'], []]);
+  // Tested and unchanged: saved without asking twice.
+  typeKey('good');
+  await app.testProvider();
+  await app.saveProvider();
+  assert.deepEqual([keys.length, other.saved.length], [3, 1]);
+});
+
+test('"Connected" only after a real answer; without a key typed the saved one is tested', async () => {
+  const asked = [];
+  let answer = { ok: false, error: { code: 'NO_KEY', message: 'Paste your API key first.' } };
+  setup({ discover: async (input) => { asked.push(input); return answer; } });
+  await app.testProvider();
+  assert.deepEqual([$('#provider-status').textContent, document.activeElement], ['Paste your API key first.', $('#provider-api-key')]);
+  // A key that is saved and was not asked with yet.
+  const { saved } = setup({ provider: KEYED, discover: async (input) => { asked.push(input); return answer; } });
+  assert.equal($('#provider-status').textContent, 'Chats use Old Model.');
+  answer = { ok: false, error: { code: 'UNAUTHORIZED', message: 'Your key was not accepted.' } };
+  await app.saveProvider();
+  assert.deepEqual([asked.at(-1), saved], [{ kind: 'scalemax' }, []], 'no "Saved" with a key that is refused');
+  for (const [state, words] of [['ok', /^Connected with Old Model\.$/], ['refused', /^Your key was not accepted\. Paste another one/], ['none', /^Chats use Old Model\. The provider could not be reached/]]) {
+    app.providerAnswer = state;
+    app.renderFormStatus();
+    assert.match($('#provider-status').textContent, words);
+  }
+});
+
+test('the form follows a new list also when it is as long as the old one, and Save never brings the old one back', async () => {
+  const { saved } = setup({ provider: KEYED });
+  assert.equal($('#model-picker-button').textContent, 'Old Model old-model');
+  app.provider = { ...KEYED, model: LUNA.id, models: [LUNA] };
+  app.renderProviderStatus();
+  assert.deepEqual(optionLines(), [['GPT-5.6 Luna', 'gpt-5.6-luna']]);
+  // Changed in the form meanwhile: the list under it is the new one all the same.
+  app.markFormEdited();
+  app.provider = { ...KEYED, model: LUNA.id, models: [ASTRA, LUNA] };
+  app.renderProviderStatus();
+  app.pickFormModel(options()[0]);
+  app.providerAnswer = 'ok';
+  await app.saveProvider();
+  assert.deepEqual([saved[0].model, 'models' in saved[0]], ['gpt-6.3-astra', false], 'main keeps the list it has');
+});
+
+test('while a test hangs, a corrected key or a new press drops it and is tried at once', async () => {
+  const hanging = [];
+  let hang = true;
+  const { saved, toasts } = setup({ discover: (input) => (hang ? new Promise((resolve) => { hanging.push(resolve); })
+    : Promise.resolve({ ok: true, data: { kind: 'scalemax', baseUrl: SM, models: input.apiKey === 'right' ? [ASTRA] : [] } })) });
+  typeKey('first');
+  const first = app.testProvider();
+  assert.equal($('#provider-status').textContent, 'Testing the connection…');
+  typeKey('right');
+  assert.equal($('#provider-status').textContent, 'No model connected. Paste your API key and save.');
+  hang = false;
+  await app.saveProvider();
+  assert.deepEqual([saved.length, saved[0].apiKey], [1, 'right']);
+  const said = toasts.length;
+  hanging[0]({ ok: false, error: { message: 'No answer' } });
+  assert.deepEqual([await first, toasts.length, app.formTestedFor], ['', said, ''], 'the late answer changes nothing');
+});
+
+test('"Add" fills in a new provider beside the one in use, which stays until the new one is saved', async () => {
+  const asked = [];
+  const { saved } = setup({ provider: KEYED, discover: async (input) => {
+    asked.push(input);
+    return input.apiKey ? { ok: true, data: { kind: 'scalemax', baseUrl: SM, models: [ASTRA] } } : { ok: false, error: { code: 'NO_KEY', message: 'Paste your API key first.' } };
+  } });
+  app.startAdding();
+  assert.deepEqual([app.provider.model, $('#provider-api-key').placeholder, document.activeElement], ['old-model', 'sm_live_…', $('#provider-api-key')]);
+  assert.equal($('#provider-status').textContent, 'Paste its key and save. Until then chats use Old Model.');
+  // The provider in use changes its list meanwhile: the form stays the new one's.
+  app.provider = { ...KEYED, model: LUNA.id, models: [LUNA] };
+  app.renderProviderStatus();
+  assert.deepEqual([app.formAdding, optionLines()], [true, []]);
+  await app.saveProvider();
+  assert.deepEqual([asked, saved], [[{ kind: 'scalemax', add: true }], []], 'never tried with the other one\'s key');
+  // A change of mind: everything is as it was.
+  app.stopAdding();
+  assert.equal($('#model-picker-button').textContent, 'GPT-5.6 Luna gpt-5.6-luna');
+  app.startAdding();
+  typeKey('sm_live_second');
+  await app.saveProvider();
+  assert.deepEqual([saved[0].add, saved[0].apiKey, saved[0].model, app.formAdding], [true, 'sm_live_second', 'gpt-6.3-astra', false]);
 });
 
 test('a failed test keeps the typed form and shows the endpoint\'s own reason', async () => {
@@ -353,6 +490,6 @@ test('no id is used twice in the page: the picker listeners find the picker', ()
   const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
   const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(ids.filter((id, index) => ids.indexOf(id) !== index), []);
-  // The first step that offers to connect a model, on an empty chat (src/app.js renderFolderPicker).
-  assert.ok(ids.includes('connect-model-step') && ids.includes('model-picker-open') && ids.includes('model-picker'));
+  // The ways to connect a model under an empty chat, and the one in the message box (src/app.js renderModelSetup).
+  for (const id of ['connect-ways', 'connect-key', 'connect-endpoint', 'model-picker-open', 'model-picker']) assert.ok(ids.includes(id), id);
 });

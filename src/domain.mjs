@@ -50,10 +50,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   companion: true,
   // The permission to return to after a plan is run (Plan is read-only, so it cannot carry it out).
   prePlanPermission: 'basic',
-  // What the composer sends: chat, or an image / video generation with the chosen model. 'voice'
-  // is chat, hands-free: listen, write it down, send, read the answer aloud, listen again
-  // (src/voice-ui.js).
+  // 'voice' is hands-free: listen, write it down, send, read the answer aloud, listen again
+  // (src/voice-ui.js). Making a picture or a video belongs to a chat (task.making, src/composer-ui.js
+  // mediaMode); an earlier version kept that here, for all of them, and it is not taken over.
   composerMode: 'chat',
+  // The models and choices used last for a picture and a video, in every chat.
   imageModel: '',
   videoModel: '',
   imageOptions: {},
@@ -68,13 +69,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   voiceShortcut: 'default',
 });
 
-/** What the composer sends: 'chat', 'image', 'video' or 'voice' (chat, hands-free). */
-export const COMPOSER_MODES = Object.freeze(['chat', 'image', 'video', 'voice']);
-
-/** The model menu's tab for a composer mode: voice mode answers with the chat model. */
-export function composerTab(mode) {
-  return mode === 'image' || mode === 'video' ? mode : 'chat';
-}
+/** How the message box of a chat works: typed, or hands-free ('voice'). */
+export const COMPOSER_MODES = Object.freeze(['chat', 'voice']);
+/** What a chat's message box can make instead of asking the chat model (task.making). */
+export const MAKING_KINDS = Object.freeze(['image', 'video']);
 
 const MEDIA_OPTION = /^[A-Za-z0-9:x._-]{1,32}$/;
 const MODEL_ID = /^[^\x00-\x1f\x7f]{1,256}$/;
@@ -123,10 +121,13 @@ export function isLeftoverScheduledTask(task, busy = false) {
     && (Boolean(task.automationId) || task.placeholder === true) && !busy;
 }
 
-/** The tasks once `draft` is the user's one empty task: other empty tasks of theirs and leftovers go. */
-export function withOneDraft(tasks, draft, busy = () => false) {
+/**
+ * The tasks once `draft` is the user's one empty task: other empty tasks of theirs and leftovers go,
+ * but never one in which something waits to be sent (`written`: its message box is not empty).
+ */
+export function withOneDraft(tasks, draft, busy = () => false, written = () => false) {
   return (Array.isArray(tasks) ? tasks : []).filter((item) => item.messages.length || item === draft
-    || (!isUserDraft(item) && !isLeftoverScheduledTask(item, busy(item.id))));
+    || (isUserDraft(item) ? written(item.id) : !isLeftoverScheduledTask(item, busy(item.id))));
 }
 
 /**
@@ -334,26 +335,27 @@ export function isTaskLocked(task) {
 }
 
 /**
- * How a task relates to the open folder (root, '' when none):
- *   'ready'    its folder is open, or it has none yet and takes the open one
- *   'none'     neither the task nor the app has a folder, so chat waits for one
- *   'mismatch' it works in another folder than the open one
+ * How a chat relates to the folder on screen (root, '' when none). It never takes that one:
+ *   'ready'    its own folder is open
+ *   'mismatch' it works in another folder than the open one, or its own is not open
+ *   'none'     a new chat without a folder: it waits until one was chosen
+ *   'without'  a chat that has messages and no folder: it goes on without one
  */
 export function taskFolderStatus(task, root) {
   const folder = taskFolder(task);
-  const open = typeof root === 'string' ? root : '';
-  if (!folder) return open ? 'ready' : 'none';
-  return folder.path === open ? 'ready' : 'mismatch';
+  if (!folder) return hasUserMessage(task) ? 'without' : 'none';
+  return folder.path === root ? 'ready' : 'mismatch';
 }
 
 /**
- * A task title for a narrow row: a fork's "(fork)" (src/sessions.mjs forkedTask, once per fork of
- * a fork) comes off the end, where an ellipsis would cut it, and is shown as a tag before the title.
+ * A task title for a narrow row: a copy's "(copy)" (src/sessions.mjs forkedTask; earlier versions wrote
+ * "(fork)", once per copy of a copy) comes off the end, where an ellipsis would cut it, and is shown as
+ * a tag before the title.
  * @returns {{ title: string, fork: boolean }}
  */
 export function taskTitleParts(title) {
   const text = typeof title === 'string' ? title : '';
-  const bare = text.replace(/(?:\s*\(fork\))+\s*$/, '');
+  const bare = text.replace(/(?:\s*\((?:copy|fork)\))+\s*$/, '');
   return bare && bare !== text ? { title: bare, fork: true } : { title: text, fork: false };
 }
 
@@ -1496,7 +1498,7 @@ export function normalizeAutomations(value, now = Date.now()) {
       history: normalizeHistory(own(automation, 'history'), fallbackTime),
       // The folder and mode it was made in: a run works there, whatever is open when it fires.
       // null folder: no file tools at all. No `folder` key at all: made before automations
-      // remembered their folder; it runs in the open folder until it is edited (src/app.js).
+      // remembered their folder; it runs in its chat's folder or in none (src/schedule-view.mjs).
       ...(own(automation, 'folder') !== undefined ? { folder: normalizeTaskFolder(own(automation, 'folder')) } : {}),
       mode: MODE_IDS.includes(own(automation, 'mode')) ? automation.mode : null,
       // The permission its runs work under (main re-checks it, lib/automations.cjs runPermission):
@@ -1679,6 +1681,17 @@ export function limitText(limit) {
 export function picturesNotice(count) {
   if (!Number.isSafeInteger(count) || count < 1) return '';
   return `${count === 1 ? '1 picture' : `${count} pictures`} from this conversation ${count === 1 ? 'was' : 'were'} not sent again in this reply, to keep the request within the model's limits.`;
+}
+
+/** What "/init" is called where it stands in a chat, as in the menu that sends it (src/composer-ui.js). */
+export const NOTES_WORDS = 'Write project notes';
+const INIT = /^\s*\/init\s*$/i;
+/** Whether a text is the command for the project notes, alone. */
+export const isNotesCommand = (text) => typeof text === 'string' && INIT.test(text);
+
+/** A message as it is shown: one the app wrote for a press on a menu reads like that menu, not like its command. */
+export function shownWords(message) {
+  return message?.role === 'user' && message.typed === '' && isNotesCommand(message.text) ? NOTES_WORDS : message?.text ?? '';
 }
 
 /**

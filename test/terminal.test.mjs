@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 // The Workspace Terminal panel (src/terminal.js) on a small stand-in page: echoed commands,
-// output kept across runs, the result line, ↑ / ↓ history and Clear, per folder.
+// output kept across runs, the result line, ↑ / ↓ history and Clear, for each chat and its folder.
 
 class Node {
   constructor(tag) {
@@ -112,10 +112,14 @@ globalThis.document = {
 // The bridge answers with whatever the test puts next in `answers`.
 const answers = [];
 const commands = [];
+const asked = [];
+let hear = null;
 window.scalemaxAPI = {
   workspace: {
-    run: async ({ command }) => {
+    onOutput: (listener) => { hear = listener; },
+    run: async ({ command, ...place }) => {
       commands.push(command);
+      asked.push(place);
       const next = answers.shift();
       if (next instanceof Error) throw next;
       return next || { ok: true, data: { stdout: '', stderr: '', exitCode: 0 } };
@@ -125,7 +129,7 @@ window.scalemaxAPI = {
 };
 
 const terminal = await import('../src/terminal.js');
-const app = { workspace: { root: '/work/app' }, toasts: [], showToast(message) { this.toasts.push(message); } };
+const app = { workspace: { root: '/work/app' }, currentTaskId: 'one', toasts: [], showToast(message) { this.toasts.push(message); } };
 terminal.bindTerminal(app);
 
 async function runCommand(command, answer) {
@@ -181,18 +185,28 @@ test('each run is echoed, appended after the earlier ones and ends with its exit
   assert.equal(run.disabled, false);
 });
 
+test('Run beside an empty field says what is missing, with the cursor in the field', async () => {
+  const before = commands.length;
+  let focused = 0;
+  input.focus = () => { focused += 1; };
+  await runCommand('   ');
+  assert.equal(commands.length, before);
+  assert.equal(app.toasts.pop(), 'Type a command first');
+  assert.equal(focused, 1);
+});
+
 test('a stopped command, a refusal and a thrown error each end with their own line', async () => {
   await clearPanel();
   await runCommand('sleep 99', ok('', null));
   await runCommand('sleep 100', { ok: false, error: { code: 'COMMAND_CANCELLED', message: 'Command cancelled.' } });
-  await runCommand('make', { ok: false, error: { code: 'COMMAND_TIMEOUT', message: 'Command exceeded 30 seconds; the process group was terminated.' } });
+  await runCommand('make', { ok: false, error: { code: 'COMMAND_FAILED', message: 'Unable to start the command: no shell' } });
   await runCommand('boom', new Error('Bridge gone'));
   const lines = runBlocks().map((block) => block.querySelector('.ws-term-result'));
   assert.match(lines[0].textContent, /^Stopped · /);
   assert.ok(lines[0].classList.contains('is-stopped'));
   assert.match(lines[1].textContent, /^Command cancelled\. · /);
   assert.ok(lines[1].classList.contains('is-stopped'));
-  assert.match(lines[2].textContent, /^Command exceeded 30 seconds/);
+  assert.match(lines[2].textContent, /^Unable to start the command: no shell · /);
   assert.ok(lines[2].classList.contains('is-failed'));
   assert.match(lines[3].textContent, /^Bridge gone · /);
   assert.deepEqual(app.toasts, [], 'failures show in the panel, not as toasts');
@@ -216,10 +230,10 @@ test('the panel follows the end while the reader is there, and leaves a reader w
   release(ok('lots\nof\noutput'));
   await pending;
   assert.equal(output.scrollTop, 0, 'left where they were reading');
-  window.scalemaxAPI.workspace.run = async ({ command }) => { commands.push(command); return answers.shift() || ok(''); };
+  window.scalemaxAPI.workspace.run = async ({ command, ...place }) => { commands.push(command); asked.push(place); return answers.shift() || ok(''); };
 });
 
-test('↑ and ↓ in the command field recall this folder\'s commands, keeping the draft', async () => {
+test('↑ and ↓ in the command field recall this chat\'s commands, keeping the draft', async () => {
   input.value = 'git sta';
   let event = await key('ArrowUp');
   assert.equal(event.defaultPrevented, true);
@@ -256,29 +270,216 @@ test('Ctrl+L and Clear empty the panel but keep the history; a run under way sti
   release(ok('done'));
   await pending;
   assert.equal(runBlocks()[0].querySelector('.ws-term-out').textContent, 'done');
-  window.scalemaxAPI.workspace.run = async ({ command }) => { commands.push(command); return answers.shift() || ok(''); };
+  window.scalemaxAPI.workspace.run = async ({ command, ...place }) => { commands.push(command); asked.push(place); return answers.shift() || ok(''); };
 });
 
-test('each folder has its own runs and history', async () => {
+test('each chat has its own runs and history, in its own folder', async () => {
   await clearPanel();
   await runCommand('npm start', ok('listening'));
+  assert.deepEqual([asked.at(-1).folder, asked.at(-1).chat], ['/work/app', 'one']);
+  // Another chat, also of the same folder.
+  app.currentTaskId = 'two';
+  terminal.showTerminal(app);
+  assert.equal(output.childNodes.length, 0, 'it ran nothing yet');
   app.workspace.root = '/work/other';
-  terminal.showTerminalFolder('/work/other');
+  terminal.showTerminal(app);
   assert.equal(output.childNodes.length, 0, 'the other folder ran nothing yet');
   input.value = '';
   await key('ArrowUp');
   assert.equal(input.value, '', 'and has no history');
   await runCommand('cargo build', ok('Finished'));
   assert.deepEqual(runBlocks().map((block) => block.querySelector('.ws-term-cmd').textContent), ['$ \ncargo build']);
+  assert.deepEqual([asked.at(-1).folder, asked.at(-1).chat], ['/work/other', 'two']);
+  Object.assign(app, { currentTaskId: 'one' });
   app.workspace.root = '/work/app';
-  terminal.showTerminalFolder('/work/app');
+  terminal.showTerminal(app);
   assert.deepEqual(runBlocks().map((block) => block.querySelector('.ws-term-cmd').textContent), ['$ \nnpm start']);
   await key('ArrowUp');
   assert.equal(input.value, 'npm start');
   input.value = '';
 });
 
-test('a folder keeps its last 100 runs and says when older output went', async () => {
+test('a command goes on while another chat is on screen, and its output is there again; only its own Stop ends it', async () => {
+  await clearPanel();
+  const stops = [];
+  let release;
+  window.scalemaxAPI.workspace.cancel = async (input) => { stops.push(input); return { ok: true, data: true }; };
+  const { run: runAtOnce } = window.scalemaxAPI.workspace;
+  window.scalemaxAPI.workspace.run = (request) => { asked.push(request); return new Promise((resolve) => { release = resolve; }); };
+  let changed = 0;
+  app.folderChanged = () => { changed += 1; };
+  input.value = 'npm run build';
+  const pending = form.fire('submit');
+  const { id } = asked.at(-1);
+  assert.deepEqual(terminal.runningCommands(), [{ id, chat: 'one', folder: '/work/app' }]);
+  input.value = 'half a comm';
+  // Another chat: its own Terminal, and it can run something meanwhile.
+  Object.assign(app, { currentTaskId: 'two', workspace: { root: '/work/other' } });
+  terminal.showTerminal(app);
+  assert.equal(input.value, '', 'what was being typed stays with its chat');
+  assert.equal(run.disabled, false);
+  assert.equal(output.querySelector('.is-running'), null);
+  await cancel.fire('click');
+  assert.deepEqual(stops, [], 'Stop here stops nothing of another chat');
+  release({ ok: true, data: { stdout: 'built', stderr: '', exitCode: 0 } });
+  await pending;
+  assert.equal(changed, 0, 'the files of the chat on screen did not change');
+  Object.assign(app, { currentTaskId: 'one', workspace: { root: '/work/app' } });
+  terminal.showTerminal(app);
+  assert.equal(input.value, 'half a comm');
+  assert.equal(runBlocks().at(-1).querySelector('.ws-term-out').textContent, 'built');
+  assert.deepEqual(terminal.runningCommands(), []);
+
+  // Stopped by its own button: what it had printed stays, and the files are read again.
+  input.value = 'npm run watch';
+  const watched = form.fire('submit');
+  await cancel.fire('click');
+  assert.deepEqual(stops, [{ id: asked.at(-1).id }]);
+  release({ ok: true, data: { stdout: 'watching', stderr: '', exitCode: null, ended: { code: 'COMMAND_CANCELLED', message: 'Command cancelled.' } } });
+  await watched;
+  assert.equal(runBlocks().at(-1).querySelector('.ws-term-out').textContent, 'watching');
+  assert.match(runBlocks().at(-1).querySelector('.ws-term-result').textContent, /^Stopped · /);
+  assert.equal(changed, 1);
+
+  // Its chat is deleted.
+  input.value = 'npm start';
+  const last = form.fire('submit');
+  terminal.stopTerminal('two');
+  assert.equal(stops.length, 1);
+  terminal.stopTerminal('one');
+  assert.deepEqual(stops.at(-1), { id: asked.at(-1).id });
+  release({ ok: false, error: { code: 'COMMAND_CANCELLED', message: 'Command cancelled.' } });
+  await last;
+  window.scalemaxAPI.workspace.run = runAtOnce;
+  delete app.folderChanged;
+});
+
+test('a chat whose folder is gone runs nothing, and shows nothing of the folder before', async () => {
+  const task = { id: 'one', messages: [{ role: 'user', text: 'x' }], folder: { name: 'app', path: '/work/app' } };
+  Object.assign(app, { currentTask: () => task, missingFolders: new Set(['/work/app']), workspace: { root: '' } });
+  terminal.showTerminal(app);
+  assert.equal(output.childNodes.length, 0);
+  assert.deepEqual([input.disabled, form.hidden, output.hidden], [true, true, true]);
+  const before = commands.length;
+  await runCommand('rm products.js');
+  assert.equal(commands.length, before, 'not even when the form is sent all the same');
+  Object.assign(app, { missingFolders: new Set(), workspace: { root: '/work/app' } });
+  terminal.showTerminal(app);
+  assert.deepEqual([input.disabled, form.hidden, output.hidden], [false, false, false]);
+  input.value = '';
+});
+
+// A command under way: { id, end(answer), done }.
+function start(command) {
+  const { run: atOnce } = window.scalemaxAPI.workspace;
+  const going = {};
+  window.scalemaxAPI.workspace.run = (request) => new Promise((resolve) => { Object.assign(going, { id: request.id, end: resolve }); });
+  input.value = command;
+  going.done = form.fire('submit');
+  window.scalemaxAPI.workspace.run = atOnce;
+  return going;
+}
+
+test('what a command prints shows while it runs, in the order it came, and Enter meanwhile says to wait', async () => {
+  await clearPanel();
+  const server = start('npm start');
+  hear({ id: 'another one', output: [['out', 'nothing of it']] });
+  hear({ id: server.id, output: [['out', 'Starting']] });
+  hear({ id: server.id, output: [['out', ' the shop\n'], ['err', 'old version\n'], ['out', 'http://localhost:3000\n']] });
+  const parts = () => runBlocks()[0].children.filter((node) => /ws-term-(out|err|status|result)/.test(node.className)).map((node) => [node.className, node.childNodes.map((piece) => piece.ownText).join('')]);
+  assert.deepEqual(parts(), [['ws-term-out', 'Starting the shop\n'], ['ws-term-err', 'old version\n'], ['ws-term-out', 'http://localhost:3000\n'], ['ws-term-status', 'Running…']]);
+  input.value = 'ls';
+  await form.fire('submit');
+  assert.equal(app.toasts.pop(), 'Wait until this command ends, or press Stop.');
+  assert.equal(input.value, 'ls');
+  input.value = '';
+  // It never stops printing: the oldest goes.
+  for (let step = 0; step < 12; step += 1) hear({ id: server.id, output: [['out', String(step % 10).repeat(16_000)]] });
+  assert.ok(runBlocks()[0].textContent.length < 50_000);
+  assert.match(runBlocks()[0].querySelector('.ws-term-out').textContent, /1$/, 'the newest stays');
+  // Short lines, and lines in turn on both: each is drawn on its own, so fewer of them stay.
+  for (let step = 0; step < 12; step += 1) hear({ id: server.id, output: [['out', 'a\n'.repeat(900)]] });
+  assert.ok(runBlocks()[0].textContent.split('\n').length < 6000);
+  for (let step = 0; step < 6; step += 1) hear({ id: server.id, output: Array.from({ length: 500 }, (_, index) => [index % 2 ? 'err' : 'out', 'b\n']) });
+  assert.ok(runBlocks()[0].children.length < 1010, `${runBlocks()[0].children.length} pieces`);
+  server.end({ ok: true, data: { stdout: 'x', stderr: 'y', output: [['out', 'Starting the shop\n'], ['err', 'old version\n']], cut: true, exitCode: null, ended: { code: 'COMMAND_CANCELLED', message: '' } } });
+  await server.done;
+  assert.deepEqual(parts().map(([name, words]) => [name, words.replace(/ · .*/, '')]), [['ws-term-out', 'Starting the shop'], ['ws-term-err', 'old version'], ['ws-term-result is-stopped', 'Stopped']]);
+  assert.match(runBlocks()[0].querySelector('.ws-term-note').textContent, /^Earlier output was removed/);
+});
+
+test('what a command left at work is said at its end, has a Stop beside Run, and counts until it is gone', async () => {
+  await clearPanel();
+  const stops = [];
+  window.scalemaxAPI.workspace.cancel = async (request) => { stops.push(request.id); return { ok: true, data: true }; };
+  const shown = () => runBlocks().map((block) => block.querySelector('.ws-term-result').textContent.replace(/\d+ ms/, 'n ms'));
+  await runCommand('npm run dev > log &', { ok: true, data: { stdout: 'started', stderr: '', exitCode: 0, behind: true } });
+  const server = asked.at(-1).id;
+  assert.deepEqual(shown(), ['Exit code 0 · n ms · still running in the background']);
+  assert.deepEqual([run.hidden, run.disabled, cancel.hidden], [false, false, false]);
+  assert.deepEqual(terminal.runningCommands().map(({ id, chat }) => [id, chat]), [[server, 'one']]);
+  // Another one beside it; Clear leaves what still runs.
+  await runCommand('curl localhost', ok('hello'));
+  await clearPanel();
+  assert.equal(shown().length, 1);
+  await cancel.fire('click');
+  assert.deepEqual(stops, [server]);
+  hear({ id: server, output: null });
+  assert.deepEqual([shown(), cancel.hidden, terminal.runningCommands()], [['Exit code 0 · n ms'], true, []]);
+  // Its chat is deleted.
+  await runCommand('npm run dev > log &', { ok: true, data: { stdout: '', stderr: '', exitCode: 0, behind: true } });
+  terminal.stopTerminal('one');
+  assert.deepEqual(stops, [server, asked.at(-1).id]);
+  hear({ id: asked.at(-1).id, output: null });
+});
+
+test('a running command stays in sight in its chat: when another folder was chosen, and when its folder went', async () => {
+  const none = element('div', 'terminal-none');
+  none.append(new Node('p'), new Node('button'));
+  const line = () => [none.hidden, none.children[0].textContent, none.children[1].hidden];
+  const task = { id: 'new', messages: [], folder: { name: 'shop-a', path: '/work/shop-a' } };
+  Object.assign(app, { currentTaskId: 'new', currentTask: () => task, missingFolders: new Set(), workspace: { root: '/work/shop-a' } });
+  terminal.showTerminal(app);
+  const first = start('npm start');
+  // Under the box the other folder is chosen.
+  task.folder = { name: 'shop-b', path: '/work/shop-b' };
+  app.workspace.root = '/work/shop-b';
+  terminal.showTerminal(app);
+  assert.deepEqual(line(), [false, 'A command is still running in shop-a.', true]);
+  assert.deepEqual([output.hidden, form.hidden, cancel.hidden, runBlocks().length], [false, false, false, 1]);
+  first.end(ok('listening'));
+  await first.done;
+  assert.deepEqual([line()[1], runBlocks()[0].querySelector('.ws-term-out').textContent, input.placeholder], ['This ran in shop-a.', 'listening', 'Run a command in shop-b']);
+  // The next command runs in the folder of now, and the other one makes way.
+  await runCommand('ls', ok('b.txt'));
+  assert.deepEqual([commands.at(-1), asked.at(-1).folder, none.hidden], ['ls', '/work/shop-b', true]);
+  assert.deepEqual(runBlocks().map((block) => block.querySelector('.ws-term-out').textContent), ['b.txt']);
+
+  // The folder goes while a command runs: the line says so, and Stop is still there.
+  task.messages = [{ role: 'user', text: 'x' }];
+  const second = start('tail -f log');
+  Object.assign(app, { missingFolders: new Set(['/work/shop-b']), workspace: { root: '' } });
+  terminal.showTerminal(app);
+  assert.deepEqual(line(), [false, 'The folder of this chat is no longer available.', false]);
+  assert.deepEqual([output.hidden, form.hidden, input.hidden, cancel.hidden], [false, false, true, false]);
+  // Another chat shows nothing of it, and it ends meanwhile.
+  app.currentTaskId = 'one';
+  Object.assign(app, { currentTask: () => null, tasks: [task], workspace: { root: '/work/app' } });
+  terminal.showTerminal(app);
+  assert.equal(output.querySelector('.is-running'), null);
+  second.end(ok('last words'));
+  await second.done;
+  Object.assign(app, { currentTaskId: 'new', currentTask: () => task, workspace: { root: '' } });
+  terminal.showTerminal(app);
+  assert.equal(runBlocks().at(-1).querySelector('.ws-term-out').textContent, 'last words');
+  assert.deepEqual([output.hidden, form.hidden], [false, true]);
+  delete page['#terminal-none'];
+  delete app.tasks;
+  Object.assign(app, { currentTaskId: 'one', currentTask: () => null, missingFolders: new Set(), workspace: { root: '/work/app' } });
+  terminal.showTerminal(app);
+});
+
+test('a chat keeps its last 100 runs and says when older output went', async () => {
   await clearPanel();
   for (let i = 0; i < 103; i += 1) await runCommand(`echo ${i}`, ok(String(i)));
   const blocks = runBlocks();

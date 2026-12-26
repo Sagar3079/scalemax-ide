@@ -126,7 +126,18 @@ async function openApp({ profile, folder, port, size = '1280,800', args = [] }) 
     for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: spot.x, y: spot.y, button: 'left', clickCount: 1 });
     await wait(30);
   }
-  const KEYS = { Enter: ['Enter', 13, '\r'], Escape: ['Escape', 27], Tab: ['Tab', 9], '.': ['Period', 190], w: ['KeyW', 87], k: ['KeyK', 75] };
+  const KEYS = {
+    Enter: ['Enter', 13, '\r'], Escape: ['Escape', 27], Tab: ['Tab', 9], '.': ['Period', 190], ',': ['Comma', 188], 1: ['Digit1', 49], 2: ['Digit2', 50],
+    ...Object.fromEntries([...'bfkotw'].map((letter) => [letter, [`Key${letter.toUpperCase()}`, letter.toUpperCase().charCodeAt(0)]])),
+  };
+  /** A press of the right button at the middle of it. */
+  async function rightClick(selector) {
+    const { x, y } = await page(`(() => { const box = ${q(selector)}.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
+    await wait(60);
+  }
+  /** What the mouse would press at the middle of it: true when that is the thing itself. */
+  const reachable = (selector) => page(`(() => { const node = ${q(selector)}; const box = node.getBoundingClientRect(); const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2); return Boolean(top) && (node.contains(top) || top.contains(node)); })()`);
   /** Two presses of the mouse on it, `gap` ms apart, as a double click is. */
   async function doubleClick(selector, gap) {
     const { x, y } = await page(`(() => { const box = ${q(selector)}.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`);
@@ -186,7 +197,7 @@ async function openApp({ profile, folder, port, size = '1280,800', args = [] }) 
     if (!gone) child.kill('SIGKILL');
     return gone;
   }
-  return { doubleClick, resize, crash, ends, kill: (signal) => child.kill(signal), page, until, click, press, type, say, read, shown, saved, picture, send, close, errors, output: () => output };
+  return { doubleClick, rightClick, reachable, resize, crash, ends, kill: (signal) => child.kill(signal), page, until, click, press, type, say, read, shown, saved, picture, send, close, errors, output: () => output };
 }
 
 module.exports = { openApp, wait };

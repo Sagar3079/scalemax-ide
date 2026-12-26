@@ -5,6 +5,7 @@
  * writes them into the page, only while the tab shows and only what changed.
  */
 import { formatUsd } from './domain.mjs';
+import { isMediaMessage } from './media-job.mjs';
 import { belowCent, contextNote, modelTitle, onFigures, priceText, secondsText, speedText, tokenText } from './meter-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -264,8 +265,10 @@ export function drawUsage(root, sections, empty = 'Figures appear here after the
 onFigures((app, figures) => {
   const root = $('#usage-tab');
   if (!root || !usageShown()) return undefined;
-  const answered = app.currentTask?.()?.messages?.some?.((message) => message?.role === 'assistant');
-  drawUsage(root, usageSections(figures, (id) => modelTitle(app, id)), answered ? 'Pictures and videos are not counted here.' : undefined);
+  const answers = (app.currentTask?.()?.messages || []).filter((message) => message?.role === 'assistant');
+  const why = !answers.length ? undefined : answers.some(isMediaMessage) ? 'Pictures and videos are not counted here.'
+    : 'No figures were kept for the replies in this chat. New replies are counted.';
+  drawUsage(root, usageSections(figures, (id) => modelTitle(app, id)), why);
   // The time of a running reply goes on between two events.
   return figures.running && figures.reply.elapsedMs !== null ? 1000 - (figures.reply.elapsedMs % 1000) : undefined;
 });

@@ -176,7 +176,9 @@ test('a reply that failed says why, with the button that helps', () => {
   assert.equal(renew.textContent, 'Renew');
   renew.fire('click');
   assert.deepEqual(pressed, ['topup', 'assistant', 'topup']);
-  assert.equal(failed('Your plan does not include this model. Pick another one.').length, 1);
+  for (const gone of ['Your plan does not include this model. Pick another one.', 'The reply ended early: This model is not available. Pick another one.']) {
+    assert.equal(failed(gone)[1].textContent, 'Choose a model');
+  }
   assert.equal(failed('The reply ended early: fetch failed').length, 1);
   // Another provider's bill is not paid with a ScaleMax top up.
   app.provider = { kind: 'openai' };

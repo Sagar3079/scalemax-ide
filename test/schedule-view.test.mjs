@@ -1,7 +1,7 @@
 // The words of the Schedule page (src/schedule-view.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { permissionHint, scheduleText, shortTime, whereText } from '../src/schedule-view.mjs';
+import { permissionHint, scheduleFolder, scheduleText, shortTime, whereText } from '../src/schedule-view.mjs';
 
 test('when a schedule runs, in words, with the times written as on Home', () => {
   assert.equal(scheduleText({ schedule: 'weekly', dayOfWeek: 1, time: '09:00' }), 'Every Monday, 09:00');
@@ -22,7 +22,12 @@ test('a time names the year only when it is another one', () => {
 test('where it runs and what it asks, also for one made before each had a folder of its own', () => {
   assert.equal(whereText({ folder: { name: 'my-shop' }, permission: 'basic' }), 'In my-shop, asks before changes');
   assert.equal(whereText({ folder: null, permission: 'plan' }), 'Without a folder, changes nothing');
-  assert.equal(whereText({}, 'manual'), 'In the folder that is open then, asks before every step');
+  // Never in whichever folder is open: where its chat works, or in none.
+  assert.equal(whereText({}, 'manual'), 'Without a folder, asks before every step');
+  const chats = [{ id: 'x' }, { automationId: 'a1', folder: { name: 'my-shop', path: '/my-shop' } }];
+  assert.equal(whereText({ id: 'a1' }, 'basic', { folder: scheduleFolder({ id: 'a1' }, chats) }), 'In my-shop, asks before changes');
+  assert.equal(scheduleFolder({ id: 'a1', folder: null }, chats), null, 'one made without a folder keeps none');
+  assert.equal(scheduleFolder({ id: 'a2' }, chats), null);
 });
 
 test('the line under the choice says what happens with no window open', () => {

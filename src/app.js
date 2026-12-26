@@ -8,7 +8,7 @@ import {
   automaticCompactionPlan, compactionBoundary, compactionMessages, compactionInput, COMPACTION_TAIL_MESSAGES,
   normalizeChanges, DEFAULT_SETTINGS, contextShareLabel,
   retryableReply, taskTitleParts, storedTaskMode, metricCalls, picturesNotice,
-  isUserDraft, isLeftoverScheduledTask, withOneDraft, typedWords,
+  isUserDraft, isLeftoverScheduledTask, shownWords, withOneDraft, typedWords,
 } from './domain.mjs';
 import {
   createReply, applyProgress, patchReply, renderLiveReply, tickReply, partialReply, renderReplyWork, renderTodoList,
@@ -17,16 +17,16 @@ import {
 import { renderProductMark } from './pixel-characters.mjs';
 import {
   bindComposerContext, takeComposerContext, renderMessageImages, mentionBlocks, composerBusy, picturesAllowed,
-  composerContext, hasComposerContext, contextOnlyText, sendWhenReady, renderPending,
+  composerContext, hasComposerContext, contextOnlyText, fillComposerContext, refuseFiles, sendWhenReady, renderPending, startFromWaiting,
 } from './context-ui.js';
-import { renderMessageFiles, pickFiles, addText } from './attachments-ui.js';
-import { renderDictation } from './dictation-ui.js';
+import { renderMessageFiles, pickMaterial } from './attachments-ui.js';
+import { dismissDictation, renderDictation } from './dictation-ui.js';
 import { renderVoice, voiceReady } from './voice-ui.js';
 import { pttLabel } from './voice.mjs';
 import { renderComposerHelp } from './composer-help.js';
 import { renderPersonalize } from './personalize-ui.js';
-import { keepDraft, showDraft, sentDraft } from './drafts.js';
-import { bindSlashUi, runSlashCommand } from './slash-ui.js';
+import { boxText, draftOf, fillBox, hasDraft, keepDraft, showDraft, sentDraft } from './drafts.js';
+import { bindSlashUi, noCommandWords, parseSlash, runSlashCommand } from './slash-ui.js';
 import { bindHooksUi, reviewProjectHooks } from './hooks-ui.js';
 import { bindSkillsUi } from './skills-ui.js';
 import { bindPluginsUi } from './plugins-ui.js';
@@ -38,37 +38,40 @@ import { bindJobsUi, renderJobsBar, renderCommandSettings } from './jobs-ui.js';
 import { bindUpdatesUi } from './updates-ui.js';
 import { bindSettingsPage, findSettings, openSetting, renderConversationSettings, showSettings } from './settings-ui.js';
 import { redraw } from './addons-rows.js';
-import { permissionHint, scheduleText, shortTime, whereText } from './schedule-view.mjs';
+import { permissionHint, scheduleFolder, scheduleText, shortTime, whereText } from './schedule-view.mjs';
 import { bindAddOns, showAddOnsTab } from './addons-ui.js';
 import { bindReportUi, openReportDialog, reportAvailable, REPORT_ACTION } from './report-ui.js';
 import { bindSpecsUi, renderSpecsChip, renderPlanCard } from './specs-ui.js';
 import { bindGitFlowUi, renderGitFlow, refreshGitHeader, wantsWorktree, prepareWorktree } from './gitflow-ui.js';
 import { bindSessionsUi, openSessions } from './sessions-ui.js';
-import { bindMessageUi, chatShown, editForm, modelName, renderMissingVersion, renderReplyActions, renderUserActions } from './message-actions-ui.js';
+import { editForm } from './message-edit.js';
+import { bindEdits, bindMessageUi, chatShown, renderMissingVersion, renderReplyActions, renderUserActions, replyFacts } from './message-actions-ui.js';
 import { holdsPlace, keepReading, keepWritten, markBubble, renderNotice, renderSources, replyBody, showMessages, withDays } from './reading-ui.js';
 import { fullTime } from './reply-text.mjs';
 import { unpackVersions, versionMessages } from './versions.mjs';
 import { shortcutCommand, isCommand, shortcutList, otherKeys } from './shortcuts.mjs';
 import { UnreadTasks, autoTitle, isArchived, startTask } from './task-list.mjs';
 import { appendMatches, bindTaskList, stepTask } from './task-menu-ui.js';
+import { bindMenus, closeMenus, focusLost, giveFocus, onCloseMenus } from './menus.js';
 import { TABS_KEY, closeTab, keepTabs, makeTabs, nextAfterClose, openTab, readTabs, reopenTab, stepTab, tabAt, tabsJson } from './tabs.mjs';
-import { bindTabs, renderTabs } from './tabs-ui.js';
+import { bindTabs, chatState, renderTabClose, renderTabs } from './tabs-ui.js';
 import { bindHome, focusHomeSearch, renderHome, renderPlaces, toggleGroup, updateMood } from './home-ui.js';
-import { spanText } from './reply-work.mjs';
+import { bindShelfFit, fitShelf } from './front-fit.js';
+import { keepStorage } from './keep-storage.js';
 import { bindQueue, canQueue, queueMessage, renderQueue, sendAfterSummary, sendWaiting, takeBackQueue } from './queue-ui.js';
 import { drawChanges } from './changes-panel-ui.js';
-import { bindSidePanel, closeSide, openSide, sideTab, uncover } from './side-panel-ui.js';
+import { bindSidePanel, closeSide, forgetSide, openSide, sideTab, uncover } from './side-panel-ui.js';
 import { bindWindowUi } from './window-ui.js';
-import { fillToast, keepToast, toastTime } from './toast-ui.js';
+import { dropOlder, fillToast, keepToast, toastTime } from './toast-ui.js';
 import { sessionPreview } from './sessions-ui.js';
 import { bindBalance } from './balance-ui.js';
 import { normalizeWorktree, unsharedChangeIds, worktreeName } from './sessions.mjs';
 import { messageFields, readTasks, requestAddOns } from './task-fields.mjs';
 import { dropFallback, keepFallback, newestState, readFallback } from './saved-state.mjs';
-import { bindTerminal } from './terminal.js';
+import { bindTerminal, runningCommands, showTerminal } from './terminal.js';
 import { bindCatalogUi, openResourceDetail } from './catalog-ui.js';
 import { bindHubUi } from './hub-ui.js';
-import { askConfirm } from './confirm-dialog.js';
+import { askChoice, askConfirm } from './confirm-dialog.js';
 import { describeQuestion, describeLeave } from './questions-ui.js';
 import {
   startScheduler, AUTOMATION_PERMISSION_LABELS, automationStatusLine, automationHistoryLine, stepsNotAllowed,
@@ -84,14 +87,18 @@ import { bindMcpUi } from './mcp-ui.js';
 import { bindSandboxGuardUi } from './sandbox-guard-ui.js';
 import {
   bindComposerUi, renderModelButton, renderPermission, setPermission, refreshProfiles, renderFolderMenu,
-  syncApprovalPrompt, askBypassConsent, chatInPlan, commandSandbox, setPlan,
+  syncApprovalPrompt, askBypassConsent, chatInPlan, commandSandbox, setPlan, providerChanged, refreshCatalog, firstFolder,
 } from './composer-ui.js';
-import { bindMediaUi, mediaMode, generateFromComposer, cancelGeneration, renderMediaBar, renderWaiting, unfinishedJob } from './media-ui.js';
-import { appendMessageMedia } from './media-chat.js';
 import {
-  bindWorkspaceUi, renderTree, renderCrumb, resetCrawl, openFileInTab, saveActiveTab, resetTabs,
-  activeTabContent, setGitDecorations, reloadTabs, refreshedTree,
+  bindMediaUi, mediaMode, mediaPlaceholder, forgetMaking, hasSource, generateFromComposer, cancelGeneration, renderMediaBar, renderWaiting, unfinishedJob,
+} from './media-ui.js';
+import { appendMessageMedia } from './media-chat.js';
+import { cutOffJob } from './media-job.mjs';
+import {
+  bindWorkspaceUi, renderTree, renderCrumb, openFileInTab, saveActiveTab, showFolderTabs, saveUnsaved,
+  activeTabContent, setGitDecorations, reloadTabs, refreshedTree, searchFiles, showChatSearch, unsavedFiles,
 } from './workspace-ui.js';
+import { folderState, placeOf } from './chat-folder.mjs';
 
 const DEFAULTS = { ...DEFAULT_SETTINGS };
 // Selecting an expert seeds the composer with the work that expert is for.
@@ -122,21 +129,30 @@ const CHAT_PLACEHOLDER = 'Describe a task or ask a question';
 const NEXT_PLACEHOLDER = 'Write a message';
 const WAITING_PLACEHOLDER = 'Write your next message. It is sent when this reply ends.';
 const PLAN_PLACEHOLDER = 'Ask or plan. Nothing in the folder changes.';
-const UNSAVED_FILES = 'Save or close your unsaved files first.';
 // Error codes main reports for a folder that was moved or deleted (lib/workspace.cjs).
 const FOLDER_GONE = ['ENOENT', 'NOT_DIRECTORY', 'FOLDER_MISSING'];
 // So long after Stop came up a mouse press on it still belongs to what stood there before.
 const STOP_GUARD_MS = 600;
-// Recent folders offered by the chat's folder picker.
-const PICKER_RECENT = 4;
 // The provider form (Settings > Models and keys): a custom endpoint's starting URL, and how long Test connection
 // waits before it says the endpoint did not answer.
 const DEFAULT_CUSTOM_BASE_URL = 'https://api.openai.com/v1';
 const TEST_TIMEOUT_MS = 20_000;
+// The form of a provider that is being added: nothing of it is saved yet (startAdding).
+const NEW_PROVIDER = Object.freeze({ profileId: 'new', kind: 'scalemax', baseUrl: '', model: '', models: [], configured: false, hasKey: false, keyStorage: 'none' });
+// Why a key that was saved is not there (lib/provider.cjs metadata keyStorage), and what to do.
+const LOST_KEYS = Object.freeze({
+  session: 'The key was kept only until ScaleMax closed. Paste it again.',
+  keychain: 'An earlier version kept your key in the macOS keychain, which ScaleMax no longer uses. Paste it again.',
+  unreadable: 'The saved key cannot be read on this computer. Paste it again.',
+});
 // Two base URLs name the same endpoint (spaces and trailing slashes aside).
 function sameBaseUrl(a, b) {
   const clean = (value) => String(value ?? '').trim().replace(/\/+$/, '');
   return clean(a) === clean(b);
+}
+// Whether two lists of models are the same one: their ids, and what decides if a chat can use them.
+function listKey(models) {
+  return JSON.stringify((Array.isArray(models) ? models : []).map((model) => [model.id, model.displayName, model.available !== false, model.chat]));
 }
 // "host:port" of a typed base URL, for messages.
 function hostOf(baseUrl) {
@@ -212,18 +228,19 @@ function lastAssistant(task) {
   return last?.role === 'assistant' ? last : null;
 }
 
-/** The user's message a chat ends with, which no reply follows, or null. */
+/** The user's message a chat ends with, which no reply follows, or null. (The words of a picture are for no chat model.) */
 function unanswered(task) {
   const last = task?.messages?.at(-1);
-  return last?.role === 'user' && typeof last.text === 'string' ? last : null;
+  return last?.role === 'user' && typeof last.text === 'string' && !last.mediaRequest ? last : null;
 }
+
+const MEDIA_CUT_OFF = 'Generation stopped: the window was closed or reloaded before it finished.';
 
 const app = {
   tasks: [],
   currentTaskId: null,
   settings: { ...DEFAULTS },
   automations: [],
-  skillStates: {},
   customExperts: [],
   customSkills: [],
   provider: null,
@@ -238,13 +255,25 @@ const app = {
   formEdited: false,
   formProfileId: null,
   formSavedKey: '',
+  // A new provider is being filled in (startAdding); chats keep the one in use until it is saved.
+  formAdding: false,
+  // What the form's list of models was read with (formRequest as JSON): the endpoint and the key.
+  formTestedFor: '',
+  // The test that still waits for its answer; a new press or a changed field takes its place.
+  testRun: null,
+  // What the provider in use last answered when it was asked for its models: 'ok', 'refused' (its
+  // key), 'none' (it did not answer), 'unlisted' (it has no list), '' while it was not asked.
+  providerAnswer: '',
+  // Why the saved provider could not be read at all.
+  providerError: '',
   // A custom endpoint's model typed as an exact ID ("Other model ID…") instead of picked.
   modelOther: false,
   enabledModels: new Set(),
   selectedModel: '',
   // Models that refused a picture this session: pictures are no longer pasted or sent to them.
   noPictureModels: new Set(),
-  // recent: folders main remembers, newest first ({ name, path }; the open one included).
+  // The folder of the chat on screen (root, '' while it has none or it is not open): never another
+  // chat's. recent: folders main remembers, newest first ({ name, path }; the open one included).
   workspace: { root: '', files: [], recent: [], openPath: '', revision: '', dirty: false },
   // Folder switches run one after another (runFolderJob); a newer selection or pick wins.
   folderSequence: 0,
@@ -253,10 +282,12 @@ const app = {
   missingFolders: new Set(),
   // The task folder a queued switch is about to open: no "not open" notice meanwhile.
   switchingTo: '',
-  // The folder picker and the folder notice wait for the start-up folder (settleStartFolder).
+  // The tray and the folder notice wait for the start-up folder (settleStartFolder).
   startFolderSettled: false,
   // The open chats of the strip (src/tabs.mjs), kept in localStorage (saveTabs).
   tabs: makeTabs(),
+  // When each chat was last brought to the front, in this session (a full strip closes the oldest one).
+  frontAt: new Map(),
   // Home: the folder whose chats it lists ('' for all), the groups that are folded (the archived
   // chats start so) and the long ones shown whole; this session only.
   homeFolder: '',
@@ -340,7 +371,9 @@ const app = {
     bindSettingsPage(this);
     bindAddOns(this);
     bindTabs(this);
+    bindMenus(this);
     bindHome(this);
+    bindShelfFit();
     bindSidePanel(this);
     bindChatHeader(this);
     bindQueue(this);
@@ -353,6 +386,7 @@ const app = {
     bindSessionsUi(this);
     bindMessageUi(this);
     bindComposerContext(this);
+    bindEdits(this);
     bindSlashUi(this);
     bindHooksUi(this);
     bindSkillsUi(this);
@@ -381,6 +415,8 @@ const app = {
     void bindBackgroundReplies(this);
     this.updateSendEnabled();
     await this.loadVersion();
+    // One can type at once, as after +.
+    if (document.activeElement === document.body && !document.querySelector('dialog[open]')) $('#chat-input')?.focus();
     document.body.dataset.appReady = 'true';
   },
 
@@ -485,8 +521,8 @@ const app = {
   },
 
   async loadState() {
-    const keys = ['tasks', 'settings', 'automations', 'skillStates', 'customExperts', 'customSkills'];
-    const [savedTasks, settings, automations, skills, customExperts, customSkills] = await Promise.all(
+    const keys = ['tasks', 'settings', 'automations', 'customExperts', 'customSkills'];
+    const [savedTasks, settings, automations, customExperts, customSkills] = await Promise.all(
       keys.map((key) => this.readState(key)),
     );
     // The other versions of edited messages and answers are read like tasks of their own (src/versions.mjs).
@@ -496,6 +532,11 @@ const app = {
     // (An empty task a scheduled task left when the app quit during its first run is gone: no
     // reply works in it yet, and its schedule makes its task again.)
     this.tasks = pack(this.tasks);
+    // A picture or video the app went down over: as if its window had closed (keepRunningReplies).
+    for (const { messages } of this.tasks) {
+      const job = cutOffJob(messages.at(-1));
+      if (job) messages.push({ role: 'assistant', text: MEDIA_CUT_OFF, time: messages.at(-1).time, mediaJob: job });
+    }
     const rawSettings = isRecord(settings) ? settings : {};
     this.settings = normalizeSettings(rawSettings);
     // normalizeSettings only knows built-in catalog ids; keep custom expert and
@@ -507,7 +548,6 @@ const app = {
     // Automations are normalised before use: legacy records stay paused and
     // every active schedule gets a future next run.
     this.automations = normalizeAutomations(Array.isArray(automations) ? automations : []);
-    this.skillStates = isRecord(skills) ? skills : {};
     this.customExperts = normalizeCustomList(customExperts, validateCustomExpert);
     this.customSkills = normalizeCustomList(customSkills, validateCustomSkill);
     this.unreadTasks = new UnreadTasks(() => this.tasks);
@@ -545,9 +585,15 @@ const app = {
   async loadProvider() {
     const bridge = this.getProviderBridge();
     if (!bridge?.get) { this.provider = null; this.renderProviderStatus(); return; }
+    this.formAdding = false;
+    this.providerAnswer = '';
+    this.providerError = '';
     try {
-      const result = await bridge.get();
+      const [result, saved] = await Promise.all([bridge.get(), bridge.profiles?.()]);
       this.provider = result?.ok ? result.data : null;
+      // (All saved ones: the names of their models, and whether another one is connected.)
+      if (saved?.ok) this.providerProfiles = saved.data.profiles;
+      this.providerError = result?.ok === false ? result.error?.message || '' : '';
     } catch (error) {
       console.warn('[app] Could not read provider settings:', error);
       this.provider = null;
@@ -571,12 +617,29 @@ const app = {
   // provider again. What Test connection finds stays in the form (formCatalog) until it is
   // saved: the composer's model menu and the costs keep using the saved provider's models
   // (providerCatalog), so they never list models that cannot be chosen yet.
-  savedFormKey(meta = this.provider || {}) {
-    return [meta.profileId, meta.kind, meta.baseUrl, meta.model, Boolean(meta.configured), (meta.models || []).length].join('|');
+  savedFormKey(meta = this.formMeta()) {
+    return JSON.stringify([meta.profileId, meta.kind, meta.baseUrl, meta.model, Boolean(meta.configured), listKey(meta.models)]);
+  },
+
+  /** What the form is about: the provider in use, or the new one that is being added. */
+  formMeta() {
+    return this.formAdding ? NEW_PROVIDER : this.provider || {};
+  },
+
+  /** What the form asks the endpoint with; without `apiKey` main takes the saved key. */
+  formRequest() {
+    const kind = this.providerKindValue();
+    const apiKey = String($('#provider-api-key')?.value ?? '').trim();
+    return {
+      kind, ...(kind === 'custom' ? { baseUrl: $('#provider-base-url')?.value.trim() || '' } : {}),
+      ...(apiKey ? { apiKey } : {}), ...(this.formAdding ? { add: true } : {}),
+    };
   },
 
   syncProviderForm() {
-    const meta = this.provider || {};
+    const meta = this.formMeta();
+    this.dropTest();
+    this.formTestedFor = '';
     const kind = meta.kind === 'custom' ? 'custom' : 'scalemax';
     this.formEdited = false;
     this.formProfileId = meta.profileId ?? null;
@@ -602,6 +665,44 @@ const app = {
     this.formEdited = true;
   },
 
+  // Its type, address or key changed: a test that still runs asks about something else.
+  formChanged() {
+    this.markFormEdited();
+    this.dropTest();
+  },
+
+  /** Ends the test that still waits, without a word about it. */
+  dropTest() {
+    if (!this.testRun) return;
+    this.testRun = null;
+    $('#provider-test')?.removeAttribute('aria-busy');
+    this.setTestDot('');
+    this.renderFormStatus();
+  },
+
+  // "Add" under Another provider: an empty form. The provider in use, and every chat, stay as they
+  // are until the new one is saved; leaving the page, or Cancel, is enough to drop it.
+  startAdding() {
+    if (!this.formAdding) {
+      this.formAdding = true;
+      this.setTestDot('');
+      this.syncProviderForm();
+      this.renderProviderStatus();
+      if ($('#profile-name')) $('#profile-name').value = '';
+      this.renderProfiles();
+    }
+    $('#provider-api-key')?.focus();
+  },
+
+  stopAdding() {
+    if (!this.formAdding) return;
+    this.formAdding = false;
+    this.setTestDot('');
+    this.syncProviderForm();
+    this.renderProviderStatus();
+    this.renderProfiles();
+  },
+
   applyProviderKind() {
     const kind = this.providerKindValue();
     this.providerKind = kind;
@@ -617,7 +718,7 @@ const app = {
   renderKeyPlaceholder() {
     const input = $('#provider-api-key');
     if (!input) return;
-    const meta = this.provider || {};
+    const meta = this.formMeta();
     const kind = this.providerKindValue();
     const sameEndpoint = kind === (meta.kind === 'custom' ? 'custom' : 'scalemax')
       && (kind !== 'custom' || sameBaseUrl($('#provider-base-url')?.value, meta.baseUrl));
@@ -627,36 +728,52 @@ const app = {
 
   renderProviderStatus() {
     const meta = this.provider || {};
+    const form = this.formMeta();
     // The saved provider changed under the form (another provider chosen in the model menu, a
     // model switch, the catalog reloaded): show it, unless the user is editing this provider.
-    if ((meta.profileId ?? null) !== this.formProfileId
-      || (!this.formEdited && this.savedFormKey(meta) !== this.formSavedKey)) this.syncProviderForm();
+    if ((form.profileId ?? null) !== this.formProfileId
+      || (!this.formEdited && this.savedFormKey(form) !== this.formSavedKey)) this.syncProviderForm();
+    // Edited meanwhile: the list under it still is the newest one of that provider, not an older one.
+    else if (this.formEdited && !this.formTestedFor && listKey(form.models) !== listKey(this.formCatalog)) {
+      this.formCatalog = Array.isArray(form.models) ? form.models : [];
+      this.renderModelSelect();
+    }
     const configured = Boolean(meta.configured);
     const model = meta.model || '';
     const kindLabel = meta.kind === 'custom' ? 'Custom provider' : 'ScaleMax';
-    const catalog = Array.isArray(meta.models) ? meta.models : [];
-    const modelName = catalog.find((item) => item.id === model)?.displayName || model;
     // Read out when the provider changes; not shown (the message box names the model on screen).
     if ($('#app-status')) {
       $('#app-status').textContent = configured ? `${kindLabel}: ${model}` : NO_MODEL;
     }
-    if ($('#provider-status')) {
-      const count = catalog.length;
-      $('#provider-status').textContent = configured
-        ? `Connected with ${modelName}.${count > 1 ? ` The model menu lists all ${count}.` : ''}`
-        : meta.keyStorage === 'session'
-          ? 'The key was kept only until ScaleMax closed. Enter it again and save.'
-          : meta.keyStorage === 'keychain'
-            ? 'An earlier version kept your API key in the macOS keychain, which ScaleMax IDE no longer uses. Enter the key again and save.'
-            : `${NO_MODEL}. Paste your API key and save.`;
-    }
-    if ($('#provider-detected-base')) {
-      $('#provider-detected-base').textContent = this.providerBase ? `Requests go to ${this.providerBase}.` : '';
-    }
+    this.renderFormStatus();
     this.renderKeyPlaceholder();
     this.renderModelPill();
     // The Automation view's "Connect a model…" line follows the provider too.
     window.scalemaxScheduler?.refreshStatus?.();
+  },
+
+  // The line under the form. "Connected" only once the provider answered with the saved key.
+  renderFormStatus() {
+    if ($('#provider-detected-base')) {
+      $('#provider-detected-base').textContent = this.providerBase ? `Requests go to ${this.providerBase}.` : '';
+    }
+    const line = $('#provider-status');
+    if (!line || this.testRun) return;
+    const meta = this.provider || {};
+    const catalog = Array.isArray(meta.models) ? meta.models : [];
+    const name = catalog.find((item) => item.id === meta.model)?.displayName || meta.model || '';
+    if (this.formAdding) {
+      line.textContent = `Paste its key and save.${meta.configured ? ` Until then chats use ${name}.` : ''}`;
+    } else if (!meta.configured) {
+      line.textContent = LOST_KEYS[meta.keyStorage] || this.providerError || `${NO_MODEL}. Paste your API key and save.`;
+    } else {
+      line.textContent = {
+        ok: `Connected with ${name}.${catalog.length > 1 ? ` The model menu lists all ${catalog.length}.` : ''}`,
+        refused: 'Your key was not accepted. Paste another one and save.',
+        none: `Chats use ${name}. The provider could not be reached just now.`,
+        unlisted: `Chats use ${name}. This address gives no list of models, so your first message tests it.`,
+      }[this.providerAnswer] || `Chats use ${name}.`;
+    }
   },
 
   // The active model is the button in the message box (src/composer-ui.js).
@@ -666,10 +783,10 @@ const app = {
   },
 
   // ---- Without a model ------------------------------------------------------------------
-  // The desktop app never answers without a model: an empty chat says so in the message box's place
-  // (renderFolderPicker), Send waits, Enter says how to connect one (showConnectModel), and Home's
-  // account opens the same form. The state is said in one wording ("No model connected") and the
-  // way out in one other ("Connect a model"). The browser preview keeps its demo reply.
+  // The desktop app never answers without a model. The message box stays, and what is written in it: it
+  // says "No model connected" where the model's name goes and has "Connect a model" in the place of
+  // Send. Under an empty chat stand the ways to connect one, Enter says it too (showConnectModel), and
+  // Home's account opens the same form. The browser preview keeps its demo reply.
 
   /** Brings the "connect a model" places up to date with the provider (renderProviderStatus). */
   renderModelSetup() {
@@ -679,8 +796,31 @@ const app = {
       account.hidden = !missing;
       account.replaceChildren(...(missing ? [this.connectLink('Connect a model')] : []));
     }
-    this.renderFolderPicker();
+    $('.chat-page')?.classList.toggle('needs-model', missing);
+    for (const node of [$('#model-picker-open'), $('#connect-ways')]) if (node) node.hidden = !missing;
+    // Another saved provider that works.
+    const profile = missing ? (this.providerProfiles || []).find((item) => item.configured && item.id !== this.provider?.profileId) : null;
+    if ($('#connect-model-other-row')) $('#connect-model-other-row').hidden = !profile;
+    if ($('#connect-model-other-name')) $('#connect-model-other-name').textContent = profile?.name || '';
+    const other = $('#connect-model-other');
+    if (other) {
+      other.setAttribute('aria-label', profile ? `Use ${profile.name}` : 'Use');
+      other.dataset.profileId = profile?.id || '';
+    }
+    // What happened to a key that was there is said at once, not only on Enter, and only as long as it is so.
+    const words = $('#connect-model-notice-text')?.textContent;
+    const said = $('#connect-model-notice')?.hidden === false;
+    if (missing && (said ? words !== this.connectWords() : this.lostKey() && $('#connect-model-notice'))) this.showConnectModel();
     this.updateSendEnabled();
+    fitShelf();
+  },
+
+  /** Why the key that was saved is not there any more, or ''. */
+  lostKey() {
+    return LOST_KEYS[this.provider?.keyStorage] || this.providerError || '';
+  },
+  connectWords() {
+    return this.lostKey() || 'Connect a model to start';
   },
 
   // A button that opens Settings where a model is connected.
@@ -691,23 +831,40 @@ const app = {
     return button;
   },
 
-  /** Settings > Models and keys, where the provider and its key are set up. */
-  openAssistant() {
+  /**
+   * Settings > Models and keys, where the provider and its key are set up. With a `kind` the form is
+   * ready for it, with the keyboard in the field to fill in first.
+   */
+  openAssistant(kind = '') {
     this.switchView('settings', 'models');
-    $('#provider-kind')?.focus();
+    const select = $('#provider-kind');
+    if (!kind) { select?.focus(); return; }
+    if (this.providerKindValue() !== kind) {
+      // A saved one whose key is lost keeps its place: the other type starts as a new one.
+      if (this.provider?.hasKey || LOST_KEYS[this.provider?.keyStorage]) this.startAdding();
+      if (select && this.providerKindValue() !== kind) {
+        select.value = kind;
+        this.formChanged();
+        this.applyProviderKind();
+      }
+    }
+    // (A saved address is there already: only its key is missing.)
+    const address = kind === 'custom' && (this.formAdding || this.provider?.kind !== 'custom' || !this.provider.baseUrl);
+    $(address ? '#provider-base-url' : '#provider-api-key')?.focus();
   },
 
-  /** Enter without a model: the message box says so, with a way to connect one. */
+  /** Enter without a model, or a key that is lost: the message box says so, over "Connect a model". */
   showConnectModel() {
     const notice = $('#connect-model-notice');
+    const words = this.connectWords();
     if (!notice) {
-      this.showToast('Connect a model to start: open Settings.');
+      this.showToast(words);
       return;
     }
     notice.hidden = false;
-    // Said again when it already showed, for a screen reader.
+    // (Said again when it already showed, for a screen reader.)
     const text = $('#connect-model-notice-text');
-    if (text) text.textContent = 'Connect a model to start';
+    if (text) text.textContent = words;
   },
 
   // Every model the provider offers is available; there is no per-model enable step any more.
@@ -723,9 +880,11 @@ const app = {
     const select = $('#profile-select');
     if (!select) return;
     const profiles = Array.isArray(this.providerProfiles) ? this.providerProfiles : [];
+    const adding = this.formAdding;
     // One provider needs no choice between them.
     const group = $('#profile-group');
-    if (group) group.hidden = profiles.length < 2;
+    if (group) group.hidden = profiles.length < 2 && !adding;
+    for (const selector of ['#profile-add-row', '#provider-clear']) if ($(selector)) $(selector).hidden = adding;
     const activeId = this.provider?.profileId;
     select.replaceChildren(...profiles.map((profile) => {
       const option = document.createElement('option');
@@ -735,12 +894,23 @@ const app = {
       option.textContent = `${profile.name}, ${status}`;
       return option;
     }));
-    if (activeId) select.value = activeId;
+    if (adding) {
+      const option = document.createElement('option');
+      option.value = NEW_PROVIDER.profileId;
+      option.textContent = 'New provider, not saved yet';
+      select.append(option);
+      select.value = option.value;
+    } else if (activeId) select.value = activeId;
     const name = $('#profile-name');
     const active = profiles.find((profile) => profile.id === activeId);
-    if (name && document.activeElement !== name) name.value = active?.name || this.provider?.profileName || '';
+    if (name && document.activeElement !== name && !adding) name.value = active?.name || this.provider?.profileName || '';
     const remove = $('#profile-remove');
-    if (remove) remove.disabled = profiles.length < 2;
+    if (remove) {
+      remove.disabled = profiles.length < 2 && !adding;
+      remove.textContent = adding ? 'Cancel' : 'Remove…';
+      remove.classList.toggle('danger', !adding);
+      remove.classList.toggle('secondary', adding);
+    }
   },
 
   async afterProfileChange(result, message) {
@@ -751,21 +921,30 @@ const app = {
     await this.loadProvider();
     this.renderProfiles();
     if (message) this.showToast(message);
+    providerChanged(this);
   },
 
   bindProfiles() {
     const bridge = this.getProviderBridge();
-    window.addEventListener('scalemax:profiles-changed', () => this.renderProfiles());
-    $('#profile-select')?.addEventListener('change', async (event) => {
-      const result = await bridge?.selectProfile?.({ id: event.target.value });
-      await this.afterProfileChange(result, `Provider: ${this.providerProfiles?.find((item) => item.id === event.target.value)?.name || 'switched'}`);
+    window.addEventListener('scalemax:profiles-changed', () => {
+      this.renderProfiles();
+      this.renderModelSetup();
     });
-    $('#profile-add')?.addEventListener('click', async () => {
-      const result = await bridge?.addProfile?.({});
-      await this.afterProfileChange(result, 'Added. Choose what it is, paste its key and save.');
-      $('#provider-api-key')?.focus();
-    });
+    const use = async (id) => {
+      this.stopAdding();
+      if (!id || id === NEW_PROVIDER.profileId || id === this.provider?.profileId) return;
+      const result = await bridge?.selectProfile?.({ id });
+      await this.afterProfileChange(result, `Provider: ${this.providerProfiles?.find((item) => item.id === id)?.name || 'switched'}`);
+    };
+    $('#profile-select')?.addEventListener('change', (event) => void use(event.target.value));
+    $('#connect-model-other')?.addEventListener('click', (event) => void use(event.currentTarget.dataset.profileId));
+    $('#profile-add')?.addEventListener('click', () => this.startAdding());
     $('#profile-remove')?.addEventListener('click', async () => {
+      if (this.formAdding) {
+        this.stopAdding();
+        $('#profile-add')?.focus();
+        return;
+      }
       const active = this.providerProfiles?.find((item) => item.id === this.provider?.profileId);
       if (!active) return;
       const sure = await askConfirm({
@@ -779,6 +958,8 @@ const app = {
       await this.afterProfileChange(result, `Removed ${active.name}`);
     });
     const rename = async () => {
+      // (The name of a new one is saved with it.)
+      if (this.formAdding) return;
       const input = $('#profile-name');
       const id = this.provider?.profileId;
       const name = input?.value.trim();
@@ -793,27 +974,35 @@ const app = {
     };
     $('#profile-name')?.addEventListener('change', () => void rename());
     $('#profile-name')?.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); void rename(); } });
+    // A new provider nothing was filled in for is gone once the page is left. What could not be
+    // asked before is asked again when somebody looks, or is online again.
+    const askAgain = () => { if (this.provider?.configured && ['none', 'refused'].includes(this.providerAnswer)) void refreshCatalog(this); };
+    document.addEventListener('scalemax:view', (event) => {
+      if (event.detail === 'settings') askAgain();
+      else if (this.formAdding && !$('#provider-api-key')?.value.trim()) this.stopAdding();
+    });
+    window.addEventListener('online', askAgain);
     void refreshProfiles(this).then(() => this.renderProfiles());
   },
 
-  // The current task's folder shows under the message box of an empty chat; the folder picker asks
-  // for one while there is none, and a notice in the message box says so when the task's folder is
-  // not the open one.
+  // The folder of an empty chat shows in the tray under its message box, which asks for one while there
+  // is none; a notice in the message box says so when the task's folder is not the open one.
   renderFolder() {
+    $('.chat-page')?.classList.toggle('no-folder', !this.currentTask()?.folder);
     this.renderFolderChip();
     this.renderChatCrumb();
-    this.renderFolderPicker();
     this.renderTaskFolderNotice();
     this.renderBranch();
     renderJobsBar(this);
+    showTerminal(this);
     void renderSpecsChip(this);
     renderGitFlow(this);
     this.updateSendEnabled();
     if ($('#folder-menu')?.matches(':popover-open')) renderFolderMenu(this);
   },
 
-  // The folder chip in the composer: the folder the task (and the assistant's local tools) work
-  // in. It opens the folder menu (src/composer-ui.js); a fixed task shows a lock.
+  // The folder in the tray: where the task (and the assistant's local tools) work. It opens the folder
+  // menu (src/composer-ui.js). A chat with messages shows it in its header, and here only while it has none.
   renderFolderChip() {
     const chip = $('#folder-chip');
     const label = $('#folder-chip-label');
@@ -824,7 +1013,11 @@ const app = {
     label.textContent = folder ? folder.name : 'Choose a folder';
     chip.classList.toggle('is-empty', !folder);
     chip.classList.toggle('is-locked', locked);
+    // At the start the last folder may still be on its way: nothing is asked for yet.
+    chip.classList.toggle('is-unsettled', !folder && !this.startFolderSettled);
     chip.title = folder ? folder.path : 'Choose the folder this chat works in';
+    // (The first folder of all is chosen in the system's dialog at once, src/composer-ui.js.)
+    chip.setAttribute('aria-haspopup', firstFolder(this) ? 'dialog' : 'menu');
     chip.setAttribute('aria-label', locked ? `Folder ${folder.name}, fixed for this chat`
       : folder ? `Folder for this chat: ${folder.name}. Change folder` : 'Choose a folder for this chat');
   },
@@ -837,7 +1030,7 @@ const app = {
   renderContextMeter() { renderContextMeter(this); },
   contextWindowOf(model) { return contextWindowOf(this, model); },
 
-  /** The branch of the open folder, beside it under the message box (refreshGit reads it). */
+  /** The branch of the open folder, in the tray under the message box (refreshGit reads it). */
   renderBranch() {
     const node = $('#folder-branch');
     if (!node) return;
@@ -848,40 +1041,6 @@ const app = {
     node.title = branch ? `Branch ${branch}. Switch branch…` : '';
   },
 
-  // The chat's first steps on an empty task: a folder while none is chosen (open one, or pick a
-  // recent one), and a model while none is connected.
-  renderFolderPicker() {
-    const picker = $('#folder-picker');
-    if (!picker) return;
-    const task = this.currentTask();
-    const empty = this.startFolderSettled && Boolean(task) && !task.messages.length;
-    const show = empty && taskFolderStatus(task, this.workspace.root) === 'none';
-    const needsModel = empty && !this.canReply() && !this.isBrowserPreview();
-    picker.hidden = !show;
-    const modelStep = $('#connect-model-step');
-    if (modelStep) modelStep.hidden = !needsModel;
-    $('.chat-page')?.classList.toggle('needs-folder', show);
-    $('.chat-page')?.classList.toggle('needs-model', needsModel);
-    if (!show) return;
-    const recent = (Array.isArray(this.workspace.recent) ? this.workspace.recent : [])
-      .filter((item) => typeof item?.path === 'string' && item.path).slice(0, PICKER_RECENT);
-    const list = $('#folder-picker-recent-list');
-    if (list) {
-      const focused = list.contains(document.activeElement) ? document.activeElement.dataset.folderPath : '';
-      list.replaceChildren(...recent.map((item) => {
-        const button = element('button', 'line-row folder-picker-recent-item');
-        button.dataset.folderPath = item.path;
-        button.title = item.path;
-        button.append(element('span', 'line-row-name', typeof item.name === 'string' && item.name ? item.name : folderName(item.path)),
-          element('span', 'line-row-side line-row-path', item.path));
-        return button;
-      }));
-      if (focused) [...list.children].find((node) => node.dataset.folderPath === focused)?.focus();
-    }
-    const group = $('#folder-picker-recent');
-    if (group) group.hidden = !recent.length;
-  },
-
   // Above the message box when the current task's folder is not the open one: it opens again with
   // "Open it", or, when it is gone, the user starts a new task.
   renderTaskFolderNotice() {
@@ -890,8 +1049,7 @@ const app = {
     const action = $('#task-folder-notice-action');
     if (!notice || !text || !action) return;
     const task = this.currentTask();
-    const show = this.startFolderSettled && isTaskLocked(task) && this.switchingTo !== task.folder.path
-      && (task.folder.path !== this.workspace.root || this.missingFolders.has(task.folder.path));
+    const show = isTaskLocked(task) && ['missing', 'removed', 'closed'].includes(folderState(this));
     notice.hidden = !show;
     if (!show) return;
     const { name, path } = task.folder;
@@ -901,7 +1059,7 @@ const app = {
     notice.classList.toggle('is-missing', missing);
     notice.title = path;
     text.textContent = removed ? `This chat's separate copy was removed. Its branch ${worktree.branch} is kept.`
-      : missing ? `This chat's folder "${name}" is no longer available.` : `This chat works in "${name}".`;
+      : missing ? `This chat's folder "${name}" is no longer available.` : `This chat works in "${name}", which is not open.`;
     action.hidden = false;
     action.textContent = missing ? 'New chat' : 'Open it';
     action.dataset.noticeAction = missing ? 'new-task' : 'open';
@@ -1071,41 +1229,50 @@ const app = {
     focus?.focus();
   },
 
+  /**
+   * Saves what the form says. A key, or another address, is saved only after it was tried (the test
+   * runs by itself), together with the list of models it gave; when it is refused nothing changes and
+   * the one that was saved stays. Only another model of the provider in use needs no test.
+   */
   async saveProvider() {
     const bridge = this.getProviderBridge();
     if (!bridge?.save) { this.showToast('Provider connections require the desktop app'); return; }
-    const kind = this.providerKindValue();
-    const options = this.formModelOptions();
-    const model = this.formModel();
-    // A key pasted and saved in one go: the test that loads the models runs first, by itself.
-    if (!model && kind === 'scalemax' && !options.length) {
-      await this.testProvider({ quiet: true });
-      if (this.formModel()) await this.saveProvider();
+    if (this.modelOther && !this.formModel() && this.formModelOptions().length) {
+      this.formProblem('Type the model ID, or pick one of the listed models.', $('#provider-model'));
       return;
     }
+    const request = this.formRequest();
+    const custom = request.kind === 'custom';
+    const saved = this.provider || {};
+    const sameConnection = !this.formAdding && Boolean(saved.configured) && !request.apiKey
+      && request.kind === (saved.kind === 'custom' ? 'custom' : 'scalemax') && (!custom || sameBaseUrl(request.baseUrl, saved.baseUrl));
+    const before = this.formModel() && !this.modelOther ? { id: this.formModel(), name: this.formModelName(this.formModel()) } : null;
+    let tested = this.formTestedFor === JSON.stringify(request);
+    let unlisted = false;
+    if (!tested && !(sameConnection && ['ok', 'none', 'unlisted'].includes(this.providerAnswer) && this.formModel())) {
+      const outcome = await this.testProvider({ quiet: true });
+      // (Its address answers and has no list: the exact id that was typed is all there is to go by.)
+      unlisted = outcome === 'NO_LIST' && custom && Boolean($('#provider-model')?.value.trim());
+      if (outcome !== 'ok' && !unlisted) return;
+      tested = !unlisted;
+    }
+    const model = unlisted ? $('#provider-model').value.trim() : this.formModel();
     if (!model) {
-      if (kind === 'custom' && !options.length) {
-        this.formProblem('Type the model ID, or Test connection to list the endpoint\'s models.', $('#provider-model'));
-      } else if (kind === 'custom' && this.modelOther) {
-        this.formProblem('Type the model ID, or pick one of the listed models.', $('#provider-model'));
-      } else {
-        this.formProblem('Choose a model to use for chat.', $('#model-picker-button'));
-      }
+      this.formProblem(this.formModelOptions().length ? 'Choose a model to use for chat.' : 'This key has no model for chat. Use another one.', $('#model-picker-button'));
       return;
     }
     const input = {
-      kind,
+      kind: request.kind,
       model,
       // Kept for the stored record's shape: the chat model is the only "enabled" one.
-      enabledModels: kind === 'custom' ? [] : [model],
-      // The list the form shows belongs to this endpoint (formModelOptions checked it).
-      models: options.length ? this.formCatalog : [],
+      enabledModels: custom ? [] : [model],
+      // The list that came with this key. Without a test main keeps the one it has.
+      ...(tested ? { models: this.formCatalog } : unlisted ? { models: [] } : {}),
+      ...(custom ? { baseUrl: request.baseUrl } : this.providerBase ? { baseUrl: this.providerBase } : {}),
+      // Omitted when the field is blank, so the stored key is retained.
+      ...(request.apiKey ? { apiKey: request.apiKey } : {}),
+      ...(this.formAdding ? { add: true, name: $('#profile-name')?.value.trim() || '' } : {}),
     };
-    if (kind === 'custom') input.baseUrl = $('#provider-base-url')?.value.trim() || '';
-    else if (this.providerBase) input.baseUrl = this.providerBase;
-    const apiKey = $('#provider-api-key')?.value ?? '';
-    // Omit the key when the field is blank so the stored key is retained.
-    if (apiKey.trim()) input.apiKey = apiKey.trim();
     const result = await bridge.save(input);
     if (!result?.ok) {
       const message = result?.error?.message || 'Provider settings could not be saved';
@@ -1113,17 +1280,25 @@ const app = {
       if ($('#provider-status')) $('#provider-status').textContent = message;
       return;
     }
-    const first = !this.provider?.configured;
+    const first = !saved.configured;
+    this.formAdding = false;
     this.provider = result.data;
     this.providerCatalog = Array.isArray(result.data.models) ? result.data.models : this.providerCatalog;
     this.enabledModels = new Set(Array.isArray(result.data.enabledModels) ? result.data.enabledModels : []);
+    if (tested || unlisted) this.providerAnswer = unlisted ? 'unlisted' : 'ok';
     this.syncProviderForm();
     this.renderProviderStatus();
     this.renderProviderModels();
-    this.showToast(`Saved. Chats use ${this.providerCatalog?.find((item) => item.id === result.data.model)?.displayName || result.data.model}`,
+    const name = this.providerCatalog?.find((item) => item.id === result.data.model)?.displayName || result.data.model;
+    this.showToast(before && before.id !== result.data.model ? `Saved. ${before.name} is no longer offered, so chats use ${name}` : `Saved. Chats use ${name}`,
       // The first one: on to what it was connected for.
       first ? { action: { label: 'Start a chat', run: () => this.focusComposer() } } : {});
+    if (!sameConnection) providerChanged(this, { fresh: true });
     void refreshProfiles(this).then(() => this.renderProfiles());
+  },
+
+  formModelName(id) {
+    return (this.formCatalog || []).find((model) => model.id === id)?.displayName || id;
   },
 
   // Green on success, red on failure or when the check takes too long.
@@ -1138,69 +1313,76 @@ const app = {
         : state === 'fail' ? 'Connection failed' : 'Connection status');
   },
 
-  // `quiet`: Save tests by itself and has its own words for the end.
+  /**
+   * Asks the endpoint in the form for its models, with the key in the form (or the saved one). A
+   * new press takes the place of a test that still waits. Resolves to 'ok', to the code of what went
+   * wrong, or to '' when another test took over or the form changed. `quiet`: Save tests by itself
+   * and has its own words for the end.
+   */
   async testProvider({ quiet = false } = {}) {
     const bridge = this.getProviderBridge();
-    if (!bridge?.discover) { this.showToast('Provider connections require the desktop app'); return; }
-    // The button stays enabled while it tests (aria-busy, and a second press waits), so the
-    // keyboard focus stays on it; disabling it dropped the focus to the page.
+    if (!bridge?.discover) { this.showToast('Provider connections require the desktop app'); return ''; }
+    // The button stays enabled while it tests, so the keyboard focus stays on it; disabling it
+    // dropped the focus to the page.
     const button = $('#provider-test');
-    if (this.testingProvider) return;
-    this.testingProvider = true;
+    const status = $('#provider-status');
+    const run = (this.testRun = {});
     button?.setAttribute('aria-busy', 'true');
     this.markFormEdited();
     this.setTestDot('pending');
-    if ($('#provider-status')) $('#provider-status').textContent = 'Testing the connection…';
-    try {
-      const input = { kind: this.providerKindValue() };
-      const apiKey = $('#provider-api-key')?.value ?? '';
-      if (apiKey.trim()) input.apiKey = apiKey.trim();
-      if (input.kind === 'custom') input.baseUrl = $('#provider-base-url')?.value.trim() || '';
-      const where = input.kind === 'custom' ? hostOf(input.baseUrl) : 'ScaleMax';
-      // What the user picked or typed before testing again stays chosen when the endpoint lists it.
-      const wanted = this.formModel() || this.selectedModel || this.provider?.model || '';
-      let slowTimer;
-      const result = await Promise.race([
-        bridge.discover(input),
-        new Promise((resolve) => {
-          slowTimer = setTimeout(() => resolve({ ok: false, error: {
-            message: `${where} didn't answer within ${TEST_TIMEOUT_MS / 1000} s. Check that the server is running and reachable.` } }), TEST_TIMEOUT_MS);
-        }),
-      ]).finally(() => clearTimeout(slowTimer));
-      if (!result?.ok) {
-        const message = result?.error?.message || 'Provider connection failed';
-        this.setTestDot('fail');
-        if ($('#provider-status')) $('#provider-status').textContent = message;
-        this.showToast(message);
-        return;
-      }
-      if (result.data.kind === 'scalemax') {
-        this.providerBase = result.data.baseUrl;
-        if ($('#provider-detected-base')) $('#provider-detected-base').textContent = `Requests go to ${result.data.baseUrl}.`;
-      }
-      this.formCatalog = Array.isArray(result.data.models) ? result.data.models : [];
-      this.formCatalogFor = { kind: result.data.kind, baseUrl: result.data.baseUrl };
-      // The previous choice when the endpoint still lists it, else its first chat model, so Save
-      // works right away. An exact ID typed for a custom endpoint that it does not list is kept.
-      const options = this.formModelOptions();
-      const keep = options.find((model) => model.id === wanted);
-      const typedOther = result.data.kind === 'custom' && !keep && Boolean($('#provider-model')?.value.trim());
-      const first = keep || (typedOther ? null : options.find((model) => model.chat === true) || options[0]);
-      this.modelOther = typedOther;
-      this.selectedModel = first ? first.id : '';
-      this.renderModelSelect();
-      const count = this.formCatalog.length;
-      const chosenName = first ? (first.displayName || first.id) : '';
-      if ($('#provider-status')) {
-        $('#provider-status').textContent = `It works: ${count} model${count === 1 ? '' : 's'} at ${result.data.baseUrl}.`
-          + (first ? ` Save to use ${chosenName}.` : typedOther ? ' Save to use the model ID you typed.' : '');
-      }
-      this.setTestDot('ok');
-      if (!quiet) this.showToast('The connection works');
-    } finally {
-      this.testingProvider = false;
-      button?.removeAttribute('aria-busy');
+    if (status) status.textContent = 'Testing the connection…';
+    const input = this.formRequest();
+    const typing = input.kind === 'custom' && (this.modelOther || !this.formModelOptions().length);
+    // What the user picked or typed before testing again stays chosen when the endpoint lists it.
+    const wanted = this.formModel() || this.selectedModel || this.formMeta().model || '';
+    const where = input.kind === 'custom' ? hostOf(input.baseUrl) : 'ScaleMax';
+    let slowTimer;
+    const result = await Promise.race([
+      Promise.resolve(bridge.discover(input)).catch((error) => ({ ok: false, error: { message: error?.message } })),
+      new Promise((resolve) => {
+        slowTimer = setTimeout(() => resolve({ ok: false, error: {
+          code: 'TIMEOUT', message: `${where} didn't answer within ${TEST_TIMEOUT_MS / 1000} s. Check that the server is running and reachable.` } }), TEST_TIMEOUT_MS);
+      }),
+    ]).finally(() => clearTimeout(slowTimer));
+    if (this.testRun !== run) return '';
+    this.testRun = null;
+    button?.removeAttribute('aria-busy');
+    if (!result?.ok) {
+      const code = result?.error?.code || 'FAILED';
+      const message = result?.error?.message || 'Provider connection failed';
+      // No list: Save goes on with the id that was typed, and says so itself.
+      if (code === 'NO_LIST' && quiet && $('#provider-model')?.value.trim()) return code;
+      this.setTestDot(code === 'NO_KEY' ? '' : 'fail');
+      if (status) status.textContent = message;
+      this.showToast(message);
+      if (code === 'NO_KEY' || code === 'UNAUTHORIZED') $('#provider-api-key')?.focus();
+      else if (code === 'NO_LIST') $('#provider-model')?.focus();
+      return code;
     }
+    this.formTestedFor = JSON.stringify(input);
+    if (result.data.kind === 'scalemax') {
+      this.providerBase = result.data.baseUrl;
+      if ($('#provider-detected-base')) $('#provider-detected-base').textContent = `Requests go to ${result.data.baseUrl}.`;
+    }
+    this.formCatalog = Array.isArray(result.data.models) ? result.data.models : [];
+    this.formCatalogFor = { kind: result.data.kind, baseUrl: result.data.baseUrl };
+    // The previous choice when the endpoint still lists it, else its first chat model, so Save
+    // works right away. An exact ID typed for a custom endpoint that it does not list is kept.
+    const options = this.formModelOptions();
+    const keep = options.find((model) => model.id === wanted);
+    const typedOther = typing && !keep && Boolean($('#provider-model')?.value.trim());
+    const first = keep || (typedOther ? null : options.find((model) => model.chat === true) || options[0]);
+    this.modelOther = typedOther;
+    this.selectedModel = first ? first.id : '';
+    this.renderModelSelect();
+    const count = this.formCatalog.length;
+    if (status) {
+      status.textContent = `It works: ${count} model${count === 1 ? '' : 's'} at ${result.data.baseUrl}.`
+        + (first ? ` Save to use ${first.displayName || first.id}.` : typedOther ? ' Save to use the model ID you typed.' : ' None of them is for chat.');
+    }
+    this.setTestDot('ok');
+    if (!quiet) this.showToast('The connection works');
+    return 'ok';
   },
 
   async clearProvider() {
@@ -1215,14 +1397,17 @@ const app = {
     if (!sure) return;
     const result = await bridge.clear();
     if (!result?.ok) { this.showToast(result?.error?.message || 'Provider could not be cleared'); return; }
+    // (Another connected one is in use now, if there is one.)
     this.provider = result.data;
-    this.providerCatalog = [];
-    this.enabledModels = new Set();
+    this.providerCatalog = Array.isArray(result.data.models) ? result.data.models : [];
+    this.enabledModels = new Set(Array.isArray(result.data.enabledModels) ? result.data.enabledModels : []);
+    this.providerAnswer = '';
     this.syncProviderForm();
     this.setTestDot('');
     this.renderProviderStatus();
     this.renderProviderModels();
-    this.showToast('Provider cleared');
+    this.showToast(result.data.configured ? `Provider cleared. Chats use ${result.data.profileName} now.` : 'Provider cleared');
+    providerChanged(this);
     void refreshProfiles(this).then(() => this.renderProfiles());
   },
 
@@ -1240,18 +1425,17 @@ const app = {
       void this.clearProvider();
     });
     $('#provider-kind')?.addEventListener('change', () => {
-      this.markFormEdited();
+      this.formChanged();
       this.applyProviderKind();
     });
     // A new base URL is another endpoint: its models are listed after a test of their own.
     $('#provider-base-url')?.addEventListener('input', () => {
-      this.markFormEdited();
+      this.formChanged();
       this.renderKeyPlaceholder();
       this.renderModelSelect();
     });
-    for (const selector of ['#provider-api-key', '#provider-model']) {
-      $(selector)?.addEventListener('input', () => this.markFormEdited());
-    }
+    $('#provider-api-key')?.addEventListener('input', () => this.formChanged());
+    $('#provider-model')?.addEventListener('input', () => this.markFormEdited());
     $('#model-picker-button')?.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -1274,114 +1458,142 @@ const app = {
     $('#cancel-btn')?.addEventListener('click', (event) => this.pressStop(event));
   },
 
-  // ---- Attachments ---------------------------------------------------------
-  // Attaches the file open in the editor (with its unsaved edits, which is what the user sees),
-  // otherwise asks for one. The message box has its own menu for it (src/attachments-ui.js).
-  async attachFile() {
-    const open = this.workspace.openPath;
-    const content = open && this.workspace.root ? activeTabContent() : null;
-    if (typeof content === 'string' && content.trim()) await addText(open.split('/').pop(), content);
-    else await pickFiles();
-  },
-
   // ---- Workspace -----------------------------------------------------------
   workspaceBridge() {
     return window.scalemaxAPI?.workspace || null;
   },
 
-  // The native folder dialog (folder chip, chat folder picker, Workspace view, MCP presets).
-  async openWorkspace() {
+  // The native folder dialog (the tray under the message box, side panel; Home and MCP presets, which
+  // are not about the chat on screen: `here` false).
+  async openWorkspace({ here = true } = {}) {
     const dialog = window.scalemaxAPI?.dialog;
     if (!dialog?.openFolder || !this.workspaceBridge()?.select) { this.showToast('Opening folders requires the desktop app'); return null; }
-    // Asked before the dialog: whatever the user picks, unsaved edits would be lost.
-    if (this.refuseFolderChange()) return null;
     const picked = await dialog.openFolder();
     if (!picked?.ok) { this.showToast(picked?.error?.message || 'Could not open that folder'); return null; }
     if (!picked.data?.path) return null;
-    return this.openFolderForTask(picked.data.path);
+    return this.openFolderForTask(picked.data.path, { here });
   },
 
-  // A remembered folder (Recent in the folder menu and in the chat's folder picker).
+  // A remembered folder (Recent in the folder menu).
   async openWorkspaceAt(path) {
     if (!this.workspaceBridge()?.select) { this.showToast('Opening folders requires the desktop app'); return null; }
     if (typeof path !== 'string' || !path) return null;
     return this.openFolderForTask(path);
   },
 
-  // Every folder the user opens goes through here. A task stays in the folder its first message
-  // was sent in: while the current task is fixed to another folder, the folder opens in a new
-  // task instead (the existing empty task when there is one). Otherwise it becomes the current
-  // task's folder (a draft until its first message).
-  async openFolderForTask(path) {
-    if (path === this.workspace.root) {
-      const folder = this.rootFolder();
-      if (this.lockedElsewhere(folder.path)) {
-        this.startTaskIn(folder, { show: false });
-        this.showToast(`New chat in "${folder.name}"`);
-      } else {
-        this.settleCurrentTask();
-        this.showToast(`"${folder.name}" is already open`);
-      }
+  // Every folder the user opens goes through here. A chat stays in the folder its first message
+  // was sent in: while the chat on screen is fixed to one, the picked folder opens in a new chat
+  // (the empty one when nothing waits in it). Otherwise it becomes this chat's folder: of a new
+  // chat, until its first message, and of one that has messages and never had a folder (`here`: it
+  // was asked for in this chat).
+  async openFolderForTask(path, { here = true } = {}) {
+    const now = this.currentTask();
+    if (path === this.workspace.root && now?.folder?.path === path && !this.missingFolders.has(path)) {
+      this.showToast(`"${this.folderLabel(path)}" is already open`);
       this.refocusAfterFolder();
-      return { ok: true, data: { root: folder.path } };
+      return { ok: true, data: { root: path } };
     }
-    if (this.refuseFolderChange()) return null;
-    // The folder the user picked wins over a task's folder that is still waiting to open.
+    // The folder the user picked wins over a chat's folder that is still waiting to open.
     const sequence = (this.folderSequence += 1);
     this.switchingTo = '';
     const result = await this.runFolderJob(() => this.selectFolderNow(path));
     if (!result?.ok) {
       this.showToast(this.folderErrorText(result, path));
-      if (sequence === this.folderSequence) this.settleCurrentTask();
+      if (sequence === this.folderSequence) {
+        // The chat's own folder may have been about to open: it does now.
+        if (now?.folder && now.folder.path !== this.workspace.root && !this.missingFolders.has(now.folder.path)) void this.openTaskFolder();
+        else this.settleCurrentTask();
+      }
       return result;
     }
     // A newer selection or pick came after this one; its switch runs next and settles the task.
     if (sequence !== this.folderSequence) return result;
-    const folder = this.rootFolder();
-    if (this.lockedElsewhere(folder.path)) {
+    const folder = { name: this.folderLabel(result.data.root), path: result.data.root };
+    const task = this.currentTask();
+    this.missingFolders.delete(folder.path);
+    if (!task || (isTaskLocked(task) && task.folder.path !== folder.path) || (!here && !task.folder && task.messages.length)) {
       this.startTaskIn(folder, { show: false });
       this.showToast(`New chat in "${folder.name}"`);
+      // (Its folder comes on screen like that of any chat: selectTask.)
+      await this.folderQueue;
     } else {
+      task.folder = folder;
+      // The new chat leads its folder on Home; one with messages keeps its place.
+      if (!task.messages.length) task.updatedAt = Date.now();
+      const saved = this.persist('tasks');
+      // Main looks up whose folder it is (lib/chat-folders.cjs): it has to know this one first.
+      if (task.messages.length) await saved;
+      if (sequence !== this.folderSequence || this.currentTask() !== task) return result;
+      this.applyWorkspace(result.data);
       this.settleCurrentTask();
-      // The empty chat says where it works, right under the message box.
+      // The chat says where it works, right under its message box.
       if (!$('#view-chat')?.classList.contains('active')) this.showToast(`Opened ${folder.name}`);
     }
     this.refocusAfterFolder();
     return result;
   },
 
-  // After a folder opens, the control that opened it is often gone (the chat's folder picker, the
-  // Workspace's empty state) and the focus with it. From the chat (its folder picker or folder
-  // chip) the message box takes it, since typing comes next; elsewhere it moves only when it was
+  // After a folder opens, the control that opened it is often gone (the menu of the tray, the
+  // Workspace's empty state) and the focus with it. From the tray the message box takes it, since
+  // typing comes next; elsewhere it moves only when it was
   // lost (to the file filter in the side panel).
   refocusAfterFolder() {
     if (document.querySelector('dialog[open]')) return;
     const active = document.activeElement;
     const lost = !active || active === document.body || !active.isConnected || !active.getClientRects?.().length;
-    const fromChat = Boolean(active?.closest?.('#folder-picker, #folder-chip, #folder-menu'));
+    const fromChat = Boolean(active?.closest?.('#folder-chip, #folder-menu'));
     if (!lost && !fromChat) return;
     if (!fromChat && sideTab() === 'files') $('#workspace-filter')?.focus();
     else if ($('#view-chat')?.classList.contains('active')) this.focusComposer();
     else $('#main-content')?.focus();
   },
 
-  // The locked menu's "New task in another folder…": a new task, then the folder dialog.
-  async newTaskInAnotherFolder() {
-    if (this.refuseFolderChange()) return;
-    this.newTask();
-    await this.openWorkspace();
+  // "New chat in another folder…": the folder dialog. A chat that is fixed to its folder stays as it
+  // is and the picked one opens in a new chat; cancelled, nothing happened.
+  newTaskInAnotherFolder() {
+    return this.openWorkspace();
   },
 
   /**
-   * The folder at `path` went away while it was open (renamed, its drive unplugged): the chat says so,
-   * and nothing of it is listed any more. Unsaved files stay in the editor.
+   * The folder at `path` is not there any more (renamed, deleted, its drive unplugged): its chat says
+   * so, and nothing is listed in place of it. Unsaved files of it stay in the editor.
    */
   folderGone(path) {
     if (!path) return;
     this.missingFolders.add(path);
-    if (path === this.workspace.root && !this.hasUnsavedEdits()) this.applyWorkspace({ root: '', files: [] });
+    const keep = unsavedFiles().some((file) => file.root === path);
+    // A chat with nothing in it is not bound to it: it asks for another one (switchToTaskFolder).
+    const task = this.currentTask();
+    if (!keep && task?.folder?.path === path && !task.messages.length) {
+      if (!this.switchingTo) void this.queueTaskFolder(task);
+      return;
+    }
+    if (this.currentTask()?.folder?.path === path) this.applyWorkspace({ root: keep ? path : '', files: [], gone: true });
     else this.renderFolder();
     drawChanges(this);
+  },
+
+  /** Whether a chat's folder is there now; false only when main looked and it is not. */
+  async folderThere(task) {
+    const where = { folder: task.folder.path, chat: task.id };
+    const result = await Promise.resolve(this.workspaceBridge()?.there?.(where)).catch(() => null);
+    return !FOLDER_GONE.includes(result?.error?.code);
+  },
+
+  /**
+   * The folder of the chat on screen may have been renamed, deleted or put back outside the app. It is
+   * looked at when the window comes to the front and when the side panel is used, so that the chat
+   * never says what is no longer so; a message looks by itself before it goes (replyFolder).
+   */
+  async lookAtFolder() {
+    const task = this.currentTask();
+    const path = task?.folder?.path;
+    const worktree = normalizeWorktree(task?.worktree);
+    if (!path || !this.startFolderSettled || this.switchingTo || (worktree?.removed && worktree.path === path)) return;
+    const there = await this.folderThere(task);
+    if (this.currentTask() !== task || task.folder?.path !== path || this.switchingTo || there === !this.missingFolders.has(path)) return;
+    if (there) await this.queueTaskFolder(task);
+    else this.folderGone(path);
   },
 
   // Why a folder did not open, for a toast. main passes file-system errors through with their code.
@@ -1420,85 +1632,66 @@ const app = {
     return record ? worktreeName(record) : '';
   },
 
-  // The open folder as a task folder ({ name, path }), or null. A task worktree is named after
-  // its project and branch, not the generated folder name it has on disk.
+  // The folder on screen as a chat's folder ({ name, path }), or null: what a new chat starts in. A
+  // task worktree is named after its project and branch, not the generated folder name it has on disk.
   rootFolder() {
     const root = this.workspace.root;
-    return root ? { name: this.folderLabel(root), path: root } : null;
+    return root && !this.missingFolders.has(root) ? { name: this.folderLabel(root), path: root } : null;
   },
 
-  // The folder the chip, the chat header and the sidebar footer show: the task's own folder (fixed
-  // or draft), otherwise the open one that its next message takes. A task made in a worktree
-  // before its name was known shows the worktree's name.
+  // The folder a chat's row, header and message box show: its own, or none. A task made in a
+  // worktree before its name was known shows the worktree's name.
   taskFolderShown(task = this.currentTask()) {
     const folder = task?.folder;
-    if (!folder) return this.rootFolder();
+    if (!folder) return null;
     const label = this.worktreeLabel(folder.path);
     return label && label !== folder.name ? { ...folder, name: label } : folder;
   },
 
-  // True when the current task is fixed to a folder other than `path`.
-  lockedElsewhere(path) {
-    const task = this.currentTask();
-    return isTaskLocked(task) && task.folder.path !== path;
-  },
-
+  /** Whether the folder on screen has files with changes that were not saved. */
   hasUnsavedEdits() {
-    return Boolean(this.workspace.dirty || this.workspace.tabs?.some((tab) => tab.dirty));
+    const { root } = this.workspace;
+    return Boolean(root) && unsavedFiles().some((file) => file.root === root);
   },
 
-  // Says why and returns true when the open folder must not change now. A running reply does not
-  // hold the folder: main gives every reply a session of its own in its task's folder.
-  refuseFolderChange() {
-    const reason = this.hasUnsavedEdits() ? UNSAVED_FILES : '';
-    if (reason) this.showToast(reason);
-    return Boolean(reason);
-  },
-
-  // After a folder change: an empty task's draft folder follows the open folder, and the sidebar,
-  // chip, header, footer and Send follow the task.
+  // After a folder change: Home, the chip, the header and Send follow the chat on screen.
   settleCurrentTask() {
-    const task = this.currentTask();
-    if (task && !task.messages.length) {
-      const folder = this.rootFolder();
-      if ((task.folder?.path || '') !== (folder?.path || '')) {
-        if (folder) task.folder = folder;
-        else delete task.folder;
-        // The new task leads its project in the sidebar.
-        task.updatedAt = Date.now();
-        void this.persist('tasks');
-      }
-    }
     this.renderTasks();
     this.renderFolder();
   },
 
-  // At start the current task's folder opens (main reopened the folder of the last run, which can
-  // be another one); an empty task without a folder takes the open one.
+  // At start the folder of the chat on screen opens. Main reopened the one of the last run, which can
+  // be another one: only a new, empty chat without a folder starts in that.
   async settleStartFolder() {
     const task = this.currentTask();
     try {
-      if (task?.folder && task.folder.path !== this.workspace.root) await this.openTaskFolder(task);
+      if (task && !task.folder && !task.messages.length && this.workspace.root) {
+        task.folder = this.rootFolder();
+        void this.persist('tasks');
+      } else if (task?.folder && task.folder.path !== this.workspace.root) await this.openTaskFolder(task);
+      else if (!task?.folder && this.workspace.root) this.applyWorkspace({ root: '', files: [] });
     } catch (error) {
       console.warn('[app] Could not open the task folder:', error);
     } finally {
       this.startFolderSettled = true;
       this.settleCurrentTask();
+      this.renderFileTree();
     }
   },
 
   // Opens the task's folder (the chat card's "Open it", handleSend, the start-up folder).
-  // Resolves to what happened: 'ready' | 'unsaved' | 'missing' | 'failed' | 'superseded'.
-  openTaskFolder(task = this.currentTask()) {
+  // Resolves to what happened: 'ready' | 'missing' | 'failed' | 'superseded'. `quiet`: whoever asks
+  // says it when the folder is gone.
+  openTaskFolder(task = this.currentTask(), { quiet = false } = {}) {
     if (!task?.folder || !this.workspaceBridge()?.select) return Promise.resolve('ready');
-    return this.queueTaskFolder(task);
+    return this.queueTaskFolder(task, { quiet });
   },
 
   // Queues the switch to the task's folder behind any still in flight; the newest one wins.
-  queueTaskFolder(task) {
+  queueTaskFolder(task, { quiet = false } = {}) {
     const sequence = (this.folderSequence += 1);
     this.switchingTo = task?.folder && task.folder.path !== this.workspace.root ? task.folder.path : '';
-    return this.runFolderJob(() => this.switchToTaskFolder(task, sequence));
+    return this.runFolderJob(() => this.switchToTaskFolder(task, sequence, { quiet }));
   },
 
   // Folder switches run one at a time: main keeps only the newest selection, and the folder it
@@ -1510,28 +1703,21 @@ const app = {
     return run;
   },
 
-  // Only from inside runFolderJob. The folder on screen is always the one main has open, so chat
-  // never runs in a folder other than the one shown.
+  // Only from inside runFolderJob: main opens the folder (and remembers it for the next start) and
+  // says what is in it; showing it is the caller's.
   async selectFolderNow(path) {
     const bridge = this.workspaceBridge();
-    const previous = this.workspace.root;
     let result;
     try {
       result = await bridge.select(path);
     } catch (error) {
       result = { ok: false, error };
     }
-    if (result?.ok) {
-      this.applyWorkspace(result.data);
-      return result;
-    }
-    // A refused folder leaves main's open folder as it was (lib/workspace.cjs switches only once
-    // the new one passes every check), so there is nothing to reopen: selecting it again would
-    // restart main's workspace session and stop a running command. Show what main has open.
+    if (result?.ok) return result;
+    // A folder that is gone is not offered under Recent any more.
     try {
       const open = await bridge.current?.();
-      if (open?.ok && (open.data?.root || '') !== previous) this.applyWorkspace(open.data);
-      else if (open?.ok && Array.isArray(open.data?.recent)) this.workspace.recent = open.data.recent;
+      if (open?.ok && Array.isArray(open.data?.recent)) this.workspace.recent = open.data.recent;
     } catch (error) {
       console.warn('[app] Could not read the open folder:', error);
     }
@@ -1552,25 +1738,42 @@ const app = {
     else this.renderFolder();
   },
 
-  async refreshWorkspace() {
+  /** Reads the files of the folder on screen again; its open folders, the search and the place stay. */
+  refreshWorkspace() {
+    // Asked again while it reads: once more afterwards, for all who asked.
+    if (this.refreshing) {
+      this.refreshing.again ||= this.refreshing.done.then(() => this.refreshWorkspace());
+      return this.refreshing.again;
+    }
+    const run = { again: null, done: null };
+    this.refreshing = run;
+    run.done = this.readWorkspace().finally(() => { this.refreshing = null; });
+    return run.done;
+  },
+
+  async readWorkspace() {
     const bridge = this.workspaceBridge();
-    if (!bridge || !this.workspace.root) return;
-    const root = this.workspace.root;
-    const result = await bridge.list();
+    if (!bridge || !this.workspace.root || this.missingFolders.has(this.workspace.root)) return;
+    const place = placeOf(this);
+    const root = place.folder;
+    const result = await bridge.list('', place);
+    if (this.workspace.root !== root) return;
     if (!result?.ok) {
-      if (result?.error?.code === 'FOLDER_MISSING' && this.workspace.root === root) this.folderGone(root);
+      if (result?.error?.code === 'FOLDER_MISSING') this.folderGone(root);
       return;
     }
     // Keep the open tabs and the open folders: each open folder's contents are read again (one
     // that is gone closes), the cached contents of closed ones are dropped.
     const open = [...(this.workspace.expanded || [])];
+    const totals = {};
     const listings = new Map(await Promise.all(open.map(async (path) => {
       let listing = null;
       try {
-        listing = await bridge.list(path);
+        listing = await bridge.list(path, place);
       } catch {
         listing = null;
       }
+      if (listing?.ok) totals[path] = listing.data?.total;
       return [path, listing?.ok && Array.isArray(listing.data?.files) ? listing.data.files : null];
     })));
     // Another folder opened meanwhile: its own listing is already on screen.
@@ -1578,9 +1781,18 @@ const app = {
     const { expanded, tree } = refreshedTree(this.workspace.expanded || new Set(), listings, this.workspace.tree);
     this.workspace.expanded = expanded;
     this.workspace.tree = tree;
-    resetCrawl();
+    this.workspace.totals = totals;
     this.applyWorkspace(result.data);
+    void searchFiles(this);
     void this.refreshGit({ quiet: true });
+  },
+
+  /** Something else than the editor may have changed the folder on screen: its list, the open files and Git follow. */
+  folderChanged() {
+    if (!this.workspace.root) return;
+    void this.refreshWorkspace();
+    const open = (this.workspace.tabs || []).map((tab) => tab.path);
+    if (open.length) void reloadTabs(this, open);
   },
 
   // A reply worked in the folder that is open: the tree and Git status reload, and open editor
@@ -1601,33 +1813,34 @@ const app = {
     if (paths.length) void reloadTabs(this, paths, { review });
   },
 
+  // Shows a folder beside the chat: { root, files, total, recent }, root '' for none. `gone`: it is
+  // not there any more, and only its unsaved files are shown.
   applyWorkspace(data) {
-    const rootChanged = this.workspace.root !== (data?.root || '');
-    this.workspace.root = data?.root || '';
+    const root = data?.root || '';
+    const rootChanged = this.workspace.root !== root;
+    // The files that are open, the open folders and the search stay with their folder.
+    if (rootChanged) showFolderTabs(this, root);
+    this.workspace.root = root;
     this.workspace.files = Array.isArray(data?.files) ? data.files : [];
+    this.workspace.total = Number.isSafeInteger(data?.total) ? data.total : this.workspace.files.length;
     // A folder that opens is there again.
-    if (this.workspace.root) this.missingFolders.delete(this.workspace.root);
+    if (root && !data.gone) this.missingFolders.delete(root);
     // select() and current() report the remembered folders; list() does not.
     if (Array.isArray(data?.recent)) this.workspace.recent = data.recent;
-    if (rootChanged) {
-      // Open tabs belong to the previous project; close them before the
-      // editor can save stale content into the new root.
-      this.workspace.tree = {};
-      this.workspace.expanded = new Set();
-      resetTabs(this);
-      this.workspace.branch = '';
-    }
-    renderCrumb(this.workspace.root, this.folderLabel(this.workspace.root));
+    if (rootChanged) this.workspace.branch = '';
+    renderCrumb(root, this.folderLabel(root));
     this.renderFolder();
     if ($('#workspace-status')) {
-      const count = this.workspace.files.length;
-      $('#workspace-status').textContent = this.workspace.root
-        ? `${count} entr${count === 1 ? 'y' : 'ies'}${count >= 1000 ? ' (list truncated)' : ''}`
-        : 'Open a local folder to begin.';
+      const count = this.workspace.total;
+      $('#workspace-status').textContent = root ? `${count.toLocaleString('en-US')} ${count === 1 ? 'entry' : 'entries'}` : 'No folder is open.';
     }
     this.renderFileTree();
     // A Git repository gets its branch and changed files straight away.
-    if (rootChanged && this.workspace.root) void this.refreshGit({ quiet: true });
+    if (rootChanged && root && !data.gone) {
+      void this.refreshGit({ quiet: true });
+      // Folders that were open when this one was last on screen are read again.
+      if (this.workspace.expanded.size) void this.refreshWorkspace();
+    }
   },
 
   // Tree, tabs and editor chrome live in workspace-ui.js.
@@ -1646,9 +1859,16 @@ const app = {
     if (!this.workspace.tree[path]) {
       const bridge = this.workspaceBridge();
       if (!bridge?.list) { this.showToast('Folders require the desktop app'); return; }
-      const result = await bridge.list(path);
-      if (!result?.ok) { this.showToast(result?.error?.message || 'Could not open that folder'); return; }
+      const { root } = this.workspace;
+      const result = await bridge.list(path, placeOf(this));
+      if (this.workspace.root !== root) return;
+      if (!result?.ok) {
+        this.showToast(result?.error?.code === 'ENOENT' ? `${path.split('/').pop()} was moved or deleted.` : result?.error?.message || 'Could not open that folder', { chat: this.currentTaskId });
+        void this.refreshWorkspace();
+        return;
+      }
       this.workspace.tree[path] = Array.isArray(result.data?.files) ? result.data.files : [];
+      this.workspace.totals = { ...this.workspace.totals, [path]: result.data?.total };
     }
     this.workspace.expanded.add(path);
     this.renderFileTree();
@@ -1665,11 +1885,11 @@ const app = {
 
   async refreshGit({ quiet = false } = {}) {
     const bridge = this.workspaceBridge();
-    if (!bridge || !this.workspace.root) { if (!quiet) this.showToast('Open a folder first'); return; }
-    const root = this.workspace.root;
+    const { root } = this.workspace;
+    if (!bridge || !root || this.missingFolders.has(root)) { if (!quiet) this.showToast('Choose a folder for this chat first'); return; }
     // The branch and ahead / behind in the side panel (src/gitflow-ui.js).
     void refreshGitHeader(this);
-    const status = await bridge.gitStatus();
+    const status = await bridge.gitStatus(placeOf(this));
     if (this.workspace.root !== root) return;
     if (status?.error?.code === 'FOLDER_MISSING') {
       this.folderGone(root);
@@ -1690,6 +1910,7 @@ const app = {
   bindEvents() {
     if (this.eventsBound) return;
     this.eventsBound = true;
+    onCloseMenus(() => this.toggleModelPicker(false));
     $('#sidebar-nav')?.addEventListener('click', (event) => {
       const item = event.target.closest('.sidebar-item[data-view]');
       if (item) this.switchView(item.dataset.view);
@@ -1703,26 +1924,24 @@ const app = {
     });
     $('#new-task-btn')?.addEventListener('click', () => this.newChat());
     $('#topup-btn')?.addEventListener('click', () => void this.topUp());
-    $('#folder-picker-open')?.addEventListener('click', () => void this.openWorkspace());
-    $('#folder-picker-recent-list')?.addEventListener('click', (event) => {
-      const item = event.target.closest('.folder-picker-recent-item[data-folder-path]');
-      if (item) void this.openWorkspaceAt(item.dataset.folderPath);
-    });
     $('#task-folder-notice-action')?.addEventListener('click', (event) => {
       if (event.currentTarget.dataset.noticeAction === 'new-task') this.newTask();
       else void this.openTaskFolder();
     });
-    // Connecting a model: the empty chat's step, the message box's prompt and Home's account all
-    // open Settings.
-    $('#model-picker-open')?.addEventListener('click', () => this.openAssistant());
-    $('#connect-model-notice-action')?.addEventListener('click', () => this.openAssistant());
+    // Connecting a model: the message box, the ways under an empty chat and Home's account all open Settings.
+    $('#model-picker-open')?.addEventListener('click', () => this.openAssistant(this.provider?.kind === 'custom' ? 'custom' : 'scalemax'));
+    $('#connect-key')?.addEventListener('click', () => this.openAssistant('scalemax'));
+    $('#connect-endpoint')?.addEventListener('click', () => this.openAssistant('custom'));
     $('#user-email')?.addEventListener('click', (event) => {
       if (event.target.closest?.('[data-open-assistant]')) this.openAssistant();
     });
     // Retry under a reply that failed.
     $('#chat-messages')?.addEventListener('click', (event) => {
       const retry = event.target.closest?.('.msg-retry-btn[data-task-id]');
-      if (retry && !retry.disabled) void this.retryReply(retry.dataset.taskId);
+      if (!retry || retry.disabled) return;
+      // (The button goes with the reply that failed.)
+      $('#chat-input')?.focus();
+      void this.retryReply(retry.dataset.taskId);
     });
     this.bindComposerHint();
     // Escape stops the running reply (composerEscape); the "/" and "@" menus see it first.
@@ -1787,16 +2006,13 @@ const app = {
       if (!chip) return;
       const kind = chip.dataset.contextKind;
       if (kind === 'expert') this.settings.expertId = null;
-      if (kind === 'skill') {
-        this.settings.skillId = null;
-        if (chip.dataset.contextId) this.skillStates[chip.dataset.contextId] = 'available';
-      }
+      if (kind === 'skill') this.settings.skillId = null;
       void this.persist('settings');
-      void this.persist('skillStates');
       this.renderExperts();
       this.renderSkills();
       this.renderContextChips();
       this.showToast(kind === 'expert' ? 'Expert cleared' : 'Skill removed');
+      $('#chat-input')?.focus();
     });
   },
 
@@ -1847,11 +2063,25 @@ const app = {
       void this.persist('tasks');
       this.renderTasks();
     }
+    if (view !== 'chat') this.endChatToasts('');
     renderPlaces(this);
     renderTabs(this);
     // Panels that draw on show (Add-ons > Skills and Plugins) hear it, however the view was opened.
     if (typeof CustomEvent === 'function') document.dispatchEvent?.(new CustomEvent('scalemax:view', { detail: view }));
     if (view === 'settings' && part) showSettings(part);
+    // What was pressed for it went with the page before: the keyboard starts at the top of this one.
+    if (view !== 'chat' && focusLost()) this.focusPage(view, part);
+  },
+
+  /** Puts the keyboard on a page's title. */
+  focusPage(view, part = '') {
+    const title = $(`#${VIEWS[view]}`)?.getAttribute('aria-labelledby');
+    const heading = view === 'settings' && part ? showSettings(part) : null;
+    const target = heading || (title && document.getElementById(title)) || $('#main-content');
+    if (!target) return;
+    if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+    target.classList.add('focus-target');
+    target.focus({ preventScroll: Boolean(heading) });
   },
 
   /** The side panel at 'files', 'changes', 'terminal' or 'usage', beside the chat (src/side-panel-ui.js). */
@@ -1859,7 +2089,7 @@ const app = {
     if (!$('#view-chat')?.classList.contains('active')) this.switchView('chat');
     openSide(this, tab);
   },
-  closeSide() { closeSide(); },
+  closeSide() { closeSide(this); },
 
   // ---- Open chats (the strip, src/tabs-ui.js) ----------------------------------------------
 
@@ -1874,6 +2104,7 @@ const app = {
     this.tabs = tabs;
     try {
       localStore()?.setItem(TABS_KEY, tabsJson(tabs));
+      keepStorage();
     } catch { /* the tabs last as long as the window */ }
     if (typeof CustomEvent === 'function') {
       document.dispatchEvent?.(new CustomEvent('scalemax:tabs', { detail: { open: [...tabs.open], active: tabs.active } }));
@@ -1890,13 +2121,14 @@ const app = {
   newChat({ folder } = {}) { return this.newTask({ folder }); },
 
   /**
-   * Closes a chat's tab. The chat stays on Home, and a reply in it goes on. The last tab leaves an
-   * empty chat; an empty chat that is the only tab stays, so this never ends in nothing.
+   * Closes a chat's tab. The chat stays on Home, and a reply in it goes on; so does one in which
+   * something waits that was not sent. The last tab leaves an empty chat; an empty chat that is the
+   * only tab stays, so this never ends in nothing.
    */
   closeTab(id = this.currentTaskId) {
     if (!this.tabs.open.includes(id)) return;
     const only = this.tabs.open.length === 1;
-    if (only && isUserDraft(this.tasks.find((task) => task.id === id))) return;
+    if (only && isUserDraft(this.tasks.find((task) => task.id === id)) && !this.holdsUnsent(id)) return;
     const showing = $('#view-chat')?.classList.contains('active') !== false;
     const front = this.tabs.active === id;
     this.setTabs(closeTab(this.tabs, id));
@@ -2009,11 +2241,13 @@ const app = {
       }
       return;
     }
+    // A menu that is open was opened for what was on screen before the key.
+    closeMenus();
     if (command === 'new-task') this.newChat();
     else if (command === 'close-tab') this.closeFront();
     else if (command === 'reopen-tab') this.reopenTab();
     else if (command === 'toggle-side') {
-      if (sideTab() && $('#view-chat')?.classList.contains('active')) closeSide();
+      if (sideTab() && $('#view-chat')?.classList.contains('active')) closeSide(this);
       else this.openSide();
     } else if (command.startsWith('tab:')) {
       const id = tabAt(this.tabs, Number(command.slice('tab:'.length)));
@@ -2027,12 +2261,13 @@ const app = {
     else if (command === 'recent-sessions') openSessions(this);
     else if (command === 'focus-composer') this.focusComposer();
     else if (command === 'toggle-plan') {
-      if ($('#view-chat')?.classList.contains('active')) void setPlan(this, !chatInPlan(this));
+      // (Out of a picture it leads to Plan, whatever the chat was in before.)
+      if ($('#view-chat')?.classList.contains('active')) void setPlan(this, Boolean(mediaMode(this)) || !chatInPlan(this));
     }
-    // In the chat, the find bar of the conversation; anywhere else there is everything to search.
+    // In the chat, the find bar of the conversation; where there is no conversation, everything to search.
     else if (command === 'find') {
-      if ($('#view-chat')?.classList.contains('active')) document.dispatchEvent(new CustomEvent('scalemax:find'));
-      else this.toggleSearch(true);
+      const inChat = $('#view-chat')?.classList.contains('active');
+      if (!inChat || document.dispatchEvent(new CustomEvent('scalemax:find', { cancelable: true }))) this.toggleSearch(true);
     } else if (command === 'next-task') this.stepChat(1);
     else if (command === 'previous-task') this.stepChat(-1);
     else if (command === 'shortcuts') {
@@ -2065,7 +2300,7 @@ const app = {
   focusComposer() {
     if (!$('#view-chat')?.classList.contains('active')) this.switchView('chat');
     // In a narrow window the side panel may lie over it.
-    uncover();
+    uncover(this);
     const input = $('#chat-input');
     if (input && !input.disabled) input.focus();
   },
@@ -2079,14 +2314,7 @@ const app = {
     }
     this.switchView(view, part);
     const [shown, place] = OLD_VIEWS[view] ? [OLD_VIEWS[view][0], part || OLD_VIEWS[view][1]] : [view, part];
-    if (!Object.hasOwn(VIEWS, shown)) return;
-    const title = $(`#${VIEWS[shown]}`)?.getAttribute('aria-labelledby');
-    const heading = shown === 'settings' && place ? showSettings(place) : null;
-    const target = heading || (title && document.getElementById(title)) || $('#main-content');
-    if (!target) return;
-    if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
-    target.classList.add('focus-target');
-    target.focus({ preventScroll: Boolean(heading) });
+    if (Object.hasOwn(VIEWS, shown)) this.focusPage(shown, place);
   },
 
   makeTask(title) {
@@ -2095,26 +2323,35 @@ const app = {
     return { id: `task-${now}-${suffix}`, title, messages: [], createdAt: now, updatedAt: now };
   },
 
-  // The strip's "+": the empty chat, in the open folder until the user picks another one. With
-  // { folder } (a project on Home), that folder opens for it.
+  // The strip's "+": an empty chat, in the folder of the chat on screen until the user picks another
+  // one. With { folder } (a project on Home), that folder opens for it.
   newTask({ folder } = {}) {
-    const target = normalizeTaskFolder(folder);
-    if (target && target.path !== this.workspace.root && this.refuseFolderChange()) return null;
-    // A typed-but-unsent draft stays with the task it was written in (src/drafts.js).
-    return this.startTaskIn(target || this.rootFolder());
+    // (The one of the chat on screen may still be opening.)
+    const own = this.taskFolderShown();
+    const here = own && !this.missingFolders.has(own.path) ? own : this.rootFolder();
+    // A typed-but-unsent draft stays with the chat it was written in (src/drafts.js).
+    return this.startTaskIn(normalizeTaskFolder(folder) || here);
   },
 
-  // Makes the empty task current with `folder` as its draft folder. There is never more than one
-  // empty task of the user's: the existing one is reused and moves to the top. A scheduled task's
+  /** Whether something waits in a chat that was not sent: a draft, or the picture or video it starts from. */
+  holdsUnsent(id) { return hasDraft(id) || hasSource(this, id); },
+
+  // Makes an empty task current with `folder` as its draft folder: the one there is, while nothing
+  // waits in its message box, else a new one. So there is never more than one that is really empty,
+  // and a draft stays in its own tab and in the folder it was written for. A scheduled task's
   // empty task is never taken (it keeps its schedule); one no reply works in any more goes.
   startTaskIn(folder, { show = true } = {}) {
-    let task = this.tasks.find((item) => isUserDraft(item));
-    this.tasks = withOneDraft(this.tasks, task, (id) => this.replies.has(id));
+    keepDraft(this);
+    const unsent = (id) => this.holdsUnsent(id);
+    let task = this.tasks.find((item) => isUserDraft(item) && !unsent(item.id));
+    this.tasks = withOneDraft(this.tasks, task, (id) => this.replies.has(id), unsent);
     if (task) {
       task.title = 'New chat';
       task.updatedAt = Date.now();
       // An empty task has no product of its own (one rewound to empty may still carry one).
       delete task.mode;
+      forgetMaking(this, task);
+      forgetSide(task.id);
     } else {
       task = this.makeTask('New chat');
     }
@@ -2135,23 +2372,33 @@ const app = {
     if (other) keepDraft(this);
     this.currentTaskId = id;
     if (other) {
+      this.endChatToasts(id);
       showDraft(this);
       renderPending();
-      // The picture that is being changed belongs to its chat (src/media-ui.js).
-      renderMediaBar(this);
+      showChatSearch(this);
     }
+    // What stands beside the chat belongs to it from the first moment on: the folder of the chat
+    // before goes now, not when this one's has opened.
+    const own = task.folder?.path || '';
+    if (this.workspace.root !== own) {
+      if (this.workspaceBridge()?.select) this.switchingTo = own;
+      this.applyWorkspace({ root: '', files: [] });
+    }
+    showTerminal(this);
+    // Whether it chats or makes pictures, and the one being changed, belong to the chat (src/media-ui.js).
+    renderModelButton(this, { coming: show });
+    renderMediaBar(this);
+    if (other) startFromWaiting(this);
     // (Brought to the front behind Home, as another one was closed or put away, it is not seen yet.)
     const seen = show && this.unreadTasks.has(id);
     if (show) this.unreadTasks.delete(id);
     // An archived chat that is looked at stays on Home, without a tab of its own to come back to.
-    this.setTabs(openTab(this.tabs, id));
+    this.setTabs(openTab(this.tabs, id, {
+      usedAt: (item) => this.frontAt.get(item) || this.tasks.find((other) => other.id === item)?.updatedAt || 0,
+      busy: (item) => Boolean(chatState(this, item)) || this.holdsUnsent(item),
+    }));
+    this.frontAt.set(id, Date.now());
     if (seen) void this.persist('tasks');
-    // An empty task without a folder takes the open one as its draft.
-    if (!task.messages.length && !task.folder && this.workspace.root) {
-      task.folder = this.rootFolder();
-      task.updatedAt = Date.now();
-      void this.persist('tasks');
-    }
     if (show) this.switchView('chat');
     // A task opens its folder. The switch waits for one still in flight, so its check sees the
     // folder that switch left open; the newest selection wins. Queued before rendering, so the
@@ -2169,45 +2416,56 @@ const app = {
 
   // Runs inside runFolderJob (see selectTask): opens the task's folder unless a newer selection or
   // pick came after it, then settles the current task. Resolves like openTaskFolder.
-  async switchToTaskFolder(task, sequence) {
-    if (sequence !== this.folderSequence) return 'superseded';
-    const folder = task?.folder;
-    let outcome = 'ready';
-    // The user removed this task's worktree (the bar says so): its folder is gone on purpose, so
-    // it is not tried and no error is shown; the notice offers a new task.
-    const worktree = normalizeWorktree(task?.worktree);
-    if (folder && worktree?.removed && folder.path === worktree.path) {
-      this.missingFolders.add(folder.path);
+  async switchToTaskFolder(task, sequence, { quiet = false } = {}) {
+    // Only the chat on screen has its folder beside it.
+    const superseded = () => {
+      if (sequence !== this.folderSequence) return true;
+      if (task?.id === this.currentTaskId) return false;
+      this.switchingTo = '';
+      return true;
+    };
+    if (superseded()) return 'superseded';
+    const settle = (outcome) => {
       this.switchingTo = '';
       this.settleCurrentTask();
-      return 'missing';
+      this.renderFileTree();
+      return outcome;
+    };
+    const { folder } = task;
+    if (!folder) return settle('ready');
+    // The user removed this task's worktree (the bar says so): its folder is gone on purpose, so
+    // it is not tried and no error is shown; the notice offers a new task.
+    const worktree = normalizeWorktree(task.worktree);
+    if (worktree?.removed && folder.path === worktree.path) {
+      this.switchingTo = '';
+      this.folderGone(folder.path);
+      return settle('missing');
     }
-    if (folder && folder.path !== this.workspace.root) {
-      const current = task.id === this.currentTaskId;
-      if (this.hasUnsavedEdits()) {
-        outcome = 'unsaved';
-        if (current) this.showToast(UNSAVED_FILES);
-      } else {
-        // selectFolderNow applies the result even if the user moved on meanwhile: main has that
-        // folder open now. Only the newest selection reports anything.
-        const result = await this.selectFolderNow(folder.path);
-        const missing = !result?.ok && FOLDER_GONE.includes(result?.error?.code);
-        if (missing) this.missingFolders.add(folder.path);
-        else this.missingFolders.delete(folder.path);
-        if (sequence !== this.folderSequence) return 'superseded';
-        if (!result?.ok) {
-          outcome = missing ? 'missing' : 'failed';
-          // (Behind Home nobody asked for it; the chat says so itself when it is opened.)
-          if (current && $('#view-chat')?.classList.contains('active') !== false) {
-            this.showToast(missing && isTaskLocked(task) ? `This chat's folder "${this.taskFolderShown(task).name}" is no longer available.`
-              : this.folderErrorText(result, folder.path));
-          }
-        }
-      }
+    if (folder.path === this.workspace.root && !this.missingFolders.has(folder.path)) return settle('ready');
+    const result = await this.selectFolderNow(folder.path);
+    if (superseded()) return 'superseded';
+    if (result?.ok) {
+      this.applyWorkspace(result.data);
+      return settle('ready');
+    }
+    const missing = FOLDER_GONE.includes(result?.error?.code);
+    if (!task.messages.length) {
+      // A new chat is not bound to it yet: it says so and asks for another one.
+      delete task.folder;
+      void this.persist('tasks');
+      this.applyWorkspace({ root: '', files: [] });
+      if (!missing || !quiet) this.showToast(this.folderErrorText(result, folder.path), { chat: task.id });
+      return settle(missing ? 'missing' : 'failed');
     }
     this.switchingTo = '';
-    this.settleCurrentTask();
-    return outcome;
+    // (The message box and the side panel say so for as long as it is true: no toast besides.)
+    if (missing) this.folderGone(folder.path);
+    else {
+      this.missingFolders.delete(folder.path);
+      this.applyWorkspace({ root: '', files: [] });
+      if ($('#view-chat')?.classList.contains('active') !== false) this.showToast(this.folderErrorText(result, folder.path), { chat: task.id });
+    }
+    return settle(missing ? 'missing' : 'failed');
   },
 
   // Home, the project folders, the strip and the empty chat's recent chats (src/home-ui.js).
@@ -2261,7 +2519,7 @@ const app = {
         // The message itself, or the box it is being edited in.
         const editing = editForm(message);
         bubble.classList.toggle('is-editing', Boolean(editing));
-        bubble.append(editing || element('span', 'msg-text', message.text));
+        bubble.append(editing || element('span', 'msg-text', shownWords(message)));
         // Pictures the user sent with the message.
         if (message.images?.length) bubble.append(renderMessageImages(message.images));
         if (message.files?.length) bubble.append(renderMessageFiles(message.files));
@@ -2309,6 +2567,8 @@ const app = {
       when.title = fullTime(message.time);
       if (message.role === 'assistant') {
         const footer = element('div', 'msg-footer');
+        // Which model answered, how fast and how long it took (src/message-actions-ui.js).
+        footer.append(...replyFacts(this, message));
         if (usage) {
           const metric = element('span', 'msg-metrics', usage);
           // The title has the amounts in full ("<$0.01" is $0.003237 there).
@@ -2323,16 +2583,6 @@ const app = {
           }
           footer.append(metric);
         }
-        // How long the reply took.
-        const took = spanText(message.elapsedMs);
-        if (took) {
-          const duration = element('span', 'msg-duration', `took ${took}`);
-          duration.title = `This reply took ${took}, from Send to its end`;
-          footer.append(duration);
-        }
-        // Which model answered, when, and what can be done with the answer (src/message-actions-ui.js).
-        const model = modelName(this, message);
-        if (model) footer.append(element('span', 'msg-model', model));
         footer.append(when, renderReplyActions(this, task, index));
         bubble.append(footer);
       } else {
@@ -2467,6 +2717,11 @@ const app = {
     try {
       if (document.querySelector?.('.composer-menu:popover-open')) return false;
     } catch { /* an engine without :popover-open has no open popover */ }
+    // Why the microphone did not work: read, and gone.
+    if (dismissDictation()) {
+      event.preventDefault?.();
+      return true;
+    }
     const work = this.currentReply() || this.summaryRequests.get(this.currentTaskId);
     if (work) {
       event.preventDefault?.();
@@ -2550,11 +2805,8 @@ const app = {
       task.title = autoTitle(task, text, { pictures: extra.images?.length }) || task.title;
       delete task.archived;
     }
-    // A message fixes the task to its folder: its draft, else the open one (a chat from before
-    // tasks had folders is bound by its next message). Selecting the task later opens it again.
-    // `bindFolder: false`: the run of an automation made without a folder (src/scheduler.js),
-    // which worked in no folder at all.
-    if (role === 'user' && !task.folder && this.workspace.root && extra.bindFolder !== false) task.folder = this.rootFolder();
+    // (A message fixes the task to its folder, isTaskLocked. One without a folder never takes one by
+    // itself: the user chooses it, openFolderForTask.)
     // Every field that is kept with a message, with its check: src/task-fields.mjs.
     const message = { role, text, time: Date.now(), ...messageFields(extra, role) };
     // The reply that just ended in this task (endReply) is this message: it keeps how long the
@@ -2629,8 +2881,7 @@ const app = {
     }
   },
 
-  async compactCurrentTask() {
-    const task = this.currentTask();
+  async compactCurrentTask(task = this.currentTask()) {
     const result = await this.compactTask(task);
     // What was written meanwhile goes now, unless the user stopped it or it went wrong.
     if (task) sendWaiting(this, { taskId: task.id, ok: result.ok && !result.stopped });
@@ -2696,17 +2947,29 @@ const app = {
   // command, '' for app-written text); kept with the message for main's signed-in page rule.
   // `given`: the words of an app-written message, so the user's draft stays where it is.
   async handleSend(options = {}) {
+    // The chat it is sent in is the one on screen now, whichever is there once it goes out.
+    const { taskId = this.currentTaskId } = options;
+    const task = this.tasks.find((item) => item.id === taskId) || null;
+    if (!options.internal && !options.command && refuseFiles(this, taskId)) return false;
     // While a reply works the user's own message waits for its end; the app's own ones do not.
-    if (!options.internal && !options.command && canQueue(this)) return queueMessage(this);
+    if (!options.internal && !options.command && task) {
+      if (canQueue(this, task)) return queueMessage(this, task);
+      if (this.waitReason(task)) {
+        const text = boxText(this, taskId).trim();
+        // A command is for the chat, whatever the box makes: it acts, or waits, as in any chat.
+        if (parseSlash(text)) return queueMessage(this, task);
+        if (text || hasComposerContext(this, taskId)) this.sayWait(task);
+        return false;
+      }
+    }
     // Before it is in the chat its folder may have to open, and that takes a while: Enter pressed
     // again meanwhile is the same message.
-    const taskId = this.currentTaskId;
     if (this.sendingTasks.has(taskId)) return false;
     const mark = {};
     this.sendingTasks.set(taskId, mark);
     this.updateSendEnabled();
     try {
-      return await this.sendNow(options);
+      return await this.sendNow({ ...options, taskId });
     } finally {
       // (beginReply took it off already when a reply runs.)
       if (this.sendingTasks.get(taskId) === mark) {
@@ -2716,20 +2979,39 @@ const app = {
     }
   },
 
-  /** handleSend without its guards. */
-  async sendNow({ internal = false, command = '', typed = null, given = null } = {}) {
-    const input = $('#chat-input');
-    if (this.activeRequestId || this.demoBusy || this.compactingTasks.has(this.currentTaskId)) return false;
+  /**
+   * Why what is in the message box cannot go or wait now, or '': a picture or a video is no message
+   * that waits for the end of a reply, and nothing waits for one that is being made.
+   */
+  waitReason(task = this.currentTask()) {
+    const reply = this.replies.get(task?.id) || null;
+    if (reply?.kind === 'media') return `Wait until the ${reply.mediaKind === 'video' ? 'video' : 'picture'} is finished.`;
+    return mediaMode(this, task) && (reply || this.compactingTasks.has(task?.id)) ? 'Wait until this reply ends.' : '';
+  },
+
+  /** Says it; false when there is nothing to wait for. */
+  sayWait(task = this.currentTask()) {
+    const why = this.waitReason(task);
+    if (why) this.showToast(why);
+    return Boolean(why);
+  },
+
+  /**
+   * handleSend without its guards, for the chat `taskId`, which may not be on screen any more while
+   * something is waited for: nothing after that asks what is. `files`: what goes with an app-written
+   * message ({ images, files }). `line`: what the user typed for `given`, a command's prompt.
+   */
+  async sendNow({ taskId = this.currentTaskId, internal = false, command = '', typed = null, given = null, line = null, files: material = null } = {}) {
+    if (this.replies.has(taskId) || this.demoBusy || this.compactingTasks.has(taskId)) return false;
     // A picture or file still being read goes with this message, not silently with the next one.
-    if (!internal && composerBusy()) {
-      sendWhenReady(this);
+    if (!internal && composerBusy(taskId)) {
+      sendWhenReady(this, taskId);
       return false;
     }
-    const taskId = this.currentTaskId;
     const task = this.tasks.find((item) => item.id === taskId);
-    let text = (given ?? input?.value ?? '').trim();
+    let text = (given ?? boxText(this, taskId)).trim();
     // Pictures or files can go without a word (never as the prompt of an image or a video).
-    if (!text && !internal && !mediaMode(this) && hasComposerContext(this)) {
+    if (!text && !internal && !mediaMode(this, task) && hasComposerContext(this, taskId)) {
       text = contextOnlyText(composerContext(taskId));
       typed = '';
     }
@@ -2737,17 +3019,18 @@ const app = {
     // Slash commands (src/slash-ui.js): /bug, /clear, /plan, /model, /mode, /cost and /help act here and
     // are never sent; a custom command is sent as the prompt main expanded it into, naming the
     // command so main applies its front matter. /compact, /init and /review go on as typed.
-    if (!internal && !command) {
-      const slash = await runSlashCommand(this, text);
+    if (!internal && !command && line === null) {
+      const slash = await runSlashCommand(this, text, task);
       if (slash?.handled) return false;
-      if (slash?.prompt) {
-        input.value = slash.prompt;
-        const sent = await this.sendNow({ command: slash.command, typed: text });
-        // Not sent: the command as the user typed it goes back in the message box.
-        if (!sent && input.value === slash.prompt) input.value = text;
-        this.updateSendEnabled();
-        return sent;
-      }
+      // (Until it is sent the box keeps the command as the user typed it.)
+      if (slash?.prompt) return this.sendNow({ taskId, command: slash.command, typed: text, given: slash.prompt, line: text });
+    }
+    // What the box made as Send was pressed; a command is never a picture (runSlashCommand), and words
+    // that only look like one are not paid for as a picture either.
+    const making = internal || command || line !== null ? null : mediaMode(this, task);
+    if (making && text.startsWith('/') && text !== '/compact') {
+      this.showToast(noCommandWords(this, task));
+      return false;
     }
     // No model connected: nothing is sent and nothing changes. The draft stays in the message
     // box, the task keeps its title and folder, and the message box says how to connect one. Only
@@ -2761,26 +3044,26 @@ const app = {
     // The reply works in this folder, through a session of its own in main, even if another
     // task's folder is opened while it runs. main refuses folders never opened (FOLDER_NOT_OPENED).
     const folder = await this.replyFolder(task);
-    if (!folder) return false;
+    if (folder === '') return false;
     // `/compact` is an exact app command, not a prompt: never append or send it as a user turn.
     if (text === '/compact') {
-      const compacted = await this.compactCurrentTask();
-      if (compacted && input.value.trim() === text) input.value = '';
+      if (await this.compactCurrentTask(task)) sentDraft(this, taskId, text);
       this.updateSendEnabled();
       return false;
     }
     // Image / video mode: the text is the prompt for the selected generation model.
-    if (!internal && mediaMode(this)) {
-      if (input.value.trim() === text) input.value = '';
+    if (making) {
+      sentDraft(this, taskId, text);
       this.updateSendEnabled();
-      const sent = await generateFromComposer(this, text, taskId);
-      if (!sent && !input.value.trim()) input.value = text;
+      const sent = await generateFromComposer(this, text, taskId, making);
+      // Not sent: the words go back to their chat, which may not be the one on screen any more.
+      if (!sent && !draftOf(taskId).text.trim() && !boxText(this, taskId).trim()) fillBox(this, taskId, text);
       this.updateSendEnabled();
       return Boolean(sent);
     }
     const live = this.canReply();
     // A project's own hooks run only once the user allowed them as they are (src/hooks-ui.js asks).
-    if (live) await reviewProjectHooks(this, folder);
+    if (live && folder) await reviewProjectHooks(this, folder);
     // Deleted, or something else started in it, meanwhile: nothing is sent and the draft stays in
     // the message box.
     const free = () => this.tasks.includes(task) && !this.leaving && !this.replies.has(taskId) && !this.compactingTasks.has(taskId);
@@ -2790,22 +3073,22 @@ const app = {
     // the box now and waits over it (src/queue-ui.js), so the box is free for the next one.
     if (live && !internal && this.summaryPlan(task, text, composerContext(taskId).files)) {
       const { images, files } = takeComposerContext(this, taskId);
-      sentDraft(this, taskId, text);
+      sentDraft(this, taskId, line ?? text);
       this.sendingTasks.delete(taskId);
       return sendAfterSummary(this, task, {
         text, ...(command ? { command } : {}), ...(ownWords !== null ? { typed: ownWords } : {}),
         ...(images.length ? { images } : {}), ...(files.length ? { files } : {}),
       });
     }
-    if (live && !(await this.compactIfNeeded(task, text))) return false;
+    if (live && !(await this.compactIfNeeded(task, text, material?.files || []))) return false;
     if (!free()) return false;
     // Pictures waiting in the message box go with this message (src/context-ui.js).
-    const context = internal ? { images: [] } : takeComposerContext(this, taskId);
+    const context = internal ? { images: material?.images || [], files: material?.files } : takeComposerContext(this, taskId);
     // A custom command's name stays with its prompt, so a Retry asks main for the same command.
     // App-written text is never the user's words; a command keeps the line the user typed.
     if (!this.appendMessage('user', text, taskId, { images: context.images, files: context.files, command, ...(ownWords !== null ? { typed: ownWords } : {}) })) return false;
     // Only the sent text is cleared (app-written words never were in the message box).
-    if (given === null) sentDraft(this, taskId, text);
+    if (line !== null || given === null) sentDraft(this, taskId, line ?? text);
     this.updateSendEnabled();
 
     if (!live) {
@@ -2834,23 +3117,22 @@ const app = {
   },
 
   /**
-   * Whether leaving the page is held back (main then asks "Leave anyway?"): unsaved editor tabs,
-   * a compaction, or a reply still running here. A reply kept working in the background (the
+   * Whether leaving the page is held back (main then asks "Leave anyway?"): unsaved files, a command
+   * in Terminal, a compaction, or a reply still running here. A reply kept working in the background (the
    * window let go of it, src/background-ui.js) or one main runs never holds it back.
    */
   holdsUnload() {
-    const dirty = this.workspace?.dirty || (Array.isArray(this.workspace?.tabs) && this.workspace.tabs.some((tab) => tab.dirty));
     const working = [...this.replies.values()].some((reply) => !reply.detached && !reply.mainOwned);
-    return Boolean(dirty || working || this.compactingTasks.size);
+    return Boolean(unsavedFiles().length || runningCommands().length || working || this.compactingTasks.size);
   },
 
   /** What holds the unload back, for the question about leaving: the same things holdsUnload counts. */
   leaveState() {
-    const tabs = Array.isArray(this.workspace?.tabs) ? this.workspace.tabs : [];
-    const unsaved = tabs.filter((tab) => tab?.dirty && typeof tab.path === 'string').map((tab) => tab.path);
-    if (!unsaved.length && this.workspace?.dirty && this.workspace.openPath) unsaved.push(this.workspace.openPath);
     return {
-      unsaved,
+      // Of every folder, whichever chat is on screen: with the folder's name.
+      unsaved: unsavedFiles().map((file) => `${file.path} in ${this.folderLabel(file.root)}`),
+      save: () => saveUnsaved(this),
+      commands: runningCommands().length,
       replies: [...this.replies.values()].filter((reply) => !reply.detached && !reply.mainOwned).length,
       compacting: this.compactingTasks.size,
     };
@@ -2871,28 +3153,45 @@ const app = {
   },
 
   /**
-   * The folder a reply of `task` works in, once it is the open one: a task without a folder asks
-   * for one, and a task whose folder is not open opens it first. '' when nothing can be sent
-   * (the reason was already shown).
+   * The folder a reply of `task` works in, once it is open: its path, or null for a chat with
+   * messages that has no folder and goes on without one. A new chat without one asks for it, and a
+   * task whose folder is not open opens it first. '' when nothing can be sent (it said why).
    */
   async replyFolder(task) {
-    // No chat without a folder, and a task only sends from its own folder.
-    if (taskFolderStatus(task, this.workspace.root) === 'none') {
-      this.showToast('Choose a folder first.');
-      this.focusFolderChoice();
+    const status = () => taskFolderStatus(task, this.workspace.root);
+    if (status() === 'without') return null;
+    if (status() === 'none') {
+      // (Another chat came up while a command was looked up: its folder is not asked for in this one.)
+      const here = task.id === this.currentTaskId;
+      this.showToast(here ? 'Choose a folder first.' : 'Your message was not sent: its chat has no folder yet. Open that chat and choose one.');
+      if (here) this.focusFolderChoice();
       return '';
     }
-    if (taskFolderStatus(task, this.workspace.root) === 'mismatch') {
-      const outcome = await this.openTaskFolder(task);
-      // Deleted while its folder opened: nothing is sent for a task that is gone.
-      if (!this.tasks.includes(task) || this.leaving) return '';
-      if (taskFolderStatus(task, this.workspace.root) !== 'ready' || this.replies.has(task.id) || this.demoBusy) {
-        // The switch already said why when it was refused or failed.
-        if (!['unsaved', 'missing', 'failed'].includes(outcome)) this.showToast(`This chat works in "${task.folder.name}". Open it first.`);
+    const { name, path } = task.folder;
+    // Renamed or deleted since it was last looked at: the message stays in its box. (Deleted while its
+    // folder is looked at or opened, nothing is sent for a task that is gone.)
+    const busy = () => !this.tasks.includes(task) || this.leaving || this.replies.has(task.id) || this.demoBusy;
+    const there = await this.folderThere(task);
+    if (busy()) return '';
+    if (there && task.id !== this.currentTaskId) return path;
+    if (!there) this.missingFolders.add(path);
+    // Beside another chat its folder is not shown, and nothing of this one is asked there.
+    if (task.id !== this.currentTaskId) {
+      this.showToast(`"${name}" is no longer available, so nothing was sent in “${task.title}”.`);
+      return '';
+    }
+    if (status() === 'mismatch' || this.missingFolders.has(path)) {
+      const outcome = await this.openTaskFolder(task, { quiet: true });
+      if (busy()) return '';
+      if (task.id !== this.currentTaskId) return path;
+      if (status() !== 'ready' || this.missingFolders.has(path)) {
+        // (A folder that could not be opened said why; one that is gone names the way on.)
+        if (outcome === 'missing') this.showToast(`"${name}" is no longer available, so nothing was sent.`, { action: { label: task.folder ? 'New chat in another folder…' : 'Choose a folder…', run: () => void this.newTaskInAnotherFolder() }, chat: task.id });
+        else if (outcome !== 'failed') this.showToast(`This chat works in "${name}". Open it first.`);
         return '';
       }
     }
-    return task.folder?.path || this.workspace.root;
+    return path;
   },
 
   /** What Retry asks for again: the reply that failed last, or the message no reply followed. */
@@ -2915,8 +3214,8 @@ const app = {
       return false;
     }
     const folder = await this.replyFolder(task);
-    if (!folder) return false;
-    await reviewProjectHooks(this, folder);
+    if (folder === '') return false;
+    if (folder) await reviewProjectHooks(this, folder);
     if (!(await this.compactIfNeeded(task))) return false;
     // Something else started meanwhile (another Retry, a message), or the task is gone.
     if (!this.tasks.includes(task) || this.leaving || this.replies.has(taskId) || this.demoBusy
@@ -2956,7 +3255,7 @@ const app = {
       const messages = taskHistoryMessages(task, { images: picturesAllowed(this, model || undefined), retry });
       // Files named with @ in the message go along as their text (read through the workspace
       // service, so secret files and links are refused there).
-      const mentioned = await mentionBlocks(this, text, folder);
+      const mentioned = await mentionBlocks(this, text, folder, taskId);
       if (mentioned) {
         const last = messages[messages.length - 1];
         if (last && last.role === 'user') last.content = `${last.content}\n\n${mentioned}`;
@@ -3031,6 +3330,9 @@ const app = {
         reason = `${reason} Pictures are left out for this model from now on: press Retry, or send your message again, to go on without them.`;
       }
       if (result?.error?.code === 'FOLDER_MISSING') this.folderGone(folder);
+      // The provider no longer has it (lib/failure-words.cjs): its list is read again now, and
+      // another model takes its place. The line under the answer then says who Retry asks.
+      const replacing = /^This model is not available\b/.test(reason) ? refreshCatalog(this).catch(() => null) : null;
       const failureMetrics = normalizeMetrics(result?.error?.metrics);
       // Stopped or failed: the message was sent with it all the same.
       if (question && typeof result?.error?.preamble === 'string' && result.error.preamble) question.preamble = result.error.preamble;
@@ -3064,6 +3366,7 @@ const app = {
           // Main's run id for this reply: should main save it too, the two copies merge into one.
           run: requestId, firstWordMs: firstWordOf(requestId),
         });
+        void replacing?.then((replaced) => { if (replaced?.id === asked) this.sayReplaced(task, requestId, replaced); });
         // The notice under the reply says why; a task in the background also gets a toast.
         if (!cancelled && (taskId !== this.currentTaskId || picturesRefused)) say(reason);
       } else {
@@ -3114,6 +3417,15 @@ const app = {
     // The finished answer, for voice mode and the speaker in the message box (src/voice-ui.js).
     window.dispatchEvent?.(new CustomEvent('scalemax:reply-ended', { detail: { taskId, ok: true, text: typeof result.data.text === 'string' ? result.data.text : '' } }));
     return true;
+  },
+
+  /** A reply failed because its model is gone, and another one has its place now: its line names it. */
+  sayReplaced(task, run, { name, by, gone }) {
+    const message = task.messages.find((item) => item.run === run && item.interrupted === 'failed');
+    if (!message || !this.tasks.includes(task)) return;
+    message.notice = `The reply ended early: ${name} is ${gone ? 'no longer offered' : 'not available now'}. Press Retry to ask ${by}.`;
+    void this.persist('tasks');
+    if (task.id === this.currentTaskId) this.renderChat();
   },
 
   // Not the second press of a double click, nor one that was on its way when Stop came up.
@@ -3189,7 +3501,7 @@ const app = {
       // Working on in the background, or already main's: main saves it (lib/background.cjs).
       if (reply.detached || reply.mainOwned) continue;
       if (reply.kind === 'media') {
-        this.appendMessage('assistant', 'Generation stopped: the window was closed or reloaded before it finished.', taskId, { mediaJob: unfinishedJob(reply.requestId) });
+        this.appendMessage('assistant', MEDIA_CUT_OFF, taskId, { mediaJob: unfinishedJob(reply.requestId) });
         continue;
       }
       const partial = partialReply(reply) || { text: '', steps: [], reasoning: '', changes: null, todos: [] };
@@ -3240,12 +3552,11 @@ const app = {
     const input = $('#chat-input');
     const send = $('#send-btn');
     const busy = Boolean(this.activeRequestId || this.demoBusy || this.compactingTasks.has(this.currentTaskId) || this.sendingTasks.has(this.currentTaskId));
-    // No chat (or image / video) without a folder, and a task only sends from its own folder.
-    const ready = taskFolderStatus(this.currentTask(), this.workspace.root) === 'ready';
     // Nor without a model (the browser preview answers with its demo reply instead).
     const noModel = !this.canReply() && !this.isBrowserPreview();
     if (input) input.disabled = false;
     keepDraft(this);
+    renderTabClose(this);
     renderDictation(this);
     renderVoice(this);
     renderComposerHelp();
@@ -3254,8 +3565,13 @@ const app = {
       const something = input?.value.trim() || (!mediaMode(this) && (hasComposerContext(this) || composerBusy()));
       // (A message for after the running reply can go as soon as there is one.)
       const waits = canQueue(this);
-      send.disabled = (busy && !waits) || !ready || noModel || !something;
-      send.title = noModel ? 'Connect a model in Settings to send' : '';
+      // One that cannot even wait: Send looks off, and a press says why (handleSend).
+      const why = something && !noModel ? this.waitReason() : '';
+      // (Without a folder, or when it is gone, the press says what to do: replyFolder.)
+      send.disabled = (busy && !waits && !why) || noModel || !something;
+      if (why) send.setAttribute('aria-disabled', 'true');
+      else send.removeAttribute?.('aria-disabled');
+      send.title = noModel ? 'Connect a model in Settings to send' : why;
     }
     // Connected now: the prompt to connect one has done its job.
     const connect = $('#connect-model-notice');
@@ -3267,7 +3583,7 @@ const app = {
       // never do anything on a short conversation is not shown at all.
       const nothing = !this.provider?.configured || !compactionBoundary(this.currentTask());
       compact.hidden = nothing;
-      compact.disabled = busy || !ready || nothing;
+      compact.disabled = busy || nothing;
       // What Compact does, in plain words.
       compact.title = COMPACT_HINT;
       compact.setAttribute('aria-description', COMPACT_HINT);
@@ -3280,13 +3596,14 @@ const app = {
   renderComposerHint() {
     const input = $('#chat-input');
     if (!input) return;
-    if (!mediaMode(this) && input.placeholder !== NEEDS_FOLDER_HINT && input.placeholder !== this.chatPlaceholder()) input.placeholder = this.chatPlaceholder();
-    const needsFolder = taskFolderStatus(this.currentTask(), this.workspace.root) === 'none';
+    const words = mediaMode(this) ? mediaPlaceholder(this) : this.chatPlaceholder();
+    if (input.placeholder !== NEEDS_FOLDER_HINT && input.placeholder !== words) input.placeholder = words;
+    // (Without a model that comes first, and the tray asks for the folder anyway.)
+    const needsFolder = this.canReply() && taskFolderStatus(this.currentTask(), this.workspace.root) === 'none';
     if (needsFolder && input.placeholder !== NEEDS_FOLDER_HINT) {
-      input.dataset.modePlaceholder = input.placeholder;
       input.placeholder = NEEDS_FOLDER_HINT;
     } else if (!needsFolder && input.placeholder === NEEDS_FOLDER_HINT) {
-      input.placeholder = mediaMode(this) ? input.dataset.modePlaceholder || CHAT_PLACEHOLDER : this.chatPlaceholder();
+      input.placeholder = words;
     }
   },
 
@@ -3305,11 +3622,10 @@ const app = {
     new MutationObserver(() => this.renderComposerHint()).observe(input, { attributes: true, attributeFilter: ['placeholder'] });
   },
 
-  // Where the user chooses a folder: the chat's folder picker when it shows, else the folder menu.
+  /** Where the user chooses a folder: the menu of the tray, or the button of the first one. */
   focusFolderChoice() {
-    const open = $('#folder-picker-open');
-    if (open && !$('#folder-picker')?.hidden) {
-      open.focus();
+    if (firstFolder(this)) {
+      $('#folder-chip')?.focus();
       return;
     }
     if (!$('#folder-menu')?.matches(':popover-open')) $('#folder-chip')?.click();
@@ -3421,36 +3737,33 @@ const app = {
   allExperts() { return [...EXPERTS, ...this.customExperts]; },
   allSkills() { return [...SKILLS, ...this.customSkills]; },
 
+  // One skill goes with the messages at a time (settings.skillId, the chip in the message box), as with
+  // the experts: the list says "In use" of that one and of no other.
   renderSkills() {
-    const skills = this.allSkills();
-    this.renderCatalog('#skills-list', skills, this.skillStates, 'skill', 'installed', 'Install', 'Installed');
-  },
-
-  renderCatalog(selector, entries, states, kind, enabledState, offLabel, onLabel) {
-    redraw($(selector), entries.map((entry) => {
-      const card = element('div', `${kind}-card`);
-      card.dataset.row = `${kind}:${entry.id}`;
-      const name = element('button', `${kind}-name`, entry.name);
-      name.dataset.key = `${kind}:${entry.id}:open`;
+    redraw($('#skills-list'), this.allSkills().map((skill) => {
+      const card = element('div', 'skill-card');
+      card.dataset.row = `skill:${skill.id}`;
+      const name = element('button', 'skill-name', skill.name);
+      name.dataset.key = `skill:${skill.id}:open`;
       name.setAttribute('aria-haspopup', 'dialog');
-      if (entry.custom) name.append(element('span', 'custom-tag', 'Yours'));
-      const foot = element('div', `${kind}-card-foot`);
-      const installed = states[entry.id] === enabledState;
-      if (installed) {
+      if (skill.custom) name.append(element('span', 'custom-tag', 'Yours'));
+      const foot = element('div', 'skill-card-foot');
+      const used = this.settings.skillId === skill.id;
+      if (used) {
         const run = element('button', 'skill-run', 'Run');
-        run.dataset.skillRun = entry.id;
-        run.setAttribute('aria-label', `Run ${entry.name}`);
+        run.dataset.skillRun = skill.id;
+        run.setAttribute('aria-label', `Run ${skill.name}`);
         run.title = 'On the attached file, or one you choose';
         foot.append(run);
       }
-      const button = element('button', `${kind}-toggle`, installed ? onLabel : offLabel);
-      button.dataset.id = entry.id;
-      button.dataset.key = `${kind}:${entry.id}:toggle`;
-      button.setAttribute('aria-pressed', String(installed));
-      button.setAttribute('aria-label', `${installed ? 'Stop using' : offLabel} ${entry.name}`);
+      const button = element('button', 'skill-toggle', used ? 'In use' : 'Use');
+      button.dataset.id = skill.id;
+      button.dataset.key = `skill:${skill.id}:toggle`;
+      button.setAttribute('aria-pressed', String(used));
+      button.setAttribute('aria-label', `${used ? 'Stop using' : 'Use'} ${skill.name}`);
       foot.append(button);
-      if (entry.custom) foot.append(...this.customActions('skill', entry));
-      card.append(name, element('p', `${kind}-desc`, (entry.description || '').replace(/\.$/, '')), foot);
+      if (skill.custom) foot.append(...this.customActions('skill', skill));
+      card.append(name, element('p', 'skill-desc', (skill.description || '').replace(/\.$/, '')), foot);
       return card;
     }));
   },
@@ -3496,12 +3809,9 @@ const app = {
       const button = event.target.closest('.skill-toggle');
       const skill = this.allSkills().find((entry) => entry.id === button?.dataset.id);
       if (!skill) return;
-      const turningOn = this.skillStates[skill.id] !== 'installed';
-      this.skillStates[skill.id] = turningOn ? 'installed' : 'available';
-      // The installed skill is the one applied to chat requests.
-      this.settings.skillId = turningOn ? skill.id : (this.settings.skillId === skill.id ? null : this.settings.skillId);
+      const turningOn = this.settings.skillId !== skill.id;
+      this.settings.skillId = turningOn ? skill.id : null;
       void this.persist('settings');
-      void this.persist('skillStates');
       this.renderSkills();
       this.renderContextChips();
       this.showToast(turningOn ? `${skill.name} goes with your next messages` : `${skill.name} is off`);
@@ -3529,18 +3839,36 @@ const app = {
     return chip;
   },
 
-  // Runs a skill on real material: the file open in the editor, or one the
-  // user picks. The skill template is already applied to every request.
+  /**
+   * Runs a skill on real material: the files attached to an empty message box, else the file open in
+   * the editor, or one the user picks. It goes as a message the app wrote, so what the user is
+   * writing stays where it is, and it is always a chat message, never a picture. The skill template
+   * is already applied to every request.
+   */
   async runSkill(skill) {
-    if (this.activeRequestId || this.demoBusy || this.compactingTasks.has(this.currentTaskId)) return;
+    if (!this.canReply() && !this.isBrowserPreview()) {
+      this.switchView('chat');
+      this.showConnectModel();
+      return;
+    }
+    const task = this.currentTask();
+    if (this.retryBusy(task?.id)) {
+      this.showToast(`“${task.title}” is still working. ${skill.name} can run in a new chat.`, {
+        action: { label: 'New chat', run: () => { if (this.newChat({ folder: task.folder })) void this.runSkill(skill); } },
+      });
+      return;
+    }
     this.switchView('chat');
-    if (!hasComposerContext(this)) await this.attachFile();
-    if (!hasComposerContext(this)) return;
-    const input = $('#chat-input');
-    if (input) input.value = `Run the ${skill.name} skill on the attached file.`;
-    this.updateSendEnabled();
-    // The app wrote this message: none of it counts as the user's own words.
-    await this.handleSend({ typed: '' });
+    const attached = !$('#chat-input')?.value.trim() && hasComposerContext(this);
+    if (attached && refuseFiles(this)) return;
+    const open = this.workspace.openPath;
+    const content = open && this.workspace.root ? activeTabContent() : null;
+    const files = attached ? takeComposerContext(this) : await pickMaterial(typeof content === 'string' && content.trim() ? { name: open.split('/').pop(), text: content } : null);
+    if (!files) return;
+    // (Another chat came up while the file was chosen: it runs where Run was pressed, or not at all.)
+    const here = this.currentTaskId === task?.id;
+    const sent = here && await this.handleSend({ internal: true, given: `Run the ${skill.name} skill on the attached file.`, files });
+    if (!sent && attached && here) fillComposerContext(this, files);
   },
 
   renderAutomations() {
@@ -3557,8 +3885,9 @@ const app = {
       // shows what it does now ("Running…", "Waiting for approval") as a state tag.
       const live = window.scalemaxScheduler?.liveState?.(automation.id) || null;
       const line = automationStatusLine(automation, live, shortTime);
-      const status = element('p', 'status-text automation-where', `${whereText(automation, fallback, { sandbox: commandSandbox() })} · ${line.text}`);
-      status.title = automation.folder?.path || '';
+      const folder = scheduleFolder(automation, this.tasks);
+      const status = element('p', 'status-text automation-where', `${whereText(automation, fallback, { sandbox: commandSandbox(), folder })} · ${line.text}`);
+      status.title = folder?.path || '';
       if (line.tag) {
         const tag = element('span', 'sm-state-tag', line.tag.text);
         tag.dataset.state = line.tag.state;
@@ -3588,6 +3917,8 @@ const app = {
         error.setAttribute('role', 'alert');
         row.append(error);
       }
+      // It once ran in whichever folder was open.
+      if (!folder && !('folder' in automation)) row.append(element('p', 'status-text automation-warning', 'It was made before schedules had a folder of their own. Edit it to choose one.'));
       const history = Array.isArray(automation.history) ? automation.history : [];
       // The last run answered, but steps it needed were not allowed: it did not do all of it.
       if (automation.lastStatus === 'denied' && !stepsNotAllowed(history[0]?.note)) {
@@ -3696,7 +4027,12 @@ const app = {
 
   bindAutomationForm() {
     $('#automation-schedule')?.addEventListener('change', () => this.syncAutomationFields());
-    $('#automation-cancel-edit')?.addEventListener('click', () => this.resetAutomationForm());
+    $('#automation-cancel-edit')?.addEventListener('click', () => {
+      const id = $('#automation-edit-id')?.value;
+      this.resetAutomationForm();
+      // (The button is gone: the keyboard goes back to where the editing began.)
+      giveFocus($(`#automation-list [data-key="${id}:edit"]`), $('#automation-name'));
+    });
     $('#automation-folder')?.addEventListener('change', (event) => void this.chooseAutomationFolder(event.target));
     $('#automation-permission')?.addEventListener('change', (event) => void this.chooseAutomationPermission(event.target));
     // The defaults follow the current task: refreshed whenever the Automation view is shown.
@@ -3767,21 +4103,39 @@ const app = {
     if ($('#automation-cancel-edit')) $('#automation-cancel-edit').hidden = true;
     if ($('#automation-form-title')) $('#automation-form-title').textContent = 'New schedule';
     this.automationFormTouched = false;
+    this.automationFormWords = this.automationWords();
     this.syncAutomationFields();
     this.applyAutomationDefaults();
+  },
+
+  // What is typed in the form, to tell whether it was changed since it was filled.
+  automationWords() { return `${$('#automation-name')?.value || ''}\n${$('#automation-prompt')?.value || ''}`; },
+
+  // Another schedule is about to be edited: words in the form that are not saved are asked about.
+  async leaveAutomationForm() {
+    const words = this.automationWords();
+    if (!words.trim() || words === (this.automationFormWords ?? '\n')) return true;
+    const name = $('#automation-name')?.value.trim();
+    const answer = await askChoice({
+      title: name ? `Save “${name}” first?` : 'Save the new schedule first?',
+      message: 'What you typed in the form is not saved.',
+      confirmLabel: 'Save', otherLabel: 'Don\'t save', cancelLabel: 'Cancel',
+    });
+    if (answer === 'confirm') return this.createAutomation();
+    return answer === 'other';
   },
 
   // Reads the form into schedule fields; returns an error string on bad input.
   readAutomationForm() {
     const name = $('#automation-name')?.value.trim();
     const prompt = $('#automation-prompt')?.value.trim();
-    if (!name || !prompt) return { error: 'Enter a name and a message' };
+    if (!name || !prompt) return { error: name ? 'Write the message it sends' : prompt ? 'Give it a name' : 'Enter a name and a message', field: name ? '#automation-prompt' : '#automation-name' };
     const schedule = $('#automation-schedule')?.value || 'daily';
     if (!['once', 'hourly', 'daily', 'weekly', 'monthly', 'interval'].includes(schedule)) {
       return { error: 'Choose a valid schedule' };
     }
     const time = $('#automation-time')?.value || '09:00';
-    if (schedule !== 'interval' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return { error: 'Choose a valid time' };
+    if (schedule !== 'interval' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return { error: 'Choose a valid time', field: '#automation-time' };
     const permission = $('#automation-permission')?.value || 'basic';
     if (!Object.hasOwn(AUTOMATION_PERMISSION_LABELS, permission)) return { error: 'Choose a permission' };
     if (permission === 'bypass' && this.automationBypassConsent !== true) return { error: 'Confirm that it never asks' };
@@ -3801,7 +4155,7 @@ const app = {
     if (schedule === 'interval') {
       fields.intervalMinutes = Number.parseInt($('#automation-interval')?.value ?? '', 10);
       if (!Number.isInteger(fields.intervalMinutes) || fields.intervalMinutes < 1 || fields.intervalMinutes > 525600) {
-        return { error: 'Choose 1 to 525,600 minutes' };
+        return { error: 'Choose 1 to 525,600 minutes', field: '#automation-interval' };
       }
     }
     if (schedule === 'once') {
@@ -3811,24 +4165,29 @@ const app = {
         const [hh, mm] = time.split(':').map(Number);
         // Local wall-clock time on the chosen date.
         fields.runAt = new Date(y, m - 1, d, hh, mm, 0, 0).getTime();
-        if (!(fields.runAt > Date.now())) return { error: 'Choose a date and time in the future' };
+        if (!(fields.runAt > Date.now())) return { error: 'Choose a date and time in the future', field: '#automation-date' };
       }
     }
     return { fields };
   },
 
-  async createAutomation(event) {
-    event.preventDefault();
+  /** Saves the form. Resolves to true when the schedule is saved. */
+  async createAutomation(event = null) {
+    event?.preventDefault();
     // Bypass shown by default (taken over from the composer) is consented to before it is saved.
     if ($('#automation-permission')?.value === 'bypass' && this.automationBypassConsent !== true) {
       if (!(await this.askAutomationBypassConsent())) {
         this.showToast('Not saved. Choose another permission, or confirm that it never asks');
-        return;
+        return false;
       }
       this.automationBypassConsent = true;
     }
-    const { fields, error } = this.readAutomationForm();
-    if (error) { this.showToast(error); return; }
+    const { fields, error, field } = this.readAutomationForm();
+    if (error) {
+      this.showToast(error);
+      if (field) $(field)?.focus();
+      return false;
+    }
     const now = Date.now();
     const editId = $('#automation-edit-id')?.value || '';
     const existing = editId ? this.automations.find((item) => item.id === editId) : null;
@@ -3845,7 +4204,7 @@ const app = {
       automation.nextRun = nextRunAt(automation, now);
     } catch (problem) {
       this.showToast(problem?.message || 'Choose a valid schedule and time');
-      return;
+      return false;
     }
     if (existing) {
       // Mutated in place: the list may be drawn from it before the save reaches main.
@@ -3860,6 +4219,7 @@ const app = {
     await saved;
     this.showToast(!existing ? 'Schedule created'
       : existing.active ? 'Schedule saved' : 'Schedule saved. It is still paused');
+    return true;
   },
 
   editAutomation(automation) {
@@ -3876,9 +4236,9 @@ const app = {
       set('#automation-date', `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`);
     } else set('#automation-date', '');
     set('#automation-edit-id', automation.id);
-    // Its own folder and permission; one made before automations remembered them shows the
-    // current ones, which a save then fixes it to.
-    this.fillAutomationFolders('folder' in automation ? (automation.folder?.path || '') : (this.automationDefaultFolder()?.path || ''));
+    // Its own folder and permission; one made before automations remembered them shows its chat's
+    // folder and the current permission, which a save then fixes it to.
+    this.fillAutomationFolders(scheduleFolder(automation, this.tasks)?.path || '');
     const permission = AUTOMATION_PERMISSION_LABELS[automation.permission] ? automation.permission : effectivePermission(this.settings);
     set('#automation-permission', permission);
     this.automationPermissionValue = permission;
@@ -3888,6 +4248,7 @@ const app = {
     if ($('#automation-submit')) $('#automation-submit').textContent = 'Save changes';
     if ($('#automation-cancel-edit')) $('#automation-cancel-edit').hidden = false;
     if ($('#automation-form-title')) $('#automation-form-title').textContent = `Edit ${automation.name}`;
+    this.automationFormWords = this.automationWords();
     this.syncAutomationFields();
     $('#automation-name')?.focus();
   },
@@ -3935,7 +4296,8 @@ const app = {
       automation.editedAt = Date.now();
       this.showToast(automation.active ? `${automation.name} runs on schedule again` : (automation.lastError || `${automation.name} is paused`));
     } else if (action === 'edit') {
-      this.editAutomation(automation);
+      if ($('#automation-edit-id')?.value === automation.id) $('#automation-name')?.focus();
+      else if (await this.leaveAutomationForm()) this.editAutomation(automation);
       return;
     } else if (action === 'run-now') {
       const scheduler = window.scalemaxScheduler;
@@ -3947,11 +4309,14 @@ const app = {
         if (outcome === 'skipped') this.showToast(`${automation.name} is running already`);
       } finally {
         this.renderAutomations();
+        if (focusLost()) giveFocus($(`#automation-list [data-key="${automation.id}:run-now"]`));
       }
       return;
     } else return;
     void this.persist('automations');
     this.renderAutomations();
+    // (The row that was deleted had it.)
+    if (focusLost()) giveFocus($('#automation-list .automation-edit'), $('#automation-name'));
   },
 
   bindAssistant() {
@@ -4081,9 +4446,9 @@ const app = {
       }
       const text = element('span', 'search-result-text');
       const title = element('span', 'task-title');
-      // A fork is marked before its title, as on Home.
+      // A copy is marked before its title, as on Home.
       const parts = result.kind === 'task' ? taskTitleParts(result.title) : { title: result.title, fork: false };
-      if (parts.fork) title.append(element('span', 'task-fork-tag', 'fork'), ' ');
+      if (parts.fork) title.append(element('span', 'task-fork-tag', 'copy'), ' ');
       appendMatches(title, parts.title, query);
       text.append(title);
       // A task's words are its messages: the place that matches, as the text it reads as.
@@ -4147,12 +4512,14 @@ const app = {
 
   // `action` (or `actions`): buttons on it, { label, run } ("Undo", "Show in folder"). `stay`: until
   // one of them is pressed, for something the user must not miss.
-  showToast(message, { action = null, actions = action ? [action] : [], stay = false } = {}) {
+  // `chat`: it is about this chat, and goes as another one comes on screen (selectTask).
+  showToast(message, { action = null, actions = action ? [action] : [], stay = false, chat = '' } = {}) {
     const toast = $('#toast');
     if (!toast) return;
     window.clearTimeout(this.toastTimer);
     // The one before, if there was no time to read it, stays under this one (src/toast-ui.js).
     if (toast.dataset.message !== String(message)) keepToast(toast);
+    toast.dataset.chat = chat || (/\bthis chat\b/i.test(String(message)) ? this.currentTaskId || '' : '');
     fillToast(toast, message, { actions, stay, close: () => this.hideToast() });
     // Native dialogs paint in the top layer above every z-index; host the
     // toast inside any open dialog so modal flows still get feedback.
@@ -4171,6 +4538,13 @@ const app = {
     this.toastTimer = window.setTimeout(hide, time);
   },
 
+  /** What was said about "this chat" ends when another one (or, with '', a page) is on screen. */
+  endChatToasts(id) {
+    const said = $('#toast')?.dataset.chat;
+    if (said && said !== id) this.hideToast();
+    dropOlder(id);
+  },
+
   hideToast() {
     const toast = $('#toast');
     if (!toast) return;
@@ -4181,7 +4555,7 @@ const app = {
   },
 
   // Where a toast prints: centred on the main area just under its toolbar (and a worktree's bar),
-  // on Home and Add-ons under the search field,
+  // on Home under the search field, on Add-ons under its row of tabs,
   // clear of the composer, its chips and the forms' Save buttons; over a dialog, just above it.
   placeToast(toast, host) {
     const set = (name, value) => toast.style.setProperty(name, `${Math.round(value)}px`);
@@ -4197,7 +4571,7 @@ const app = {
     const area = main.getBoundingClientRect();
     let anchor = area.top;
     const view = main.querySelector('.view.active');
-    for (const bar of view ? view.querySelectorAll('.view-toolbar, #worktree-bar, .home-bar, .page-header') : []) {
+    for (const bar of view ? view.querySelectorAll('.view-toolbar, #worktree-bar, .home-bar, .page-header, .word-tabs') : []) {
       if (!bar.hidden && bar.getClientRects().length) anchor = Math.max(anchor, bar.getBoundingClientRect().bottom);
     }
     set('--toast-x', area.left + area.width / 2);

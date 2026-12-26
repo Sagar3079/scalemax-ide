@@ -63,6 +63,30 @@
   text-align: center;
 }
 
+/* The button of the side panel: the right part of a window, filled while the panel is open. It is
+ * there while a chat is on screen, an empty one too, always at the same place. */
+#titlebar > .side-button {
+  color: var(--text);
+}
+
+#titlebar > .side-button.is-on,
+#titlebar > .side-button.is-on:hover {
+  background: var(--press-deep);
+}
+
+.side-button-part {
+  display: none;
+  fill: currentColor;
+}
+
+.side-button.is-on .side-button-part {
+  display: inline;
+}
+
+#app-shell:has(#page-card:not([data-view="chat"])) .side-button {
+  display: none;
+}
+
 /* The house and its word; the word goes where the window is narrow. */
 .home-button {
   display: inline-flex;
@@ -138,7 +162,7 @@
   position: relative;
   flex: 0 1 auto;
   min-width: 96px;
-  max-width: 260px;
+  max-width: 300px;
   height: 28px;
   border-radius: var(--r-6);
   color: var(--text-muted);
@@ -147,6 +171,20 @@
 
 .tab:not(.is-front):hover {
   background: var(--hover-deep);
+}
+
+/* In a full strip (src/tabs-ui.js) the slot of a chat that does nothing is its name's; the × then lies over
+   the end of the name, which makes way for it. */
+.tabs.is-full .tab:not(.is-front)[data-state=""] .tab-open {
+  padding-right: 12px;
+}
+
+.tabs.is-full .tab:not(.is-front)[data-state=""] .tab-state {
+  display: none;
+}
+
+.tabs.is-full .tab:not(.is-front)[data-state=""]:is(:hover, :has(:focus-visible)) .tab-title {
+  mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent calc(100% - 16px));
 }
 
 /* In a full strip the one in front keeps a name that can be read. */
@@ -216,7 +254,7 @@
   pointer-events: none;
 }
 
-/* What the chat is doing: a hollow ring, a dot, or a word. The × takes the same place. */
+/* What the chat is doing: a turning arc, a dot, or a word. The × takes the same place. */
 .tab-state {
   flex: none;
   display: grid;
@@ -248,21 +286,30 @@
   color: var(--bad);
 }
 
-:is(.tab[data-state="working"] .tab-state, .tab[data-state="unread"] .tab-state, .task-status[data-state="working"], .task-status[data-state="unread"])::before {
+.tab[data-state="working"] .tab-state::before,
+.task-status[data-state="working"]::before {
+  content: "";
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background: conic-gradient(var(--text) 25%, var(--layer-4) 0);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='5' fill='none' stroke='%23000' stroke-width='1.75'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
+  animation: working-turn 1.5s linear infinite;
+}
+
+@keyframes working-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tab[data-state="unread"] .tab-state::before,
+.task-status[data-state="unread"]::before {
   content: "";
   flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
-}
-
-.tab[data-state="working"] .tab-state::before,
-.task-status[data-state="working"]::before {
-  box-shadow: inset 0 0 0 1.5px var(--text-muted);
-}
-
-.tab[data-state="unread"] .tab-state::before,
-.task-status[data-state="unread"]::before {
   background: var(--accent);
 }
 
@@ -358,10 +405,15 @@
   min-height: 0;
 }
 
-#global-error,
-.approval-notice {
+#global-error {
   flex: none;
   margin: 8px 12px 0;
+}
+
+/* Over the page and the side panel alike, so that neither hides it. */
+.approval-notice {
+  flex: none;
+  margin: 0 var(--gap) var(--gap);
 }
 
 .approval-notice {
@@ -372,6 +424,10 @@
   padding: 0 6px 0 12px;
   border-radius: var(--r-6);
   background: var(--warn-ground);
+}
+
+.approval-notice-tag {
+  font-weight: var(--w-medium);
 }
 
 .approval-notice-text {
@@ -473,6 +529,11 @@
   padding: 0;
 }
 
+/* With an endpoint of one's own nothing stands under "Account": then the heading goes too. */
+#account:not(:has(> :not(.group-head, [hidden]))) {
+  display: none;
+}
+
 /* --- Home: one table of chats ---------------------------------------------------------------------- */
 
 .home-bar {
@@ -541,7 +602,7 @@
 
 /* The fill runs 10px past the lines, so the words keep the page's edges. */
 .task-row > .task-item::before,
-.line-row::before {
+button.shelf-row::before {
   content: "";
   position: absolute;
   inset: 0 -10px;
@@ -550,22 +611,21 @@
 }
 
 .task-row > .task-item,
-.line-row {
+.shelf-row {
   isolation: isolate;
 }
 
-.task-row:is(:hover, .has-menu) > .task-item::before,
-.line-row:hover::before {
+.task-row:is(:hover, .has-menu) > .task-item::before {
   background: var(--hover);
 }
 
 /* The ring goes round the fill, clear of the words at both ends. */
 .task-item:focus-visible,
-.line-row:focus-visible {
+.shelf-row:focus-visible {
   outline: none;
 }
 
-:is(.task-item, .line-row):focus-visible::before {
+:is(.task-item, .shelf-row):focus-visible::before {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
@@ -782,6 +842,52 @@
   height: 44px;
 }
 
+.side-hide {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  margin-right: -8px;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--text-muted);
+}
+
+.side-hide:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.side-hide > svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* A panel that has no folder to show: one line why, and the way out. */
+.panel-none {
+  flex: 1;
+  padding: 16px;
+  color: var(--text-muted);
+}
+
+.panel-none > .button,
+.panel-way-out > .button {
+  margin-top: 12px;
+}
+
+.panel-way-out {
+  margin-top: -16px;
+  padding: 0 16px 16px;
+}
+
 /* What stands in a view that has nothing to show, on the edge of its rows. */
 .panel-empty {
   padding: 16px;
@@ -795,7 +901,7 @@
   align-items: center;
   gap: 4px;
   height: 48px;
-  padding: 0 16px;
+  padding: 0 8px 0 16px;
   border-top: 1px solid var(--line);
 }
 
@@ -808,9 +914,13 @@
   white-space: nowrap;
 }
 
-.panel-foot > .icon-button + .button,
-.panel-foot > .panel-foot-words + .button {
+/* The first button that is there takes the space before it: the others end at the right edge. */
+.panel-foot > .button:not([hidden]) {
   margin-left: auto;
+}
+
+.panel-foot > .button:not([hidden]) ~ .button {
+  margin-left: 0;
 }
 
 .panel-foot > .button[aria-disabled="true"],
@@ -846,6 +956,10 @@
 
   .side-back {
     display: inline-grid;
+  }
+
+  .side-hide {
+    display: none;
   }
 }
 

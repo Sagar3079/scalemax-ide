@@ -184,6 +184,8 @@ function bindQuick(app) {
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', 'Add-ons in this chat');
   menu.setAttribute('popover', 'auto');
+  // It hangs on the + button: pressed again, that closes it (src/menus.js).
+  menu.dataset.button = anchor.id;
   const parent = $('#attach-menu');
   (parent?.parentNode || document.body).append(menu);
   parent?.addEventListener('beforetoggle', (event) => {

@@ -46,9 +46,14 @@ const permissionOf = (permission, fallback, sandbox) => {
 /** What the chosen permission means for a run. `sandbox: false`: commands always ask here. */
 export const permissionHint = (permission, { sandbox = null } = {}) => permissionOf(permission, 'basic', sandbox).hint;
 
-/** Where it runs and what it asks: "In my-shop, asks before changes". `fallback`: the permission of a schedule made before each had its own. */
-export function whereText(automation, fallback = 'basic', { sandbox = null } = {}) {
+/** The folder a schedule works in, or null: its own; one made before each had its own works where its chat does (lib/automations.cjs folderOf). */
+export function scheduleFolder(automation, chats = []) {
+  if (automation && 'folder' in automation) return automation.folder || null;
+  return chats.find((chat) => chat.automationId === automation?.id)?.folder || null;
+}
+
+/** Where it runs and what it asks: "In my-shop, asks before changes". `folder`: scheduleFolder; `fallback`: the permission of a schedule made before each had its own. */
+export function whereText(automation, fallback = 'basic', { sandbox = null, folder = scheduleFolder(automation) } = {}) {
   const { row } = permissionOf(automation?.permission, fallback, sandbox);
-  const where = !automation || !('folder' in automation) ? 'In the folder that is open then' : automation.folder ? `In ${automation.folder.name}` : 'Without a folder';
-  return `${where}, ${row}`;
+  return `${folder ? `In ${folder.name}` : 'Without a folder'}, ${row}`;
 }

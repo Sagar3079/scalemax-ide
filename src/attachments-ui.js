@@ -9,7 +9,7 @@
  * createElement and textContent only.
  */
 import { normalizeMessageFiles } from './domain.mjs';
-import { draftOf, noteDraft, ownerOf } from './drafts.js';
+import { draftOf, draftedFiles, noteDraft, ownerOf } from './drafts.js';
 import { bindPopover, bindArrowKeys, switchComposer } from './composer-ui.js';
 import { offered } from './composer-help.js';
 import { closeButton } from './dialog-close.js';
@@ -93,7 +93,48 @@ export function readyFiles(taskId) {
   return normalizeMessageFiles(entries(taskId).filter((entry) => entry.status === 'ready').map((entry) => entry.file));
 }
 export const filesReading = (taskId) => entries(taskId).some((entry) => entry.status === 'reading');
-export const filesFailed = (taskId) => entries(taskId).some((entry) => entry.status === 'error');
+
+// ---- Files that are gone from this computer ------------------------------------------------------
+
+// Ids that main was asked about, and those of them it does not have any more.
+const asked = new Set();
+const lost = new Set();
+const LOST = 'It is no longer on this computer. Attach it again to use it.';
+export const isLost = (file) => lost.has(file?.id);
+const markLost = (entry) => Object.assign(entry, { status: 'error', lost: true, message: LOST });
+const entryOf = (file) => {
+  const entry = { key: file.id, status: 'ready', name: file.name, bytes: file.bytes, file };
+  return isLost(file) ? markLost(entry) : entry;
+};
+
+async function askMissing(run, ids) {
+  for (const id of ids) asked.add(id);
+  const result = await Promise.resolve().then(() => run?.({ ids })).catch(() => null);
+  const missing = result?.ok && Array.isArray(result.data?.missing) ? result.data.missing : [];
+  for (const id of missing) lost.add(id);
+  return missing.length > 0;
+}
+
+/**
+ * Tells main which files the messages hold that are not sent yet, so that it keeps them, and marks
+ * those that are gone (once, when the drafts are read).
+ */
+export async function holdDraftFiles(app) {
+  const waiting = (app.tasks || []).flatMap((task) => (task.queue || []).flatMap((item) => item.files || []));
+  const some = await askMissing(bridge()?.hold, [...draftedFiles(), ...waiting].map((file) => file.id));
+  if (!some) return;
+  for (const task of app.tasks) for (const entry of draftOf(task.id).files) if (entry.file && isLost(entry.file)) markLost(entry);
+  renderFiles();
+  app.updateSendEnabled?.();
+}
+
+/** Why the files in the message box cannot go with the message, or ''. */
+export function filesProblem(taskId) {
+  const entry = entries(taskId).find((item) => item.status === 'error');
+  if (!entry) return '';
+  return entry.lost ? `“${entry.name}” is no longer on this computer. Attach it again, or remove it from the message.`
+    : `“${entry.name}” could not be read. Remove it from the message, then send.`;
+}
 /** Takes the task's files for the message being sent. */
 export function takeFiles(taskId) {
   const files = readyFiles(taskId);
@@ -103,7 +144,7 @@ export function takeFiles(taskId) {
 }
 /** Puts files back in the task's message box (a message taken back, a fork). */
 export function putFiles(taskId, files) {
-  draftOf(taskId).files = normalizeMessageFiles(files).map((file) => ({ key: file.id, status: 'ready', name: file.name, bytes: file.bytes, file }));
+  draftOf(taskId).files = normalizeMessageFiles(files).map(entryOf);
   noteDraft(taskId);
 }
 
@@ -286,6 +327,30 @@ export async function pickFiles({ pictures = false } = {}) {
   return Promise.all(work);
 }
 
+/**
+ * A file for a message the app writes itself (a skill's Run): `open` ({ name, text }, what the
+ * editor holds), else what the system's picker gives. Resolves to { images, files }, or null when
+ * there is none (said why); the message box is left alone.
+ */
+export async function pickMaterial(open = null) {
+  const api = bridge();
+  if (!api?.add || !api.pick) { say('Attaching files needs the desktop app.'); return null; }
+  const got = { images: [], files: [] };
+  const take = async (load) => {
+    const result = await Promise.resolve().then(load).catch(() => null);
+    if (result?.ok && result.data?.picture) got.images.push(result.data.picture);
+    else if (result?.ok && result.data?.file) got.files.push(...normalizeMessageFiles([result.data.file]));
+    else say(result?.error?.message || 'This file could not be read. Try another one.');
+  };
+  if (open) await take(() => api.add({ name: open.name, data: new TextEncoder().encode(open.text) }));
+  else {
+    const picked = await Promise.resolve().then(() => api.pick({ pictures: false })).catch(() => null);
+    if (!picked?.ok) { say(picked?.error?.message || 'The file picker could not be opened. Try again.'); return null; }
+    for (const file of (picked.data?.files || []).slice(0, MAX_FILES)) await take(() => api.add({ ticket: file.ticket }));
+  }
+  return got.images.length || got.files.length ? got : null;
+}
+
 // One folder. `path`: where it is, when that is known: it can be the task's folder too.
 async function bringFolder(name, path, load) {
   const { app } = state;
@@ -339,7 +404,7 @@ export async function addText(name, text, { pasted = false } = {}) {
 }
 
 // Making an image or a video takes pictures only.
-const onlyPictures = () => ['image', 'video'].includes(state.app?.settings?.composerMode);
+const onlyPictures = () => Boolean(mediaMode(state.app));
 
 // ---- Paste ------------------------------------------------------------------------------
 
@@ -473,7 +538,11 @@ function bindDrop() {
 /** The chips under a message the user sent. */
 export function renderMessageFiles(files) {
   const box = element('div', 'msg-files');
-  for (const file of normalizeMessageFiles(files)) box.append(chip({ status: 'ready', name: file.name, bytes: file.bytes, file }));
+  const list = normalizeMessageFiles(files);
+  const sent = (file) => chip(isLost(file) ? { status: 'error', name: file.name, file, message: 'No longer on this computer' } : { status: 'ready', name: file.name, bytes: file.bytes, file });
+  box.append(...list.map(sent));
+  const ids = list.map((file) => file.id).filter((id) => !asked.has(id));
+  if (ids.length && bridge()?.missing) void askMissing(bridge().missing, ids).then((some) => { if (some) box.replaceChildren(...list.map(sent)); });
   return box;
 }
 

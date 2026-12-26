@@ -65,6 +65,35 @@ function studio(t, routes, options = {}) {
   return { media, provider, dir };
 }
 
+test('a picture or video is made with one saved provider from its first request to its last', async (t) => {
+  const asked = [];
+  let polls = 0;
+  const account = (id, connected = () => true) => {
+    const inner = fakeProvider({
+      'POST images/generations': () => json(200, { data: [{ b64_json: PNG.toString('base64') }] }), 'POST videos/generations': () => json(200, { id: 'v1', status: 'queued' }),
+      'GET videos/*': ({ target }) => (target.includes('content') ? new Response(MP4) : json(200, { id: 'v1', status: (polls += 1) > 2 ? 'completed' : 'queued' })),
+    });
+    return { ...inner, id, mediaFetch: (target, init) => {
+      if (!connected()) throw Object.assign(new Error('The provider this is made with is not connected any more.'), { code: 'PROVIDER_CHANGED' });
+      asked.push(id);
+      return inner.mediaFetch(target, init);
+    } };
+  };
+  const { media, provider } = studio(t, {});
+  let inUse = 'main';
+  let there = true;
+  provider.mediaAccount = (id) => account(id || inUse, () => there);
+  await media.generate({ requestId: 'r1', kind: 'image', model: 'gpt-image-2', prompt: 'x', profileId: 'second' });
+  assert.deepEqual(asked.splice(0), ['second']);
+  // Chats go to another provider while a video is made: it is asked after, and fetched, with its own.
+  await media.generate({ requestId: 'r2', kind: 'video', model: 'grok-imagine-video', prompt: 'x' }, { onProgress: () => { inUse = 'second'; } });
+  assert.deepEqual([...new Set(asked)], ['main']);
+  // Taken off this computer meanwhile: it ends at once, not after twenty minutes.
+  polls = -1e9;
+  await assert.rejects(media.generate({ requestId: 'r3', kind: 'video', model: 'grok-imagine-video', prompt: 'x' }, { onProgress: ({ phase }) => { if (phase === 'generating') there = false; } }),
+    (error) => error.code === 'PROVIDER_CHANGED' && /not connected any more/.test(error.message));
+});
+
 test('requests are checked against the model before anything is sent', (t) => {
   const { media, provider } = studio(t, {});
   const ask = (input) => () => media.buildRequest({ kind: 'image', model: 'gpt-image-2', prompt: 'a cat', ...input });

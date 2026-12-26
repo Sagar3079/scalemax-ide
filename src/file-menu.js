@@ -4,6 +4,7 @@
  * createElement only; looks in src/files.css.
  */
 import { moveActive, placePanel, typeaheadIndex } from './controls.mjs';
+import { onCloseMenus } from './menus.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const ICONS = {
@@ -85,6 +86,9 @@ export function iconButton(icon, label, className, run, { iconOnly = false, hint
 
 // ---- The menu --------------------------------------------------------------------------------
 let openedMenu = null;
+// The button whose press has just closed its menu: the click of that press does not open it again.
+let pressedShut = null;
+onCloseMenus(() => closeMenu());
 
 /** Closes the open menu, if any. */
 export function closeMenu() {
@@ -99,6 +103,10 @@ export function closeMenu() {
  * the right button that opened it would count as a press elsewhere and close it.
  */
 export function openMenu({ anchor = null, point = null, items, label, returnFocus = anchor }) {
+  if (anchor && pressedShut === anchor) {
+    pressedShut = null;
+    return null;
+  }
   closeMenu();
   const entries = (items || []).filter((item, index, all) => item || (index > 0 && index < all.length - 1 && all[index - 1]));
   const menu = element('div', 'composer-menu file-menu');
@@ -149,7 +157,14 @@ export function openMenu({ anchor = null, point = null, items, label, returnFocu
     }
   });
   menu.addEventListener('contextmenu', (event) => event.preventDefault());
-  const outside = (event) => { if (!menu.contains(event.target)) close(); };
+  const outside = (event) => {
+    if (menu.contains(event.target)) return;
+    if (anchor?.contains(event.target)) {
+      pressedShut = anchor;
+      window.addEventListener('pointerup', () => setTimeout(() => { pressedShut = null; }), { once: true, capture: true });
+    }
+    close();
+  };
   const away = () => close();
   const scrolled = (event) => { if (!menu.contains(event.target)) close(); };
   const keys = (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close({ focus: true }); } };

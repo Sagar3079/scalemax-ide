@@ -75,7 +75,7 @@ test('what went wrong, in plain words and with what helps', () => {
     ['The provider refused the request (HTTP 400): messages.3.content: Input should be a valid string', /^The model did not accept this message/],
     ['Provider request failed with an unsuccessful HTTP status (422).', /^The model did not accept this message/],
     ['The provider refused the request (HTTP 400): Your request was rejected as a result of our safety system.', /^The model refused this message\. Say it in another way/],
-    ['The provider refused the request (HTTP 404): model not found', /^This model is not available/],
+    ['The provider refused the request (HTTP 404): model not found', /^This model is not available/, 'model'],
     ['Provider response did not contain assistant text or tool calls.', /^The model sent an empty answer/],
     ['Provider sent an unreadable stream event.', /^Something went wrong with this answer/],
   ]) {
@@ -88,8 +88,8 @@ test('what went wrong, in plain words and with what helps', () => {
   for (const [reason, action] of [
     ['Your ScaleMax key expired on 24 Dec 2026. Renew it, then press Retry.', 'renew'],
     ['Your unlimited plan for this model ended on 4 Jan 2027. Renew it, or pick another model.', 'renew'],
-    ['Your plan does not include this model. Pick another one.', ''],
-    ['Your bonus for this model is used up. Pick another model.', ''],
+    ['Your plan does not include this model. Pick another one.', 'model'],
+    ['Your bonus for this model is used up. Pick another model.', 'model'],
     ['Your unlimited plan is for chat only. Use a key with credit for this.', 'assistant'],
     ['This ScaleMax key is switched off. Use another key in Settings.', 'assistant'],
     ['This key has reached its spending limit. Ask whoever gave it to you, or use another key in Settings.', 'assistant'],

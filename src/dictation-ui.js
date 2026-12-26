@@ -7,9 +7,10 @@
  * The page records and turns the recording into a small WAV (16 kHz, one channel); main sends it
  * with the saved ScaleMax key (lib/dictation.cjs) and gives back the words. The button is there
  * only when ScaleMax is the connected provider. Escape throws a recording away, Enter in the
- * message box finishes it.
+ * message box finishes it. It belongs to the chat it was started in: when that chat leaves the screen
+ * the microphone stops and the words go into its message box, and its line shows in no other chat.
  */
-import { draftOf, noteDraft } from './drafts.js';
+import { draftOf, keepDraft, noteDraft } from './drafts.js';
 import { VOICE_TOP_UP, fillerTranscript } from './voice.mjs';
 
 const RATE = 16_000;
@@ -23,6 +24,8 @@ const BARS = 72;
 const $ = (selector) => document.querySelector(selector);
 const state = {
   app: null, phase: 'idle', session: 0, taskId: '', heard: null, wav: null, requestId: '', levels: [], notice: null, hands: false, listener: null,
+  // The chat left the screen while the microphone was on.
+  left: false, drawn: 'idle|false|false',
 };
 // Hands-free (voice mode): a recording ends by itself after this much quiet once words were heard,
 // and is let go when nobody spoke at all for a while.
@@ -169,19 +172,38 @@ function say(text) {
   if (live) live.textContent = text;
 }
 
-/** Puts a phase on screen: the button, and the strip above the message box's buttons. */
+// Whether the chat that is spoken to is the one on screen.
+const inFront = () => state.taskId === state.app?.currentTaskId;
+const onScreen = () => inFront() && $('#view-chat')?.classList?.contains('active') !== false;
+
+/** Moves on to a phase, and draws it. */
 function show(phase, notice = null) {
   state.phase = phase;
   state.notice = notice;
+  draw();
+}
+
+/** The button, and the strip above the message box's buttons: in the chat it is about, and nowhere else. */
+function draw() {
+  const { notice } = state;
+  const elsewhere = !inFront();
+  const phase = elsewhere ? 'idle' : state.phase;
+  // (Drawn only when something changed, so the keyboard stays where it is.)
+  const now = [phase, state.phase === 'writing', phase === 'failed' && notice?.text].join('|');
+  if (now === state.drawn) return;
+  state.drawn = now;
   const mic = $('#dictate-btn');
   const bar = $('#dictation-bar');
   if (mic) {
-    const label = { idle: 'Dictate', failed: 'Dictate', asking: 'Cancel dictation', recording: 'Finish dictating', writing: 'Writing down what you said' }[phase];
+    // (One recording at a time: the words of the other chat are still being written down.)
+    const waits = elsewhere && state.phase === 'writing';
+    const label = waits ? 'Writing down what you said in the other chat'
+      : { idle: 'Dictate', failed: 'Dictate', asking: 'Cancel dictation', recording: 'Finish dictating', writing: 'Writing down what you said' }[phase];
     mic.setAttribute('aria-label', label);
-    mic.title = phase === 'idle' || phase === 'failed' ? 'Dictate' : label;
+    mic.title = !waits && (phase === 'idle' || phase === 'failed') ? 'Dictate' : label;
     mic.setAttribute('aria-pressed', String(phase === 'recording' || phase === 'asking'));
     mic.dataset.phase = phase;
-    mic.disabled = phase === 'writing';
+    mic.disabled = waits || phase === 'writing';
   }
   if (!bar) return;
   // A button of the strip that had the keyboard gives it to the message box.
@@ -235,6 +257,18 @@ function notify(event) {
 function fail(notice) {
   release();
   if (notice.action !== 'retry') state.wav = null;
+  if (state.left && !state.hands) {
+    // Nobody is there to read it: nothing was said, or the words are still to be written down.
+    state.left = false;
+    show(state.wav ? 'failed' : 'idle', state.wav ? notice : null);
+    const task = (state.app.tasks || []).find((item) => item.id === state.taskId);
+    if (task && ![TOO_SHORT, NO_SOUND, NO_SPEECH].includes(notice.text)) {
+      state.app.showToast?.(`What you said in “${task.title || 'the other chat'}” could not be written down.`, state.wav ? { action: { label: 'Open the chat', run: () => state.app.openTask?.(task.id) } } : {});
+    }
+    notify({ type: 'failed', notice });
+    return;
+  }
+  state.left = false;
   // Hands-free: a recording with nothing in it is not worth a message; voice mode listens again.
   if (state.hands && [TOO_SHORT, NO_SOUND, NO_SPEECH].includes(notice.text)) {
     state.hands = false;
@@ -251,6 +285,7 @@ function fail(notice) {
 
 function dismiss() {
   state.wav = null;
+  state.left = false;
   show('idle');
   say('');
 }
@@ -309,6 +344,7 @@ async function start({ hands = false } = {}) {
   if (!api) return;
   const session = state.session += 1;
   state.hands = hands === true;
+  state.left = false;
   const stale = () => state.session !== session;
   state.taskId = state.app.currentTaskId;
   state.wav = null;
@@ -416,10 +452,22 @@ function put(text) {
   const { app } = state;
   const input = $('#chat-input');
   const task = (app.tasks || []).find((item) => item.id === state.taskId);
-  if (task && state.taskId !== app.currentTaskId) {
-    const draft = draftOf(state.taskId);
-    draft.text = placeDictation(draft.text, null, null, text).value;
-    noteDraft(state.taskId);
+  const { left } = state;
+  state.left = false;
+  if (!onScreen()) {
+    // (Deleted meanwhile: its words go with it, not into another chat.)
+    if (!task) return false;
+    if (inFront()) {
+      // (Its box is on the page, behind another one.)
+      if (!input) return false;
+      input.value = placeDictation(input.value, input.selectionStart, input.selectionEnd, text).value;
+      keepDraft(app);
+      app.updateSendEnabled?.();
+    } else {
+      const draft = draftOf(state.taskId);
+      draft.text = placeDictation(draft.text, null, null, text).value;
+      noteDraft(state.taskId);
+    }
     app.showToast?.(`Your words are in the message box of “${task.title || 'the other chat'}”.`);
     return false;
   }
@@ -433,10 +481,11 @@ function put(text) {
   if (!typed) input.value = placed.value;
   input.setSelectionRange(placed.caret, placed.caret);
   if (!typed) input.dispatchEvent(new Event('input', { bubbles: true }));
-  return true;
+  // (Its chat was left before the end and is back: the words wait there, they are not sent by themselves.)
+  return !left;
 }
 
-function cancel() {
+function cancel({ focus = true } = {}) {
   if (state.phase === 'idle' || state.phase === 'failed') return;
   state.session += 1;
   state.wav = null;
@@ -446,8 +495,26 @@ function cancel() {
   release();
   show('idle');
   say('Dictation cancelled.');
-  $('#chat-input')?.focus();
+  if (focus) $('#chat-input')?.focus();
   notify({ type: 'cancelled' });
+}
+
+/** A line that says what went wrong goes with Escape in the message box (src/app.js composerEscape). True when it did. */
+export function dismissDictation() {
+  if (state.phase !== 'failed' || !inFront()) return false;
+  dismiss();
+  return true;
+}
+
+// Another page or another chat came up: nothing is recorded that nobody sees.
+function look() {
+  if (!onScreen()) {
+    if (state.phase === 'recording') {
+      state.left = true;
+      void finish();
+    } else if (state.phase === 'asking') cancel({ focus: false });
+  }
+  draw();
 }
 
 function press() {
@@ -467,6 +534,8 @@ export function dictationPhase() {
 export function startDictation({ hands = false } = {}) {
   if (!state.app || ['asking', 'recording', 'writing'].includes(state.phase)) return false;
   if ($('#dictate-btn')?.hidden) return false;
+  // The talk keys work on every page: the chat they speak to comes up, so that it is seen.
+  if ($('#view-chat')?.classList?.contains('active') === false) state.app.switchView?.('chat');
   void start({ hands });
   return true;
 }
@@ -523,5 +592,7 @@ export function bindDictation(app) {
     event.stopPropagation();
   }, true);
   window.addEventListener?.('pagehide', () => { state.session += 1; release(); });
+  document.addEventListener('scalemax:view', look);
+  document.addEventListener('scalemax:tabs', look);
   renderDictation(app);
 }

@@ -168,11 +168,9 @@ const toolbar = make('div', '', { parent: chatView, classes: 'view-toolbar' });
 toolbar.rect = { left: 260, top: 40, width: 640, height: 56 };
 const worktreeBar = make('div', 'worktree-bar', { parent: chatView });
 worktreeBar.hidden = true;
-const picker = make('div', 'folder-picker', { parent: chatView });
-const pickerOpen = make('button', 'folder-picker-open', { parent: picker });
 const chatInput = make('textarea', 'chat-input', { parent: chatView });
+const folderChip = make('button', 'folder-chip', { parent: chatView });
 const recent = make('section', 'chat-recent', { parent: chatView });
-make('h2', 'chat-recent-title', { parent: recent });
 make('div', 'chat-recent-list', { parent: recent });
 const moreView = make('section', 'view-more', { parent: card, classes: 'view', attrs: { 'aria-labelledby': 'more-title' } });
 const moreTitle = make('h1', 'more-title', { parent: moreView });
@@ -247,19 +245,23 @@ test('the shortcut keys run their commands, and stop the key so the menu does no
   app.toggleSearch = (open) => calls.push(`search:${open}`);
   // The find bar of the conversation listens for it.
   const dispatch = document.dispatchEvent;
-  document.dispatchEvent = (event) => calls.push(event.type);
+  let conversation = true;
+  document.dispatchEvent = (event) => { calls.push(event.type); return !conversation; };
   try {
     assert.equal(keydown('n', { metaKey: true }).defaultPrevented, true);
     assert.equal(keydown('k', { metaKey: true }).defaultPrevented, true);
     document.activeElement = chatInput;
     assert.equal(keydown('f', { metaKey: true }).defaultPrevented, true, '⌘F in the message box finds in the chat');
+    // An empty chat has nothing to look through: the key opens the search of all chats, not nothing.
+    conversation = false;
+    keydown('f', { metaKey: true });
     chatView.classes.delete('active');
     moreView.classes.add('active');
     assert.equal(keydown('f', { metaKey: true }).defaultPrevented, true, '⌘F on any other page searches everything');
     document.activeElement = editorContent;
     assert.equal(keydown('f', { metaKey: true }).defaultPrevented, false, '⌘F in the editor is CodeMirror\'s find');
     assert.equal(keydown('n', { metaKey: true, defaultPrevented: true }).defaultPrevented, true, 'a key someone used is left alone');
-    assert.deepEqual(calls, ['new-task', 'search:true', 'scalemax:find', 'search:true']);
+    assert.deepEqual(calls, ['new-task', 'search:true', 'scalemax:find', 'scalemax:find', 'search:true', 'search:true']);
   } finally {
     Object.assign(app, saved);
     document.dispatchEvent = dispatch;
@@ -586,16 +588,14 @@ test('Home counts its chats, lists them by day, and one folder\'s when it is pic
   homeSearch.value = 'nothing like it';
   app.renderTasks();
   assert.equal(body.querySelector('#tasks-empty').textContent, 'No chat mentions “nothing like it”.');
-  // The empty chat offers the last ones of its folder.
+  // An empty chat offers the last ones of all folders, whichever it works in, each with its folder and time.
   homeSearch.value = '';
   app.tasks[4].folder = web;
   app.currentTaskId = 'e';
   app.renderTasks();
-  assert.equal(recent.hidden, false);
-  assert.equal(body.querySelector('#chat-recent-title').textContent, 'Recent in web');
-  assert.deepEqual(body.querySelector('#chat-recent-list').children.map((row) => row.dataset.taskId), ['t4']);
-  app.openTask('t1');
-  assert.equal(recent.hidden, true);
+  const shelf = body.querySelector('#chat-recent-list');
+  assert.deepEqual(shelf.children.map((row) => row.dataset.taskId), ['t1', 't2', 't4', 't3'], 'the empty chat itself is not one of them');
+  assert.deepEqual(shelf.children.map((row) => row.children[1].textContent), ['api', 'api', 'web', 'api']);
 });
 
 test('a chat found by what was written shows the words around it; one found by its name does not', () => {
@@ -627,15 +627,15 @@ test('many folders: the last used ones, the picked one, and the rest behind one 
   assert.equal(names().length, 16);
 });
 
-test('a fork is marked before its title, where the row cannot cut the mark off', () => {
-  setup([task('t1', 'Update the README with a one-line descri… (fork)'), task('t2', 'Update the README with a one-line description')]);
+test('a copy is marked before its title, where the row cannot cut the mark off', () => {
+  setup([task('t1', 'Update the README with a one-line descri… (copy)'), task('t2', 'Update the README with a one-line description')]);
   app.renderTasks();
   const rows = body.querySelectorAll('#tasks-list .task-item');
   const title = rows[0].querySelector('.task-title');
   assert.equal(title.children[0].className, 'task-fork-tag');
-  assert.equal(title.children[0].textContent, 'fork');
-  assert.equal(title.textContent, 'fork Update the README with a one-line descri…');
-  assert.equal(rows[0].title, 'Update the README with a one-line descri… (fork)', 'the tooltip keeps the whole title');
+  assert.equal(title.children[0].textContent, 'copy');
+  assert.equal(title.textContent, 'copy Update the README with a one-line descri…');
+  assert.equal(rows[0].title, 'Update the README with a one-line descri… (copy)', 'the tooltip keeps the whole title');
   assert.equal(rows[1].querySelector('.task-fork-tag'), null);
 });
 
@@ -783,11 +783,10 @@ test('archiving the only open chat says so with Undo, and the next one of the li
   }
 });
 
-test('Test connection keeps the focus: busy, not disabled, and a second press waits for the first', async () => {
+test('Test connection keeps the focus: busy, not disabled, and a second press takes the place of the first', async () => {
   setup([task('t1', 'One')]);
-  let finish;
-  let calls = 0;
-  window.scalemaxAPI.provider = { discover: () => { calls += 1; return new Promise((resolve) => { finish = resolve; }); } };
+  const finish = [];
+  window.scalemaxAPI.provider = { discover: () => new Promise((resolve) => { finish.push(resolve); }) };
   const toasts = [];
   const saved = { showToast: app.showToast, markFormEdited: app.markFormEdited, renderModelSelect: app.renderModelSelect };
   Object.assign(app, { showToast: (message) => toasts.push(message), markFormEdited() {}, renderModelSelect() {} });
@@ -797,10 +796,14 @@ test('Test connection keeps the focus: busy, not disabled, and a second press wa
     assert.equal(providerTest.disabled, false);
     assert.equal(providerTest.getAttribute('aria-busy'), 'true');
     assert.equal(document.activeElement, providerTest);
-    await app.testProvider();
-    assert.equal(calls, 1, 'the second press did not start another test');
-    finish({ ok: false, error: { message: 'Connection refused' } });
-    await testing;
+    const again = app.testProvider();
+    assert.equal(finish.length, 2);
+    // The first one's answer says nothing any more.
+    finish[0]({ ok: false, error: { message: 'No answer' } });
+    assert.equal(await testing, '');
+    assert.deepEqual([toasts, providerTest.getAttribute('aria-busy')], [[], 'true']);
+    finish[1]({ ok: false, error: { message: 'Connection refused' } });
+    await again;
     assert.equal(providerTest.getAttribute('aria-busy'), null);
     assert.equal(document.activeElement, providerTest);
     assert.deepEqual(toasts, ['Connection refused']);
@@ -837,8 +840,8 @@ test('Search workspace: ↑ ↓ move through the results while the field keeps t
     assert.equal(searchInput.getAttribute('aria-activedescendant'), `search-option-${options().length - 1}`, 'it wraps');
     app.searchActive = 1;
     app.renderSearch();
-    // The fork's mark and a Markdown description as plain text.
-    assert.equal(options()[1].querySelector('.task-fork-tag')?.textContent, 'fork');
+    // The copy's mark (an earlier version called it a fork) and a Markdown description as plain text.
+    assert.equal(options()[1].querySelector('.task-fork-tag')?.textContent, 'copy');
     app.searchKeys({ key: 'Enter', isComposing: false, preventDefault() {} });
     assert.deepEqual(opened, ['closed', 't2'], 'the closing dialog gives the focus back first, then the chat takes it');
   } finally {
@@ -851,14 +854,12 @@ test('Search workspace: ↑ ↓ move through the results while the field keeps t
   assert.equal(body.querySelector('#search-count').textContent, 'No results');
 });
 
-test('after a folder opens, the message box takes the focus the hidden folder picker had', () => {
+test('after a folder opens, the message box takes the focus the button in the tray had', () => {
   setup([task('t1', 'One')]);
-  pickerOpen.focus();
-  picker.hidden = true;
+  folderChip.focus();
   app.refocusAfterFolder();
   assert.equal(document.activeElement, chatInput);
-  // A control that is still there keeps the focus, and nothing moves under a dialog.
-  picker.hidden = false;
+  // A control elsewhere that is still there keeps the focus, and nothing moves under a dialog.
   providerTest.focus();
   app.refocusAfterFolder();
   assert.equal(document.activeElement, providerTest);
@@ -906,4 +907,33 @@ test('after Stop, the focus goes to the next command still running (else to Clos
   assert.equal(nextRunningJob(jobs, 'j4').id, 'j1', 'it wraps to the top');
   assert.equal(nextRunningJob([{ id: 'j1', status: 'running' }, { id: 'j2', status: 'failed' }], 'j1'), null);
   assert.equal(nextRunningJob(null, 'j1'), null);
+});
+
+test('one skill is in use at a time, and the list says so of that one only', () => {
+  const list = make('div', 'skills-list', { parent: addOnsView });
+  const chips = make('div', 'context-chips', { parent: chatView });
+  const saved = { persist: app.persist, showToast: app.showToast };
+  const toasts = [];
+  Object.assign(app, { persist: async () => {}, showToast: (text) => toasts.push(text) });
+  try {
+    setup([task('t1', 'Shop')]);
+    // As an older version left it: what is in use is the setting, whatever else was noted.
+    app.settings.skillId = 'code-review';
+    app.renderSkills();
+    app.renderContextChips();
+    app.bindCatalogs();
+    const inUse = () => list.querySelectorAll('.skill-toggle').filter((node) => node.textContent === 'In use').map((node) => node.dataset.id);
+    const toggle = (id) => list.querySelectorAll('.skill-toggle').find((node) => node.dataset.id === id);
+    const press = (id) => { for (const listener of list.listeners.click) listener({ target: toggle(id) }); };
+    assert.deepEqual(inUse(), ['code-review']);
+    press('unit-test-drafting');
+    assert.deepEqual([inUse(), app.settings.skillId, toasts.at(-1)], [['unit-test-drafting'], 'unit-test-drafting', 'Unit tests goes with your next messages']);
+    assert.equal(chips.children.length, 1);
+    assert.deepEqual(list.querySelectorAll('.skill-run').map((node) => node.dataset.skillRun), ['unit-test-drafting']);
+    press('unit-test-drafting');
+    assert.deepEqual([inUse(), app.settings.skillId, chips.children.length], [[], null, 0]);
+  } finally {
+    Object.assign(app, saved);
+    list.parentElement = null;
+  }
 });

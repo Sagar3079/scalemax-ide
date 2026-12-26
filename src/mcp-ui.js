@@ -386,7 +386,12 @@ async function refreshServers(app) {
     return;
   }
   const result = await api.list();
-  if (!result?.ok) { app.showToast(result?.error?.message || 'MCP servers could not be loaded'); return; }
+  if (!result?.ok) {
+    app.showToast(result?.error?.message || 'MCP servers could not be loaded');
+    // (Not read is not "none yet".)
+    if (!servers.length) byId('mcp-list')?.replaceChildren(element('p', 'status-text', 'The servers could not be loaded.'));
+    return;
+  }
   servers = Array.isArray(result.data) ? result.data : [];
   for (const id of [...toolCache.keys()]) if (!servers.some((server) => server.id === id)) toolCache.delete(id);
   for (const id of [...extrasCache.keys()]) if (!servers.some((server) => server.id === id)) extrasCache.delete(id);
@@ -442,7 +447,15 @@ function renderPresets() {
     section.append(head, rows);
     return section;
   }));
-  if (active) [...host.querySelectorAll('[data-preset-id]')].find((row) => row.dataset.presetId === active)?.querySelector('button')?.focus();
+  if (!active) return;
+  // The keyboard stays in its row, also while that has no button (it starts, it is added).
+  const row = [...host.querySelectorAll('[data-preset-id]')].find((item) => item.dataset.presetId === active);
+  const target = row?.querySelector('button') || row;
+  if (target && target === row) {
+    row.tabIndex = -1;
+    row.classList.add('focus-target');
+  }
+  target?.focus({ preventScroll: true });
 }
 const PRESET_WORDS = Object.freeze({
   signin: ['With an account', ''],
@@ -497,7 +510,7 @@ async function addPreset(app, preset) {
       folder = app.workspace?.root || '';
       if (!folder) {
         app.showToast(`Choose the folder ${preset.name} may use`);
-        await app.openWorkspace();
+        await app.openWorkspace({ here: false });
         folder = app.workspace?.root || '';
         if (!folder) return;
       }

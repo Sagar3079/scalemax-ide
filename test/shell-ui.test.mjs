@@ -79,7 +79,8 @@ for (const id of ['workspace-branch', 'git-refresh', 'git-commit', 'git-pull', '
 const confirm = make('dialog', 'confirm-dialog');
 for (const [tag, id] of [['h2', 'confirm-title'], ['p', 'confirm-context'], ['p', 'confirm-message'], ['ul', 'confirm-details'], ['p', 'confirm-note'], ['button', 'confirm-cancel'], ['button', 'confirm-other'], ['button', 'confirm-accept']]) make(tag, id, confirm);
 
-const { bindTabs, renderTabs, shiftTab, tabMenu } = await import('../src/tabs-ui.js');
+const { bindTabs, renderTabClose, renderTabs, shiftTab, tabMenu } = await import('../src/tabs-ui.js');
+const { draftOf, hasDraft } = await import('../src/drafts.js');
 const { bindSidePanel, closeSide, openSide, sideCovers, sideTab } = await import('../src/side-panel-ui.js');
 const { drawChanges, showGitFiles } = await import('../src/changes-panel-ui.js');
 const { closeTab, makeTabs, reopenTab } = await import('../src/tabs.mjs');
@@ -207,6 +208,59 @@ test('a tab\'s menu: what it says when, and closing many leaves every chat', () 
   app.tabs = makeTabs({ open: ['n'], active: 'n' });
   assert.deepEqual(items('n').map((item) => item.label), ['Move left', 'Move right', 'Close tab', 'Close other tabs', 'Close tabs to the right', 'Open closed tab again']);
   assert.ok(items('n').every((item) => item.disabled));
+});
+
+test('a tab goes by the words that wait in it, as Home does; the only one has a × when that does something', () => {
+  const draft = (id) => ({ id, title: 'New chat', messages: [] });
+  const names = () => strip.children.map((tab) => tab.querySelector('.tab-title').textContent);
+  Object.assign(app, { tasks: [draft('one'), draft('two'), draft('three')], currentTaskId: 'three', tabs: makeTabs({ open: ['one', 'two', 'three'], active: 'three' }), holdsUnsent: hasDraft });
+  draftOf('one').text = 'First thought\nand more';
+  draftOf('two').text = 'Second thought';
+  const box = make('textarea', 'chat-input', body.querySelector('#view-chat'));
+  box.focus();
+  renderTabs(app);
+  assert.deepEqual(names(), ['First thought', 'Second thought', 'New chat']);
+  // While one writes the name holds still; it is there when the chat leaves the front.
+  draftOf('three').text = 'Third thought';
+  renderTabs(app);
+  assert.equal(names()[2], 'New chat');
+  app.openTask('one');
+  assert.deepEqual(names(), ['First thought', 'Second thought', 'Third thought']);
+  assert.equal(strip.children[1].children[0].getAttribute('aria-label'), 'Second thought');
+  box.remove();
+  // The only tab.
+  Object.assign(app, { tasks: [draft('one')], currentTaskId: 'one', tabs: makeTabs({ open: ['one'], active: 'one' }) });
+  renderTabs(app);
+  const close = strip.children[0].children[1];
+  const item = () => tabMenu(app, 'one').find((entry) => entry?.label === 'Close tab');
+  assert.deepEqual([close.hidden, item().disabled], [false, false], 'its words would go to Home');
+  draftOf('one').text = '';
+  renderTabClose(app);
+  assert.deepEqual([close.hidden, item().disabled], [true, true], 'nothing would happen');
+  draftOf('one').text = 'again';
+  renderTabClose(app);
+  assert.equal(close.hidden, false);
+  app.tasks = [chat('one')];
+  draftOf('one').text = '';
+  renderTabs(app);
+  assert.equal(close.hidden, false, 'a chat with messages can be closed');
+  for (const id of ['one', 'two', 'three']) draftOf(id).text = '';
+  delete app.holdsUnsent;
+});
+
+test('a full strip gives the empty slots to the names; one long name alone does not make it full', () => {
+  open('abc');
+  const sizes = (tab, width, title, words) => { tab.rect = { width }; Object.assign(tab.querySelector('.tab-title'), { clientWidth: title, scrollWidth: words }); };
+  for (const tab of strip.children) sizes(tab, 150, 102, 102);
+  sizes(strip.children[1], 300, 252, 500);
+  renderTabs(app);
+  assert.equal(strip.classes.has('is-full'), false, 'as wide as a tab gets');
+  sizes(strip.children[0], 96, 48, 72);
+  renderTabs(app);
+  assert.equal(strip.classes.has('is-full'), true);
+  for (const tab of strip.children) sizes(tab, 150, 102, 102);
+  renderTabs(app);
+  assert.equal(strip.classes.has('is-full'), false);
 });
 
 test('one tab takes the Tab key, a cut name has a hint, and the strip shows where it goes on', () => {
@@ -337,7 +391,7 @@ test('Files: the search says where it looks, open files fade at an end, a review
   const words = make('p', 'workspace-empty-text', files);
   Object.assign(app, { openWorkspace() {}, toggleFolder: async () => {} });
   bindWorkspaceUi(app);
-  assert.equal(words.textContent, 'Open a folder to see its files here.');
+  assert.equal(words.textContent, 'This chat has no folder yet.');
   renderCrumb('/you/my-shop');
   assert.deepEqual([filter.placeholder, filter.getAttribute('aria-label'), filter.disabled], ['Search in my-shop', 'Search in my-shop', false]);
   const buttons = review.querySelectorAll('button');
@@ -445,6 +499,7 @@ test('Changes in a Git folder: what is not committed, with the lines Git has and
   assert.deepEqual(rows().map((row) => row[0]), ['a.js', 'c.css', 'notes.txt', 'gone.md'], 'old.js is committed');
   assert.deepEqual(rows().slice(1), [['c.css', 'false', '+1\u22121'], ['notes.txt', 'false', 'New'], ['gone.md', 'false', 'Deleted']]);
   assert.deepEqual(list.querySelectorAll('.change-group').map((head) => head.textContent), ['This chat', 'Also in this folder']);
+  assert.equal(list.querySelectorAll('.change-open .change-fold').length, 4, 'every name says that it opens');
   // The numbers are said, too, not only drawn.
   assert.deepEqual(list.querySelectorAll('.change-open').map((name) => name.getAttribute('aria-label')), ['a.js, 1 line added, 1 removed', 'c.css, 1 line added, 1 removed', 'notes.txt, new', 'gone.md, deleted']);
   const toggle = (name) => list.querySelectorAll('.change').find((row) => row.dataset.path === name).querySelector('.change-open').fire('click');

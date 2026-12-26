@@ -5,10 +5,10 @@
  * user to approve a tool call. DOM is built with textContent and CSSOM only (CSP).
  */
 import {
-  PERMISSION_MODES, REASONING_EFFORTS, effectivePermission, folderName, isTaskLocked,
-  composerTab,
+  MAKING_KINDS, PERMISSION_MODES, REASONING_EFFORTS, effectivePermission, folderName, isTaskLocked,
 } from './domain.mjs';
 import { bindComposerFit } from './composer-fit.js';
+import { menuOpen, pressCloses } from './menus.js';
 import { modelPicks, matchesSearch, priceTier, PRICE_LABELS } from './model-picks.js';
 
 // Where a file is shown: the Finder on a Mac, File Explorer on Windows, Files on Linux.
@@ -68,8 +68,9 @@ export function chatModelOptions(app) {
   const catalog = Array.isArray(app.providerCatalog) ? app.providerCatalog : [];
   const options = catalog.filter((model) => model.chat !== false);
   const current = app.provider?.model;
-  // A custom provider has no catalog: its one configured model is the only choice.
-  if (current && !options.some((model) => model.id === current)) {
+  // Not on the list: the exact id typed for a custom endpoint, or no list was read yet. A model
+  // ScaleMax no longer has is never a choice (refreshCatalog takes another one then).
+  if (current && !catalog.some((model) => model.id === current) && (app.provider.kind === 'custom' || !options.length)) {
     options.unshift({ id: current, displayName: current, chat: null, reasoning: null });
   }
   return options;
@@ -103,12 +104,87 @@ export function effectiveEffort(model, wanted) {
     - Math.abs(REASONING_EFFORTS.indexOf(b) - index))[0] || 'medium';
 }
 
-/** No provider is set up: the button beside Send is then the way to connect one. */
+/** No saved provider is connected: the button beside Send is then the way to connect one. */
 export function needsProvider(app) {
-  return !app?.provider?.configured;
+  return !app?.provider?.configured && !(app?.providerProfiles || []).some((profile) => profile.configured);
 }
 
-// The model button as "Connect a model" (it opens Settings, so it is no menu button then).
+// ---- What the message box makes: a chat, a picture or a video ----------------------------------
+
+/**
+ * 'image' or 'video' while the message box of a chat (the one on screen) makes one, null while it is
+ * a chat. It belongs to the chat (task.making), and only counts while the model that makes it is
+ * there: with another provider, or without one, the box is a chat. A chat can make them with another
+ * saved provider than the one chats use: task.makingBy ({ profileId, model }).
+ */
+export function mediaMode(app, task = app?.currentTask?.() || null) {
+  const kind = task?.making;
+  if (!MAKING_KINDS.includes(kind) || (!app.provider?.configured && !app.isBrowserPreview?.())) return null;
+  const model = currentMediaModel(app, kind, task);
+  return model && model.available !== false ? kind : null;
+}
+
+/** The models of a saved provider ('' or its id: the one in use); none while it is not connected. */
+export function modelsOf(app, profileId = '') {
+  if (!profileId || profileId === app.provider?.profileId) return app.providerCatalog || [];
+  const profile = (app.providerProfiles || []).find((item) => item.id === profileId);
+  return profile?.configured && Array.isArray(profile.models) ? profile.models : [];
+}
+
+/** The other saved provider a chat's pictures or videos are made with now, or null: the one in use. */
+export function makingElsewhere(app, task = app?.currentTask?.() || null) {
+  const id = mediaMode(app, task) && task.makingBy?.profileId;
+  return id && id !== app.provider?.profileId ? (app.providerProfiles || []).find((item) => item.id === id) || null : null;
+}
+
+/** Said once, as a chat begins to make pictures with another provider: the chats stay with theirs. */
+export function sayMakingElsewhere(app) {
+  const other = makingElsewhere(app);
+  if (!other) return;
+  const chat = currentModel(app);
+  app.showToast(`${mediaMode(app) === 'video' ? 'Videos' : 'Pictures'} in this chat are made with “${other.name}”. Your chats stay with ${chat?.displayName || chat?.id || 'their own model'}.`);
+}
+
+/**
+ * Notes what a chat's message box makes ('image', 'video', or '' for a chat); draws nothing. `by`: with
+ * a model of another saved provider ({ profileId, model }).
+ */
+export function keepMaking(app, kind, task = app.currentTask?.() || null, by = null) {
+  if (!task) return;
+  if (MAKING_KINDS.includes(kind)) task.making = kind;
+  else delete task.making;
+  if (task.making && by) task.makingBy = by;
+  else delete task.makingBy;
+  // Hands-free answers with the chat model: it ends where a picture is made.
+  if (kind && app.settings.composerMode === 'voice') {
+    app.settings.composerMode = 'chat';
+    void app.persist?.('settings');
+  }
+  void app.persist?.('tasks');
+}
+
+/** The same, and the message box follows. One press leads back to a chat: setMaking(app, ''). */
+export function setMaking(app, kind, task = app.currentTask?.() || null, by = null) {
+  keepMaking(app, kind, task, by);
+  renderModelButton(app);
+  window.dispatchEvent(new CustomEvent('scalemax:composer-mode'));
+  app.updateSendEnabled?.();
+}
+
+// While a model is being chosen the provider can change before the choice is noted (chooseModel).
+let choosing = 0;
+
+// The model that made this chat's pictures or videos is gone, or another provider is in use: the
+// chat is a chat again, for good. It does not turn back by itself when the model comes back.
+function settleMaking(app, coming = false) {
+  const task = app.currentTask?.();
+  if (choosing || !task?.making || mediaMode(app, task)) return;
+  const what = task.making === 'video' ? 'videos' : 'pictures';
+  keepMaking(app, '', task);
+  if (app.provider?.configured && (coming || $('#view-chat')?.classList?.contains('active'))) app.showToast?.(`The model that makes ${what} is not here any more. This is a chat again.`);
+}
+
+// The model button while nothing is connected: it opens Settings, so it is no menu button then.
 function setConnectState(button, on) {
   button.classList.toggle('needs-provider', on);
   if (on) button.removeAttribute('aria-haspopup');
@@ -153,42 +229,48 @@ function renderThinkingButton(level) {
   button.setAttribute('aria-label', `Thinking: ${level}. Change`);
 }
 
-export function renderModelButton(app) {
+/** `coming`: the chat is just being brought up, from another page too. */
+export function renderModelButton(app, { coming = false } = {}) {
   const name = $('#model-button-name');
   const button = $('#model-button');
   if (!name || !button) return;
   // While a reply works the choice is for the next message; the reply keeps what it started with.
   button.disabled = Boolean(app.demoBusy);
-  const mode = app.settings.composerMode;
-  if (mode === 'image' || mode === 'video') {
+  settleMaking(app, coming);
+  const mode = mediaMode(app);
+  if (mode) {
     const media = currentMediaModel(app, mode);
     const what = mode === 'image' ? 'picture' : 'video';
-    name.textContent = media?.displayName || 'Choose a model';
-    button.classList.toggle('empty', !media);
+    name.textContent = media.displayName || media.id;
+    button.classList.remove('empty');
     setConnectState(button, false);
     renderMaking(app, mode);
     renderThinkingButton('');
-    button.title = media ? `Makes the ${what}: ${media.id}` : `Choose the model that makes the ${what}`;
-    button.setAttribute('aria-label', `Model for the ${what}: ${media?.displayName || 'none'}. Change model`);
+    const other = makingElsewhere(app);
+    $('.chat-page')?.classList.toggle('makes-elsewhere', Boolean(other));
+    button.title = `Makes the ${what}: ${media.id}${other ? `, with “${other.name}”` : ''}`;
+    button.setAttribute('aria-label', `Model for the ${what}: ${media.displayName || media.id}. Change model`);
     if ($('#model-menu')?.matches(':popover-open')) renderModelMenu(app);
     return;
   }
+  $('.chat-page')?.classList.toggle('makes-elsewhere', false);
   // The context meter beside this button reads the model's published window.
   app.renderContextMeter?.();
   const model = currentModel(app);
-  const id = app.provider?.model || '';
-  // Without a provider the button says what to do, and does it (bindComposerUi).
+  // (Another saved provider may be connected while the one in use is not: the menu lists its models.)
+  const id = app.provider?.configured ? app.provider.model || '' : '';
+  // Without a provider it says so where the model's name goes, and leads to Settings (bindComposerUi).
   const connect = needsProvider(app);
-  name.textContent = connect ? 'Connect a model' : model?.displayName || id || 'No model selected';
+  name.textContent = !app.provider?.configured ? 'No model connected' : (id && model?.displayName) || id || 'Choose a model';
   button.classList.toggle('empty', !connect && !id);
   setConnectState(button, connect);
   const support = reasoningSupport(model);
   renderMaking(app, '');
   const level = app.settings.thinking === false ? 'Off' : EFFORT_LABELS[effectiveEffort(model, app.settings.reasoningEffort)];
-  renderThinkingButton(support.supported && !connect ? level : '');
+  renderThinkingButton(support.supported && id ? level : '');
   button.title = connect ? 'Open Settings to connect a model'
     : id ? `Model: ${id}` : 'Choose a model';
-  button.setAttribute('aria-label', connect ? 'Connect a model. Opens Settings'
+  button.setAttribute('aria-label', connect ? 'No model connected. Opens Settings'
     : `Model: ${model?.displayName || id || 'none'}. Change model`);
   if ($('#model-menu')?.matches(':popover-open')) renderModelMenu(app);
   if ($('#thinking-menu')?.matches(':popover-open')) renderThinkingMenu(app);
@@ -199,8 +281,10 @@ export function mediaModels(catalog, kind) {
   return (Array.isArray(catalog) ? catalog : []).filter((model) => model.output === kind && model.media);
 }
 
-/** The selected image or video model of the active provider, or null. */
-export function currentMediaModel(app, kind) {
+/** The image or video model a chat (the one on screen) makes them with, else the one used last, or null. */
+export function currentMediaModel(app, kind, task = app.currentTask?.() || null) {
+  const by = task?.making === kind ? task.makingBy : null;
+  if (by) return mediaModels(modelsOf(app, by.profileId), kind).find((model) => model.id === by.model) || null;
   const id = kind === 'image' ? app.settings.imageModel : app.settings.videoModel;
   return mediaModels(app.providerCatalog, kind).find((model) => model.id === id) || null;
 }
@@ -227,13 +311,18 @@ function providerGroups(app) {
 }
 
 function modelsForTab(app, group, tab) {
+  // Of a provider that is not connected nothing can be chosen: the menu says where it is connected.
+  if (!group.configured && !app.isBrowserPreview?.()) return [];
   if (tab !== 'chat') return mediaModels(group.models, tab);
   if (group.active) return chatModelOptions(app);
   return group.models.filter((model) => model.chat !== false);
 }
 
 function isChecked(app, group, model, tab) {
-  if (!group.active || composerTab(app.settings.composerMode) !== tab) return false;
+  if ((mediaMode(app) || 'chat') !== tab) return false;
+  const by = tab === 'chat' ? null : app.currentTask?.()?.makingBy;
+  if (by) return group.id === by.profileId && model.id === by.model;
+  if (!group.active) return false;
   if (tab === 'chat') return model.id === app.provider?.model;
   return model.id === (tab === 'image' ? app.settings.imageModel : app.settings.videoModel);
 }
@@ -416,7 +505,7 @@ function renderModelMenu(app) {
       nodes.push(title);
       if (!models.length) {
         nodes.push(element('p', 'status-text model-menu-note', group.configured
-          ? `No ${menuTab} models on this provider.` : 'Not connected yet: add its key in Settings.'));
+          ? `No ${TAB_WORDS[menuTab].toLowerCase()} models on this provider.` : 'Not connected yet: add its key in Settings.'));
       }
     }
     for (const model of models) {
@@ -442,7 +531,7 @@ function renderModelMenu(app) {
   if (empty) {
     empty.hidden = total > 0;
     empty.textContent = query ? `No model fits “${query.slice(0, 40)}”.` : !app.provider?.configured ? 'Connect a model in Settings first.'
-      : `No ${menuTab} models are available with ${several ? 'these providers' : 'this key'}.`;
+      : `No ${TAB_WORDS[menuTab].toLowerCase()} models are available with ${several ? 'these providers' : 'this key'}.`;
   }
   if (extras.open) extras.open.hidden = total > 0 || Boolean(app.provider?.configured);
   if (extras.error) {
@@ -518,7 +607,19 @@ export async function refreshProfiles(app) {
   if (!result?.ok) return;
   app.providerProfiles = result.data.profiles;
   window.dispatchEvent(new CustomEvent('scalemax:profiles-changed'));
-  if ($('#model-menu')?.matches(':popover-open')) renderModelMenu(app);
+  // (Whether another one is connected decides what the model button does, too.)
+  renderModelButton(app);
+}
+
+/**
+ * Another provider, or another key, is in use: what belongs to a key follows (the balance,
+ * src/balance-ui.js), and its list of models is read again.
+ */
+export function providerChanged(app, { fresh = false } = {}) {
+  window.dispatchEvent(new CustomEvent('scalemax:provider-changed'));
+  // (`fresh`: the list was read with this key a moment ago.)
+  if (fresh) catalogAsk += 1;
+  else void refreshCatalog(app);
 }
 
 // Switches to another saved provider when the model belongs to it; returns false on failure.
@@ -533,23 +634,41 @@ async function useProfile(app, profileId, chatModel) {
   }
   app.providerProfiles = result.data.profiles;
   const meta = await bridge.get();
+  app.providerAnswer = '';
   if (meta?.ok) applyProviderMeta(app, meta.data);
   window.dispatchEvent(new CustomEvent('scalemax:profiles-changed'));
-  app.showToast(`Provider: ${app.provider?.profileName || 'switched'}`);
+  const name = currentModel(app)?.displayName || app.provider?.model;
+  app.showToast(`Chats use ${name}${app.provider?.profileName ? ` from “${app.provider.profileName}”` : ''} now.`);
+  providerChanged(app);
   return true;
 }
 
 async function chooseModel(app, id, profileId = app.provider?.profileId, tab = 'chat') {
-  const bridge = providerBridge();
   if (!id || app.demoBusy) return;
   menuError = '';
+  choosing += 1;
+  try {
+    await noteChoice(app, id, profileId, tab);
+  } finally {
+    choosing -= 1;
+    settleMaking(app);
+  }
+}
+
+async function noteChoice(app, id, profileId, tab) {
+  const bridge = providerBridge();
+  // Of the chat it was chosen in: another one may be on screen once the provider answered.
+  const task = app.currentTask?.() || null;
   if (tab !== 'chat') {
-    if (!(await useProfile(app, profileId))) return;
-    app.settings[tab === 'image' ? 'imageModel' : 'videoModel'] = id;
-    app.settings.composerMode = tab;
-    await app.persist('settings');
-    renderModelButton(app);
-    window.dispatchEvent(new CustomEvent('scalemax:composer-mode'));
+    // Made with another provider, this chat's pictures are its own matter: chats go on with theirs.
+    const by = profileId && profileId !== app.provider?.profileId ? { profileId, model: id } : null;
+    if (!by) {
+      app.settings[tab === 'image' ? 'imageModel' : 'videoModel'] = id;
+      await app.persist('settings');
+    }
+    const before = makingElsewhere(app, task)?.id;
+    setMaking(app, tab, task, by);
+    if (by && before !== profileId && task === app.currentTask?.()) sayMakingElsewhere(app);
     return;
   }
   const switching = profileId && profileId !== app.provider?.profileId;
@@ -564,12 +683,8 @@ async function chooseModel(app, id, profileId = app.provider?.profileId, tab = '
     }
     applyProviderMeta(app, { ...result.data, profileId: app.provider?.profileId, profileName: app.provider?.profileName });
   }
-  // Voice mode answers with the chat model too: choosing one keeps it on.
-  if (composerTab(app.settings.composerMode) !== 'chat') {
-    app.settings.composerMode = 'chat';
-    await app.persist('settings');
-    window.dispatchEvent(new CustomEvent('scalemax:composer-mode'));
-  }
+  // Choosing who answers makes it a chat again (voice mode answers with the chat model, and stays on).
+  if (task?.making) setMaking(app, '', task);
   renderModelButton(app);
 }
 
@@ -577,28 +692,40 @@ async function chooseModel(app, id, profileId = app.provider?.profileId, tab = '
 export async function switchComposer(app, kind, id = '') {
   if (kind !== 'chat') {
     await chooseModel(app, id, undefined, kind);
-    return app.settings.composerMode === kind;
+    return mediaMode(app) === kind;
   }
-  app.settings.composerMode = 'chat';
-  await app.persist('settings');
-  renderModelButton(app);
-  window.dispatchEvent(new CustomEvent('scalemax:composer-mode'));
+  setMaking(app, '');
   return true;
 }
 
-// The provider's model list is reloaded once per start with the stored key, so new models (and
-// capability data older saved lists lack) show up without testing the connection again.
+// The newest reading of the list; an answer to an older one says nothing about the key in use.
+let catalogAsk = 0;
+/**
+ * Reads the models of the provider in use again, with the saved key: at every start, when another
+ * provider is in use, and when a reply says that its model is gone. A chat model the provider no
+ * longer has was replaced by main, which is said here, once. Without an answer the list stays, and
+ * Settings says how it stands (`app.providerAnswer`). Resolves to what was replaced
+ * ({ id, name, by, gone }), or null.
+ */
 export async function refreshCatalog(app) {
   const bridge = providerBridge();
-  const catalog = Array.isArray(app.providerCatalog) ? app.providerCatalog : [];
-  if (!bridge?.refreshModels || !app.provider?.configured || app.provider.kind === 'custom') return;
+  if (!bridge?.refreshModels || !app.provider?.configured) return null;
+  const ask = (catalogAsk += 1);
   const result = await bridge.refreshModels();
-  if (!result?.ok) return;
-  app.provider = result.data;
-  app.providerCatalog = Array.isArray(result.data.models) ? result.data.models : catalog;
-  app.enabledModels = new Set(Array.isArray(result.data.enabledModels) ? result.data.enabledModels : []);
-  app.renderProviderStatus();
-  app.renderProviderModels();
+  if (ask !== catalogAsk || !app.provider?.configured) return null;
+  if (!result?.ok) {
+    app.providerAnswer = { UNAUTHORIZED: 'refused', NO_LIST: 'unlisted' }[result?.error?.code] || 'none';
+    app.renderProviderStatus();
+    return null;
+  }
+  const { replaced, ...meta } = result.data;
+  app.providerAnswer = 'ok';
+  applyProviderMeta(app, meta);
+  if (replaced) {
+    app.showToast(replaced.gone ? `${replaced.name} is no longer offered. Chats use ${replaced.by} now.`
+      : `${replaced.name} is not available now. Chats use ${replaced.by}.`);
+  }
+  return replaced || null;
 }
 
 // Popovers render in the top layer. One opens under its button where it fits there, so on an empty
@@ -638,7 +765,9 @@ export function bindPopover(menuSelector, buttonSelector, align, onOpen, start =
   const menu = $(menuSelector);
   const button = $(buttonSelector);
   if (!menu || !button || typeof menu.showPopover !== 'function') return;
-  button.addEventListener('click', () => {
+  const closedByPress = pressCloses(button, () => menuOpen(menu, button));
+  button.addEventListener('click', (event) => {
+    if (closedByPress(event)) return;
     if (menu.matches(':popover-open')) {
       menu.hidePopover();
       return;
@@ -765,6 +894,8 @@ function restrict(reply, permission) {
 /** Puts a chat (the one on screen) in Plan, or back to Build. Resolves to whether it is in Plan now. */
 export async function setPlan(app, on, { task = app?.currentTask?.() || null } = {}) {
   if (!task) return chatInPlan(app, null);
+  // Build and Plan are ways to chat: a box that makes pictures is a chat again first.
+  if (mediaMode(app, task)) setMaking(app, '', task);
   chosen.add(task);
   const reply = app.replies?.get(task.id);
   if (on) {
@@ -959,13 +1090,18 @@ function isAutomation(item) {
 
 /**
  * Where a prompt belongs: 'background' for an automation run or the reply of a task that is not
- * on screen, 'here' for the task on screen and for a request no task owns (it asks at once).
+ * on screen (another one is, or Home, Settings, …), 'here' for the task on screen and for a request
+ * no task owns (it asks at once).
  */
 export function approvalPlace(app, item) {
   if (isAutomation(item)) return 'background';
   const reply = app?.replyFor?.(item?.requestId);
-  return reply && reply.taskId !== app.currentTaskId ? 'background' : 'here';
+  if (!reply) return 'here';
+  return reply.taskId === app.currentTaskId && chatShows() ? 'here' : 'background';
 }
+
+// The chat is on screen, not a page over it.
+const chatShows = () => $('#view-chat')?.classList?.contains('active') !== false;
 
 /** The prompt the modal shows next: one for the task on screen first; the rest only on Review. */
 export function pickApproval(queue, placeOf, reviewing) {
@@ -1404,11 +1540,11 @@ export function approvalPreview(request) {
   return { kind: 'text', text: args.raw || '{}', note: cutNote };
 }
 
-/** The notice bar's sentence for the prompts waiting in the background. */
+/** Who waits, in the notice bar: "Needs you" stands before it (index.html), as in a tab and on Home. */
 export function approvalNoticeText(items, whoOf) {
   const list = Array.isArray(items) ? items : [];
   if (!list.length) return '';
-  return `${whoOf(list[0])} waits for your answer${list.length > 1 ? `, and ${list.length - 1} more` : ''}`;
+  return `${whoOf(list[0])}${list.length > 1 ? ` and ${list.length - 1} more` : ''}`;
 }
 
 // `folderName` names the chat's folder: with several chats at once it may not be the one on screen.
@@ -1673,6 +1809,21 @@ export function syncApprovalPrompt() {
   renderApprovalNotice();
 }
 
+// Review: a chat asks in the chat itself, which comes up for it; a schedule has none, and asks here.
+function reviewApproval(app) {
+  const [first] = approvals.queue;
+  const reply = first && !isAutomation(first) ? app.replyFor?.(first.requestId) : null;
+  if (reply && app.tasks?.some?.((task) => task.id === reply.taskId)) {
+    // (It asks as the chat comes on screen, wherever the keyboard was a moment ago.)
+    approvals.typedAt = Number.NaN;
+    app.openTask?.(reply.taskId);
+    syncApprovalPrompt();
+    return;
+  }
+  approvals.reviewing = true;
+  syncApprovalPrompt();
+}
+
 async function answerApproval(app, decision) {
   const request = approvals.showing;
   if (!request) return;
@@ -1762,10 +1913,9 @@ function bindApprovalButtons(app, dialog) {
   $('#approval-once')?.addEventListener('click', () => void answerApproval(app, 'once'));
   $('#approval-all')?.addEventListener('click', () => void answerApproval(app, 'request'));
   $('#approval-deny')?.addEventListener('click', () => void answerApproval(app, 'deny'));
-  $('#approval-notice-review')?.addEventListener('click', () => {
-    approvals.reviewing = true;
-    syncApprovalPrompt();
-  });
+  $('#approval-notice-review')?.addEventListener('click', () => reviewApproval(app));
+  // Back at the chat that waited behind a page: it asks now.
+  document.addEventListener?.('scalemax:view', syncApprovalPrompt);
   // Escape denies. Chromium closes a modal that opened without a user gesture straight away,
   // without a cancel event, so any close that did not come from an answer is a denial too (but
   // not a late close event of a dialog that is open again with the next prompt).
@@ -1887,21 +2037,28 @@ function writeProjectNotes(app) {
   const input = $('#chat-input');
   // handleSend opens the task's folder first (or says why it cannot).
   if (!input || chatBusy(app)) return;
-  if (composerTab(app.settings.composerMode) !== 'chat') {
-    // Project notes come from a chat request, never from an image or video prompt.
-    app.settings.composerMode = 'chat';
-    void app.persist('settings');
-    renderModelButton(app);
-    window.dispatchEvent(new CustomEvent('scalemax:composer-mode'));
-  }
+  // Project notes come from a chat request, never from an image or video prompt.
+  if (mediaMode(app)) setMaking(app, '');
   // Main only recognises a message that is exactly "/init": as an app-written message it leaves
   // the draft, pictures and files waiting in the message box for the user's own next message.
   void app.handleSend({ internal: true, given: '/init' });
   app.updateSendEnabled();
 }
 
+/** Nothing to choose between yet: no folder, and none was open before. */
+export function firstFolder(app) {
+  const recent = Array.isArray(app.workspace?.recent) ? app.workspace.recent : [];
+  return !app.workspace?.root && !app.currentTask?.()?.folder && !recent.some((item) => typeof item?.path === 'string' && item.path);
+}
+
 function bindFolderMenu(app) {
   const menu = $('#folder-menu');
+  // Before the menu's own listener: a menu with nothing in it but "Choose a folder…" is a press too many.
+  $('#folder-chip')?.addEventListener('click', (event) => {
+    if (!firstFolder(app)) return;
+    event.stopImmediatePropagation();
+    void app.openWorkspace();
+  });
   bindPopover('#folder-menu', '#folder-chip', 'start', () => renderFolderMenu(app));
   bindArrowKeys(menu, '.composer-menu-option');
   menu?.addEventListener('click', (event) => {
@@ -1936,7 +2093,7 @@ export function bindComposerUi(app) {
     const search = $('#model-search');
     if (search) search.value = '';
     $('#model-menu-list')?.style?.removeProperty?.('min-height');
-    menuTab = ['image', 'video'].includes(app.settings.composerMode) ? app.settings.composerMode : 'chat';
+    menuTab = mediaMode(app) || 'chat';
     menuError = '';
     renderModelMenu(app);
     void refreshProfiles(app);
@@ -1963,7 +2120,7 @@ export function bindComposerUi(app) {
   // The chat toolbar's Export menu: its two options keep their own handlers (src/sessions-ui.js,
   // src/catalog-ui.js); picking one closes the menu.
   const exportMenu = $('#export-menu');
-  bindPopover('#export-menu', '#export-menu-btn', 'end', () => {});
+  bindPopover('#export-menu', '#export-menu-btn', 'start', () => {});
   bindArrowKeys(exportMenu, '.composer-menu-option');
   exportMenu?.addEventListener('click', (event) => {
     if (event.target.closest('.composer-menu-option')) exportMenu.hidePopover?.();

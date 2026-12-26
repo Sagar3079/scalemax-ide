@@ -29,7 +29,7 @@
 
   --ws-editor-bg: var(--bg-base);
   --ws-editor-fg: var(--text);
-  --ws-editor-caret: var(--accent);
+  --ws-editor-caret: var(--text);
   --ws-editor-selection: var(--press);
   --ws-editor-selection-focused: color-mix(in srgb, var(--accent) 24%, transparent);
   --ws-editor-selection-match: var(--hover);
@@ -225,6 +225,10 @@
 
 .tree-git.is-deleted {
   color: var(--bad);
+}
+
+.tree-git.is-unsaved {
+  color: var(--text);
 }
 
 .tree-message {
@@ -912,6 +916,22 @@
   outline-offset: -2px;
 }
 
+.change-fold {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin: 0 -1.5px 0 -2.5px;
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+[aria-expanded="false"] > .change-fold {
+  transform: rotate(-90deg);
+}
+
 .change-name {
   flex: 0 1 auto;
   overflow: hidden;
@@ -955,7 +975,7 @@
 /* The lines: their number, a sign, the text. Long ones scroll sideways, all together. */
 .change-diff {
   overflow-x: auto;
-  padding: 6px 0;
+  padding: 4px 0;
   font-family: var(--font-code);
   font-size: 12px;
   line-height: 20px;
@@ -1055,7 +1075,7 @@
 }
 
 .ws-terminal-output:empty::before {
-  content: 'What a command prints is shown here. One that runs for more than 30 seconds is stopped.';
+  content: 'What a command prints is shown here.';
   color: var(--text-muted);
   font: var(--w-regular) 13px / 20px var(--font-ui);
 }
@@ -1142,6 +1162,18 @@
   font-size: 13px;
 }
 
+/* A command that runs elsewhere, or whose folder is gone: the line about it stands over its output. */
+.ws-terminal-output:not([hidden]) + .panel-none {
+  order: -1;
+  flex: none;
+  padding-bottom: 0;
+}
+
+/* Its Stop stays at the right where nothing new can be typed. */
+.ws-terminal-form > input[hidden] ~ #terminal-cancel {
+  margin-left: auto;
+}
+
 /* Run is the button of this line; the other two are plain. */
 .ws-terminal-form > :is(#terminal-cancel, #terminal-clear) {
   padding: 0 8px;
@@ -1149,8 +1181,8 @@
   color: var(--text-muted);
 }
 
-/* Cancel is for a command that runs, Clear for output that is there. */
-.side-terminal:not(:has(.ws-term-run.is-running)) #terminal-cancel,
+/* Stop is for a command that runs, or left something running; Clear for output that is there. */
+.side-terminal:not(:has(.ws-term-run:is(.is-running, .is-behind))) #terminal-cancel,
 .side-terminal:has(.ws-term-run.is-running) :is(#terminal-run, #terminal-clear),
 .side-terminal:has(.ws-terminal-output:empty) #terminal-clear {
   display: none;

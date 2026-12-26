@@ -1197,7 +1197,7 @@ async function run(win) {
       return {
         hasBridge: Boolean(api.store && api.provider && api.connectors && api.mcp),
         reservedHidden: Object.values(reserved).every((value) => value === undefined),
-        providerMethods: ['get','save','test','discover','send','cancel','compact','clear','setModel','refreshModels','onProgress','profiles','addProfile','selectProfile','renameProfile','removeProfile'].filter((m) => typeof api.provider?.[m] === 'function'),
+        providerMethods: ['get','save','test','discover','send','cancel','compact','clear','setModel','refreshModels','onProgress','profiles','selectProfile','renameProfile','removeProfile'].filter((m) => typeof api.provider?.[m] === 'function'),
         workspaceMethods: ['select','current','list','read','find','write','gitStatus','gitDiff','run','cancel'].filter((m) => typeof api.workspace?.[m] === 'function'),
         dialogMethods: ['openFolder','openFile'].filter((m) => typeof api.dialog?.[m] === 'function'),
         connectorMethods: ['list','save','remove','test','fetch','saveOAuthConfig','getOAuthConfig','startOAuth','oauthStatus','disconnectOAuth','cliAvailable','cliConnect','cliWait','cliStatus','cliCancel'].filter((m) => typeof api.connectors?.[m] === 'function'),
@@ -1282,7 +1282,8 @@ async function run(win) {
         providerStatus: document.querySelector('#provider-status')?.textContent,
         chatInputDisabled: Boolean(document.querySelector('#chat-input')?.disabled),
         sendDisabledAfterTyping: Boolean(document.querySelector('#send-btn')?.disabled),
-        folderPickerShown: Boolean(document.querySelector('#folder-picker') && !document.querySelector('#folder-picker').hidden),
+        folderAskedFor: document.querySelector('#folder-chip')?.innerText.trim() === 'Choose a folder' && getComputedStyle(document.querySelector('#folder-chip')).visibility === 'visible',
+        waysToConnect: document.querySelector('#connect-ways')?.innerText.replace(/\\s+/g, ' ').trim() || '',
         views: [...document.querySelectorAll('.view')].map((node) => node.id).join(','),
         communityCards: document.querySelectorAll('#community-list .expert-card').length,
         schedulerStatus: document.querySelector('#scheduler-status')?.textContent || '',
@@ -1353,7 +1354,10 @@ async function run(win) {
       const input = document.querySelector('#chat-input');
       input.value = 'ping';
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      const uiSendBlockedNoFolder = Boolean(document.querySelector('#send-btn')?.disabled);
+      // Send answers a press: nothing goes out, and the way to a folder is said and offered.
+      document.querySelector('#send-btn').click();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const uiSendBlockedNoFolder = !app.tasks.some((task) => task.messages.length) && /Choose a folder first/.test(document.querySelector('#toast')?.textContent || '') && input.value === 'ping';
       await app.openWorkspaceAt(${JSON.stringify(wsToolsDir)});
       const wsToolsSelected = await api.workspace.current();
       input.value = 'ping';
@@ -1575,15 +1579,17 @@ async function run(win) {
       document.querySelector('#changes-undo').click();
       await until(() => Boolean(changesRow('b-note.txt') && changesRow('b-note.txt').dataset.status === 'undone'), 4000);
       const reviewStateAfterUndo = await until(() => (document.querySelector('#changes-state')?.textContent || '') === 'Undone.', 3000);
-      const afterUndo = await api.workspace.read('b-note.txt');
+      // Every request about files names its folder and its chat (lib/chat-folders.cjs).
+      const here = () => ({ folder: app.workspace.root, chat: app.currentTaskId });
+      const afterUndo = await api.workspace.read('b-note.txt', here());
       document.querySelector('#changes-close').click();
       // The new file is changed by hand: its undo is refused and the hand edit stays.
-      const fresh = await api.workspace.read('made/new.md');
-      await api.workspace.write({ path: 'made/new.md', content: 'edited by hand\\n', revision: fresh.data.revision });
+      const fresh = await api.workspace.read('made/new.md', here());
+      await api.workspace.write({ ...here(), path: 'made/new.md', content: 'edited by hand\\n', revision: fresh.data.revision });
       if (rowButton('made/new.md', 'Undo')) rowButton('made/new.md', 'Undo').click();
       await until(() => /changed since this reply/.test(document.querySelector('#toast')?.textContent || ''), 4000);
       const refusedToast = document.querySelector('#toast')?.textContent || '';
-      const newAfterRefusal = await api.workspace.read('made/new.md');
+      const newAfterRefusal = await api.workspace.read('made/new.md', here());
       if (rowButton('made/new.md', 'Keep')) rowButton('made/new.md', 'Keep').click();
       await until(() => Boolean(changesRow('made/new.md') && changesRow('made/new.md').dataset.status === 'kept'), 4000);
       const storedChanges = (() => {
@@ -1843,8 +1849,8 @@ async function run(win) {
       const planFlag = planReply.plan === true;
       const planReplyChanged = Boolean(planReply.changes);
       const planToolCalls = (planReply.tools || []).map((call) => call.tool + ':' + (call.ok ? 'ok' : 'failed')).join(',');
-      const planFileBefore = await api.workspace.read('planned.md');
-      const planNotesBefore = await api.workspace.read('.scalemax/SCALEMAX.md');
+      const planFileBefore = await api.workspace.read('planned.md', here());
+      const planNotesBefore = await api.workspace.read('.scalemax/SCALEMAX.md', here());
       const planNoticeAfterPlan = planReply.notice || '';
       const planCardTitle = document.querySelector('#chat-messages .plan-card .plan-title')?.textContent || '';
       // "Run this plan": the permission goes back to what it was before planning, so Basic asks
@@ -1857,8 +1863,8 @@ async function run(win) {
         const last = planTask.messages[planTask.messages.length - 1];
         return Boolean(last && last.role === 'assistant' && last.text === 'Done: planned.md is written.');
       }, 25000);
-      const planFileAfter = await api.workspace.read('planned.md');
-      const planNotesAfter = await api.workspace.read('.scalemax/SCALEMAX.md');
+      const planFileAfter = await api.workspace.read('planned.md', here());
+      const planNotesAfter = await api.workspace.read('.scalemax/SCALEMAX.md', here());
       await api.store.set('settings', specSettings || {});
 
       // Reliability and context, sent from the window in the notes folder: an overloaded first
@@ -2296,13 +2302,16 @@ async function run(win) {
       const api = window.scalemaxAPI;
       const selected = await api.workspace.select(${JSON.stringify(wsDir)});
       if (!selected || !selected.ok) return { error: selected?.error?.message || 'select failed' };
-      const listed = await api.workspace.list();
-      const read = await api.workspace.read('hello.txt');
+      // Every request about files names its folder and its chat (lib/chat-folders.cjs).
+      const here = { folder: selected.data.root, chat: 'smoke-chat' };
+      const listed = await api.workspace.list('', here);
+      const read = await api.workspace.read('hello.txt', here);
+      const nameless = await api.workspace.read('hello.txt');
       if (!read || !read.ok) return { error: read?.error?.message || 'read failed' };
-      const written = await api.workspace.write({ path: 'hello.txt', content: 'updated content', revision: read.data.revision });
-      const after = await api.workspace.read('hello.txt');
-      const git = await api.workspace.gitStatus();
-      const terminal = await api.workspace.run({ command: ${JSON.stringify(process.platform === 'win32' ? 'echo terminal-ok' : 'printf terminal-ok')} });
+      const written = await api.workspace.write({ ...here, path: 'hello.txt', content: 'updated content', revision: read.data.revision });
+      const after = await api.workspace.read('hello.txt', here);
+      const git = await api.workspace.gitStatus(here);
+      const terminal = await api.workspace.run({ ...here, command: ${JSON.stringify(process.platform === 'win32' ? 'echo terminal-ok' : 'printf terminal-ok')} });
       const { default: app } = await import('./app.js');
       await app.openWorkspaceAt(${JSON.stringify(wsDir)});
       await app.openFile('hello.txt');
@@ -2310,14 +2319,14 @@ async function run(win) {
       const title = document.querySelector('#editor-title')?.textContent;
       // Files (lib/file-actions.cjs): what is inside the folder is known, nothing outside it; a
       // picture opens as itself, through scalemax-media and the page's own content policy.
-      const info = await api.files.info({ paths: ['hello.txt', '../', 'nope.txt'] });
-      const made = await api.files.newFile({ path: 'new.md' });
-      const renamed = await api.files.rename({ from: 'new.md', to: 'notes.md' });
-      const escaped = await api.files.rename({ from: 'notes.md', to: '../notes.md' });
+      const info = await api.files.info({ folder: here.folder, paths: ['hello.txt', '../', 'nope.txt'] });
+      const made = await api.files.newFile({ path: 'new.md' }, here);
+      const renamed = await api.files.rename({ from: 'new.md', to: 'notes.md' }, here);
+      const escaped = await api.files.rename({ from: 'notes.md', to: '../notes.md' }, here);
       await app.openFile('dot.png');
       for (let i = 0; i < 50 && !document.querySelector('#editor-preview img')?.naturalWidth; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
       return {
-        filesOk: Boolean(info?.ok && info.data.files.map((file) => file.exists).join() === 'true,false,false' && made?.ok && renamed?.ok && escaped?.ok === false),
+        filesOk: Boolean(info?.ok && info.data.files.map((file) => file.exists).join() === 'true,false,false' && made?.ok && renamed?.ok && escaped?.ok === false && nameless?.error?.code === 'NO_FOLDER'),
         picture: document.querySelector('#editor-preview img')?.naturalWidth || 0,
         uiTabs: tabs,
         uiTitle: title,
@@ -2503,7 +2512,7 @@ async function run(win) {
       && report.found && report.fromSearch && report.fromSlash
       && report.slashText === 'Typed after the slash command.' && report.chatCleared && report.noMessage),
     reservedKeysHidden: probe.reservedHidden,
-    providerMethods: probe.providerMethods.length === 16,
+    providerMethods: probe.providerMethods.length === 15,
     mediaApi: probe.mediaMethods.length === 11 && probe.contextControls === true,
     approvalApi: probe.approvalMethods.length === 3,
     checkpointApi: probe.checkpointMethods.length === 5,
@@ -2523,8 +2532,9 @@ async function run(win) {
     taskListStartsEmpty: probe.taskCount === '0',
     versionLoaded: probe.version === require('../package.json').version,
     chatInputEnabled: probe.chatInputDisabled === false,
-    // No chat without a folder: Send stays off and the folder picker is shown.
-    sendNeedsFolder: probe.sendDisabledAfterTyping === true && probe.folderPickerShown === true,
+    // No chat without a model and a folder: the first screen has the message box and asks for both.
+    sendNeedsFolder: probe.sendDisabledAfterTyping === true && probe.folderAskedFor === true,
+    waysToConnect: probe.waysToConnect === 'Ways to connect ScaleMax key Starts with sm_live_ Paste a key Your own endpoint Address, key and model ID Set up',
     views: probe.views === 'view-home,view-chat,view-connectors,view-automation,view-more',
     communityCards: probe.communityCards === 7,
     schedulerStatusText: typeof probe.schedulerStatus === 'string' && probe.schedulerStatus.length > 0,

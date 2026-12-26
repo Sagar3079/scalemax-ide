@@ -9,7 +9,9 @@ import { placePanel } from './controls.mjs';
 import { isUserDraft } from './domain.mjs';
 import { deleteTaskQuestion, forkedTask, fullTaskTitle, transcriptMarkdown } from './sessions.mjs';
 import { showSaved } from './file-bridge.js';
+import { onCloseMenus } from './menus.js';
 import { makeTabs, moveTab, openTab } from './tabs.mjs';
+import { runningCommands, stopTerminal } from './terminal.js';
 import { MAX_TASK_NAME, cleanTaskName, isArchived, isPinned, matchPieces, neighbourTask, taskAfter, windowTitle } from './task-list.mjs';
 
 const $ = (selector) => document.querySelector(selector);
@@ -181,13 +183,14 @@ export function unarchiveTask(app, task) {
 /** Asks, then deletes a task (the toolbar's button and the menu). */
 export async function deleteTask(app, task) {
   // Names the task and says what happens to its folder (src/sessions.mjs deleteTaskQuestion).
-  const sure = await askConfirm({ ...deleteTaskQuestion(task, { tasks: app.tasks, running: Boolean(app.replies?.has(task.id)) }), confirmLabel: 'Delete chat' });
+  const sure = await askConfirm({ ...deleteTaskQuestion(task, { tasks: app.tasks, running: Boolean(app.replies?.has(task.id)), command: runningCommands().some((item) => item.chat === task.id) }), confirmLabel: 'Delete chat' });
   // Gone meanwhile (deleted elsewhere): nothing left to do.
   if (!sure || !app.tasks.includes(task)) return;
   const current = app.currentTaskId === task.id;
   const after = current ? app.tabAfter?.(task.id) || nextAfter(task.id) : '';
   // A reply still working in the task stops with it, and its recorded changes are forgotten.
   app.discardReply?.(task.id);
+  stopTerminal(task.id);
   app.forgetTaskChanges?.(task);
   app.unreadTasks?.delete?.(task.id);
   app.tasks = app.tasks.filter((item) => item.id !== task.id);
@@ -225,7 +228,7 @@ export async function saveChat(app, task) {
 
 /** The whole conversation again as a new task, to go another way with it. */
 function forkChat(app, task) {
-  const blank = app.makeTask('Fork');
+  const blank = app.makeTask('Copy');
   // A fork stops before one of the user's messages: before one that is not there yet, it has them all.
   const fork = forkedTask({ ...task, messages: [...task.messages, { role: 'user', text: '' }] }, task.messages.length, { id: blank.id, now: blank.createdAt });
   if (!fork) return;
@@ -381,6 +384,14 @@ function menuNode() {
   document.addEventListener('wheel', (event) => { if (menu.taskId && !node.contains(event.target)) closeMenu(); }, { capture: true, passive: true });
   window.addEventListener('resize', () => closeMenu());
   window.addEventListener('blur', () => closeMenu());
+  // Escape, wherever the keyboard is by then.
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !menu.taskId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeMenu({ focus: true });
+  }, true);
+  onCloseMenus(() => closeMenu());
   menu.node = node;
   return node;
 }

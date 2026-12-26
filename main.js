@@ -10,6 +10,8 @@ const { createProvider } = require('./lib/provider.cjs');
 const { createMetrics } = require('./lib/metrics.cjs');
 const { createConnectorStore } = require('./lib/connectors.cjs');
 const { createWorkspace, folderMissing } = require('./lib/workspace.cjs');
+const { createChatFolders } = require('./lib/chat-folders.cjs');
+const { GRACE_MS } = require('./lib/end-tree.cjs');
 const { createStore } = require('./lib/state.cjs');
 const { sayPlainly } = require('./lib/failure-words.cjs');
 const { requestPermission, createRunningPermission, settingsToSave } = require('./lib/permissions.cjs');
@@ -315,6 +317,10 @@ function createWindow() {
     if (event.isMainFrame || pageFrames.navigationAllowed(event.url)) return;
     event.preventDefault();
     if (webLink(event.url) && !win.isDestroyed()) win.webContents.send('pages:link');
+  });
+  // Escape pressed inside such a frame: its page says nothing to the window, so main does (src/page-viewer.js).
+  win.webContents.on('before-input-event', (_event, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape' && !win.isDestroyed()) win.webContents.send('pages:escape');
   });
   win.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
 
@@ -845,6 +851,8 @@ function stopWindowWork({ contentsId = null, closed = false } = {}) {
     toolLoop.cancel(requestId);
   }
   mediaStudio.closeAll();
+  // Its Terminal goes with the page: nobody could see or stop a command that goes on.
+  chatFolders.stopAll(contentsId ?? undefined);
 }
 
 const PAGE_GONE_AGAIN_MS = 60_000;
@@ -871,6 +879,7 @@ function pageGone(win, contentsId, reason) {
     entry.webContentsId = null;
   }
   mediaStudio.closeAll();
+  chatFolders.stopAll(contentsId);
   if (!again) {
     win.webContents.reload();
     return;
@@ -979,8 +988,9 @@ function withImages(messages) {
 /** True when a saved automation was made in `folder` (it keeps working after 8 other folders). */
 function automationFolder(folder) {
   try {
-    const automations = stateStore.get('automations');
-    return Array.isArray(automations) && automations.some((item) => item && typeof item === 'object' && item.folder?.path === folder);
+    const has = (key, own) => (stateStore.get(key) || []).some((item) => item && typeof item === 'object' && own(item) && item.folder?.path === folder);
+    // (One made before schedules had a folder works where its chat does.)
+    return has('automations', () => true) || has('tasks', (task) => Boolean(task.automationId));
   } catch {
     return false;
   }
@@ -991,11 +1001,13 @@ function folderKey(folder) {
   if (process.platform !== 'win32' || typeof folder !== 'string' || !folder) return folder;
   try { return fs.realpathSync.native(folder).toLowerCase(); } catch { return folder.toLowerCase(); }
 }
+// The folders opened in this run: more than Recent holds, since each open chat may work in its own.
+const openedFolders = new Set();
 function requireOpenedFolder(folder, what = 'This chat works in', { automation = false } = {}) {
   if (typeof folder !== 'string' || !path.isAbsolute(folder) || folder.length > 4096) {
     throw bridgeError('INVALID_FOLDER', "The chat's folder must be an absolute path.");
   }
-  if (workspaceTools.folder()?.path === folder || readFolders().recent.includes(folder)) return;
+  if (openedFolders.has(folder) || workspaceTools.folder()?.path === folder || readFolders().recent.includes(folder)) return;
   if (process.platform === 'win32') {
     const key = folderKey(folder);
     if (folderKey(workspaceTools.folder()?.path) === key || readFolders().recent.some((item) => folderKey(item) === key)) return;
@@ -1007,8 +1019,14 @@ function requireOpenedFolder(folder, what = 'This chat works in', { automation =
   throw bridgeError('FOLDER_NOT_OPENED', `${what} "${name}", which has not been opened in ScaleMax. Open it with the folder button first.`);
 }
 async function openChatSession(input) {
-  const expected = input && typeof input === 'object' && !Array.isArray(input) ? input.folder : undefined;
+  let expected = input && typeof input === 'object' && !Array.isArray(input) ? input.folder : undefined;
   await restoreFolder();
+  // A chat's reply works in that chat's own folder or in none, never in the one that is open.
+  const chatId = hooksLib.taskIdOf(input?.requestId);
+  if (chatId) {
+    expected ??= null;
+    if (expected !== null) chatFolders.requireOwn(chatId, expected);
+  }
   let root = null;
   if (expected !== undefined && expected !== null) {
     requireOpenedFolder(expected, 'This chat works in', { automation: typeof input?.requestId === 'string' && input.requestId.startsWith('automation-') });
@@ -1237,11 +1255,10 @@ function longTaskMs() {
 // Workspace service (project folder, file access, Git)
 // ---------------------------------------------------------------------------
 const MAX_FILE_BYTES = 1024 * 1024;
-// Matches the workspace service's own listing cap; entries beyond it never exist.
-const MAX_LISTED_ENTRIES = 1000;
 
-// A single workspace service is created lazily and reused for the app's life.
-// Approval is always granted because the app does not show native prompts.
+// The folder opened last: it is the one a new chat starts in, and what is reopened at the next start.
+// The window's own requests do not go through it (chatFolders, below). Created lazily and kept for the
+// app's life. Approval is always granted because the app does not show native prompts.
 let workspace = null;
 
 function getWorkspace() {
@@ -1266,19 +1283,11 @@ function getWorkspace() {
 function modelSession(session) {
   return guardAppData(session, app.getPath('userData'), { allowRoot: isManagedWorktree });
 }
-// The window's tool families work on the Workspace tab's service through this; the user's own
-// editor uses getWorkspace() itself.
+// The window's tool families work on that service through this.
 let modelWindowWorkspace = null;
 function modelWorkspace() {
   modelWindowWorkspace = modelWindowWorkspace || modelSession(getWorkspace());
   return modelWindowWorkspace;
-}
-
-/** Returns the workspace service, or fails clearly when no folder is open. */
-function requireWorkspace() {
-  const instance = getWorkspace();
-  if (!instance.current()) throw bridgeError('NO_WORKSPACE', 'Open a folder first.');
-  return instance;
 }
 
 // ---------------------------------------------------------------------------
@@ -1356,7 +1365,7 @@ function bridgeError(code, message) {
  * @returns {Array<{path: string, name: string, type: 'file'|'directory'}>}
  */
 function normaliseEntries(entries) {
-  return entries.slice(0, MAX_LISTED_ENTRIES).map((entry) => ({
+  return entries.map((entry) => ({
     path: entry.path,
     name: entry.name,
     type: entry.type === 'directory' ? 'directory' : 'file'
@@ -1367,6 +1376,12 @@ function normaliseEntries(entries) {
 // IPC handlers
 // ---------------------------------------------------------------------------
 ipcMain.handle('app:get-version', async () => app.getVersion());
+
+// Drafts and open tabs are in the page's localStorage, which Chromium writes some seconds late: a crash
+// would take the last words (src/keep-storage.js).
+ipcMain.handle('app:keep-storage', (event) => {
+  if (trustedSender(event)) event.sender.session.flushStorageData();
+});
 
 ipcMain.handle('app:quit', async (event) => {
   if (trustedSender(event)) app.quit();
@@ -1771,7 +1786,6 @@ const providerChannels = {
   'provider:refresh-models': () => provider.refreshModels(),
   // Several saved providers; the active one is what chat and generation use.
   'provider:profiles': () => provider.profiles(),
-  'provider:profile-add': (_event, input) => provider.addProfile(input),
   'provider:profile-select': (_event, input) => provider.selectProfile(input),
   'provider:profile-rename': (_event, input) => provider.renameProfile(input),
   'provider:profile-remove': (_event, input) => provider.removeProfile(input),
@@ -2503,33 +2517,35 @@ app.whenReady().then(() => {
 // documents and ticks tasks off. The model writes them with its own spec tools.
 // ---------------------------------------------------------------------------
 const SPEC_FALLBACK = { code: 'SPEC_ERROR', message: 'The spec could not be read.' };
-// The window's own spec store, on the folder that is open in it.
-const windowSpecs = createSpecStore({ getWorkspace: () => getWorkspace() });
+// The window's own spec store, on the folder of the chat on screen.
+async function windowSpecs(where) {
+  await restoreFolder();
+  const session = await chatFolders.session(where);
+  return createSpecStore({ getWorkspace: () => session });
+}
 function specName(input) {
   const value = input && typeof input === 'object' ? input.spec : undefined;
   if (typeof value !== 'string' || !value.trim() || value.length > 80) throw bridgeError('INVALID_SPEC', 'Choose a spec.');
   return value;
 }
 const specChannels = {
-  'spec:list': async () => {
-    await restoreFolder();
-    return { folder: windowSpecs.folder(), specs: await windowSpecs.list() };
+  'spec:list': async (_event, where) => {
+    const specs = await windowSpecs(where);
+    return { folder: specs.folder(), specs: await specs.list() };
   },
   'spec:read': async (_event, input) => {
-    await restoreFolder();
     const doc = input && typeof input === 'object' && typeof input.doc === 'string' ? input.doc : null;
     if (doc && !SPEC_DOCS.includes(doc)) throw bridgeError('INVALID_DOC', 'Choose one of the spec documents.');
-    return windowSpecs.read(specName(input), doc);
+    return (await windowSpecs(input)).read(specName(input), doc);
   },
   // Ticking a task off is the user's own action on their file, like saving in the editor. The
   // revision the window read the numbers from is carried along, so a task list that changed in
   // the meantime is refused instead of having the wrong line ticked.
   'spec:task': async (_event, input) => {
-    await restoreFolder();
     const number = input && typeof input === 'object' ? input.task : undefined;
     if (!Number.isSafeInteger(number) || number < 1) throw bridgeError('INVALID_TASK', 'Choose a task by its number.');
     const revision = typeof input.revision === 'string' && input.revision ? input.revision : null;
-    return windowSpecs.setTask(specName(input), number, input.done === true, { revision });
+    return (await windowSpecs(input)).setTask(specName(input), number, input.done === true, { revision });
   },
 };
 for (const [channel, run] of Object.entries(specChannels)) {
@@ -3001,8 +3017,9 @@ ipcMain.handle('workspace:select', wrap(async (_event, root) => {
   await restoreFolder();
   const selected = await instance.select(root);
   const listing = await instance.list('');
+  openedFolders.add(selected.path);
   rememberFolder(selected.path);
-  return { root: selected.path, files: normaliseEntries(listing.entries), recent: recentFolders() };
+  return { ...listed(selected.path, listing), recent: recentFolders() };
 }, WORKSPACE_FALLBACK));
 
 // The open folder (restored from the last run on the first call) and the recent folders.
@@ -3010,57 +3027,77 @@ ipcMain.handle('workspace:current', wrap(async () => {
   await restoreFolder();
   const instance = getWorkspace();
   const open = instance.current();
-  const files = open ? normaliseEntries((await instance.list('')).entries) : [];
-  return { root: open ? open.path : '', files, recent: recentFolders() };
+  return { ...(open ? listed(open.path, await instance.list('')) : { root: '', files: [] }), recent: recentFolders() };
 }, WORKSPACE_FALLBACK));
 
-// The root in the envelope always stays the project root; a relative path only
-// changes which directory level is listed.
-ipcMain.handle('workspace:list', wrap(async (_event, relative) => {
-  const instance = requireWorkspace();
-  const listing = await instance.list(typeof relative === 'string' && relative ? relative : '');
-  return { root: instance.current().path, files: normaliseEntries(listing.entries) };
+// Files, the editor, Changes, Terminal and the @ list work in the folder of the chat on screen: every
+// request names both ({ folder, chat }), and lib/chat-folders.cjs refuses any folder that is not the
+// chat's own. Nothing here acts on "the folder that is open".
+const chatFolders = createChatFolders({
+  chats: () => stateStore.get('tasks'),
+  requireOpened: (folder) => requireOpenedFolder(folder),
+  // The user's own actions: the chat's permission governs what the model does, not these.
+  createSession: () => createWorkspace({ approve: async () => true, getPermission: () => 'ask' }),
+  createFinder: (session) => createFileFinder({ getWorkspace: () => session }),
+  ready: shellPathReady,
+});
+const listed = (root, listing) => ({ root, files: normaliseEntries(listing.entries), total: listing.total });
+
+ipcMain.handle('workspace:list', wrap(async (_event, relative, where) => {
+  await restoreFolder();
+  const session = await chatFolders.session(where);
+  // Asked for the whole folder again: what is searched is read again, too.
+  if (!relative) chatFolders.changed(session.current().path);
+  return listed(session.current().path, await session.list(typeof relative === 'string' ? relative : ''));
+}, WORKSPACE_FALLBACK));
+
+// Whether the chat's folder is there (renamed, deleted, its drive unplugged): only that, at no cost.
+ipcMain.handle('workspace:there', wrap(async (_event, where) => {
+  await chatFolders.session(where);
+  return true;
 }, WORKSPACE_FALLBACK));
 
 ipcMain.handle('workspace:read', wrap(
-  (_event, relative) => requireWorkspace().read(relative),
+  async (_event, relative, where) => (await chatFolders.session(where)).read(relative),
   WORKSPACE_FALLBACK
 ));
 
-// Files of the open folder by name, for @-mentions in the message box (lib/file-find.cjs).
-const fileFinder = createFileFinder({ getWorkspace: () => getWorkspace() });
-ipcMain.handle('workspace:find', wrap(async (_event, query) => {
-  requireWorkspace();
+// Files of the chat's folder by name: for @-mentions in the message box, and (`names`) every file
+// and folder with the words in its name, for the search over the files (lib/file-find.cjs).
+ipcMain.handle('workspace:find', wrap(async (_event, query, where) => {
   if (query !== undefined && (typeof query !== 'string' || query.length > 200)) throw bridgeError('INVALID_QUERY', 'Type part of a file name.');
-  const found = await fileFinder.find(query || '');
+  const finder = await chatFolders.finder(where);
+  if (where?.names === true) return finder.search(query || '');
+  const found = await finder.find(query || '');
   return { files: found.files, complete: found.complete };
 }, WORKSPACE_FALLBACK));
 
 ipcMain.handle('workspace:write', wrap(async (_event, input) => {
-  const result = await requireWorkspace().write(input);
+  const result = await (await chatFolders.session(input)).write(input);
   return { path: result.path, revision: result.revision };
 }, WORKSPACE_FALLBACK));
 
 ipcMain.handle('workspace:git-status', wrap(
-  () => requireWorkspace().gitStatus(),
+  async (_event, where) => (await chatFolders.session(where)).gitStatus(),
   WORKSPACE_FALLBACK
 ));
 
-ipcMain.handle('workspace:git-diff', wrap(async (_event, relative) => {
-  const diff = await requireWorkspace().gitDiff(typeof relative === 'string' ? relative : '');
+ipcMain.handle('workspace:git-diff', wrap(async (_event, relative, where) => {
+  const diff = await (await chatFolders.session(where)).gitDiff(typeof relative === 'string' ? relative : '');
   return { diff };
 }, WORKSPACE_FALLBACK));
 
+// Terminal: one command at a time in each chat. It goes on while another chat is on screen, until it
+// ends or is stopped; what it prints goes to the window as it comes.
 ipcMain.handle('workspace:run', wrap(
-  async (_event, request) => {
-    await shellPathReady;
-    return requireWorkspace().run(request);
-  },
+  (event, request) => chatFolders.run(request, event.sender.id, (output) => {
+    if (!event.sender.isDestroyed()) event.sender.send('workspace:output', { id: request.id, output });
+  }),
   WORKSPACE_FALLBACK
 ));
 
 ipcMain.handle('workspace:cancel', wrap(
-  () => requireWorkspace().cancel(),
+  (_event, input) => chatFolders.cancel(input),
   WORKSPACE_FALLBACK
 ));
 
@@ -3087,8 +3124,6 @@ const automations = createAutomations({
     }
   },
   windowOpen: () => Boolean(mainWindow && !mainWindow.isDestroyed()),
-  // An automation made before automations remembered their folder runs in the open one.
-  openFolder: () => workspaceTools.folder(),
   notify: (change) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('automations:changed', change);
   },
@@ -3246,12 +3281,17 @@ function isManagedWorktree(folder) {
   }
   return path.dirname(folder) === worktreesHome && isDirectory(folder);
 }
-/** The folder of a Git request: one the user opened in ScaleMax (requireOpenedFolder). */
-async function gitFolder(input) {
+/**
+ * The folder of a Git request: one the user opened in ScaleMax (requireOpenedFolder), and, for all
+ * that changes something, the own one of the chat it is asked for (lib/chat-folders.cjs).
+ */
+async function gitFolder(input, { changes = false } = {}) {
   const folder = input && typeof input === 'object' && !Array.isArray(input) ? input.folder : undefined;
   await shellPathReady;
   await restoreFolder();
   requireOpenedFolder(folder, 'Git works in');
+  if (changes && (typeof input.chat !== 'string' || !input.chat)) throw bridgeError('INVALID_CHAT', 'That chat is not valid.');
+  if (changes) chatFolders.requireOwn(input.chat, folder);
   return folder;
 }
 // A commit, pull, branch switch, merge or removal changes files a running reply may be reading
@@ -3324,7 +3364,7 @@ const gitFlowChannels = {
   'git:branches': async (_event, input) => gitFlow.branches(await gitFolder(input)),
   'git:suggest-message': async (_event, input) => suggestCommitMessage(await gitFolder(input), input),
   'git:commit': async (_event, input) => {
-    const folder = await gitFolder(input);
+    const folder = await gitFolder(input, { changes: true });
     requireNoReplyIn(folder);
     // `base`: a task worktree's base branch, so the branch left behind by "Create a new branch
     // first" can be tidied away when it has nothing of its own (lib/git-flow.cjs leftBehind).
@@ -3333,31 +3373,31 @@ const gitFlowChannels = {
       base: typeof input.base === 'string' ? input.base : null,
     });
   },
-  'git:push': async (_event, input) => gitFlow.push(await gitFolder(input)),
+  'git:push': async (_event, input) => gitFlow.push(await gitFolder(input, { changes: true })),
   'git:pull': async (_event, input) => {
-    const folder = await gitFolder(input);
+    const folder = await gitFolder(input, { changes: true });
     requireNoReplyIn(folder);
     return gitFlow.pull(folder);
   },
   // Only remote-tracking refs change (no files), so a reply in the folder does not hold it.
   'git:fetch': async (_event, input) => gitFlow.fetch(await gitFolder(input)),
   'git:stash-restore': async (_event, input) => {
-    const folder = await gitFolder(input);
+    const folder = await gitFolder(input, { changes: true });
     requireNoReplyIn(folder);
     return gitFlow.restoreStash(folder, { id: input.id });
   },
   'git:switch': async (_event, input) => {
-    const folder = await gitFolder(input);
+    const folder = await gitFolder(input, { changes: true });
     requireNoReplyIn(folder);
     return gitFlow.switchBranch(folder, { branch: input.branch, stash: input.stash === true });
   },
-  'git:pr-create': async (_event, input) => gitFlow.createPullRequest(await gitFolder(input), {
+  'git:pr-create': async (_event, input) => gitFlow.createPullRequest(await gitFolder(input, { changes: true }), {
     title: input.title, body: input.body, base: input.base, draft: input.draft === true,
   }),
   // The new worktree is opened by the window like any folder (workspace:select); it stays out of
   // Recent (rememberFolder) and is accepted as a task folder while it exists (requireOpenedFolder).
   'worktree:create': async (_event, input) => {
-    const made = await gitFlow.createWorktree(await gitFolder(input), { taskId: input.taskId, title: input.title });
+    const made = await gitFlow.createWorktree(await gitFolder({ ...input, chat: input?.taskId }, { changes: true }), { taskId: input.taskId, title: input.title });
     copiesMadeAt.set(made.path, Date.now());
     return made;
   },
@@ -3365,19 +3405,20 @@ const gitFlowChannels = {
   // `into` is not required to be open: lib/git-flow.cjs checks it is a checkout of the same
   // repository that lists this worktree.
   'worktree:merge': async (_event, input) => {
-    const folder = await gitFolder(input);
+    const folder = await gitFolder(input, { changes: true });
     const into = typeof input.into === 'string' ? input.into : null;
     requireNoReplyIn(folder, into);
     return gitFlow.mergeWorktree(folder, { base: input.base, into });
   },
   'worktree:remove': async (_event, input) => {
-    const folder = await gitFolder(input);
+    const folder = await gitFolder(input, { changes: true });
     requireNoReplyIn(folder);
     if (!isManagedWorktree(folder)) throw bridgeError('NOT_MANAGED', 'Only separate copies that ScaleMax made can be removed here.');
-    const result = await gitFlow.removeWorktree(folder, { base: typeof input.base === 'string' ? input.base : null, force: input.force === true });
-    // Background commands the model left running there end with their folder.
+    // A command in Terminal (the question said so), and background commands the model left running there,
+    // end before their folder goes: Windows does not remove one that is in use.
+    await chatFolders.stopIn(folder);
     await Promise.all(jobs.list(folder).filter((job) => job.status === 'running').map((job) => Promise.resolve(jobs.stop(job.id)).catch(() => {})));
-    return result;
+    return gitFlow.removeWorktree(folder, { base: typeof input.base === 'string' ? input.base : null, force: input.force === true });
   },
   'worktree:reveal': async (_event, input) => {
     shell.showItemInFolder(await gitFolder(input));
@@ -3472,7 +3513,23 @@ for (const [channel, run] of Object.entries(mediaChannels)) {
 }
 
 // Files attached to a message (lib/attachments.cjs).
-const attachmentIpc = attachmentChannels({ attachments, showOpenDialog, importPicture: (bytes, name) => mediaStudio.importImageData(bytes, name) });
+const attachmentIpc = attachmentChannels({
+  attachments, showOpenDialog, importPicture: (bytes, name) => mediaStudio.importImageData(bytes, name),
+  onHeld: () => { setTimeout(pruneAttachments, 5000).unref?.(); },
+});
+// Attached files no chat uses any more, once a month old. Only after the window said which ones its
+// unsent messages hold: the chats' file does not know those.
+let prunedAttachments = false;
+function pruneAttachments() {
+  if (prunedAttachments) return;
+  prunedAttachments = true;
+  try {
+    const tasks = stateStore.get('tasks');
+    if (Array.isArray(tasks)) attachments.prune(usedIds(tasks));
+  } catch (error) {
+    console.error('[ScaleMax] Old attached files could not be cleaned up:', error.message);
+  }
+}
 for (const [channel, run] of Object.entries(attachmentIpc)) {
   ipcMain.handle(channel, wrap(run, { code: 'ATTACHMENT_ERROR', message: 'That file could not be attached.' }));
 }
@@ -3488,12 +3545,16 @@ for (const [channel, run] of Object.entries(voiceChannels(voice))) {
 // ---------------------------------------------------------------------------
 const fileActions = createFileActions({
   madeAt: (root) => copiesMadeAt.get(root) || 0,
-  // The folder a task works in; the open folder for a task that has none yet.
-  folderOf: async (taskId) => {
-    const task = taskId ? (stateStore.get('tasks') || []).find((item) => item && item.id === taskId) : null;
-    if (typeof task?.folder?.path === 'string') return task.folder.path;
+  // The folder a chat works in: the one saved with it, or, while it has no message yet, the one the
+  // window names, which is never taken for another chat's (lib/chat-folders.cjs).
+  folderOf: async (taskId, input) => {
     await restoreFolder();
-    return requireWorkspace().current().path;
+    const folder = typeof input?.folder === 'string' ? input.folder : '';
+    const task = taskId ? (stateStore.get('tasks') || []).find((item) => item && item.id === taskId) : null;
+    const saved = typeof task?.folder?.path === 'string' ? task.folder.path : '';
+    if (folder) chatFolders.requireOwn(taskId, folder);
+    if (!folder && !saved) throw bridgeError('NO_WORKSPACE', 'Choose a folder for this chat first.');
+    return folder || saved;
   },
   // The same guarded session a reply gets, on that folder.
   withFolder: async (root, run) => {
@@ -3509,7 +3570,7 @@ const fileActions = createFileActions({
       session.dispose();
     }
   },
-  workspace: () => getWorkspace(),
+  workspace: (input) => chatFolders.session(input),
   shell,
   saveDialog: (options) => (mainWindow ? dialog.showSaveDialog(mainWindow, options) : dialog.showSaveDialog(options)),
   // The smoke check never writes to the real Downloads folder.
@@ -3546,13 +3607,6 @@ app.whenReady().then(() => {
       checkpoints.prune();
     } catch (error) {
       console.error('[ScaleMax] Old reply changes could not be cleaned up:', error.message);
-    }
-    try {
-      // Attached files no task uses any more, once a month old.
-      const tasks = stateStore.get('tasks');
-      if (Array.isArray(tasks)) attachments.prune(usedIds(tasks));
-    } catch (error) {
-      console.error('[ScaleMax] Old attached files could not be cleaned up:', error.message);
     }
   }, 5000).unref?.();
   protocol.handle('scalemax-media', (request) => fileActions.serve(request) || serveMedia(request));
@@ -3597,9 +3651,10 @@ app.whenReady().then(() => {
 // after every window agreed to close: a quit the user cancels (unsaved editor tabs) must leave
 // the workspace, replies, commands and servers exactly as they were.
 // Closing MCP servers takes time (a stdio server gets SIGTERM, then SIGKILL after 2 s; an HTTP
-// session gets its DELETE), so the first will-quit holds the quit until they are closed, at most
-// MCP_CLOSE_WAIT_MS, and then quits again; the second will-quit lets it through.
-const MCP_CLOSE_WAIT_MS = 3_500;
+// session gets its DELETE), and so does ending a command with all it started, so the first will-quit
+// holds the quit until they are closed, at most QUIT_WAIT_MS, and then quits again; the second
+// will-quit lets it through.
+const QUIT_WAIT_MS = 3_500;
 let quitting = false;
 app.on('will-quit', (event) => {
   if (quitting) return;
@@ -3611,16 +3666,18 @@ app.on('will-quit', (event) => {
     console.error('[ScaleMax] MCP servers could not all be closed:', error?.message);
   });
   // Commands run in their own process group and would outlive the app: end them, and the
-  // background commands too.
-  for (const session of [...chatSessions]) session.dispose();
+  // background commands too. They get the time a Stop gives them (lib/end-tree.cjs), a task runner needs
+  // it to end what it started, and the quit is held until they have ended.
+  const commands = [...chatSessions, workspace].map((session) => session?.dispose({ gently: true }));
   chatSessions.clear();
-  workspace?.dispose();
-  jobs.stopAll();
+  commands.push(chatFolders.dispose());
+  for (const job of jobs.list()) if (job.status === 'running') commands.push(jobs.stop(job.id, { graceMs: GRACE_MS }));
   let timer = null;
-  void Promise.race([closing, new Promise((resolve) => { timer = setTimeout(resolve, MCP_CLOSE_WAIT_MS); })])
+  void Promise.race([Promise.allSettled([closing, ...commands]), new Promise((resolve) => { timer = setTimeout(resolve, QUIT_WAIT_MS); })])
     .finally(() => {
       clearTimeout(timer);
-      // Quit again from a new task. With no MCP server the race settles in a microtask, still
+      jobs.stopAll();
+      // Quit again from a new task. With nothing to wait for the race settles in a microtask, still
       // inside the will-quit Electron is dispatching; a quit asked for there is dropped when the
       // prevented will-quit unwinds, and the app (Cmd+Q included) never quit.
       setImmediate(() => app.quit());

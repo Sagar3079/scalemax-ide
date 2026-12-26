@@ -41,8 +41,9 @@ function bind() {
     .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 }
 let toldLink = 0;
-/** A link in a page that leads out of it: said, not followed. */
+/** A link in a page that leads out of it: said, not followed. Escape in a page closes its viewer, as everywhere. */
 export function bindPageViewer(app) {
+  pagesBridge()?.onEscape?.(() => { for (const frame of [...frames]) if (frame.kind === 'page' && frame.hasFocus()) frame.escape(); });
   pagesBridge()?.onLink?.(() => {
     if (Date.now() - toldLink < 4000) return;
     toldLink = Date.now();
@@ -183,6 +184,8 @@ export function createFrame({ kind, name, data, again, focus = false, onEscape =
     node,
     tools,
     isFrom: (source) => Boolean(iframe && source === iframe.contentWindow),
+    hasFocus: () => Boolean(iframe) && document.activeElement === iframe,
+    escape: () => onEscape(),
     say: (message) => iframe?.contentWindow?.postMessage(message, '*'),
     heard(message) {
       if (message.type === 'escape') onEscape();

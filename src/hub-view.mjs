@@ -95,7 +95,8 @@ export function notice({ bridge = true, available = false, reason = '', error = 
   if (!bridge) return { text: 'Connected apps need the ScaleMax IDE desktop app.', action: '' };
   if (error) {
     if (error.code === 'HUB_KEY_REFUSED') return { text: `${error.message} Connected apps use your ScaleMax key.`, action: 'settings' };
-    return { text: error.message || 'The list of apps could not be loaded.', action: 'retry' };
+    const why = error.message || 'The list of apps could not be loaded.';
+    return { text: available ? why : `${why} Your connected apps show again as soon as it answers.`, action: 'retry' };
   }
   if (!loaded || available) return { text: '', action: '' };
   return { text: reason === 'not_scalemax' ? 'More apps connect when ScaleMax is your provider.' : 'More apps connect with a ScaleMax key.', action: 'settings' };

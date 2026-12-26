@@ -166,3 +166,61 @@ test('the words for what is left', async () => {
   assert.equal(failureHelp({ text: 'not enough balance' }), '', 'only a reply that failed');
   assert.equal(failureHelp(null), '');
 });
+
+test('another provider or key in use: its balance, never the one of the provider used before', async () => {
+  const listeners = {};
+  const line = { hidden: true, dataset: {}, children: [], title: '', get lastElementChild() { return this.children.at(-1); }, replaceChildren(...nodes) { this.children = nodes; } };
+  const before = { window: globalThis.window, document: globalThis.document };
+  const answers = [];
+  let whole = null;
+  globalThis.window = { scalemaxAPI: { account: { balance: () => new Promise((resolve) => { answers.push((left) => resolve({ ok: true, data: whole || (left === null ? null : { kind: 'credit', left }) })); }) } },
+    addEventListener: (type, run) => { listeners[type] = run; }, setInterval() {} };
+  const credit = { dataset: {}, hidden: false, addEventListener() {} };
+  // The end of the tray under the message box: "Balance", the amount, and a press adds credit.
+  const tray = { dataset: {}, hidden: true, listeners: {}, children: [{ hidden: false, textContent: 'Balance ' }, { textContent: '' }], setAttribute(name, value) { this[name] = value; }, addEventListener(type, run) { this.listeners[type] = run; } };
+  let toppedUp = 0;
+  let asking = false;
+  const under = { classList: { toggle(name, on) { if (name === 'is-asking') asking = on; } } };
+  const app = { provider: { kind: 'scalemax', configured: true }, topUp() { toppedUp += 1; } };
+  globalThis.document = { getElementById: (id) => ({ 'user-balance': line, 'topup-btn': credit, 'tray-balance': tray, 'composer-under': under })[id] || null, createElement: () => ({ textContent: '' }), hasFocus: () => true };
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  const said = () => (line.hidden ? '' : line.children.map((node) => node.textContent).join(' '));
+  const inTray = () => (tray.hidden ? '' : tray.children.filter((node) => !node.hidden).map((node) => node.textContent).join(''));
+  try {
+    const { bindBalance } = await import('../src/balance-ui.js');
+    bindBalance(app);
+    assert.equal(asking, true, 'the tray keeps its place until the first answer');
+    answers.shift()(12.4);
+    await settled();
+    assert.equal(asking, false);
+    assert.deepEqual([said(), credit.hidden], ['Balance $12.40', false]);
+    assert.deepEqual([inTray(), tray['aria-label']], ['Balance $12.40', '$12.40 left. Add credit']);
+    tray.listeners.click();
+    assert.equal(toppedUp, 1);
+    // The window comes to the front, and another key is chosen before the answer is there.
+    listeners.focus();
+    listeners['scalemax:provider-changed']();
+    assert.deepEqual([said(), inTray(), asking], ['', '', true], 'nothing until its own is known');
+    const [old, own] = answers.splice(0);
+    own(0.75);
+    await settled();
+    old(12.4);
+    await settled();
+    assert.deepEqual([said(), inTray()], ['Balance $0.75', 'Balance $0.75'], 'an answer about the key before comes too late');
+    // A provider without a balance, and so without credit to add.
+    app.provider = { kind: 'custom', configured: true };
+    listeners['scalemax:provider-changed']();
+    answers.shift()(null);
+    await settled();
+    assert.deepEqual([said(), inTray(), credit.hidden], ['', '', true]);
+    // Tokens are an amount; an unlimited plan is none, and stands by itself.
+    app.provider = { kind: 'scalemax', configured: true };
+    for (const [balance, words] of [[{ kind: 'tokens', left: 1_234_567 }, 'Balance 1.2M tokens'], [{ kind: 'unlimited', left: null }, 'Unlimited plan'], [{ kind: 'credit', left: 3 }, 'Balance $3.00']]) {
+      whole = balance;
+      listeners.focus();
+      answers.shift()(0);
+      await settled();
+      assert.equal(inTray(), words);
+    }
+  } finally { Object.assign(globalThis, before); }
+});

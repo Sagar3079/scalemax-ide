@@ -30,9 +30,10 @@ const { bindAttachments } = await import('../src/attachments-ui.js');
 
 const IMAGE = { id: 'i', displayName: 'Painter', output: 'image', media: { kind: 'image', sizes: [], qualities: [], maxImages: 1 } };
 const VIDEO = { id: 'v', displayName: 'Filmer', output: 'video', media: { kind: 'video', aspectRatios: [], resolutions: [], textToVideo: true } };
+const chat = { id: 't', messages: [] };
 const app = {
   settings: { composerMode: 'chat' }, provider: { configured: true, model: 'm' }, providerCatalog: [IMAGE, VIDEO], tasks: [], workspace: { root: '/you/shop' }, currentTaskId: 't',
-  currentTask: () => ({ id: 't', messages: [] }), rootFolder: () => ({ name: 'shop', path: '/you/shop' }), persist: async () => {}, showToast() {}, updateSendEnabled() {},
+  currentTask: () => chat, rootFolder: () => ({ name: 'shop', path: '/you/shop' }), persist: async () => {}, showToast() {}, updateSendEnabled() {},
 };
 window.scalemaxAPI = { attachments: { pickFolder: async () => null } };
 bindAttachments(app, { openFile: () => null });
@@ -67,10 +68,11 @@ test('only what applies: no picture without a model for it, no commands behind o
   assert.equal(shown().includes('commands-open'), false);
   assert.equal(shown().includes('make-video'), false);
   input.value = '';
-  app.settings.composerMode = 'image';
+  Object.assign(chat, { making: 'image' });
+  app.settings.imageModel = 'i';
   open();
   assert.deepEqual(['attach-files', 'attach-folder', 'make-image', 'commands-open', 'image-btn'].map((id) => shown().includes(id)), [false, false, false, false, true]);
-  app.settings.composerMode = 'chat';
+  delete chat.making;
 });
 
 test('"Make a picture" turns the box; "Commands" puts the slash in it', async () => {
@@ -79,7 +81,7 @@ test('"Make a picture" turns the box; "Commands" puts the slash in it', async ()
   assert.equal(input.value, '/');
   press('make-image');
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual([app.settings.composerMode, app.settings.imageModel], ['image', 'i']);
+  assert.deepEqual([chat.making, app.settings.imageModel], ['image', 'i']);
 });
 
 test('nothing in the chat\'s own style sheets moves in, and only the five uses of the accent are there', () => {

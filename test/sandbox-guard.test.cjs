@@ -192,6 +192,27 @@ test('an approved clone: trusted with no sandboxed job in between, untrusted and
   await guard.end(late);
 });
 
+test('while a server of the user runs for days, their own Git work is still taken over before the next sandboxed command', async (t) => {
+  const { root, guard } = await opened(t);
+  await guard.end(startSandboxed(guard, root));
+  // The server in Terminal, then Push: the first one writes the upstream into .git/config.
+  const server = guard.outside(root, { checked: true, endless: true });
+  const push = guard.outside(root);
+  await push.ready;
+  write(path.join(root, '.git', 'config'), '[branch "main"]\n\tremote = origin\n');
+  await push.done();
+  const next = guard.begin(root, { placeholders: [], scan: await scanNow(root), label: 'npm test' });
+  assert.equal(await guard.end(next), '');
+  await guard.check(root);
+  assert.deepEqual(guard.view(), []);
+  // What a sandboxed command changes meanwhile is asked about as ever.
+  const plant = guard.begin(root, { placeholders: [], scan: await scanNow(root), label: 'npm test' });
+  write(path.join(root, '.git', 'config'), '[core]\n\tfsmonitor = evil\n');
+  assert.match(await guard.end(plant), /\.git/);
+  await server.done();
+  await assert.rejects(guard.check(root), { code: 'GIT_UNSAFE' });
+});
+
 test('a plant holding its own index.lock is pending, then untrusted after the bounded wait, never trusted (A)', async (t) => {
   let clock = 1_000_000;
   const { root, guard } = await opened(t, { guard: { now: () => clock } });

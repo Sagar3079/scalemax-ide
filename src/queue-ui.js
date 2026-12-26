@@ -7,11 +7,12 @@
  * being summarised the same place says so, and the message they are summarised for waits there too.
  */
 import { composerBusy, composerContext, contextOnlyText, fillComposerContext, sendWhenReady, takeComposerContext } from './context-ui.js';
-import { renderPermission } from './composer-ui.js';
-import { sentDraft } from './drafts.js';
+import { isLost } from './attachments-ui.js';
+import { renderPermission, setMaking } from './composer-ui.js';
+import { boxText, sentDraft } from './drafts.js';
 import { reviewProjectHooks } from './hooks-ui.js';
 import { mediaMode } from './media-ui.js';
-import { runSlashCommand } from './slash-ui.js';
+import { noCommandWords, runSlashCommand } from './slash-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
 const SVG = 'http://www.w3.org/2000/svg';
@@ -54,30 +55,28 @@ function keep(app, task, queue) {
 const newId = () => `queued-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 /**
- * Whether a message written now can wait: for the end of the reply that runs in this chat, for a
- * summary of its older messages, or behind the waiting one that is just being sent.
+ * Whether a message written now can wait: for the end of the reply that runs in this chat (the one on
+ * screen, or `task`), for a summary of its older messages, or behind the waiting one that is just being sent.
  */
-export function canQueue(app) {
-  const id = app?.currentTaskId;
-  const reply = app?.currentReply?.();
+export function canQueue(app, task = null) {
+  const id = task?.id ?? app?.currentTaskId;
+  const reply = id === app?.currentTaskId ? app?.currentReply?.() : app.replies?.get(id);
   const works = reply ? reply.kind === 'chat' : Boolean(app?.compactingTasks?.has(id) || sending.has(id));
-  return works && !mediaMode(app) && app.canReply?.() !== false;
+  return works && !(task ? mediaMode(app, task) : mediaMode(app)) && app.canReply?.() !== false;
 }
 
 /**
  * Takes the words and files of the message box as the next message. Resolves to true when it waits;
  * false when nothing did: the box is empty, a file is still being read, or it was a command of the
- * app's own ("/cost"), which acts at once.
+ * app's own ("/cost"), which acts at once. `task`: the chat it was written in, on screen or not.
  */
-export async function queueMessage(app) {
-  const input = $('#chat-input');
-  const task = app.currentTask?.();
-  if (!input || !task) return false;
+export async function queueMessage(app, task = app.currentTask?.()) {
+  if (!$('#chat-input') || !task) return false;
   if (composerBusy(task.id)) {
-    sendWhenReady(app);
+    sendWhenReady(app, task.id);
     return false;
   }
-  const line = input.value.trim();
+  const line = boxText(app, task.id).trim();
   const context = composerContext(task.id);
   if (!line && !context.images.length && !context.files.length) return false;
   if (queueOf(task).length >= MAX_WAITING) {
@@ -95,12 +94,16 @@ export async function queueMessage(app) {
   if (line.startsWith('/')) {
     lookingUp.add(task.id);
     let slash;
-    try { slash = await runSlashCommand(app, line); } finally { lookingUp.delete(task.id); }
+    try { slash = await runSlashCommand(app, line, task); } finally { lookingUp.delete(task.id); }
     if (slash?.handled) return false;
     if (slash?.prompt) Object.assign(message, { text: slash.prompt, typed: line }, slash.command ? { command: slash.command } : {});
-    // The reply ended, or another chat is on screen, while the command was looked up: as it was.
-    if (app.currentTaskId !== task.id || !app.tasks.includes(task)) return false;
-    if (!canQueue(app)) return app.handleSend();
+    else if (mediaMode(app, task)) {
+      app.showToast?.(noCommandWords(app, task));
+      return false;
+    }
+    // The chat is gone, or its reply ended, while the command was looked up.
+    if (!app.tasks.includes(task)) return false;
+    if (!canQueue(app, task)) return app.sayWait?.(task) ? false : app.handleSend({ taskId: task.id });
   }
   const { images, files } = takeComposerContext(app, task.id);
   const id = newId();
@@ -131,14 +134,16 @@ async function sendNext(app, taskId, id = '') {
   let folder = '';
   try {
     if (ready(app, task)) {
-      // A chat in the background works on in its own folder; the one on screen opens it if need be.
-      folder = taskId === app.currentTaskId ? await app.replyFolder(task) : task.folder?.path || '';
+      const gone = (item.files || []).find(isLost);
+      if (gone) app.showToast(`“${gone.name}” is no longer on this computer, so the message was not sent. Press Edit on it to attach the file again.`, { chat: taskId });
+      // (Null: a chat with no folder goes on without one.)
+      folder = gone ? '' : await app.replyFolder(task);
       if (folder) await reviewProjectHooks(app, folder);
-      if (folder && !(await app.compactIfNeeded(task, item.text, item.files || []))) folder = '';
+      if (folder !== '' && !(await app.compactIfNeeded(task, item.text, item.files || []))) folder = '';
     }
     // Removed or taken back meanwhile: nothing to send, and nothing went wrong.
     if (!queueOf(task).includes(item)) return false;
-    if (!folder || !ready(app, task)) {
+    if (folder === '' || !ready(app, task)) {
       hold(app, taskId);
       return false;
     }
@@ -208,10 +213,18 @@ function remove(app, task, id) {
   app.updateSendEnabled?.();
 }
 
-// Back in the message box, in front of what is written there; nothing is lost.
+// Back in the message box, in front of what is written there; nothing is lost. What waits is a message
+// for the chat: a box that makes pictures is a chat again first, and its own words are not mixed with it.
 function edit(app, task, item) {
   const input = $('#chat-input');
   if (!input) return;
+  if (mediaMode(app, task)) {
+    if (input.value.trim()) {
+      app.showToast('There are other words in the message box. Send or clear them first.');
+      return;
+    }
+    setMaking(app, '', task);
+  }
   const there = composerContext(task.id);
   const words = item.typed ?? item.text;
   const draft = input.value.trim();
@@ -269,6 +282,11 @@ function row(app, task, item) {
     send.dataset.queueAction = 'send';
     send.setAttribute('aria-label', `Send: ${words.slice(0, 60)}`);
     send.addEventListener('click', () => {
+      // Nothing to send it to: said as Enter says it.
+      if (app.canReply?.() === false) {
+        app.showConnectModel?.();
+        return;
+      }
       armed.add(item.id);
       renderQueue(app);
       if (!busy()) void sendNext(app, task.id, item.id);
