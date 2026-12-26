@@ -15,7 +15,7 @@
 import { normalizeMessageImages, normalizeMessageFiles } from './domain.mjs';
 import { openConversation, openRow, pictureButton } from './media-view.js';
 import { draftOf, noteDraft, loadDrafts } from './drafts.js';
-import { bindAttachments, renderFiles, takeFiles, putFiles, readyFiles, filesReading, filesFailed, filesProblem, holdDraftFiles, pickFiles } from './attachments-ui.js';
+import { bindAttachments, renderFiles, takeFiles, putFiles, readyFiles, filesReading, filesProblem, holdDraftFiles, pickFiles } from './attachments-ui.js';
 import { bindDictation } from './dictation-ui.js';
 import { bindVoice } from './voice-ui.js';
 import { bindComposerHelp } from './composer-help.js';
@@ -46,7 +46,7 @@ const MAX_FOLDER_SUGGESTIONS = 5;
 // Running background commands offered in the menu besides the files.
 const MAX_JOB_SUGGESTIONS = 5;
 
-const state = { app: null, busy: new Map(), sendFor: '', menu: null, results: [], details: new Map(), running: new Set(), active: 0, token: 0, timer: null };
+const state = { app: null, busy: new Map(), sendFor: new Set(), menu: null, results: [], details: new Map(), running: new Set(), active: 0, token: 0, timer: null };
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -152,14 +152,17 @@ async function addPictures(files, taskId = state.app?.currentTaskId) {
   // All of them from the start: a message does not go after the first one.
   busy(taskId, pictures.length);
   for (const file of pictures) {
+    let taken = false;
     try {
       const data = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
       const result = await api.importImage({ data, name: file.name || 'pasted picture' });
       if (!result?.ok) app.showToast(result?.error?.message || 'That picture could not be added');
-      else accept(taskId, result.data);
+      else taken = accept(taskId, result.data);
     } catch {
       app.showToast('That picture could not be read');
     } finally {
+      // (It said why, and the message does not go without it by itself.)
+      if (!taken) state.sendFor.delete(taskId);
       busy(taskId, -1);
     }
   }
@@ -236,16 +239,24 @@ export function refuseFiles(app, taskId = app?.currentTaskId) {
   return Boolean(problem);
 }
 
-/** Send was pressed while something is still being added: the message goes once it is there. */
+/** Send was pressed while something is still being added: the message goes once it is there, whichever chat is on screen by then. */
 export function sendWhenReady(app, taskId = app.currentTaskId) {
-  state.sendFor = taskId;
+  state.sendFor.add(taskId);
   app.showToast('Sending as soon as it is read…');
 }
 function sendIfReady(taskId) {
-  if (!state.sendFor || taskId !== state.sendFor || composerBusy(taskId)) return;
-  state.sendFor = '';
-  // Another task is open now, or a file could not be read: the user decides.
-  if (state.app?.currentTaskId === taskId && !filesFailed(taskId)) void state.app.handleSend();
+  const { app } = state;
+  if (!state.sendFor.has(taskId) || composerBusy(taskId)) return;
+  state.sendFor.delete(taskId);
+  const task = (app.tasks || []).find((item) => item.id === taskId);
+  // What a picture starts from is put in its place when its chat is looked at (startFromWaiting): without it
+  // the words alone would be made, and paid for.
+  if (task && taskId !== app.currentTaskId && mediaMode(app, task)) {
+    app.showToast(`Nothing was made in “${task.title}” yet. Open it to go on.`);
+    return;
+  }
+  // (A file that could not be read is said there, and holds the message.)
+  void app.handleSend({ taskId });
 }
 
 // ---- @-mentions -------------------------------------------------------------------------
@@ -590,7 +601,7 @@ export function bindComposerContext(app) {
   input.setAttribute('aria-autocomplete', 'list');
   input.setAttribute('aria-controls', 'mention-menu');
   // Typing on takes a message that was waiting for its files back: it is sent when asked again.
-  input.addEventListener('input', () => { state.sendFor = ''; });
+  input.addEventListener('input', () => { state.sendFor.delete(app.currentTaskId); });
   loadDrafts(app);
   window.addEventListener?.('scalemax:composer-mode', () => startFromWaiting(app));
   // Pictures and files: pasted, dropped anywhere on the window, or picked (src/attachments-ui.js).

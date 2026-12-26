@@ -93,7 +93,6 @@ export function readyFiles(taskId) {
   return normalizeMessageFiles(entries(taskId).filter((entry) => entry.status === 'ready').map((entry) => entry.file));
 }
 export const filesReading = (taskId) => entries(taskId).some((entry) => entry.status === 'reading');
-export const filesFailed = (taskId) => entries(taskId).some((entry) => entry.status === 'error');
 
 // ---- Files that are gone from this computer ------------------------------------------------------
 

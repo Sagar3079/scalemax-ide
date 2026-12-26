@@ -61,6 +61,31 @@ export function normalizeMediaJob(value) {
   return job;
 }
 
+/**
+ * What a chat's next picture or video starts from, as kept with the chat (task.makingFrom, src/media-ui.js):
+ * { mode, source?: { id, kind, label, width?, height? }, shape?: { size | aspectRatio } }, or null for a new one.
+ */
+export function normalizeMakingFrom(value) {
+  if (!isRecord(value) || !MODES.includes(value.mode) || value.mode === 'generate') return null;
+  const { source } = value;
+  const from = { mode: value.mode };
+  if (isRecord(source) && typeof source.id === 'string' && MEDIA_ID.test(source.id) && ['image', 'video'].includes(source.kind)) {
+    from.source = { id: source.id, kind: source.kind, label: text(source.label, 200), ...(side(source.width) && side(source.height) ? { width: source.width, height: source.height } : {}) };
+  }
+  const { size, aspectRatio } = normalizeOptions(value.shape);
+  if (size || aspectRatio) from.shape = size ? { size } : { aspectRatio };
+  return from;
+}
+
+/**
+ * The job of a picture or video that was asked for with `message` (the chat's last one) and cut off with the
+ * app, as one whose window closed; null for any other message.
+ */
+export function cutOffJob(message) {
+  const job = message?.role === 'user' && message.mediaRequest ? normalizeMediaJob(message.mediaJob) : null;
+  return job ? { ...job, failed: true, code: 'CLOSED', error: '' } : null;
+}
+
 /** True for a message that is about a generated picture or video (its prompt, result or failure). */
 export function isMediaMessage(message) {
   return Boolean(message && (message.media?.length || message.mediaJob || message.mediaRequest));

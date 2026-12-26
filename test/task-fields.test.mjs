@@ -77,7 +77,8 @@ const MESSAGE = {
   },
 };
 const TASK = {
-  folder: { name: 'shop', path: '/shop' }, pinned: 5, archived: 6, named: true, unread: true, mode: 'coding', plan: true, making: 'image', makingBy: { profileId: 'p-1a2b', model: 'painter' }, addOns: { off: ['browser'], on: ['mcp:my-server'] },
+  folder: { name: 'shop', path: '/shop' }, pinned: 5, archived: 6, named: true, unread: true, mode: 'coding', plan: true, making: 'image', makingBy: { profileId: 'p-1a2b', model: 'painter' },
+  makingFrom: { mode: 'edit', source: { id: 'm-00000000000000aa', kind: 'image', label: 'From this chat', width: 600, height: 400 }, shape: { size: '1536x1024' } }, addOns: { off: ['browser'], on: ['mcp:my-server'] },
   queue: [{ id: 'q1', text: 'Then the tests', images: [{ id: 'm-00000000000000aa' }], typed: '/tests' }, { id: 'q2', text: 'And say hi', time: 4 }],
   automationId: 'auto-1', compaction: { summary: 'Before', through: 1 },
   worktree: { path: '/w/1', branch: 'scalemax/x', base: null, mainRoot: '/shop', mainName: 'shop', createdAt: 1 },

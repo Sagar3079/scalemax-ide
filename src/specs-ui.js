@@ -419,7 +419,8 @@ async function runPlan(app, taskId, message = null) {
     if (task) app.updateTask?.(task, task.updatedAt);
   }
   // An app-written message: what is in the message box stays there.
-  const sent = await app.handleSend?.({ internal: true, given: RUN_PLAN });
+  // (It goes to the plan's chat, also when another one came up since the button was pressed.)
+  const sent = await app.handleSend?.({ internal: true, given: RUN_PLAN, taskId });
   if (sent) return;
   if (message) {
     delete message.planRun;

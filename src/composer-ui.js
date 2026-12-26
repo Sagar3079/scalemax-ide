@@ -176,12 +176,12 @@ let choosing = 0;
 
 // The model that made this chat's pictures or videos is gone, or another provider is in use: the
 // chat is a chat again, for good. It does not turn back by itself when the model comes back.
-function settleMaking(app) {
+function settleMaking(app, coming = false) {
   const task = app.currentTask?.();
   if (choosing || !task?.making || mediaMode(app, task)) return;
   const what = task.making === 'video' ? 'videos' : 'pictures';
   keepMaking(app, '', task);
-  if (app.provider?.configured && $('#view-chat')?.classList?.contains('active')) app.showToast?.(`The model that makes ${what} is not here any more. This is a chat again.`);
+  if (app.provider?.configured && (coming || $('#view-chat')?.classList?.contains('active'))) app.showToast?.(`The model that makes ${what} is not here any more. This is a chat again.`);
 }
 
 // The model button while nothing is connected: it opens Settings, so it is no menu button then.
@@ -229,13 +229,14 @@ function renderThinkingButton(level) {
   button.setAttribute('aria-label', `Thinking: ${level}. Change`);
 }
 
-export function renderModelButton(app) {
+/** `coming`: the chat is just being brought up, from another page too. */
+export function renderModelButton(app, { coming = false } = {}) {
   const name = $('#model-button-name');
   const button = $('#model-button');
   if (!name || !button) return;
   // While a reply works the choice is for the next message; the reply keeps what it started with.
   button.disabled = Boolean(app.demoBusy);
-  settleMaking(app);
+  settleMaking(app, coming);
   const mode = mediaMode(app);
   if (mode) {
     const media = currentMediaModel(app, mode);

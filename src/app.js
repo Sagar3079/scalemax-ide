@@ -93,6 +93,7 @@ import {
   bindMediaUi, mediaMode, mediaPlaceholder, forgetMaking, hasSource, generateFromComposer, cancelGeneration, renderMediaBar, renderWaiting, unfinishedJob,
 } from './media-ui.js';
 import { appendMessageMedia } from './media-chat.js';
+import { cutOffJob } from './media-job.mjs';
 import {
   bindWorkspaceUi, renderTree, renderCrumb, openFileInTab, saveActiveTab, showFolderTabs, saveUnsaved,
   activeTabContent, setGitDecorations, reloadTabs, refreshedTree, searchFiles, showChatSearch, unsavedFiles,
@@ -227,11 +228,13 @@ function lastAssistant(task) {
   return last?.role === 'assistant' ? last : null;
 }
 
-/** The user's message a chat ends with, which no reply follows, or null. */
+/** The user's message a chat ends with, which no reply follows, or null. (The words of a picture are for no chat model.) */
 function unanswered(task) {
   const last = task?.messages?.at(-1);
-  return last?.role === 'user' && typeof last.text === 'string' ? last : null;
+  return last?.role === 'user' && typeof last.text === 'string' && !last.mediaRequest ? last : null;
 }
+
+const MEDIA_CUT_OFF = 'Generation stopped: the window was closed or reloaded before it finished.';
 
 const app = {
   tasks: [],
@@ -529,6 +532,11 @@ const app = {
     // (An empty task a scheduled task left when the app quit during its first run is gone: no
     // reply works in it yet, and its schedule makes its task again.)
     this.tasks = pack(this.tasks);
+    // A picture or video the app went down over: as if its window had closed (keepRunningReplies).
+    for (const { messages } of this.tasks) {
+      const job = cutOffJob(messages.at(-1));
+      if (job) messages.push({ role: 'assistant', text: MEDIA_CUT_OFF, time: messages.at(-1).time, mediaJob: job });
+    }
     const rawSettings = isRecord(settings) ? settings : {};
     this.settings = normalizeSettings(rawSettings);
     // normalizeSettings only knows built-in catalog ids; keep custom expert and
@@ -2378,7 +2386,7 @@ const app = {
     }
     showTerminal(this);
     // Whether it chats or makes pictures, and the one being changed, belong to the chat (src/media-ui.js).
-    renderModelButton(this);
+    renderModelButton(this, { coming: show });
     renderMediaBar(this);
     if (other) startFromWaiting(this);
     // (Brought to the front behind Home, as another one was closed or put away, it is not seen yet.)
@@ -3493,7 +3501,7 @@ const app = {
       // Working on in the background, or already main's: main saves it (lib/background.cjs).
       if (reply.detached || reply.mainOwned) continue;
       if (reply.kind === 'media') {
-        this.appendMessage('assistant', 'Generation stopped: the window was closed or reloaded before it finished.', taskId, { mediaJob: unfinishedJob(reply.requestId) });
+        this.appendMessage('assistant', MEDIA_CUT_OFF, taskId, { mediaJob: unfinishedJob(reply.requestId) });
         continue;
       }
       const partial = partialReply(reply) || { text: '', steps: [], reasoning: '', changes: null, todos: [] };

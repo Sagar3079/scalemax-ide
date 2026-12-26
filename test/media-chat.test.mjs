@@ -164,6 +164,24 @@ test('not made: why, and what to do', () => {
   assert.equal(draw(app, failed({ code: 'CANCELLED' })).querySelector('.made-failed').classList.contains('is-quiet'), true);
 });
 
+test('credit is added to the key a picture was asked of, never to another one', () => {
+  const message = { role: 'assistant', text: 'x', mediaJob: { ...JOB, profileId: 'first', apart: true, failed: true, code: 'INSUFFICIENT_CREDIT', error: 'Not enough credit on this key.' } };
+  const app = makeApp([message]);
+  app.provider = { kind: 'scalemax', configured: true, profileId: 'second' };
+  app.providerProfiles = [{ id: 'second', name: 'Work', kind: 'scalemax', configured: true, models: [] }, { id: 'first', name: 'Home', kind: 'scalemax', configured: true, models: [IMAGE] }];
+  const words = () => draw(app, message).querySelector('.made-failed-words').textContent;
+  assert.deepEqual(labels(draw(app, message)), ['Try again', 'Change the words'], 'the page it opens would be that of “Work”');
+  assert.match(words(), /It is made with “Home”\. Use that provider in Settings first, then add credit to it here\./);
+  // An own endpoint in use: the same. Another provider's bill is paid elsewhere.
+  app.provider = { kind: 'custom', configured: true, profileId: 'second' };
+  assert.deepEqual([labels(draw(app, message))[0], /“Home”/.test(words())], ['Try again', true]);
+  app.providerProfiles[1].kind = 'custom';
+  assert.equal(/“Home”/.test(words()), false);
+  // In use, it is the right page.
+  app.provider = { kind: 'scalemax', configured: true, profileId: 'first' };
+  assert.equal(labels(draw(app, message))[0], 'Add credit');
+});
+
 test('Try again takes the place of the failure; the prompt is not written twice', async () => {
   calls.length = 0;
   const message = { role: 'assistant', text: 'x', mediaJob: { ...JOB, failed: true, code: 'NETWORK_ERROR' } };
@@ -409,6 +427,100 @@ test('pictures made with another key are made again, changed and asked after wit
   press(draw(app, late), 'Get the video');
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(paid(), [['vid-1', 'main']]);
+});
+
+test('with two keys that both make them, a picture or video is changed with the one it was made with', () => {
+  const EDITOR = { ...VIDEO, media: { ...VIDEO.media, edit: true } };
+  const app = makeApp([], [IMAGE, EDITOR]);
+  Object.assign(app, {
+    provider: { kind: 'scalemax', configured: true, profileId: 'second', model: 'a' },
+    providerProfiles: [{ id: 'second', name: 'Work', configured: true, models: [] }, { id: 'first', name: 'Home', configured: true, models: [IMAGE, EDITOR] }],
+  });
+  const made = (kind, extra) => ({ role: 'assistant', text: 'x', media: [{ id: id(kind[0] === 'i' ? 'a' : 'b'), kind, mime: 'x/y' }], mediaJob: { ...JOB, kind, model: kind === 'image' ? 'img-1' : 'vid-1', profileId: 'first', apart: true, ...extra } });
+  const by = (message, label) => {
+    app.task.messages = [message];
+    delete app.task.making;
+    delete app.task.makingBy;
+    press(draw(app, message), label);
+    return [app.task.making, app.task.makingBy?.profileId || app.provider.profileId];
+  };
+  assert.deepEqual(by(made('image'), 'Edit'), ['image', 'first']);
+  assert.equal(app.toasts.at(-1), 'Pictures in this chat are made with “Home”. Your chats stay with their own model.');
+  assert.deepEqual(by(made('image'), 'Animate'), ['video', 'first']);
+  assert.deepEqual(by(made('video'), 'Edit'), ['video', 'first']);
+  // Made with the key in use then, and chats went to another one: a video is only known to its own key; a
+  // picture goes along as a file.
+  assert.deepEqual(by(made('video', { apart: undefined }), 'Edit'), ['video', 'first']);
+  assert.deepEqual(by(made('image', { apart: undefined }), 'Edit'), ['image', 'second']);
+  const ours = made('video', { profileId: 'second', apart: undefined });
+  assert.deepEqual(by(ours, 'Edit'), ['video', 'second']);
+  // The chat makes new ones with the other key by now: that one does not know this video either.
+  Object.assign(app.task, { messages: [ours], making: 'video', makingBy: { profileId: 'first', model: 'vid-1' } });
+  press(draw(app, ours), 'Edit');
+  assert.deepEqual([app.task.making, app.task.makingBy], ['video', undefined]);
+});
+
+test('what a picture is changed from is kept with the chat, and without it nothing is made and paid for', async () => {
+  calls.length = 0;
+  const saves = [];
+  const app = makeApp([one()]);
+  app.persist = async (key) => { saves.push(key); };
+  // Closed and opened again: only what is saved with the chat is left, checked as it is read.
+  const again = async (task) => {
+    const { readTasks } = await import('../src/task-fields.mjs');
+    const next = makeApp();
+    [next.task] = next.tasks = readTasks(JSON.parse(JSON.stringify([{ title: 'x', ...task }])));
+    renderMediaBar(next);
+    return next;
+  };
+  press(draw(app, app.task.messages[0]), 'Edit');
+  assert.deepEqual(app.task.makingFrom, { mode: 'edit', source: { id: id('a'), kind: 'image', label: 'From this chat', width: 1536, height: 1024 }, shape: { size: '1536x1024' } });
+  assert.ok(saves.includes('tasks'));
+  let next = await again(app.task);
+  assert.equal(body.querySelector('.media-source img').src, `scalemax-media://${id('a')}/`);
+  answer = () => ({ ok: true, data: { items: [{ id: id('f'), kind: 'image', mime: 'image/png' }] } });
+  await generateFromComposer(next, 'now make it blue', 'task-1');
+  assert.deepEqual([calls[0][1].mode, calls[0][1].sourceId, calls[0][1].options.size], ['edit', id('a'), '1536x1024']);
+  assert.equal(next.task.makingFrom.source.id, id('f'), 'the next change starts from the new one, also after a restart');
+  // A source that cannot be read: it is still a change, and Send asks for the picture.
+  calls.length = 0;
+  next = await again({ ...app.task, makingFrom: { mode: 'edit', source: { id: '../x', kind: 'image' } } });
+  assert.equal(await generateFromComposer(next, 'now make it blue', 'task-1'), false);
+  assert.deepEqual([calls.length, next.toasts], [0, ['Choose a picture first']]);
+  // The first picture of a video, too.
+  press(draw(app, app.task.messages[0]), 'Animate');
+  next = await again(app.task);
+  await generateFromComposer(next, 'The camera goes around it', 'task-1');
+  assert.deepEqual([calls[0][1].kind, calls[0][1].mode, calls[0][1].sourceId], ['video', 'animate', id('a')]);
+  // Taken away, or a chat again: nothing is left of it.
+  press(body.querySelector('#media-bar'), 'Remove the picture');
+  assert.equal(next.task.makingFrom, undefined);
+  forgetMaking(app, app.task);
+  assert.equal('makingFrom' in app.task, false);
+});
+
+test('a video that is being made is kept with the message that asked for it, with its number', async () => {
+  const app = makeApp([{ role: 'user', text: 'before' }]);
+  const saves = [];
+  app.persist = async (key) => { saves.push([key, structuredClone(app.task.messages.at(-1).mediaJob)]); };
+  bindMediaUi(app);
+  let finish;
+  answer = () => new Promise((resolve) => { finish = resolve; });
+  app.task.making = 'video';
+  const done = generateFromComposer(app, 'waves at the beach', 'task-1');
+  const { requestId } = app.replies.get('task-1');
+  assert.equal(app.task.messages.at(-1).mediaJob.taskId, undefined);
+  for (const phase of ['queued', 'generating']) try { progress({ requestId, phase, taskId: 'v1' }); } catch { /* its card is not here */ }
+  assert.deepEqual(saves.filter(([key, job]) => key === 'tasks' && job?.taskId === 'v1').length, 1, 'saved once, as soon as it is known');
+  // The app goes down now. What is read again says that it broke off, and offers the video.
+  const { cutOffJob } = await import('../src/media-job.mjs');
+  const job = cutOffJob(app.task.messages.at(-1));
+  assert.deepEqual([job.failed, job.code, job.taskId, job.prompt], [true, 'CLOSED', 'v1', 'waves at the beach']);
+  assert.equal(labels(draw(app, { role: 'assistant', text: 'x', mediaJob: job }))[0], 'Get the video');
+  assert.equal(cutOffJob(app.task.messages[0]), null);
+  finish({ ok: true, data: { items: [{ id: id('b'), kind: 'video', mime: 'video/mp4' }] } });
+  await done;
+  assert.equal(cutOffJob(app.task.messages.at(-1)), null);
 });
 
 test('nothing is sent that cannot work, and the words stay', async () => {

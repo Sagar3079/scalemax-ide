@@ -84,18 +84,18 @@ export function readDrafts(json, known) {
   return result;
 }
 
-function save() {
+function save(soon) {
   clearTimeout(timer);
   timer = 0;
   try { window.localStorage?.setItem(KEY, draftsJson(drafts)); } catch { /* full or off: kept for this session */ }
-  keepStorage();
+  keepStorage(soon);
 }
 
 /** A task's draft changed: it is stored in a moment. */
 export function noteDraft(taskId) {
   draftOf(taskId).at = Date.now();
   if (!timer) {
-    timer = setTimeout(save, SAVE_MS);
+    timer = setTimeout(() => save(), SAVE_MS);
     timer.unref?.();
   }
 }
@@ -136,7 +136,9 @@ export function sentDraft(app, taskId, text) {
   const input = box();
   if (draft.text.trim() === text) draft.text = '';
   if (input && app.currentTaskId === taskId && input.value.trim() === text) input.value = '';
-  noteDraft(taskId);
+  // At once, as the message itself: after a crash it must not stand in the box as well.
+  draft.at = Date.now();
+  save({ now: true });
 }
 
 /** Reads the stored drafts at start, and shows the one of the task on screen. */

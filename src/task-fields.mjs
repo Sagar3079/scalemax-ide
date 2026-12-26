@@ -15,7 +15,7 @@ import {
   normalizeMessageImages, normalizeMetrics, normalizeSteps, normalizeTaskFolder, normalizeTodos, storedTaskMode, taskTitleParts,
 } from './domain.mjs';
 import { normalizeReplyFiles } from './file-kinds.mjs';
-import { normalizeMediaItems, normalizeMediaJob } from './media-job.mjs';
+import { normalizeMakingFrom, normalizeMediaItems, normalizeMediaJob } from './media-job.mjs';
 import { taskMarks } from './task-list.mjs';
 
 const MAX_REASONING = 64 * 1024;
@@ -216,6 +216,8 @@ export const TASK_FIELDS = Object.freeze({
   // …with a model of another saved provider than the one chats use: { profileId, model }.
   makingBy: { read: (value) => (isRecord(value) && PROVIDER_ID.test(value.profileId) && typeof value.model === 'string' && value.model
     ? { profileId: value.profileId, model: value.model.slice(0, 256) } : undefined) },
+  // …and what the next one starts from: the picture to change, the video's first one.
+  makingFrom: { read: (value) => present(normalizeMakingFrom(value)) },
   addOns: { fork: true, read: (value) => present(normalizeAddOnChoice(value)) },
   // Messages waiting for the reply that runs (only the window has them; none of it is sent yet).
   queue: { read: (value) => some(normalizeQueue(value)) },

@@ -1297,6 +1297,13 @@ test('a picture or video keeps to one saved provider, in use or not, and never g
   assert.deepEqual(await sentTo(first), ['https://a.example/v1/videos/v1', `Bearer ${A.apiKey}`]);
   assert.equal(second.redact(`no ${B.apiKey} here`), 'no [redacted] here');
   assert.equal(Object.hasOwn(first.get(), 'key'), false);
+  // Another key saved in its place: what was begun with the old one is asked after with that, what is begun now with the new one.
+  const newKey = 'sm_another_key_of_b_123456';
+  await provider.selectProfile({ id: second.id });
+  await provider.save({ ...B, name: 'B', apiKey: newKey });
+  assert.deepEqual((await sentTo(second))[1], `Bearer ${B.apiKey}`);
+  assert.deepEqual((await sentTo(provider.mediaAccount(second.id)))[1], `Bearer ${newKey}`);
+  await provider.selectProfile({ id: idA });
   const sent = calls.length;
   await provider.removeProfile({ id: second.id });
   assert.throws(() => second.mediaFetch('videos/v1'), (error) => error.code === 'PROVIDER_CHANGED');

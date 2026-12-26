@@ -5,11 +5,12 @@
 const SOON_MS = 300;
 let timer = 0;
 
-export function keepStorage() {
-  if (timer) return;
+export function keepStorage({ now = false } = {}) {
+  if (timer && !now) return;
+  clearTimeout(timer);
   timer = setTimeout(() => {
     timer = 0;
     void Promise.resolve(window.scalemaxAPI?.app?.keepStorage?.()).catch(() => {});
-  }, SOON_MS);
+  }, now ? 0 : SOON_MS);
   timer.unref?.();
 }
