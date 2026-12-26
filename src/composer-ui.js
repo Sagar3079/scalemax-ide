@@ -703,18 +703,19 @@ let catalogAsk = 0;
  * Reads the models of the provider in use again, with the saved key: at every start, when another
  * provider is in use, and when a reply says that its model is gone. A chat model the provider no
  * longer has was replaced by main, which is said here, once. Without an answer the list stays, and
- * Settings says how it stands (`app.providerAnswer`).
+ * Settings says how it stands (`app.providerAnswer`). Resolves to what was replaced
+ * ({ id, name, by, gone }), or null.
  */
 export async function refreshCatalog(app) {
   const bridge = providerBridge();
-  if (!bridge?.refreshModels || !app.provider?.configured) return;
+  if (!bridge?.refreshModels || !app.provider?.configured) return null;
   const ask = (catalogAsk += 1);
   const result = await bridge.refreshModels();
-  if (ask !== catalogAsk || !app.provider?.configured) return;
+  if (ask !== catalogAsk || !app.provider?.configured) return null;
   if (!result?.ok) {
     app.providerAnswer = { UNAUTHORIZED: 'refused', NO_LIST: 'unlisted' }[result?.error?.code] || 'none';
     app.renderProviderStatus();
-    return;
+    return null;
   }
   const { replaced, ...meta } = result.data;
   app.providerAnswer = 'ok';
@@ -723,6 +724,7 @@ export async function refreshCatalog(app) {
     app.showToast(replaced.gone ? `${replaced.name} is no longer offered. Chats use ${replaced.by} now.`
       : `${replaced.name} is not available now. Chats use ${replaced.by}.`);
   }
+  return replaced || null;
 }
 
 // Popovers render in the top layer. One opens under its button where it fits there, so on an empty
@@ -1537,11 +1539,11 @@ export function approvalPreview(request) {
   return { kind: 'text', text: args.raw || '{}', note: cutNote };
 }
 
-/** The notice bar's sentence for the prompts waiting in the background. */
+/** Who waits, in the notice bar: "Needs you" stands before it (index.html), as in a tab and on Home. */
 export function approvalNoticeText(items, whoOf) {
   const list = Array.isArray(items) ? items : [];
   if (!list.length) return '';
-  return `${whoOf(list[0])} waits for your answer${list.length > 1 ? `, and ${list.length - 1} more` : ''}`;
+  return `${whoOf(list[0])}${list.length > 1 ? ` and ${list.length - 1} more` : ''}`;
 }
 
 // `folderName` names the chat's folder: with several chats at once it may not be the one on screen.
@@ -2117,7 +2119,7 @@ export function bindComposerUi(app) {
   // The chat toolbar's Export menu: its two options keep their own handlers (src/sessions-ui.js,
   // src/catalog-ui.js); picking one closes the menu.
   const exportMenu = $('#export-menu');
-  bindPopover('#export-menu', '#export-menu-btn', 'end', () => {});
+  bindPopover('#export-menu', '#export-menu-btn', 'start', () => {});
   bindArrowKeys(exportMenu, '.composer-menu-option');
   exportMenu?.addEventListener('click', (event) => {
     if (event.target.closest('.composer-menu-option')) exportMenu.hidePopover?.();

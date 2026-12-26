@@ -121,6 +121,9 @@ test('a fork takes the folder, worktree, Plan, add-ons and summary along, not th
   assert.deepEqual(fork.messages, chat().messages);
   assert.deepEqual([fork.plan, fork.addOns], [true, TASK.addOns]);
   assert.deepEqual(readTasks([fork])[0], fork);
+  // Names an earlier version gave say it in the words of this one; the user's own stay.
+  const names = [['Bakery list (fork) (fork)'], ['/init'], ['My (fork)', true], ['Bread (copy)'], ['Bread']].map(([title, named], index) => ({ id: `t${index}`, title, messages: [], ...(named ? { named } : {}) }));
+  assert.deepEqual(readTasks(names).map((task) => task.title), ['Bakery list (copy)', 'Write project notes', 'My (fork)', 'Bread (copy)', 'Bread']);
   // Before the first message there is nothing the summary could stand for.
   assert.equal(forkedTask(chat(), 0, { id: 't3' }).compaction, undefined);
 });

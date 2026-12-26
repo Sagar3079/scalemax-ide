@@ -69,11 +69,11 @@ export function renderRow(app, task, { query = '', dated = true } = {}) {
   row.classList.toggle('active', current);
   if (current) row.setAttribute('aria-current', 'true');
   // Its name has a hint only where the row cuts it (bindHome) or shows it another way.
-  // A copy says so before its name: at the end, "(fork)" was the first thing the row cut off.
+  // A copy says so before its name: at the end, "(copy)" was the first thing the row cut off.
   const unsent = !task.messages.length;
   const parts = taskTitleParts(unsent ? draftTitle(task.id) : task.title);
   const title = element('span', 'task-title');
-  if (parts.fork) title.append(element('span', 'task-fork-tag', 'fork'), ' ');
+  if (parts.fork) title.append(element('span', 'task-fork-tag', 'copy'), ' ');
   if (parts.fork) row.title = task.title;
   title.append(appendMatches(element('span', 'task-name'), parts.title, query));
   // Found in what was written, not in its name: the words around it.

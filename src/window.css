@@ -91,11 +91,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-.user-balance[data-tone="low"] {
+/* (The amount says it, not the word before it: as in the tray under the message box.) */
+.user-balance[data-tone="low"] > .place-line-side {
   color: var(--riso-yellow-text);
 }
 
-.user-balance[data-tone="empty"] {
+.user-balance[data-tone="empty"] > .place-line-side {
   color: var(--riso-red-text);
 }
 

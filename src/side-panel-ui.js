@@ -155,6 +155,11 @@ function showChat(app, id) {
   if (sideTab() !== before) tell();
 }
 
+/** An empty chat is used again as a new one: it starts without the panel, like any new chat. */
+export function forgetSide(id) {
+  if (id !== state.chat) chats.delete(id);
+}
+
 /** A chat was asked for: a panel that covers it goes. */
 export function uncover(app) {
   if (sideCovers()) closeSide(app, { keep: false });

@@ -203,6 +203,8 @@ mark {
   border-radius: var(--r-6);
   background: none;
   color: var(--text);
+  /* (Its own size: under an answer it would take the larger one of the words.) */
+  font-size: 13px;
   font-weight: var(--w-medium);
   line-height: 20px;
   white-space: nowrap;
@@ -327,7 +329,7 @@ mark {
   background: var(--bg-base);
   color: var(--text);
   line-height: 20px;
-  caret-color: var(--accent);
+  caret-color: var(--text);
 }
 
 /* A choice from a list is not typed: it keeps the line of a button. */

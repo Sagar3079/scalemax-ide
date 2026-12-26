@@ -107,7 +107,8 @@ test('fork: a deep copy of the conversation before the message, in the same fold
   const source = { ...task(), worktree: { path: '/data/worktrees/project-task-1', branch: 'scalemax/fix-the-parser', base: 'main', mainRoot: FOLDER.path, mainName: 'project', createdAt: 5 } };
   const fork = forkedTask(source, 4, { id: 'task-2', now: 50 });
   assert.equal(fork.id, 'task-2');
-  assert.equal(fork.title, 'Fix the parser (fork)');
+  assert.equal(fork.title, 'Fix the parser (copy)');
+  assert.equal(forkedTask({ ...source, title: 'Fix the parser (copy)' }, 2, { id: 'z' }).title, 'Fix the parser (copy)', 'a copy of a copy is a copy');
   assert.deepEqual(fork.folder, FOLDER);
   assert.equal(fork.worktree.branch, 'scalemax/fix-the-parser');
   assert.equal(fork.createdAt, 50);
@@ -123,7 +124,7 @@ test('fork: a deep copy of the conversation before the message, in the same fold
   assert.deepEqual(after.messages.map((message) => message.text), ['What does the parser do?', 'It reads **config** files.', 'Fix the empty input crash', 'Fixed it.']);
   assert.equal(forkedTask(source, 9, { id: 'x' }), null, 'only at a message');
   assert.equal(forkedTask(source, 2, {}), null, 'a new task needs its id');
-  assert.equal(forkedTask({ ...source, title: 'x'.repeat(80) }, 2, { id: 'y' }).title, `${'x'.repeat(60)}… (fork)`);
+  assert.equal(forkedTask({ ...source, title: 'x'.repeat(80) }, 2, { id: 'y' }).title, `${'x'.repeat(60)}… (copy)`);
 });
 
 test('a fork stays in its task\'s product (ScaleMax Code or Cowork)', () => {
@@ -225,8 +226,8 @@ test('an exported transcript takes the task\'s whole title: heading and file nam
   // A title the user chose, or one the first message no longer starts with, stays as it is.
   assert.equal(fullTaskTitle({ title: 'Parser work', messages: [{ role: 'user', text: 'What does the parser do?' }] }), 'Parser work');
   assert.equal(fullTaskTitle({ title: 'Something else entirely, renamed by hand…', messages: [{ role: 'user', text: 'Hi' }] }), 'Something else entirely, renamed by hand…');
-  // A fork keeps "(fork)".
-  assert.equal(fullTaskTitle({ ...maya, title: `${maya.title} (fork)` }), 'Hi! Can you help me understand my project? (fork)');
+  // A copy says that it is one, also one from when it was called a fork.
+  for (const mark of ['copy', 'fork']) assert.equal(fullTaskTitle({ ...maya, title: `${maya.title} (${mark})` }), 'Hi! Can you help me understand my project? (copy)');
   assert.equal(fullTaskTitle({ title: '', messages: [] }), 'Task');
 });
 

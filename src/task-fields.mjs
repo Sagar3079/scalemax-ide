@@ -11,8 +11,8 @@
  * Pure (no DOM, no bridge).
  */
 import {
-  isRecord, INTERRUPTIONS, MAKING_KINDS, normalizeChanges, normalizeCompaction, normalizeElapsed, normalizeLimit, normalizeMessageFiles,
-  normalizeMessageImages, normalizeMetrics, normalizeSteps, normalizeTaskFolder, normalizeTodos, storedTaskMode,
+  isNotesCommand, isRecord, INTERRUPTIONS, MAKING_KINDS, NOTES_WORDS, normalizeChanges, normalizeCompaction, normalizeElapsed, normalizeLimit, normalizeMessageFiles,
+  normalizeMessageImages, normalizeMetrics, normalizeSteps, normalizeTaskFolder, normalizeTodos, storedTaskMode, taskTitleParts,
 } from './domain.mjs';
 import { normalizeReplyFiles } from './file-kinds.mjs';
 import { normalizeMediaItems, normalizeMediaJob } from './media-job.mjs';
@@ -242,13 +242,21 @@ export function taskFields(task, messages, { fork = false } = {}) {
   return kept;
 }
 
+// Names the app gave in an earlier version, in the words of this one: a copy was a "(fork)", and the chat
+// that wrote the project notes was called after the command. A name of the user's own stays.
+function readTitle({ title, named }) {
+  if (named === true) return title;
+  const { title: bare, fork } = taskTitleParts(title);
+  return fork ? `${bare} (copy)` : isNotesCommand(title) ? NOTES_WORDS : title;
+}
+
 /** The saved chats as the window keeps them; anything that is not a chat is dropped. */
 export function readTasks(value, now = Date.now()) {
   if (!Array.isArray(value)) return [];
   return value.filter((task) => isRecord(task) && typeof task.id === 'string' && typeof task.title === 'string').map((task) => {
     const messages = (Array.isArray(task.messages) ? task.messages : []).map((message) => readMessage(message, now)).filter(Boolean);
     return {
-      id: task.id, title: task.title, messages,
+      id: task.id, title: readTitle(task), messages,
       createdAt: Number.isFinite(task.createdAt) ? task.createdAt : now,
       updatedAt: Number.isFinite(task.updatedAt) ? task.updatedAt : now,
       ...taskFields(task, messages),

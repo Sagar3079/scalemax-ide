@@ -29,7 +29,7 @@
 
   --ws-editor-bg: var(--bg-base);
   --ws-editor-fg: var(--text);
-  --ws-editor-caret: var(--accent);
+  --ws-editor-caret: var(--text);
   --ws-editor-selection: var(--press);
   --ws-editor-selection-focused: color-mix(in srgb, var(--accent) 24%, transparent);
   --ws-editor-selection-match: var(--hover);

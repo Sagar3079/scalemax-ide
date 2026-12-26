@@ -627,15 +627,15 @@ test('many folders: the last used ones, the picked one, and the rest behind one 
   assert.equal(names().length, 16);
 });
 
-test('a fork is marked before its title, where the row cannot cut the mark off', () => {
-  setup([task('t1', 'Update the README with a one-line descri… (fork)'), task('t2', 'Update the README with a one-line description')]);
+test('a copy is marked before its title, where the row cannot cut the mark off', () => {
+  setup([task('t1', 'Update the README with a one-line descri… (copy)'), task('t2', 'Update the README with a one-line description')]);
   app.renderTasks();
   const rows = body.querySelectorAll('#tasks-list .task-item');
   const title = rows[0].querySelector('.task-title');
   assert.equal(title.children[0].className, 'task-fork-tag');
-  assert.equal(title.children[0].textContent, 'fork');
-  assert.equal(title.textContent, 'fork Update the README with a one-line descri…');
-  assert.equal(rows[0].title, 'Update the README with a one-line descri… (fork)', 'the tooltip keeps the whole title');
+  assert.equal(title.children[0].textContent, 'copy');
+  assert.equal(title.textContent, 'copy Update the README with a one-line descri…');
+  assert.equal(rows[0].title, 'Update the README with a one-line descri… (copy)', 'the tooltip keeps the whole title');
   assert.equal(rows[1].querySelector('.task-fork-tag'), null);
 });
 
@@ -840,8 +840,8 @@ test('Search workspace: ↑ ↓ move through the results while the field keeps t
     assert.equal(searchInput.getAttribute('aria-activedescendant'), `search-option-${options().length - 1}`, 'it wraps');
     app.searchActive = 1;
     app.renderSearch();
-    // The fork's mark and a Markdown description as plain text.
-    assert.equal(options()[1].querySelector('.task-fork-tag')?.textContent, 'fork');
+    // The copy's mark (an earlier version called it a fork) and a Markdown description as plain text.
+    assert.equal(options()[1].querySelector('.task-fork-tag')?.textContent, 'copy');
     app.searchKeys({ key: 'Enter', isComposing: false, preventDefault() {} });
     assert.deepEqual(opened, ['closed', 't2'], 'the closing dialog gives the focus back first, then the chat takes it');
   } finally {

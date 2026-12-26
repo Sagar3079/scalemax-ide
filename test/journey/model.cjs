@@ -72,7 +72,7 @@ function answerFor(body) {
 
 /**
  * Starts it. `requests` holds every body that was sent, `aborted` counts answers cut off by the app,
- * `pictures` the pictures that were asked for, `listed` the keys the models were asked for with;
+ * `pictures` the pictures that were asked for (and with which `key`), `listed` the keys the models were asked for with;
  * a model whose id is put in `gone` is offered no more.
  */
 async function startModel() {
@@ -109,7 +109,7 @@ async function startModel() {
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     if (req.url.endsWith('/images/generations')) {
-      state.pictures.push(body);
+      state.pictures.push({ ...body, key });
       return json(200, { data: [{ b64_json: PICTURE }] });
     }
     if (!models.some((model) => model.id === body.model)) return json(404, { error: { message: `The model ${body.model} does not exist`, code: 'model_not_found' } });

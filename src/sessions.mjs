@@ -6,7 +6,7 @@
  */
 import {
   isRecord, normalizeChanges, normalizeCompaction, normalizeTaskFolder, stepSummary, changesSummary,
-  normalizeMessageImages, normalizeMessageFiles,
+  normalizeMessageImages, normalizeMessageFiles, shownWords, taskTitleParts,
 } from './domain.mjs';
 import { replyUsageText } from './meter-ui.js';
 import { normalizeWorktree, taskFields } from './task-fields.mjs';
@@ -134,12 +134,12 @@ export function forkedTask(task, index, { id, now = Date.now() } = {}) {
   if ((!reply && !userMessageAt(task, index)) || typeof id !== 'string' || !id) return null;
   const length = reply ? index + 1 : index;
   const messages = JSON.parse(JSON.stringify(task.messages.slice(0, length)));
-  const title = typeof task.title === 'string' && task.title.trim() ? task.title.trim() : 'Task';
+  const { title } = taskTitleParts(typeof task.title === 'string' && task.title.trim() ? task.title.trim() : 'Task');
   // Its folder and worktree, Plan, its add-ons and the summary of older turns while it still fits
   // (src/task-fields.mjs says which fields a copy takes along).
   return {
     id,
-    title: `${title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE)}…` : title} (fork)`,
+    title: `${title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE)}…` : title} (copy)`,
     messages,
     createdAt: now,
     updatedAt: now,
@@ -188,16 +188,16 @@ export function sessionResults(tasks, query = '', { limit = MAX_RESULTS } = {}) 
     let snippet = '';
     if (needle) {
       if (task.title.toLowerCase().includes(needle)) matched = 'title';
-      const hit = messages.find((message) => message.text.toLowerCase().includes(needle));
+      const hit = messages.find((message) => shownWords(message).toLowerCase().includes(needle));
       if (hit) {
-        snippet = snippetAround(hit.text, needle);
+        snippet = snippetAround(shownWords(hit), needle);
         matched = matched || 'message';
       }
       if (!matched) continue;
     }
     if (!snippet) {
       const last = [...messages].reverse().find((message) => message.text.trim());
-      snippet = last ? snippetAround(last.text, '') : '';
+      snippet = last ? snippetAround(shownWords(last), '') : '';
     }
     const folder = normalizeTaskFolder(task.folder);
     results.push({
@@ -242,7 +242,7 @@ export function transcriptMarkdown(task, { now = Date.now() } = {}) {
     const who = message.role === 'user' ? 'You' : 'ScaleMax';
     lines.push(`## ${who}${Number.isFinite(message.time) ? ` · ${stamp(message.time)}` : ''}`, '');
     if (message.role === 'assistant' && Array.isArray(message.steps) && message.steps.length) lines.push(`*${stepSummary(message.steps)}*`, '');
-    if (message.text.trim()) lines.push(message.text.trim(), '');
+    if (message.text.trim()) lines.push(shownWords(message).trim(), '');
     const pictures = message.role === 'user' ? normalizeMessageImages(message.images).length : 0;
     if (pictures) lines.push(`*${pictures === 1 ? 'A picture was' : `${pictures} pictures were`} attached.*`, '');
     const files = message.role === 'user' ? normalizeMessageFiles(message.files) : [];
@@ -284,14 +284,13 @@ function cutAtWord(text, max) {
  * A task's whole title. A task is named after its first message, cut at 40 characters with "…"
  * (src/app.js appendMessage); this gives that message's first line back instead (the whole
  * message when its first line is too short to name anything), at most 200 characters. A title the user
- * set, or one that no longer matches the first message, is kept as it is; a fork keeps " (fork)".
+ * set, or one that no longer matches the first message, is kept as it is; a copy keeps " (copy)".
  * Exported transcripts take their heading and file name from it.
  */
 export function fullTaskTitle(task) {
   const title = flat(task?.title);
   if (!title) return 'Task';
-  const fork = / \(fork\)$/.exec(title);
-  const named = fork ? title.slice(0, fork.index) : title;
+  const { title: named, fork } = taskTitleParts(title);
   if (!named.endsWith('…')) return title;
   const stem = named.slice(0, -1).trimEnd();
   const first = (Array.isArray(task.messages) ? task.messages : [])
@@ -300,7 +299,7 @@ export function fullTaskTitle(task) {
   // The first line, unless it is too short to name anything ("Hi", then the request).
   const line = flat(String(first.text).trim().split(/\r?\n/)[0]);
   const whole = cutAtWord(line.length >= Math.min(stem.length, 20) ? line : flat(first.text), MAX_FULL_TITLE);
-  return fork ? `${whole} (fork)` : whole;
+  return fork ? `${whole} (copy)` : whole;
 }
 
 /** "hi-can-you-help-me-understand-my-project.md": a transcript's file name (main makes the same). */

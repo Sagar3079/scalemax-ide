@@ -1376,6 +1376,12 @@ function normaliseEntries(entries) {
 // ---------------------------------------------------------------------------
 ipcMain.handle('app:get-version', async () => app.getVersion());
 
+// Drafts and open tabs are in the page's localStorage, which Chromium writes some seconds late: a crash
+// would take the last words (src/keep-storage.js).
+ipcMain.handle('app:keep-storage', (event) => {
+  if (trustedSender(event)) event.sender.session.flushStorageData();
+});
+
 ipcMain.handle('app:quit', async (event) => {
   if (trustedSender(event)) app.quit();
 });

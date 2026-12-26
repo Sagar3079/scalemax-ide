@@ -6,6 +6,7 @@
  * long as the window.
  */
 import { normalizeMessageFiles, normalizeMessageImages } from './domain.mjs';
+import { keepStorage } from './keep-storage.js';
 
 const KEY = 'scalemax-drafts';
 const MAX_DRAFTS = 40;
@@ -87,6 +88,7 @@ function save() {
   clearTimeout(timer);
   timer = 0;
   try { window.localStorage?.setItem(KEY, draftsJson(drafts)); } catch { /* full or off: kept for this session */ }
+  keepStorage();
 }
 
 /** A task's draft changed: it is stored in a moment. */

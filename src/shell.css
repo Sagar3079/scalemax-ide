@@ -173,6 +173,20 @@
   background: var(--hover-deep);
 }
 
+/* In a full strip (src/tabs-ui.js) the slot of a chat that does nothing is its name's; the × then lies over
+   the end of the name, which makes way for it. */
+.tabs.is-full .tab:not(.is-front)[data-state=""] .tab-open {
+  padding-right: 12px;
+}
+
+.tabs.is-full .tab:not(.is-front)[data-state=""] .tab-state {
+  display: none;
+}
+
+.tabs.is-full .tab:not(.is-front)[data-state=""]:is(:hover, :has(:focus-visible)) .tab-title {
+  mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent calc(100% - 16px));
+}
+
 /* In a full strip the one in front keeps a name that can be read. */
 .tab.is-front {
   min-width: 120px;
@@ -412,6 +426,10 @@
   background: var(--warn-ground);
 }
 
+.approval-notice-tag {
+  font-weight: var(--w-medium);
+}
+
 .approval-notice-text {
   flex: 1;
   min-width: 0;
@@ -509,6 +527,11 @@
 
 #user-email.place-line {
   padding: 0;
+}
+
+/* With an endpoint of one's own nothing stands under "Account": then the heading goes too. */
+#account:not(:has(> :not(.group-head, [hidden]))) {
+  display: none;
 }
 
 /* --- Home: one table of chats ---------------------------------------------------------------------- */

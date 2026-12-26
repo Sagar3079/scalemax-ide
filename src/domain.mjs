@@ -348,13 +348,14 @@ export function taskFolderStatus(task, root) {
 }
 
 /**
- * A task title for a narrow row: a fork's "(fork)" (src/sessions.mjs forkedTask, once per fork of
- * a fork) comes off the end, where an ellipsis would cut it, and is shown as a tag before the title.
+ * A task title for a narrow row: a copy's "(copy)" (src/sessions.mjs forkedTask; earlier versions wrote
+ * "(fork)", once per copy of a copy) comes off the end, where an ellipsis would cut it, and is shown as
+ * a tag before the title.
  * @returns {{ title: string, fork: boolean }}
  */
 export function taskTitleParts(title) {
   const text = typeof title === 'string' ? title : '';
-  const bare = text.replace(/(?:\s*\(fork\))+\s*$/, '');
+  const bare = text.replace(/(?:\s*\((?:copy|fork)\))+\s*$/, '');
   return bare && bare !== text ? { title: bare, fork: true } : { title: text, fork: false };
 }
 
@@ -1680,6 +1681,17 @@ export function limitText(limit) {
 export function picturesNotice(count) {
   if (!Number.isSafeInteger(count) || count < 1) return '';
   return `${count === 1 ? '1 picture' : `${count} pictures`} from this conversation ${count === 1 ? 'was' : 'were'} not sent again in this reply, to keep the request within the model's limits.`;
+}
+
+/** What "/init" is called where it stands in a chat, as in the menu that sends it (src/composer-ui.js). */
+export const NOTES_WORDS = 'Write project notes';
+const INIT = /^\s*\/init\s*$/i;
+/** Whether a text is the command for the project notes, alone. */
+export const isNotesCommand = (text) => typeof text === 'string' && INIT.test(text);
+
+/** A message as it is shown: one the app wrote for a press on a menu reads like that menu, not like its command. */
+export function shownWords(message) {
+  return message?.role === 'user' && message.typed === '' && isNotesCommand(message.text) ? NOTES_WORDS : message?.text ?? '';
 }
 
 /**

@@ -148,9 +148,12 @@ test('the name is a field after a click: Enter saves, Escape does not, an empty 
   ui.renderChatCrumb(app);
 });
 
-test('short of room things leave in order: folder, "context", speed, then the title shortens, then the context', () => {
-  // A header of `width`: the figures take what they take, the title what is left of its own width.
-  const fit = (width, name = 200) => {
+test('short of room things leave in order: "at official price", "context", speed, then the title shortens, the folder goes to the tray, then the context', () => {
+  // A header of `width`: the figures take what they take; of what is left the folder gives way first, down
+  // to its least, then the name.
+  const chat = make('main', 'chat-page');
+  chat.className = 'chat-page';
+  const fit = (width, name = 200, place = 60) => {
     const row = new Node('header');
     const title = new Node('button');
     title.className = 'chat-crumb-title';
@@ -158,24 +161,45 @@ test('short of room things leave in order: folder, "context", speed, then the ti
     folder.className = 'chat-crumb-folder';
     row.append(title, folder);
     const step = () => Number(row.dataset.fit);
-    const fixed = () => 100 + 160 + (step() < 4 ? 70 : 0) + (step() < 3 ? 100 : 0) + (step() < 2 ? 50 : 0);
-    const place = () => (step() < 1 ? 60 : 0);
+    const fixed = () => 100 + 60 + (step() < 5 ? 70 : 0) + (step() < 3 ? 100 : 0) + (step() < 2 ? 50 : 0) + (step() < 1 ? 100 : 0);
+    const least = () => (step() < 4 ? Number.parseInt(folder.style.minWidth, 10) : 0);
     const define = (node, name_, get) => Object.defineProperty(node, name_, { get });
+    const folderWidth = () => (step() < 4 ? Math.max(least(), Math.min(place, width - fixed() - name)) : 0);
     define(row, 'clientWidth', () => width);
-    define(row, 'scrollWidth', () => Math.max(width, fixed()));
+    define(row, 'scrollWidth', () => Math.max(width, fixed() + least()));
     define(title, 'scrollWidth', () => name);
-    define(title, 'clientWidth', () => Math.max(0, Math.min(name, width - fixed())));
-    define(folder, 'scrollWidth', () => 60);
-    define(folder, 'clientWidth', () => Math.max(0, Math.min(place(), width - fixed() - name)));
+    define(title, 'clientWidth', () => Math.max(0, Math.min(name, width - fixed() - folderWidth())));
+    define(folder, 'scrollWidth', () => (step() < 4 ? place : 0));
+    define(folder, 'clientWidth', folderWidth);
     title.textContent = 'x'.repeat(name);
-    return [ui.fitHeader(row), title.style.minWidth, title.title];
+    const answer = [ui.fitHeader(row), title.style.minWidth, title.title];
+    fit.folder = folderWidth();
+    fit.inTray = chat.classList.contains('folder-in-tray');
+    return answer;
   };
   const hint = (...args) => fit(...args)[2];
-  assert.deepEqual([800, 700, 660, 600, 500, 420, 400].map((width) => fit(width)[0]), [0, 1, 2, 3, 3, 3, 4]);
+  const walk = [760, 740, 700, 600, 500, 380, 360, 300, 260].map((width) => [fit(width)[0], fit.folder, fit.inTray]);
+  assert.deepEqual(walk, [[0, 60, false], [0, 60, false], [1, 60, false], [2, 60, false], [3, 60, false], [3, 60, false], [4, 0, true], [5, 0, true], [5, 0, true]]);
   // A name of 1,000 px does not drive the others out: 320 px are enough for it.
-  assert.deepEqual(fit(801, 1000).slice(0, 2), [1, '80px']);
+  assert.deepEqual(fit(900, 1000).slice(0, 2), [0, '80px']);
   assert.deepEqual(fit(800, 40).slice(0, 2), [0, '40px'], 'and a short one keeps no empty room');
+  // Both long, in a wide window: each is cut, none goes.
+  assert.equal(fit(1262, 700, 600)[0], 0);
+  assert.ok(fit.folder >= 80 && !fit.inTray, `the folder keeps ${fit.folder}`);
+  assert.equal(fit(900, 700, 600)[0], 0);
+  assert.equal(fit.folder, 80);
   assert.deepEqual([hint(800, 40), hint(420, 200)], ['Rename', `Rename "${'x'.repeat(200)}"`], 'the hint has the whole name only where it is cut');
+  // While the name is written the folder stays where it was.
+  fit(300);
+  const naming = new Node('header');
+  const box = new Node('input');
+  box.className = 'chat-crumb-name';
+  naming.append(box);
+  Object.defineProperty(naming, 'clientWidth', { get: () => 900 });
+  Object.defineProperty(naming, 'scrollWidth', { get: () => 900 });
+  Object.defineProperty(box, 'clientWidth', { get: () => 320 });
+  ui.fitHeader(naming);
+  assert.equal(chat.classList.contains('folder-in-tray'), true);
   assert.equal(ui.fitHeader(new Node('header')), null, 'nothing is measured while the chat is not on screen');
 });
 
@@ -188,10 +212,10 @@ test('the field for a new name gets its room first', () => {
     const step = () => Number(row.dataset.fit);
     Object.defineProperty(row, 'clientWidth', { get: () => width });
     Object.defineProperty(row, 'scrollWidth', { get: () => width });
-    Object.defineProperty(field, 'clientWidth', { get: () => Math.min(320, width - 480 + (step() >= 2 ? 50 : 0) + (step() >= 3 ? 93 : 0) + (step() >= 4 ? 96 : 0)) });
+    Object.defineProperty(field, 'clientWidth', { get: () => Math.min(320, width - 580 + (step() >= 1 ? 100 : 0) + (step() >= 2 ? 50 : 0) + (step() >= 3 ? 93 : 0) + (step() >= 5 ? 96 : 0)) });
     return ui.fitHeader(row);
   };
-  assert.deepEqual([900, 640, 582, 500].map(fit), [0, 2, 3, 4]);
+  assert.deepEqual([900, 740, 640, 582, 500].map(fit), [0, 1, 2, 3, 5]);
 });
 
 test('Usage writes its table only while it is on screen, and one text when one figure changes', () => {

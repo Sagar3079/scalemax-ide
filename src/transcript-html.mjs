@@ -7,7 +7,7 @@
  * Pure (no DOM, no bridge).
  */
 import { parseMarkdown } from './markdown.js';
-import { isRecord, normalizeMessageImages, stepSummary } from './domain.mjs';
+import { isRecord, normalizeMessageImages, shownWords, stepSummary } from './domain.mjs';
 import { fullTaskTitle } from './sessions.mjs';
 
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -109,7 +109,7 @@ function turn(message) {
   const user = message.role === 'user';
   const when = dateText(message.time, MINUTE);
   const steps = !user && Array.isArray(message.steps) && message.steps.length ? stepSummary(message.steps) : '';
-  const words = user ? escapeHtml(message.text.trim()).replace(/\r\n?|\n/g, '<br>') : markdownHtml(message.text);
+  const words = user ? escapeHtml(shownWords(message).trim()).replace(/\r\n?|\n/g, '<br>') : markdownHtml(message.text);
   const stopped = !user && message.interrupted ? '<p class="note">This reply was not finished.</p>' : '';
   const body = [steps ? `<p class="note">${escapeHtml(steps)}</p>` : '', words ? `<div class="words">${words}</div>` : '', pictures(message), stopped].filter(Boolean).join('\n');
   if (!body) return '';

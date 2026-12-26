@@ -52,29 +52,30 @@
   align-items: center;
 }
 
-/* There when the pointer or the keyboard is at the message, and always under the newest reply. The
-   arrows of a message with versions are always there. */
-:where(.chat-bubble:not(.assistant:last-of-type)) :is(.msg-footer > :not(.msg-actions), .msg-actions > :not(.msg-versions)),
+/* The buttons are there when the pointer or the keyboard is at the message, and always under the newest
+   reply. The words under a reply, and the arrows of a message with versions, are always there. */
+:where(.chat-bubble:not(.assistant:last-of-type)) .msg-actions > :not(.msg-versions),
 :where(.chat-bubble.user) > .msg-time {
   opacity: 0;
   transition: opacity 120ms;
 }
 
-.chat-bubble:is(:hover, :focus-within) :is(.msg-footer > *, .msg-actions > *, .msg-time),
+.chat-bubble:is(:hover, :focus-within) :is(.msg-actions > *, .msg-time),
 .msg-actions:has([aria-expanded="true"], .is-on, .is-done) > * {
   opacity: 1;
 }
 
-/* Under a reply: the model, the time and the buttons, on one line. */
+/* Under a reply, from the edge of its words on: the model, its speed, how long it took and when, then the
+   buttons. One gap, whichever of them are known. */
 .msg-footer {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 14px;
   min-height: 26px;
 }
 
+/* (An icon stands 5px inside its button.) */
 .msg-footer > .msg-actions {
-  order: -1;
   margin-left: -5px;
 }
 
@@ -85,11 +86,7 @@
   white-space: nowrap;
 }
 
-.msg-footer > .msg-model ~ :is(.msg-speed, .msg-duration, .msg-metrics, .msg-time) {
-  margin-left: 4px;
-}
-
-.msg-footer > :is(.msg-speed, .msg-duration) {
+.msg-footer > :is(.msg-speed, .msg-duration, .msg-time) {
   flex: none;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

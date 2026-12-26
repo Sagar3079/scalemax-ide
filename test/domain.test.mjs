@@ -835,7 +835,8 @@ test('plainPreview takes linear time on long replies full of stray marks', () =>
   }
 });
 
-test('a fork\'s "(fork)" comes off the end of its title, to be shown before it', () => {
+test('a copy\'s "(copy)", or "(fork)" from an earlier version, comes off the end of its title, to be shown before it', () => {
+  assert.deepEqual(taskTitleParts('Bakery list (copy)'), { title: 'Bakery list', fork: true });
   assert.deepEqual(taskTitleParts('Update the README with a one-line descri… (fork)'), { title: 'Update the README with a one-line descri…', fork: true });
   assert.deepEqual(taskTitleParts('Fix login (fork) (fork)'), { title: 'Fix login', fork: true });
   assert.deepEqual(taskTitleParts('Explain (fork) handling'), { title: 'Explain (fork) handling', fork: false });

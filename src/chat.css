@@ -124,6 +124,7 @@
 /* One height, with a model and without, so the box stays where it is when one is connected. */
 .chat-shelf {
   --shelf-top: 28px;
+  --way-button: 96px;
   flex: 0 1 328px;
   width: 100%;
   min-height: 0;
@@ -223,7 +224,9 @@ button.shelf-row:hover::before {
   align-self: center;
 }
 
+/* (A way to connect starts its middle where a chat has its folder; the rest but its button is the words'.) */
 .shelf-way {
+  grid-template-columns: minmax(0, 1fr) minmax(0, calc(50% - var(--way-button))) var(--way-button);
   align-items: center;
   height: 44px;
   line-height: 20px;
@@ -238,14 +241,26 @@ button.shelf-row:hover::before {
   padding: 0 10px;
 }
 
-/* Beside an open side panel. */
+/* Beside an open side panel. Every row is a grid of its own: the last column has one width for all, or the
+   folders would stand where "Now" or "Needs you" pushes them. */
 @container chat (max-width: 620px) {
   .shelf-row:not(.shelf-way) {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 84px;
   }
 
   .shelf-way {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) var(--way-button);
+  }
+}
+
+/* What a way needs says its form, too: the name and the button come first. */
+@container chat (max-width: 480px) {
+  .shelf-way {
+    grid-template-columns: minmax(0, 1fr) var(--way-button);
+  }
+
+  .shelf-way > .shelf-folder {
+    display: none;
   }
 }
 
@@ -705,12 +720,13 @@ button.shelf-row:hover::before {
   visibility: hidden;
 }
 
-/* In a chat its folder stands in the header. One that has none can be given one here. */
-.has-transcript:not(.no-folder) .folder-chip {
+/* In a chat its folder stands in the header, and here where the header has no room for it. One that has
+   none can be given one here. */
+.has-transcript:not(.no-folder, .folder-in-tray) .folder-chip {
   display: none;
 }
 
-.has-transcript:not(.no-folder) .composer-under:not(.is-asking, :has(> :not(.folder-chip, [hidden]))) {
+.has-transcript:not(.no-folder, .folder-in-tray) .composer-under:not(.is-asking, :has(> :not(.folder-chip, [hidden]))) {
   display: none;
 }
 

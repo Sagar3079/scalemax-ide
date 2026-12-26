@@ -6,6 +6,7 @@
  * DOM by createElement only.
  */
 import { isUserDraft } from './domain.mjs';
+import { draftTitle } from './drafts.js';
 import { askName, openMenu } from './file-menu.js';
 import { taskMascotState } from './mascot.js';
 import { uncover } from './side-panel-ui.js';
@@ -16,6 +17,8 @@ const $ = (selector) => document.querySelector(selector);
 const SVG_NS = 'http://www.w3.org/2000/svg';
 // A press that moves less than this is a click.
 const DRAG_FROM = 4;
+// The widest a tab gets (shell.css).
+const TAB_MOST = 300;
 // This near an end of a strip that scrolls, a dragged tab pulls it along.
 const DRAG_EDGE = 32;
 
@@ -55,12 +58,26 @@ export function chatState(app, id) {
   return mood === 'error' ? 'failed' : 'unread';
 }
 
-/** A chat's name in its tab. */
+/** A chat's name in its tab; one in which nothing was sent goes by the words that wait in it, as on Home. */
 export function tabTitle(task) {
-  return !task || isUserDraft(task) ? 'New chat' : task.title;
+  if (!task) return 'New chat';
+  return isUserDraft(task) ? draftTitle(task.id) : task.title;
 }
 
 const taskOf = (app, id) => app.tasks.find((task) => task.id === id) || null;
+
+// Whether closing a tab does something: the only one, an empty chat in which nothing waits, stays
+// (src/app.js closeTab), so it has no ×.
+const closes = (app, id) => app.tabs.open.length > 1 || !isUserDraft(taskOf(app, id)) || Boolean(app.holdsUnsent?.(id));
+
+/** The × of the only tab, as words come into its message box and go. */
+export function renderTabClose(app) {
+  const strip = $('#tabs');
+  if (strip?.children.length !== 1 || !app.tabs) return;
+  const close = strip.children[0].children[1];
+  const off = !closes(app, strip.children[0].dataset.taskId);
+  if (close.hidden !== off) close.hidden = off;
+}
 
 function makeTab(id) {
   const tab = element('div', 'tab');
@@ -80,7 +97,10 @@ function makeTab(id) {
 function drawTab(app, tab, front) {
   const [open, close] = tab.children;
   const [title, sign] = open.children;
-  const name = tabTitle(taskOf(app, tab.dataset.taskId));
+  const task = taskOf(app, tab.dataset.taskId);
+  // (While its first message is being written the name holds still: it is that of the words afterwards.)
+  const writing = front && isUserDraft(task) && tab.classList.contains('is-front') && document.activeElement?.id === 'chat-input';
+  const name = (writing && title.textContent) || tabTitle(task);
   const state = chatState(app, tab.dataset.taskId);
   const said = state ? `${name}, ${STATE_WORDS[state].toLowerCase()}` : name;
   if (title.textContent !== name) title.textContent = name;
@@ -94,6 +114,7 @@ function drawTab(app, tab, front) {
   else open.removeAttribute('aria-current');
   open.setAttribute('aria-label', said);
   close.setAttribute('aria-label', `Close ${name}`);
+  close.hidden = !closes(app, tab.dataset.taskId);
 }
 
 // The tab that was in front at the last drawing: another one is brought into view.
@@ -131,6 +152,14 @@ export function renderTabs(app) {
 // A name that is cut fades out at its end and has a tooltip; so does the strip where tabs go on past
 // its end. A name that can be read as it is has neither.
 function fit(strip) {
+  // A tab that is narrower than its name wants: the strip is full, and what stands empty is given to the
+  // names (shell.css). Measured as if it were not, so that one state does not lead to the other and back.
+  strip.classList.remove('is-full');
+  const full = [...strip.children].some((tab) => {
+    const [title] = tab.children[0].children;
+    return tab.offsetWidth < Math.min(TAB_MOST, title.scrollWidth + tab.offsetWidth - title.clientWidth) - 1;
+  });
+  strip.classList.toggle('is-full', full);
   for (const tab of strip.children) {
     const [open] = tab.children;
     const [title] = open.children;
@@ -287,7 +316,7 @@ export function tabMenu(app, id) {
     { label: 'Move left', disabled: at < 1, run: () => shiftTab(app, id, -1) },
     { label: 'Move right', disabled: at < 0 || at === open.length - 1, run: () => shiftTab(app, id, 1) },
     null,
-    { label: 'Close tab', disabled: open.length === 1 && !chat, run: () => app.closeTab(id) },
+    { label: 'Close tab', disabled: !closes(app, id), run: () => app.closeTab(id) },
     { label: 'Close other tabs', disabled: open.length < 2, run: () => closeMany(app, id, 'others') },
     { label: 'Close tabs to the right', disabled: at === open.length - 1, run: () => closeMany(app, id, 'right') },
     { label: 'Open closed tab again', disabled: !again, run: () => app.reopenTab() },

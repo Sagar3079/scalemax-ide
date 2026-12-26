@@ -17,9 +17,14 @@ const TITLE_ROOM = 320;
 const TITLE_LEAST = 80;
 // The field for a new name wants this much.
 const FIELD_ROOM = 200;
-// What has left the header when there is little room, in this order: nothing, the folder, the word
-// "context", the speed (then the title shortens), the context. The price stays (meter.css).
-const FIT_STEPS = 4;
+// A folder with a long name is cut, but says at least this much.
+const FOLDER_LEAST = 80;
+// What has left the header when there is little room, in this order: nothing, "at official price", the
+// word "context", the speed (then the title shortens), the folder, which stands in the tray under the
+// message box from then on, the context. The amount stays (meter.css).
+const FIT_STEPS = 5;
+const TITLE_SHORTENS = 3;
+const FOLDER_LEAVES = 4;
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -187,7 +192,7 @@ onFigures(drawHeader);
 
 /**
  * Lets the parts of the header go, in the order of FIT_STEPS, until the rest fits: measured, because
- * a short name needs less room than a long one.
+ * a short name needs less room than a long one. Where the chat works is always said, here or in the tray.
  */
 export function fitHeader(header = $('#chat-header')) {
   if (!header?.clientWidth) return null;
@@ -196,15 +201,18 @@ export function fitHeader(header = $('#chat-header')) {
   const folder = header.querySelector('.chat-crumb-folder');
   const cut = (node, room = Infinity) => Boolean(node) && node.clientWidth < Math.min(node.scrollWidth, room) - 1;
   const spills = () => header.scrollWidth > header.clientWidth;
+  header.dataset.fit = '0';
   if (title) title.style.minWidth = '0px';
+  if (folder) folder.style.minWidth = `${Math.min(FOLDER_LEAST, folder.scrollWidth)}px`;
   let step = 0;
   for (; step < FIT_STEPS; step += 1) {
     header.dataset.fit = String(step);
     if (spills()) continue;
-    if (field ? field.clientWidth >= FIELD_ROOM
-      : step === FIT_STEPS - 1 ? !cut(title, TITLE_LEAST) : !cut(title, TITLE_ROOM) && !(step === 0 && cut(folder))) break;
+    if (field ? field.clientWidth >= FIELD_ROOM : !cut(title, step < TITLE_SHORTENS ? TITLE_ROOM : TITLE_LEAST) && !(step < FOLDER_LEAVES && cut(folder, FOLDER_LEAST))) break;
   }
   header.dataset.fit = String(step);
+  // (While the name is being written the folder is not drawn: it stays where it was.)
+  if (!field) $('.chat-page')?.classList.toggle('folder-in-tray', Boolean(folder) && step >= FOLDER_LEAVES);
   if (title) {
     title.style.minWidth = `${Math.min(TITLE_LEAST, title.scrollWidth)}px`;
     // Its hint says what a click does, and the whole name only where it is cut.

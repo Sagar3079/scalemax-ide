@@ -45,7 +45,7 @@ const { openFileInTab, saveActiveTab, resetTabs } = await import('../src/workspa
 // setup() quiets these; the tests of the Send button use the real one.
 const realUpdateSendEnabled = app.updateSendEnabled;
 const realRenderReplyState = app.renderReplyState;
-const { effectivePermission } = await import('../src/domain.mjs');
+const { effectivePermission, shownWords } = await import('../src/domain.mjs');
 const { renderPlanCard } = await import('../src/specs-ui.js');
 const { renderRow } = await import('../src/home-ui.js');
 const { bindReportUi, reportAvailable } = await import('../src/report-ui.js');
@@ -225,9 +225,9 @@ test('an app-written send leaves the pictures waiting in the message box for the
   // The user picks a picture for the message they are writing.
   for (const listener of nodes['#image-btn'].listeners.click) listener();
   await new Promise((resolve) => setImmediate(resolve));
-  input.value = '/init';
-  assert.equal(await app.handleSend({ internal: true }), true);
+  assert.equal(await app.handleSend({ internal: true, given: '/init' }), true);
   assert.equal(task.messages[0].text, '/init');
+  assert.deepEqual([task.title, shownWords(task.messages[0])], ['Write project notes', 'Write project notes'], 'nobody typed that word');
   assert.equal(task.messages[0].images, undefined, '/init does not take the picture');
   input.value = 'What is in this screenshot?';
   assert.equal(await app.handleSend(), true);
@@ -925,6 +925,27 @@ test('a reply whose folder is gone says so, and the folder is no longer listed; 
   input.value = 'Go on';
   assert.equal(await app.handleSend(), true);
   assert.equal(cut.task.messages.at(-1).notice, "The model's provider stopped this answer here.");
+});
+
+test('a model that is gone gives way to another one, and the line under the answer says whom Retry asks', async () => {
+  const { friendlyFailure } = await import('../src/reply-text.mjs');
+  const { task, sent } = setup({ send: ({ messages }) => (sent.length === 1 ? { ok: false, error: { code: 'PROVIDER_ERROR', message: 'This model is not available. Pick another one.' } } : { ok: true, data: { text: `${messages.length} messages` } }) });
+  window.scalemaxAPI.checkpoints = { get: async () => ({ ok: true, data: null }) };
+  const after = { ok: true, data: { profileId: 'p', kind: 'scalemax', model: 'luna', configured: true, models: [{ id: 'luna', displayName: 'Luna' }], replaced: { id: 'model-a', name: 'Astra', by: 'Luna', gone: true } } };
+  window.scalemaxAPI.provider.refreshModels = async () => after;
+  input.value = 'Hello';
+  assert.equal(await app.handleSend(), true);
+  await new Promise((resolve) => setImmediate(resolve));
+  const { text, action } = friendlyFailure(task.messages.at(-1).notice, { began: false });
+  assert.deepEqual([text, action], ['Astra is no longer offered. Press Retry to ask Luna.', ''], 'and nothing is left to choose');
+  assert.equal(await app.retryReply(task.id), true);
+  assert.equal(task.messages.at(-1).interrupted, undefined);
+  // Another model was asked for this one answer, and that one is gone: the choice is the user's.
+  sent.length = 0;
+  after.data.replaced = null;
+  await app.runReply(task, { text: 'Hello', folder: ROOT, model: 'model-b' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(friendlyFailure(task.messages.at(-1).notice, { began: false }).action, 'model');
 });
 
 test('a message without an answer says so, and Retry asks again without a second message', async () => {

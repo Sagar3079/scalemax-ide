@@ -228,7 +228,7 @@ export async function saveChat(app, task) {
 
 /** The whole conversation again as a new task, to go another way with it. */
 function forkChat(app, task) {
-  const blank = app.makeTask('Fork');
+  const blank = app.makeTask('Copy');
   // A fork stops before one of the user's messages: before one that is not there yet, it has them all.
   const fork = forkedTask({ ...task, messages: [...task.messages, { role: 'user', text: '' }] }, task.messages.length, { id: blank.id, now: blank.createdAt });
   if (!fork) return;

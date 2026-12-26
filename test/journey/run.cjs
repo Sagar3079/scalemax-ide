@@ -66,6 +66,20 @@ async function journey(model) {
     assert.deepEqual([await app.shown('#model-picker-open'), await app.shown('#send-btn'), await app.shown('#tray-balance')], [true, false, false], '"Connect a model" in the place of Send, and no balance');
     assert.equal(await app.page('document.activeElement.id'), 'chat-input', 'one can type at once');
     await shoot('01-first-start');
+    // In the smallest window, too, a way to connect is read whole; beside the open panel its words start on one edge.
+    const ways = () => app.page(`[...document.querySelectorAll('.shelf-way')].filter((row) => row.getClientRects().length).map((row) => [...row.children].filter((cell) => cell.getClientRects().length).map((cell) => [Math.round(cell.getBoundingClientRect().left), cell.scrollWidth > cell.clientWidth]))`);
+    await app.resize(780, 560);
+    await wait(200);
+    const small = await ways();
+    await shoot('01-first-start-780');
+    assert.ok(small.length === 2 && small.flat().every(([, cut]) => !cut), `nothing is cut: ${JSON.stringify(small)}`);
+    await app.resize(1000, 800);
+    await app.click('#side-btn');
+    await wait(300);
+    const beside = await ways();
+    assert.deepEqual(beside[0].map(([left]) => left).slice(0, 2), beside[1].map(([left]) => left).slice(0, 2));
+    await app.click('#side-btn');
+    await app.resize();
     // What is written before there is a model is kept; Enter names the next step.
     await app.say('Hello before a key');
     assert.equal(await app.read('#connect-model-notice'), 'Connect a model to start');
@@ -219,19 +233,26 @@ async function journey(model) {
     await app.click('#side-btn');
   });
 
-  await check('under every answer: its model, speed and time, when the mouse is over it', async () => {
+  await check('under every answer: its model, speed and time, on the edge of its words; the buttons under the mouse', async () => {
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
     const lines = await app.page(`[...document.querySelectorAll('#chat-messages .chat-bubble.assistant')].map((bubble) =>
       ['msg-model', 'msg-speed', 'msg-duration', 'msg-time'].map((name) => bubble.querySelector('.' + name)?.textContent || '').join(' | '))`);
     assert.ok(lines.length > 3, 'several answers');
-    // (Some answers of the stand-in are there at once, or in a second on a busy machine: no speed. One was stopped: no model.)
-    for (const line of lines) assert.match(line, /^(?:GPT-6\.3 Astra)? \| (?:\d[\d,]* tokens\/s \| [\d.]+ s| \| (?:under )?[01]\.\d s) \| \d\d:\d\d$/);
+    // (Some answers of the stand-in are there at once, or in a second on a busy machine: no speed. The one that was stopped has its model, too.)
+    for (const line of lines) assert.match(line, /^GPT-6\.3 Astra \| (?:\d[\d,]* tokens\/s \| [\d.]+ s| \| (?:under )?[01]\.\d s) \| \d\d:\d\d$/);
     const older = "[...document.querySelectorAll('#chat-messages .chat-bubble.assistant')].slice(0, -1).find((bubble) => bubble.querySelector('.msg-speed'))";
-    const seen = (bubble) => `getComputedStyle(${bubble}.querySelector('.msg-speed, .msg-duration')).opacity`;
+    const facts = await app.page(`[...document.querySelectorAll('#chat-messages .chat-bubble.assistant')].map((bubble) => {
+      const words = [...bubble.querySelectorAll('.msg-footer > span')].filter((node) => node.getClientRects().length).map((node) => ({ box: node.getBoundingClientRect(), seen: getComputedStyle(node).opacity }));
+      return [Math.round(words[0].box.left - bubble.getBoundingClientRect().left), words.every((word) => word.seen === '1'), [...new Set(words.slice(1).map((word, index) => Math.round(word.box.left - words[index].box.right)))]];
+    })`);
+    for (const fact of facts) assert.deepEqual(fact, [0, true, [14]], 'read without the mouse, from the edge of the answer on, one gap');
+    const seen = (bubble) => `getComputedStyle(${bubble}.querySelector('.msg-actions [data-action="more"]')).opacity`;
     assert.equal(await app.page(seen(LAST)), '1', 'always under the newest one');
     assert.equal(await app.page(seen(older)), '0');
+    await shoot('09-rest');
     const spot = await app.page(`(() => { const bubble = ${older}; bubble.scrollIntoView({ block: 'center' }); const box = bubble.getBoundingClientRect(); return { x: box.x + 40, y: box.y + box.height / 2 }; })()`);
     await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...spot });
-    await app.until(`${seen(older)} === '1'`, 'the speed under the mouse');
+    await app.until(`${seen(older)} === '1'`, 'the buttons under the mouse');
     await shoot('09-hover');
   });
 
@@ -507,6 +528,19 @@ async function badMoments(model) {
     assert.equal(await app.page('document.querySelectorAll("#chat-messages .chat-bubble.user").length'), 1);
   });
 
+  await check('killed a second after the last word: the draft and the new tab are there', async () => {
+    await app.click('#new-task-btn');
+    const chat = await app.page('document.querySelector("#tabs .tab.is-front").dataset.taskId');
+    await app.type('#chat-input', 'a long draft before a crash');
+    await wait(1200);
+    app.kill('SIGKILL');
+    assert.equal(await app.ends(), true);
+    await open();
+    assert.equal(await app.page('document.querySelector("#tabs .tab.is-front")?.dataset.taskId'), chat);
+    assert.equal(await app.page('document.querySelector("#chat-input").value'), 'a long draft before a crash');
+    await app.type('#chat-input', ' ');
+  });
+
   await check('chats an older version put aside come back', async () => {
     await app.close();
     const before = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -666,6 +700,64 @@ async function places(model) {
     assert.match(await app.read('#terminal-output'), /printed Stopped · /);
   });
 
+  await check('Terminal shows what a command prints while it runs, and has it in sight when another folder is chosen', async () => {
+    await app.click('#new-task-btn');
+    assert.equal(await app.read('#folder-chip-label'), 'shop-a');
+    await side('terminal');
+    await command('while true; do echo tick >> /tmp/journey-ticks; echo tick; sleep 0.3; done');
+    await app.until('(document.querySelector("#terminal-output .ws-term-out")?.innerText.match(/tick/g) || []).length > 2', 'what it prints');
+    assert.match(await app.read('#terminal-output'), /Running…$/);
+    await app.click('#folder-chip');
+    await app.click('#folder-menu button', { text: 'shop-b' });
+    await app.until('/^A command is still running in shop-a\\.$/.test(document.querySelector("#terminal-none").innerText.trim())', 'the line about it');
+    assert.deepEqual([await app.shown('#terminal-cancel'), await app.shown('#terminal-output .is-running'), await app.shown('#terminal-run')], [true, true, false]);
+    await shoot('24-command-elsewhere');
+    await app.click('#terminal-cancel');
+    await app.until('/^This ran in shop-a\\.$/.test(document.querySelector("#terminal-none").innerText.trim())', 'its end');
+    await command('pwd');
+    await ran('shop-b');
+    assert.deepEqual([await app.shown('#terminal-none'), /tick/.test(await app.read('#terminal-output'))], [false, false]);
+    fs.rmSync('/tmp/journey-ticks', { force: true });
+    await open('in-a');
+  });
+
+  await check('a folder renamed while its chat is on screen: Send says so and keeps the words, a running command keeps its Stop, and it is there again', async () => {
+    const C = make('shop-c', { 'c.txt': 'c\n' });
+    const away = (from, to) => fs.renameSync(from, to);
+    await app.page(`window.scalemaxAPI.workspace.select(${JSON.stringify(C)}).then(() => true)`);
+    // A chat with nothing in it yet.
+    await app.page('document.querySelector("#new-task-btn").click()');
+    await app.page(`document.querySelector('#folder-chip').click()`);
+    await app.click('#folder-menu button', { text: 'Choose a folder…' });
+    await app.until('document.querySelector("#folder-chip-label").textContent === "shop-b"', 'a folder');
+    away(B, `${B}-moved`);
+    await app.type('#chat-input', 'What is in here?');
+    const before = model.requests.length;
+    await app.click('#send-btn');
+    await app.until('/"shop-b" is no longer available, so nothing was sent\\./.test(document.querySelector("#toast").innerText)', 'the reason');
+    assert.deepEqual([await app.page('document.querySelector("#chat-input").value'), await app.read('#folder-chip-label'), model.requests.length], ['What is in here?', 'Choose a folder', before]);
+    await shoot('24-folder-went');
+    away(`${B}-moved`, B);
+    await app.type('#chat-input', ' ');
+    // One with messages, and a command that runs in it.
+    await open('in-b');
+    await side('terminal');
+    await command('while true; do echo tick; sleep 0.3; done');
+    away(B, `${B}-moved`);
+    await app.page('window.dispatchEvent(new Event("focus"))');
+    await app.until('/no longer available/.test(document.querySelector("#terminal-none").innerText)', 'the line about it');
+    assert.deepEqual([await app.shown('#terminal-cancel'), await app.shown('#terminal-output .is-running'), await app.shown('#terminal-command')], [true, true, false]);
+    await shoot('24-command-folder-went');
+    away(`${B}-moved`, B);
+    await app.page('window.dispatchEvent(new Event("focus"))');
+    await app.until('!document.querySelector("#terminal-none").getClientRects().length && !document.querySelector("#task-folder-notice").getClientRects().length', 'the folder to be there again');
+    assert.equal(await app.shown('#terminal-command'), true);
+    await app.click('#terminal-cancel');
+    await ran('Stopped');
+    await open('in-a');
+    await side('files');
+  });
+
   await check('Files follows what changes outside the app', async () => {
     await app.click('#side-tab-files');
     fs.writeFileSync(path.join(A, 'from-outside.txt'), 'x');
@@ -747,7 +839,7 @@ async function places(model) {
     // (As a question of another chat shows it: src/composer-ui.js syncApprovalPrompt.)
     const seen = await app.page(`(() => {
       const notice = document.querySelector('#approval-notice');
-      document.querySelector('#approval-notice-text').textContent = '"Chat in A" waits for your answer';
+      document.querySelector('#approval-notice-text').textContent = '"Chat in A"';
       notice.hidden = false;
       const box = document.querySelector('#approval-notice-review').getBoundingClientRect();
       const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
@@ -875,6 +967,74 @@ async function chatsApart(model) {
     await app.type('#chat-input', ' ');
   });
 
+  await check('a command goes to the chat it was typed in, also when the next chat comes up in the same moment', async () => {
+    const commands = path.join(FOLDER, '.scalemax', 'commands');
+    fs.mkdirSync(commands, { recursive: true });
+    fs.writeFileSync(path.join(commands, 'tidy.md'), '---\ndescription: Tidy the shop\n---\nTidy the whole shop, please.\n');
+    await open('two');
+    await app.type('#chat-input', 'draft of two');
+    await open('one');
+    await app.type('#chat-input', '/tidy ');
+    const at = await app.page('[...document.querySelectorAll("#tabs .tab")].findIndex((tab) => tab.dataset.taskId === "two") + 1');
+    assert.ok(at <= 2, `its tab is ${at}`);
+    await Promise.all([app.press('Enter'), app.press(String(at), { mod: true })]);
+    assert.equal(await front(), 'two');
+    await wait(1200);
+    const words = (await app.saved()).filter((task) => ['one', 'two'].includes(task.id)).map((task) => [task.id, task.messages.filter((message) => message.role === 'user').at(-1).text]);
+    assert.deepEqual(Object.fromEntries(words), { one: 'Tidy the whole shop, please.', two: 'Second words of Chat two' });
+    assert.equal(await app.page(input), 'draft of two');
+    await app.type('#chat-input', ' ');
+    await open('one');
+    assert.equal(await app.page(input), '');
+    fs.rmSync(path.join(FOLDER, '.scalemax'), { recursive: true });
+  });
+
+  await check('a tab goes by the words that wait in it; the only one has a × when it does something, and the words go to Home', async () => {
+    const names = () => app.page('[...document.querySelectorAll("#tabs .tab-title")].map((node) => node.textContent)');
+    const ids = [];
+    for (const words of ['First thought', 'Second thought']) {
+      await app.click('#new-task-btn');
+      ids.push(await front());
+      await app.type('#chat-input', words);
+      assert.equal((await names()).at(-1), 'New chat', 'while one writes the name holds still');
+    }
+    await app.click('#new-task-btn');
+    assert.deepEqual((await names()).slice(-3), ['First thought', 'Second thought', 'New chat']);
+    for (let count = await app.page('document.querySelectorAll("#tabs .tab").length'); count > 1; count -= 1) await app.click('#tabs .tab .tab-close');
+    assert.deepEqual([await names(), await app.shown('#tabs .tab-close')], [['New chat'], false], 'nothing to close');
+    await app.type('#chat-input', 'Please check the prices');
+    assert.equal(await app.shown('#tabs .tab-close'), true);
+    const only = await front();
+    await app.click('#tabs .tab-close');
+    assert.deepEqual([await names(), await app.page(input), await app.shown('#tabs .tab-close')], [['New chat'], '', false]);
+    await app.click('#home-btn');
+    assert.match(await app.read(`#tasks-list .task-item[data-task-id="${only}"]`), /^Please check the prices .*Not sent$/);
+    for (const id of [only, ...ids]) {
+      await app.click(`#tasks-list .task-item[data-task-id="${id}"]`);
+      await app.type('#chat-input', ' ');
+      await app.click('#home-btn');
+    }
+    await open('two');
+    await open('one');
+  });
+
+  await check('the project notes are asked for in words, and a copy is called one', async () => {
+    await app.click('#new-task-btn');
+    await app.click('#folder-chip');
+    await app.click('#folder-menu button', { text: 'Write project notes' });
+    await app.until(`${IDLE} && document.querySelectorAll('#chat-messages .chat-bubble.assistant').length === 1`, 'the answer', 30_000);
+    assert.deepEqual([await app.read('#chat-messages .chat-bubble.user .msg-text'), await app.read('.chat-crumb-title'), await app.read('#tabs .tab.is-front .tab-title')], ['Write project notes', 'Write project notes', 'Write project notes']);
+    assert.match(content(model.requests.at(-1).body.messages.at(-1)), /write the ScaleMax project notes for this folder/);
+    await shoot('30-notes');
+    await app.click('#home-btn');
+    await app.rightClick('#tasks-list .task-item[data-task-id="two"]');
+    await app.click('#task-menu button', { text: 'Make a copy' });
+    await app.until('document.querySelector("#tabs .tab.is-front .tab-title").textContent === "Chat two (copy)"', 'its name');
+    await app.click('#home-btn');
+    assert.match(await app.read('#tasks-list .task-item.active'), /^copy Chat two /);
+    await open('one');
+  });
+
   await check('every menu closes when its button is pressed again', async () => {
     await open('one');
     for (const button of ['#attach-btn', '#permission-button', '#model-button', '#thinking-button', '#export-menu-btn', '.msg-actions.is-reply [data-action="more"]']) {
@@ -884,6 +1044,10 @@ async function chatsApart(model) {
       await app.click(button);
       assert.deepEqual(await openMenus(), [], `${button} closes it`);
     }
+    // The one beside the name opens under its button, like the others.
+    await app.click('#export-menu-btn');
+    assert.deepEqual(await app.page('["#export-menu-btn", "#export-menu"].map((id) => Math.round(document.querySelector(id).getBoundingClientRect().left))').then(([button, menu]) => menu - button), 0);
+    await app.press('Escape');
     await app.click('#attach-btn');
     await app.click('#addons-open');
     assert.deepEqual(await openMenus(), ['addons-quick']);
@@ -987,7 +1151,7 @@ async function chatsApart(model) {
     await app.click('#home-btn');
     await app.until('Boolean(document.querySelector("#approval-notice")?.getClientRects().length)', 'the bar');
     assert.equal(await app.page('document.querySelector("#tool-approval-dialog").open'), false);
-    assert.equal(await app.read('#approval-notice-text'), '"Chat one" waits for your answer');
+    assert.match(await app.read('#approval-notice'), /^Needs you "Chat one" Review$/);
     await shoot('32-question-over-home');
     await open('two');
     assert.equal(await app.page('document.querySelector("#tool-approval-dialog").open'), false);
@@ -1087,10 +1251,43 @@ async function chatsApart(model) {
     await app.click('#add-skill-btn');
     assert.equal(await app.page('document.querySelector("#custom-prompt").value'), '');
     await app.press('Escape');
+    // A note that comes up on this page leaves the row of tabs free, and a narrow page keeps its heads on one line.
+    await open('two');
+    await app.say('Please tell me a long story');
+    await app.until(WORKING, 'the reply');
+    await app.click('#home-btn');
+    await app.click('.place[data-view="add-ons"]');
+    await app.click('#addons-tab-skills');
+    await app.page('document.querySelector("#skills-list .skill-run, #skills-list [data-action=run]").click()');
+    await toast('is still working');
+    await shoot('33-skills-note');
+    await app.click('#addons-tab-advanced');
+    await app.click('#addons-tab-skills');
+    await app.resize(780, 560);
+    await wait(200);
+    const heads = await app.page('[...document.querySelectorAll("#addons-skills .addon-head")].filter((head) => head.getClientRects().length).map((head) => [head.querySelector(".group-head").getBoundingClientRect().height, [...head.querySelectorAll(".addon-head-note")].map((note) => { const range = document.createRange(); range.selectNodeContents(note); const words = range.getBoundingClientRect(); const box = note.getBoundingClientRect(); return words.top >= box.bottom - 1 || words.right <= box.right + 1; })])');
+    await shoot('33-skills-780');
+    assert.ok(heads.length >= 2 && heads.every(([height, notes]) => height === 16 && notes.every(Boolean)), `one line, and a note whole or not there: ${JSON.stringify(heads)}`);
+    await app.resize();
+    await app.page('document.querySelector("#toast").replaceChildren()');
+    await open('two');
+    await app.click('#cancel-btn');
+    await app.until(IDLE, 'the reply to stop');
     await open('one');
     assert.equal(await app.read('#context-chips'), 'Debugging ×');
     await app.click('#context-chips .context-chip');
     assert.equal(await focus(), 'chat-input');
+  });
+
+  await check('the title of every page stands at the same place', async () => {
+    const tops = [];
+    await app.click('#home-btn');
+    for (const view of ['automation', 'add-ons', 'settings']) {
+      await app.click(`.place[data-view="${view}"]`);
+      tops.push(await app.page(`(() => { const { left, top } = document.querySelector('.view.active .page-title').getBoundingClientRect(); return [left, top].map(Math.round); })()`));
+    }
+    assert.deepEqual(tops, [tops[0], tops[0], tops[0]]);
+    await app.click('#settings-nav .settings-home');
   });
 
   await check('Schedule: a long name keeps clear of its buttons in every width, and words in the form are not lost', async () => {
@@ -1264,6 +1461,33 @@ async function picturesAndKeys(model) {
     await pictures(1);
   });
 
+  await check('what is said to the chat never becomes a picture: a mistyped command, and Edit on a waiting message', async () => {
+    await app.click('#new-task-btn');
+    await makePictures();
+    await app.type('#chat-input', '/reviw the prices');
+    const words = 'No command by that name\\. Press “Picture ×” to send it as a message\\.';
+    await app.type('#chat-input', '/reviw');
+    await app.until(`/${words}/.test(document.querySelector('#slash-menu').innerText)`, 'the note over the box');
+    await shoot('50-no-command');
+    await app.press('Enter');
+    await app.until(`/${words}/.test(document.querySelector('#toast').innerText)`, 'the reason');
+    assert.equal(await app.page('document.querySelector("#chat-input").value'), '/reviw');
+    await pictures(1);
+    await app.type('#chat-input', ' ');
+    await app.click('#making-chip');
+    await app.say('Please tell me a long story');
+    await app.until(WORKING, 'the reply');
+    await app.say('second waiting message');
+    await app.until('document.querySelectorAll("#queue-tray .queue-row").length === 1', 'the message to wait');
+    await makePictures();
+    await app.click('#queue-tray button[aria-label^="Edit"]');
+    assert.deepEqual([await app.page('document.querySelector("#chat-input").value'), await app.page(CHAT_ON)], ['second waiting message', true]);
+    await app.type('#chat-input', ' ');
+    await app.click('#cancel-btn');
+    await app.until(IDLE, 'the reply to stop');
+    await pictures(1);
+  });
+
   await check('words for a picture that were not sent stay a picture in their own tab, also when it was closed; + beside it is a chat', async () => {
     await app.click('#new-task-btn');
     await makePictures();
@@ -1341,6 +1565,70 @@ async function picturesAndKeys(model) {
     await app.until('/Balance \\$12\\.40/.test(document.querySelector("#places").innerText.replace(/\\s+/g, " "))', 'the first balance');
   });
 
+  await check('a picture with the other key: the chats keep their provider, their model and their balance', async () => {
+    const count = model.state.pictures.length;
+    const using = async () => [await app.read('#model-button-name'), await app.read('#tray-balance')];
+    await app.click('#new-task-btn');
+    await hello('Hello before the picture');
+    await app.click('#model-button');
+    await app.click('#model-menu-list .model-menu-option[data-profile-id^="p-"]', { text: 'GPT-5.6 Luna' });
+    await app.until('document.querySelector("#tray-balance").innerText.replace(/\\s+/g, " ") === "Balance $0.75"', 'the second key');
+    const chat = await front();
+    await app.click('#new-task-btn');
+    await makePictures();
+    await app.until('/^Pictures in this chat are made with “ScaleMax”\\. Your chats stay with GPT-5\\.6 Luna\\./.test(document.querySelector("#toast").innerText)', 'whose pictures they are');
+    assert.equal(await app.page('getComputedStyle(document.querySelector("#tray-balance")).visibility'), 'hidden', 'they are not paid from this balance');
+    await shoot('54-other-key');
+    await app.say('a green chair');
+    await pictures(count + 1);
+    await app.until(`${IDLE} && Boolean(document.querySelector('#chat-messages .made img'))`, 'the picture');
+    assert.equal(model.state.pictures.at(-1).key, 'first', 'asked for with the key it was chosen from');
+    await app.click(`#tabs .tab[data-task-id="${chat}"] .tab-open`);
+    assert.deepEqual(await using(), ['GPT-5.6 Luna', 'Balance $0.75']);
+    await hello('Hello after the picture');
+    assert.equal(model.requests.at(-1).body.model, 'gpt-5.6-luna');
+    await app.click('#new-task-btn');
+    assert.deepEqual(await using(), ['GPT-5.6 Luna', 'Balance $0.75']);
+    await app.click('#home-btn');
+    await app.click('#tasks-list .task-item', { text: 'A green chair' });
+    await app.click('#making-chip');
+    assert.deepEqual(await using(), ['GPT-5.6 Luna', 'Balance $0.75']);
+    await app.click('#chat-messages .made button', { text: 'Make again' });
+    await pictures(count + 2);
+    assert.equal(model.state.pictures.at(-1).key, 'first');
+    await app.until(IDLE, 'the same again');
+    // Back to the first key: to chat with, all chats go there, and are told so.
+    await app.click('#model-button');
+    await app.click('#model-menu-list .model-menu-option:not(.model-menu-pick)', { text: 'GPT-6.3 Astra' });
+    await app.until('/^Chats use GPT-6\\.3 Astra from “ScaleMax” now\\./.test(document.querySelector("#toast").innerText)', 'the word about it');
+  });
+
+  await check('with an endpoint of one\'s own there is no empty heading on Home; what is left is said in the colour of the amount', async () => {
+    const colours = () => app.page('[...document.querySelectorAll("#user-balance > span")].map((node) => getComputedStyle(node).color)');
+    await app.click('#home-btn');
+    const plain = await colours();
+    await app.page('document.querySelector("#user-balance").dataset.tone = "empty"');
+    const [word, amount] = await colours();
+    assert.equal(word, plain[0]);
+    assert.notEqual(amount, plain[1]);
+    await models();
+    await app.click('#profile-add');
+    await app.page('(() => { const kind = document.querySelector("#provider-kind"); kind.value = "custom"; kind.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await app.type('#provider-base-url', `http://127.0.0.1:${model.port}/v1`);
+    await app.type('#provider-api-key', 'a-key-of-my-own');
+    await app.click('#provider-save');
+    await app.until('/^Connected with /.test(document.querySelector("#provider-status").innerText)', 'the endpoint');
+    await app.click('#home-btn');
+    assert.equal(await app.shown('#account'), false);
+    await shoot('54-own-endpoint');
+    await models();
+    await app.click('#profile-remove');
+    await app.click('#confirm-accept');
+    await app.until('window.scalemaxAPI.provider.get().then((state) => state.data.kind === "scalemax")', 'the first one again');
+    await app.click('#home-btn');
+    await app.until('Boolean(document.querySelector("#account").getClientRects().length)', 'Account');
+  });
+
   await check('a model that is gone gives way to one that is there, said once', async () => {
     assert.equal(await app.close(), true);
     model.state.gone.add('gpt-6.3-astra');
@@ -1354,7 +1642,9 @@ async function picturesAndKeys(model) {
     model.state.gone.add('gpt-5.6-luna');
     await app.say('Hello once more');
     await app.until('document.querySelector("#model-button-name").textContent === "GPT-6.3 Astra"', 'the other model');
-    await app.until(`${IDLE} && [...document.querySelectorAll('#chat-messages button')].some((button) => button.textContent === 'Choose a model')`, 'a way to choose beside the error');
+    await app.until(`${IDLE} && /GPT-5\\.6 Luna is no longer offered\\. Press Retry to ask GPT-6\\.3 Astra\\./.test(${LAST}?.innerText || '')`, 'what Retry does');
+    assert.equal(await app.page(`[...document.querySelectorAll('#chat-messages button')].some((button) => button.textContent === 'Choose a model')`), false, 'it was chosen');
+    assert.equal(await app.page('getComputedStyle(document.querySelector("#chat-messages .msg-retry-btn")).fontSize'), '13px', 'as large as any button');
     await shoot('55-gone-model');
     await app.click('#chat-messages button', { text: 'Retry' });
     await app.until(`${IDLE} && /stand-in model/.test(${LAST}?.innerText || '')`, 'the answer after all', 30_000);
@@ -1524,6 +1814,89 @@ async function theFront(model) {
     assert.ok(under.page.top > beside.page.top + 40, 'the bar is there');
     await shoot('47-front-notice');
     await app.resize();
+    await app.click('#approval-notice-review');
+    await app.click('#approval-all');
+    await app.until(`${IDLE} && /Done: 6 files written/.test(${LAST}?.innerText || '')`, 'its end');
+    for (let index = 1; index <= 6; index += 1) fs.rmSync(path.join(FOLDER, `${index}.txt`));
+  });
+
+  await check('beside the panel the folders of the shelf stand on one line, whatever a chat is doing', async () => {
+    await app.click('#new-task-btn');
+    await app.say('tell me a long story');
+    await app.until(WORKING, 'one that works');
+    await app.click('#new-task-btn');
+    await app.say('Please write six files');
+    await app.click('#new-task-btn');
+    await app.until('/Needs you/.test(document.querySelector("#chat-recent-list").innerText) && /Working/.test(document.querySelector("#chat-recent-list").innerText)', 'both states');
+    assert.equal(await app.read('#approval-notice'), 'Needs you "Please write six files" Review');
+    for (const [width, height] of [[1000, 800], [1024, 640]]) {
+      await app.resize(width, height);
+      if (!(await app.shown('#side-panel'))) await app.click('#side-btn');
+      await wait(300);
+      const rows = await app.page('[...document.querySelectorAll("#chat-recent-list > .shelf-row:not([hidden])")].map((row) => [Math.round(row.children[1].getBoundingClientRect().left), row.lastElementChild.textContent, row.lastElementChild.scrollWidth <= row.lastElementChild.clientWidth])');
+      await shoot(`49-shelf-side-${width}`);
+      assert.ok(rows.length >= 2 && new Set(rows.map(([, words]) => words)).size >= 2, JSON.stringify(rows));
+      assert.deepEqual([...new Set(rows.map(([left]) => left))].length, 1, `one edge: ${JSON.stringify(rows)}`);
+      assert.ok(rows.every(([, , whole]) => whole), 'and every state is whole');
+    }
+    await app.click('#side-btn');
+    await app.resize();
+    assert.equal(await app.page('getComputedStyle(document.querySelector("#chat-input")).caretColor === getComputedStyle(document.querySelector("#chat-input")).color'), true, 'the text cursor is ink');
+  });
+
+  await check('a full strip: the empty slots go to the names, and "New chat" is read whole', async () => {
+    for (const id of ['old-1', 'old-2', 'old-4', 'old-5', 'old-6', 'old-7']) {
+      await app.click('#home-btn');
+      await app.click(`#tasks-list [data-task-id="${id}"]`);
+    }
+    await app.resize(1000, 700);
+    await wait(250);
+    const tabs = await app.page('[...document.querySelectorAll("#tabs .tab")].map((tab) => ({ name: tab.querySelector(".tab-title").textContent, state: tab.dataset.state, front: tab.classList.contains("is-front"), slot: tab.querySelector(".tab-state").getBoundingClientRect().width, cut: tab.querySelector(".tab-title").scrollWidth > tab.querySelector(".tab-title").clientWidth }))');
+    await shoot('49-full-strip');
+    const quiet = tabs.filter((tab) => !tab.state && !tab.front);
+    assert.ok(quiet.length >= 5 && quiet.every((tab) => tab.slot === 0), JSON.stringify(tabs));
+    assert.ok(tabs.some((tab) => tab.name === 'New chat') && tabs.every((tab) => tab.name !== 'New chat' || !tab.cut), 'New chat is whole');
+    assert.ok(tabs.filter((tab) => tab.state).every((tab) => tab.slot >= 22), 'a state keeps its place');
+    await app.resize();
+  });
+
+  await check('the header says where a chat works as long as it can, then the tray does', async () => {
+    await app.click('#home-btn');
+    await app.click('#tasks-list [data-task-id="old-2"]');
+    // A long name in a folder with a long name, with figures at the right.
+    await app.click('.chat-crumb-title');
+    await app.send('Input.insertText', { text: 'Add a search box to the products page and let it look in the prices as well' });
+    await app.press('Enter');
+    await app.say('Hello');
+    await app.until(`${IDLE} && /stand-in model/.test(${LAST}?.innerText || '')`, 'the answer');
+    const at = () => app.page(`(() => { const wide = (id) => Math.round(document.querySelector(id)?.getBoundingClientRect().width || 0); return { folder: wide('.chat-crumb-folder'), tray: wide('#folder-chip'), price: document.querySelector('#price-meter .context-meter-words').getClientRects().length > 0, title: wide('.chat-crumb-title') }; })()`);
+    await app.resize(1280, 800);
+    await wait(250);
+    const wide = await at();
+    await shoot('49-header-1280');
+    assert.ok(wide.folder >= 80 && wide.tray === 0 && wide.price, JSON.stringify(wide));
+    await app.click('#side-btn');
+    for (const width of [1100, 900, 780]) {
+      await app.resize(width, 700);
+      await wait(300);
+      const now = await at();
+      await shoot(`49-header-${width}`);
+      assert.ok((now.folder >= 80) !== (now.tray > 40), `${width}: in one of the two places: ${JSON.stringify(now)}`);
+      if (now.price) assert.ok(now.folder >= 80, `${width}: "at official price" goes first`);
+    }
+    // Longer figures ("362k of 400k", "$12.40"): there is no room for it any more.
+    await app.page('document.querySelector("#chat-header").style.paddingRight = "70px"');
+    await wait(200);
+    const last = await at();
+    await shoot('49-header-tray');
+    assert.ok(last.tray > 40 && last.folder === 0 && last.title >= 80, `the tray has it: ${JSON.stringify(last)}`);
+    await app.click('#folder-chip');
+    assert.match(await app.read('#folder-menu'), /A chat stays in the folder it started in/);
+    await app.press('Escape');
+    await app.page('document.querySelector("#chat-header").style.paddingRight = ""');
+    await app.click('#side-btn');
+    await app.resize();
+    // The one that asked goes on to its end.
     await app.click('#approval-notice-review');
     await app.click('#approval-all');
     await app.until(`${IDLE} && /Done: 6 files written/.test(${LAST}?.innerText || '')`, 'its end');

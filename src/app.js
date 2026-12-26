@@ -8,7 +8,7 @@ import {
   automaticCompactionPlan, compactionBoundary, compactionMessages, compactionInput, COMPACTION_TAIL_MESSAGES,
   normalizeChanges, DEFAULT_SETTINGS, contextShareLabel,
   retryableReply, taskTitleParts, storedTaskMode, metricCalls, picturesNotice,
-  isUserDraft, isLeftoverScheduledTask, withOneDraft, typedWords,
+  isUserDraft, isLeftoverScheduledTask, shownWords, withOneDraft, typedWords,
 } from './domain.mjs';
 import {
   createReply, applyProgress, patchReply, renderLiveReply, tickReply, partialReply, renderReplyWork, renderTodoList,
@@ -54,12 +54,13 @@ import { UnreadTasks, autoTitle, isArchived, startTask } from './task-list.mjs';
 import { appendMatches, bindTaskList, stepTask } from './task-menu-ui.js';
 import { bindMenus, closeMenus, focusLost, giveFocus, onCloseMenus } from './menus.js';
 import { TABS_KEY, closeTab, keepTabs, makeTabs, nextAfterClose, openTab, readTabs, reopenTab, stepTab, tabAt, tabsJson } from './tabs.mjs';
-import { bindTabs, chatState, renderTabs } from './tabs-ui.js';
+import { bindTabs, chatState, renderTabClose, renderTabs } from './tabs-ui.js';
 import { bindHome, focusHomeSearch, renderHome, renderPlaces, toggleGroup, updateMood } from './home-ui.js';
 import { bindShelfFit, fitShelf } from './front-fit.js';
+import { keepStorage } from './keep-storage.js';
 import { bindQueue, canQueue, queueMessage, renderQueue, sendAfterSummary, sendWaiting, takeBackQueue } from './queue-ui.js';
 import { drawChanges } from './changes-panel-ui.js';
-import { bindSidePanel, closeSide, openSide, sideTab, uncover } from './side-panel-ui.js';
+import { bindSidePanel, closeSide, forgetSide, openSide, sideTab, uncover } from './side-panel-ui.js';
 import { bindWindowUi } from './window-ui.js';
 import { dropOlder, fillToast, keepToast, toastTime } from './toast-ui.js';
 import { sessionPreview } from './sessions-ui.js';
@@ -2095,6 +2096,7 @@ const app = {
     this.tabs = tabs;
     try {
       localStore()?.setItem(TABS_KEY, tabsJson(tabs));
+      keepStorage();
     } catch { /* the tabs last as long as the window */ }
     if (typeof CustomEvent === 'function') {
       document.dispatchEvent?.(new CustomEvent('scalemax:tabs', { detail: { open: [...tabs.open], active: tabs.active } }));
@@ -2111,13 +2113,14 @@ const app = {
   newChat({ folder } = {}) { return this.newTask({ folder }); },
 
   /**
-   * Closes a chat's tab. The chat stays on Home, and a reply in it goes on. The last tab leaves an
-   * empty chat; an empty chat that is the only tab stays, so this never ends in nothing.
+   * Closes a chat's tab. The chat stays on Home, and a reply in it goes on; so does one in which
+   * something waits that was not sent. The last tab leaves an empty chat; an empty chat that is the
+   * only tab stays, so this never ends in nothing.
    */
   closeTab(id = this.currentTaskId) {
     if (!this.tabs.open.includes(id)) return;
     const only = this.tabs.open.length === 1;
-    if (only && isUserDraft(this.tasks.find((task) => task.id === id))) return;
+    if (only && isUserDraft(this.tasks.find((task) => task.id === id)) && !this.holdsUnsent(id)) return;
     const showing = $('#view-chat')?.classList.contains('active') !== false;
     const front = this.tabs.active === id;
     this.setTabs(closeTab(this.tabs, id));
@@ -2340,6 +2343,7 @@ const app = {
       // An empty task has no product of its own (one rewound to empty may still carry one).
       delete task.mode;
       forgetMaking(this, task);
+      forgetSide(task.id);
     } else {
       task = this.makeTask('New chat');
     }
@@ -2507,7 +2511,7 @@ const app = {
         // The message itself, or the box it is being edited in.
         const editing = editForm(message);
         bubble.classList.toggle('is-editing', Boolean(editing));
-        bubble.append(editing || element('span', 'msg-text', message.text));
+        bubble.append(editing || element('span', 'msg-text', shownWords(message)));
         // Pictures the user sent with the message.
         if (message.images?.length) bubble.append(renderMessageImages(message.images));
         if (message.files?.length) bubble.append(renderMessageFiles(message.files));
@@ -3319,8 +3323,8 @@ const app = {
       }
       if (result?.error?.code === 'FOLDER_MISSING') this.folderGone(folder);
       // The provider no longer has it (lib/failure-words.cjs): its list is read again now, and
-      // another model takes its place.
-      if (/^This model is not available\b/.test(reason)) void refreshCatalog(this);
+      // another model takes its place. The line under the answer then says who Retry asks.
+      const replacing = /^This model is not available\b/.test(reason) ? refreshCatalog(this).catch(() => null) : null;
       const failureMetrics = normalizeMetrics(result?.error?.metrics);
       // Stopped or failed: the message was sent with it all the same.
       if (question && typeof result?.error?.preamble === 'string' && result.error.preamble) question.preamble = result.error.preamble;
@@ -3354,6 +3358,7 @@ const app = {
           // Main's run id for this reply: should main save it too, the two copies merge into one.
           run: requestId, firstWordMs: firstWordOf(requestId),
         });
+        void replacing?.then((replaced) => { if (replaced?.id === asked) this.sayReplaced(task, requestId, replaced); });
         // The notice under the reply says why; a task in the background also gets a toast.
         if (!cancelled && (taskId !== this.currentTaskId || picturesRefused)) say(reason);
       } else {
@@ -3404,6 +3409,15 @@ const app = {
     // The finished answer, for voice mode and the speaker in the message box (src/voice-ui.js).
     window.dispatchEvent?.(new CustomEvent('scalemax:reply-ended', { detail: { taskId, ok: true, text: typeof result.data.text === 'string' ? result.data.text : '' } }));
     return true;
+  },
+
+  /** A reply failed because its model is gone, and another one has its place now: its line names it. */
+  sayReplaced(task, run, { name, by, gone }) {
+    const message = task.messages.find((item) => item.run === run && item.interrupted === 'failed');
+    if (!message || !this.tasks.includes(task)) return;
+    message.notice = `The reply ended early: ${name} is ${gone ? 'no longer offered' : 'not available now'}. Press Retry to ask ${by}.`;
+    void this.persist('tasks');
+    if (task.id === this.currentTaskId) this.renderChat();
   },
 
   // Not the second press of a double click, nor one that was on its way when Stop came up.
@@ -3534,6 +3548,7 @@ const app = {
     const noModel = !this.canReply() && !this.isBrowserPreview();
     if (input) input.disabled = false;
     keepDraft(this);
+    renderTabClose(this);
     renderDictation(this);
     renderVoice(this);
     renderComposerHelp();
@@ -4423,9 +4438,9 @@ const app = {
       }
       const text = element('span', 'search-result-text');
       const title = element('span', 'task-title');
-      // A fork is marked before its title, as on Home.
+      // A copy is marked before its title, as on Home.
       const parts = result.kind === 'task' ? taskTitleParts(result.title) : { title: result.title, fork: false };
-      if (parts.fork) title.append(element('span', 'task-fork-tag', 'fork'), ' ');
+      if (parts.fork) title.append(element('span', 'task-fork-tag', 'copy'), ' ');
       appendMatches(title, parts.title, query);
       text.append(title);
       // A task's words are its messages: the place that matches, as the text it reads as.
@@ -4532,7 +4547,7 @@ const app = {
   },
 
   // Where a toast prints: centred on the main area just under its toolbar (and a worktree's bar),
-  // on Home and Add-ons under the search field,
+  // on Home under the search field, on Add-ons under its row of tabs,
   // clear of the composer, its chips and the forms' Save buttons; over a dialog, just above it.
   placeToast(toast, host) {
     const set = (name, value) => toast.style.setProperty(name, `${Math.round(value)}px`);
@@ -4548,7 +4563,7 @@ const app = {
     const area = main.getBoundingClientRect();
     let anchor = area.top;
     const view = main.querySelector('.view.active');
-    for (const bar of view ? view.querySelectorAll('.view-toolbar, #worktree-bar, .home-bar, .page-header') : []) {
+    for (const bar of view ? view.querySelectorAll('.view-toolbar, #worktree-bar, .home-bar, .page-header, .word-tabs') : []) {
       if (!bar.hidden && bar.getClientRects().length) anchor = Math.max(anchor, bar.getBoundingClientRect().bottom);
     }
     set('--toast-x', area.left + area.width / 2);

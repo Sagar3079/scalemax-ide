@@ -17,7 +17,10 @@ contextBridge.exposeInMainWorld('scalemaxAPI', {
     getVersion: () => ipcRenderer.invoke('app:get-version'),
 
     /** @returns {Promise<void>} */
-    quit: () => ipcRenderer.invoke('app:quit')
+    quit: () => ipcRenderer.invoke('app:quit'),
+
+    /** Writes what the page put in localStorage to the disk now, not some seconds later. */
+    keepStorage: () => ipcRenderer.invoke('app:keep-storage')
   },
 
   /** The window (lib/window-setup.cjs): its zoom and full screen, the badge, and what its right-click menu asks of the page. */

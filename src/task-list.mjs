@@ -2,7 +2,7 @@
  * What a chat remembers about itself for the lists it stands in (pinned, archived, named by the
  * user, a reply not seen yet), the keys that move through a list, and the name a task gets from its first message. Tested in test/task-list.test.mjs.
  */
-import { isRecord, plainPreview } from './domain.mjs';
+import { NOTES_WORDS, isNotesCommand, isRecord, plainPreview } from './domain.mjs';
 
 export const MAX_TASK_NAME = 120;
 // A group of Home with more chats than this shows the newest of them and a "Show all" button.
@@ -63,6 +63,7 @@ function cutTitle(text, max = MAX_AUTO_TITLE) {
 /** The name a message gives its task: its words without Markdown or pasted code, one short line. */
 export function titleFromMessage(text) {
   const raw = typeof text === 'string' ? text : '';
+  if (isNotesCommand(raw)) return NOTES_WORDS;
   // Pasted code says little about what is asked; if there is nothing else, it has to do.
   const words = raw.replace(/```[\s\S]*?(?:```|$)/g, ' ');
   const flat = (value) => plainPreview(value).replace(/\s+/g, ' ').trim();
